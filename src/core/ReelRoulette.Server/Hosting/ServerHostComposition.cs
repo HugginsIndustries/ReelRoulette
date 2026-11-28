@@ -351,13 +351,15 @@ public static class ServerHostComposition
 
         app.MapPost("/api/presets/{presetId}/delete", DeletePreset);
 
-        app.MapGet("/api/profiles", (LibraryProfileService profiles) => Results.Ok(profiles.GetProfiles()));
+        app.MapGet("/api/profiles", (LibraryProfileService profiles) => Results.Ok(profiles.GetProfileList()));
 
         app.MapPost("/api/profiles/create", CreateProfile);
 
         app.MapPost("/api/profiles/{profileId}/update", UpdateProfile);
 
         app.MapPost("/api/profiles/{profileId}/delete", DeleteProfile);
+
+        app.MapPost("/api/profiles/visibility", SetVisibility);
 
         app.MapPost("/api/random", SelectRandom);
 
@@ -522,15 +524,24 @@ public static class ServerHostComposition
         return Results.Ok(playResponse);
     }
 
-    internal static IResult CreatePreset(CreatePresetRequest request, ServerStateService state)
+    /// <summary>Adds a preset, publishing <c>profilesChanged</c> too when it shows only in some profiles.</summary>
+    internal static IResult CreatePreset(CreatePresetRequest request, ServerStateService state, LibraryProfileService profiles)
     {
-        var result = state.CreatePreset(request.Name, request.FilterState, NormalizeOptionalIdentity(request.ClientId));
+        var clientId = NormalizeOptionalIdentity(request.ClientId);
+        var result = profiles.WriteTrackingVisibility(
+            () => state.CreatePreset(request.Name, request.FilterState, clientId, NormalizeOptionalIdentity(request.OnlyProfileId)),
+            clientId);
         return PresetWritten(result, answersWithPreset: true);
     }
 
-    internal static IResult UpdatePreset(string presetId, UpdatePresetFilterRequest request, ServerStateService state)
+    /// <summary>Replaces a preset's filter, keeping its stored conditions on what the request's profile hides.</summary>
+    internal static IResult UpdatePreset(string presetId, UpdatePresetFilterRequest request, ServerStateService state, LibraryProfileService profiles)
     {
-        var result = state.UpdatePresetFilter(presetId, request.FilterState, NormalizeOptionalIdentity(request.ClientId));
+        var result = state.UpdatePresetFilter(
+            presetId,
+            request.FilterState,
+            NormalizeOptionalIdentity(request.ClientId),
+            profiles.ResolveView(request.ProfileId));
         return PresetWritten(result, answersWithPreset: true);
     }
 
@@ -546,9 +557,11 @@ public static class ServerHostComposition
         return PresetWritten(result, answersWithPreset: false);
     }
 
-    internal static IResult DeletePreset(string presetId, DeletePresetRequest? body, ServerStateService state)
+    /// <summary>Deletes a preset, publishing <c>profilesChanged</c> too when a profile hid it.</summary>
+    internal static IResult DeletePreset(string presetId, DeletePresetRequest? body, ServerStateService state, LibraryProfileService profiles)
     {
-        var result = state.DeletePreset(presetId, NormalizeOptionalIdentity(body?.ClientId));
+        var clientId = NormalizeOptionalIdentity(body?.ClientId);
+        var result = profiles.WriteTrackingVisibility(() => state.DeletePreset(presetId, clientId), clientId);
         return PresetWritten(result, answersWithPreset: false);
     }
 
@@ -583,7 +596,8 @@ public static class ServerHostComposition
             request.Color,
             request.FollowsAllSources,
             request.SourceIds,
-            NormalizeOptionalIdentity(request.ClientId));
+            NormalizeOptionalIdentity(request.ClientId),
+            HiddenLists(request.HiddenTags, request.HiddenCategoryIds, request.HiddenPresetIds));
         return ProfileWritten(result, answersWithProfile: true);
     }
 
@@ -595,7 +609,8 @@ public static class ServerHostComposition
             Color = request.Color,
             FollowsAllSources = request.FollowsAllSources,
             SourceIds = request.SourceIds,
-            DefaultFilter = request.DefaultFilter
+            DefaultFilter = request.DefaultFilter,
+            Hidden = HiddenLists(request.HiddenTags, request.HiddenCategoryIds, request.HiddenPresetIds)
         };
         return ProfileWritten(profiles.UpdateProfile(profileId, update, NormalizeOptionalIdentity(request.ClientId)), answersWithProfile: true);
     }
@@ -604,6 +619,31 @@ public static class ServerHostComposition
     {
         return ProfileWritten(profiles.DeleteProfile(profileId, NormalizeOptionalIdentity(body?.ClientId)), answersWithProfile: false);
     }
+
+    /// <summary>Sets a tag's, category's, or preset's visibility, answering an empty 200.</summary>
+    internal static IResult SetVisibility(SetVisibilityRequest request, LibraryProfileService profiles)
+    {
+        LibraryCatalogVisibilityKind? kind = request.Kind?.Trim().ToLowerInvariant() switch
+        {
+            "tag" => LibraryCatalogVisibilityKind.Tag,
+            "category" => LibraryCatalogVisibilityKind.Category,
+            "preset" => LibraryCatalogVisibilityKind.Preset,
+            _ => null
+        };
+        if (kind is not { } known)
+        {
+            return Results.BadRequest(new { error = "kind must be tag, category, or preset" });
+        }
+
+        var result = profiles.SetVisibility(known, request.Id, request.ShowsInNewProfiles, request.ProfileIds, NormalizeOptionalIdentity(request.ClientId));
+        return ProfileWritten(result, answersWithProfile: false);
+    }
+
+    /// <summary>A profile write's hidden lists, or null when the request names none, which keeps every kind.</summary>
+    private static ProfileHiddenLists? HiddenLists(List<string>? tags, List<string>? categoryIds, List<string>? presetIds) =>
+        tags == null && categoryIds == null && presetIds == null
+            ? null
+            : new ProfileHiddenLists { TagNames = tags, CategoryIds = categoryIds, PresetIds = presetIds };
 
     /// <summary>
     /// Answers a profile write with the profile as written, or an empty 200 for a delete. A refusal or a write the
@@ -1001,7 +1041,7 @@ public static class ServerHostComposition
         RefreshPipelineService refresh,
         LibraryProfileService profiles)
     {
-        var outcome = operations.QueryLibrary(request, refresh.EnrichListedItems, profiles.ResolveSourceIds(request?.ProfileId));
+        var outcome = operations.QueryLibrary(request, refresh.EnrichListedItems, profiles.ResolveView(request?.ProfileId));
         if (!outcome.Accepted || outcome.Body == null)
         {
             return Results.BadRequest(new { error = outcome.Error ?? "Invalid library query" });
@@ -1013,7 +1053,7 @@ public static class ServerHostComposition
     /// <summary>The library's stats, with totals over the sources of the profile the query names.</summary>
     internal static IResult GetLibraryStats(string? profileId, LibraryOperationsService operations, LibraryProfileService profiles)
     {
-        return Results.Ok(operations.GetLibraryStats(profiles.ResolveSourceIds(profileId)));
+        return Results.Ok(operations.GetLibraryStats(profiles.ResolveView(profileId)));
     }
 
     /// <summary>A random pick from the sources of the request's profile.</summary>
@@ -1025,7 +1065,7 @@ public static class ServerHostComposition
             out var response,
             out var statusCode,
             out var error,
-            profiles.ResolveSourceIds(request.ProfileId))
+            profiles.ResolveView(request.ProfileId))
             ? Results.Ok(response)
             : Results.Json(new { error }, statusCode: statusCode);
     }
@@ -1039,7 +1079,7 @@ public static class ServerHostComposition
             out var response,
             out var statusCode,
             out var error,
-            profiles.ResolveSourceIds(request.ProfileId))
+            profiles.ResolveView(request.ProfileId))
             ? Results.Ok(response)
             : Results.Json(new { error }, statusCode: statusCode);
     }
@@ -1047,7 +1087,7 @@ public static class ServerHostComposition
     /// <summary>Auto Tag's scan of the items in the sources of the request's profile.</summary>
     internal static IResult ScanAutoTags(AutoTagScanRequest request, LibraryOperationsService operations, LibraryProfileService profiles)
     {
-        return Results.Ok(operations.ScanAutoTags(request, profiles.ResolveSourceIds(request.ProfileId)));
+        return Results.Ok(operations.ScanAutoTags(request, profiles.ResolveView(request.ProfileId)));
     }
 
     /// <summary>
@@ -1056,7 +1096,7 @@ public static class ServerHostComposition
     /// </summary>
     internal static IResult QueryLibraryIds(LibraryIdsQueryRequest? request, LibraryOperationsService operations, LibraryProfileService profiles)
     {
-        var response = operations.QueryLibraryIds(request, out var error, profiles.ResolveSourceIds(request?.ProfileId));
+        var response = operations.QueryLibraryIds(request, out var error, profiles.ResolveView(request?.ProfileId));
         return response == null
             ? Results.BadRequest(new { error = error ?? "Invalid library query" })
             : Results.Ok(response);
@@ -1166,33 +1206,54 @@ public static class ServerHostComposition
         });
     }
 
-    /// <summary>Saves a category. Its only refusal, a blank name, is answered 400 before the catalog sees it.</summary>
-    internal static IResult UpsertCategory(UpsertCategoryRequest request, ServerStateService state, LibraryOperationsService operations)
+    /// <summary>
+    /// Saves a category, publishing <c>profilesChanged</c> too when a new one shows only in some profiles. Its only
+    /// refusal, a blank name, is answered 400 before the catalog sees it.
+    /// </summary>
+    internal static IResult UpsertCategory(
+        UpsertCategoryRequest request,
+        ServerStateService state,
+        LibraryOperationsService operations,
+        LibraryProfileService profiles)
     {
         if (string.IsNullOrWhiteSpace(request.Id) || string.IsNullOrWhiteSpace(request.Name))
         {
             return Results.BadRequest(new { error = "id and name are required" });
         }
 
-        _ = operations.UpsertCategory(request);
+        _ = profiles.WriteTrackingVisibility(() => operations.UpsertCategory(request), clientId: null);
         return ReplyWithTagCatalog(state, operations, "upsertCategory");
     }
 
-    /// <summary>Creates a tag, or moves one to another category, and refuses one already in the category it names.</summary>
-    internal static IResult UpsertTag(UpsertTagRequest request, ServerStateService state, LibraryOperationsService operations)
+    /// <summary>
+    /// Creates a tag, or moves one to another category, and refuses one already in the category it names. It publishes
+    /// <c>profilesChanged</c> too when a new tag shows only in some profiles.
+    /// </summary>
+    internal static IResult UpsertTag(
+        UpsertTagRequest request,
+        ServerStateService state,
+        LibraryOperationsService operations,
+        LibraryProfileService profiles)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Results.BadRequest(new { error = "name is required" });
         }
 
-        return operations.UpsertTag(request)
+        return profiles.WriteTrackingVisibility(() => operations.UpsertTag(request), clientId: null)
             ? ReplyWithTagCatalog(state, operations, "upsertTag")
             : TagChangeRefused($"A tag named \"{request.Name.Trim()}\" already exists.");
     }
 
-    /// <summary>Renames a tag, merging it into one that has the new name, and refuses a tag the catalog doesn't have.</summary>
-    internal static IResult RenameTag(RenameTagRequest request, ServerStateService state, LibraryOperationsService operations)
+    /// <summary>
+    /// Renames a tag, merging it into one that has the new name, and refuses a tag the catalog doesn't have. It publishes
+    /// <c>profilesChanged</c> too when a profile hid either tag.
+    /// </summary>
+    internal static IResult RenameTag(
+        RenameTagRequest request,
+        ServerStateService state,
+        LibraryOperationsService operations,
+        LibraryProfileService profiles)
     {
         if (string.IsNullOrWhiteSpace(request.OldName) || string.IsNullOrWhiteSpace(request.NewName))
         {
@@ -1200,7 +1261,8 @@ public static class ServerHostComposition
         }
 
         var oldName = request.OldName.Trim();
-        if (!operations.RenameTag(request, out var changedItemIds))
+        List<string> changedItemIds = [];
+        if (!profiles.WriteTrackingVisibility(() => operations.RenameTag(request, out changedItemIds), clientId: null))
         {
             return TagChangeRefused($"There's no tag named \"{oldName}\".");
         }
@@ -1223,8 +1285,15 @@ public static class ServerHostComposition
         return ReplyWithTagCatalog(state, operations, "renameTag");
     }
 
-    /// <summary>Deletes a tag from the catalog and every item, and refuses one that neither has.</summary>
-    internal static IResult DeleteTag(DeleteTagRequest request, ServerStateService state, LibraryOperationsService operations)
+    /// <summary>
+    /// Deletes a tag from the catalog and every item, and refuses one that neither has. It publishes
+    /// <c>profilesChanged</c> too when a profile hid the tag.
+    /// </summary>
+    internal static IResult DeleteTag(
+        DeleteTagRequest request,
+        ServerStateService state,
+        LibraryOperationsService operations,
+        LibraryProfileService profiles)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
@@ -1232,7 +1301,8 @@ public static class ServerHostComposition
         }
 
         var name = request.Name.Trim();
-        if (!operations.DeleteTag(request, out var changedItemIds))
+        List<string> changedItemIds = [];
+        if (!profiles.WriteTrackingVisibility(() => operations.DeleteTag(request, out changedItemIds), clientId: null))
         {
             return TagChangeRefused($"There's no tag named \"{name}\".");
         }
@@ -1253,15 +1323,22 @@ public static class ServerHostComposition
         return ReplyWithTagCatalog(state, operations, "deleteTag");
     }
 
-    /// <summary>Deletes a category, moving its tags to Uncategorized, and refuses one the catalog doesn't have.</summary>
-    internal static IResult DeleteCategory(DeleteCategoryRequest request, ServerStateService state, LibraryOperationsService operations)
+    /// <summary>
+    /// Deletes a category, moving its tags to Uncategorized, and refuses one the catalog doesn't have. It publishes
+    /// <c>profilesChanged</c> too when a profile hid the category.
+    /// </summary>
+    internal static IResult DeleteCategory(
+        DeleteCategoryRequest request,
+        ServerStateService state,
+        LibraryOperationsService operations,
+        LibraryProfileService profiles)
     {
         if (string.IsNullOrWhiteSpace(request.CategoryId))
         {
             return Results.BadRequest(new { error = "categoryId is required" });
         }
 
-        return operations.DeleteCategory(request)
+        return profiles.WriteTrackingVisibility(() => operations.DeleteCategory(request), clientId: null)
             ? ReplyWithTagCatalog(state, operations, "deleteCategory")
             : TagChangeRefused("That category doesn't exist.");
     }

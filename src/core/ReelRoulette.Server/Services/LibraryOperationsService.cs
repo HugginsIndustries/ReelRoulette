@@ -130,14 +130,15 @@ public sealed class LibraryOperationsService
     }
 
     /// <summary>
-    /// One browse page, of the profile's sources (<paramref name="profileSourceIds"/>, null for every source).
+    /// One browse page, as <paramref name="profile"/> shows the library (null for everything): of its sources, with the
+    /// filter's conditions on the tags it hides left out.
     /// <paramref name="enrichItems"/> adds the per-request item fields, such as thumbnails, before the request's one
     /// <c>last.log</c> line, so its elapsed time covers them.
     /// </summary>
     public LibraryQueryOutcome QueryLibrary(
         LibraryQueryRequest? request,
         Action<JsonArray>? enrichItems = null,
-        IReadOnlyCollection<string>? profileSourceIds = null)
+        LibraryProfileView? profile = null)
     {
         var stopwatch = Stopwatch.StartNew();
         request ??= new LibraryQueryRequest();
@@ -170,7 +171,7 @@ public sealed class LibraryOperationsService
             {
                 Search = request.Search,
                 Filter = filter,
-                ProfileSourceIds = profileSourceIds,
+                Profile = profile,
                 Sort = sort,
                 SortDescending = request.SortDescending ?? false,
                 Offset = offset,
@@ -204,14 +205,14 @@ public sealed class LibraryOperationsService
     }
 
     /// <summary>
-    /// The id of every item the browse query with the same filter, search, and profile's sources matches, for selecting
+    /// The id of every item the browse query with the same filter, search, and profile matches, for selecting
     /// all of them, or only those of the request's <see cref="LibraryIdsQueryRequest.ItemIds"/> that match, for checking
     /// a selection, or the reason the filter is refused.
     /// </summary>
     public LibraryIdsQueryResponse? QueryLibraryIds(
         LibraryIdsQueryRequest? request,
         out string? error,
-        IReadOnlyCollection<string>? profileSourceIds = null)
+        LibraryProfileView? profile = null)
     {
         var stopwatch = Stopwatch.StartNew();
         request ??= new LibraryIdsQueryRequest();
@@ -227,7 +228,7 @@ public sealed class LibraryOperationsService
             {
                 Search = request.Search,
                 Filter = filter,
-                ProfileSourceIds = profileSourceIds
+                Profile = profile
             });
         }
 
@@ -272,14 +273,14 @@ public sealed class LibraryOperationsService
     }
 
     /// <summary>
-    /// The library's stats: totals over the enabled sources of the profile (<paramref name="profileSourceIds"/>, null
-    /// for every source), the baseline loudness over every enabled source, and each source's own figures.
+    /// The library's stats: totals over the enabled sources of the profile (<paramref name="profile"/>, null for every
+    /// source), the baseline loudness over every enabled source, and each source's own figures.
     /// </summary>
-    public LibraryStatsResponse GetLibraryStats(IReadOnlyCollection<string>? profileSourceIds = null)
+    public LibraryStatsResponse GetLibraryStats(LibraryProfileView? profile = null)
     {
         lock (_lock)
         {
-            var stats = _catalog.Session.ReadLibraryStats(profileSourceIds);
+            var stats = _catalog.Session.ReadLibraryStats(profile);
             return new LibraryStatsResponse
             {
                 Global = new LibraryGlobalStatsResponse
@@ -482,6 +483,10 @@ public sealed class LibraryOperationsService
         return committed;
     }
 
+    /// <summary>
+    /// Creates or renames a category. A new one shows in every profile, or with the request's
+    /// <see cref="UpsertCategoryRequest.OnlyProfileId"/> only in that profile and the default one.
+    /// </summary>
     public bool UpsertCategory(UpsertCategoryRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -491,10 +496,14 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.UpsertCategory(request.Id, request.Name, request.SortOrder);
+            return _catalog.Session.UpsertCategory(request.Id, request.Name, request.SortOrder, OptionalId(request.OnlyProfileId));
         }
     }
 
+    /// <summary>
+    /// Creates a tag, or moves one to another category. A new one shows in every profile, or with the request's
+    /// <see cref="UpsertTagRequest.OnlyProfileId"/> only in that profile and the default one.
+    /// </summary>
     public bool UpsertTag(UpsertTagRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -504,9 +513,12 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.UpsertTag(request.Name.Trim(), request.CategoryId);
+            return _catalog.Session.UpsertTag(request.Name.Trim(), request.CategoryId, OptionalId(request.OnlyProfileId));
         }
     }
+
+    /// <summary>A request's optional id, trimmed, or null when it names none.</summary>
+    private static string? OptionalId(string? id) => string.IsNullOrWhiteSpace(id) ? null : id.Trim();
 
     public bool RenameTag(RenameTagRequest request)
     {
@@ -789,14 +801,14 @@ public sealed class LibraryOperationsService
         IReadOnlyList<(CatalogStoredItem Item, Exception? Error)> Failures);
 
     /// <summary>
-    /// Matches every catalog tag against the items in the profile's sources (<paramref name="profileSourceIds"/>, null
-    /// for every source): all of them for a full-library scan, and otherwise those in enabled sources.
+    /// Matches every catalog tag the profile shows against the items in its sources (<paramref name="profile"/>, null
+    /// for everything): all of them for a full-library scan, and otherwise those in enabled sources.
     /// </summary>
-    public AutoTagScanResponse ScanAutoTags(AutoTagScanRequest request, IReadOnlyCollection<string>? profileSourceIds = null)
+    public AutoTagScanResponse ScanAutoTags(AutoTagScanRequest request, LibraryProfileView? profile = null)
     {
         lock (_lock)
         {
-            var tags = _catalog.Session.ReadAutoTagNames()
+            var tags = _catalog.Session.ReadAutoTagNames(profile)
                 .Select(name => name.Trim())
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -805,7 +817,7 @@ public sealed class LibraryOperationsService
 
             var scanItems = _catalog.Session.ReadAutoTagScanItems(
                 request.ScanFullLibrary ? CatalogAutoTagScanScope.All : CatalogAutoTagScanScope.EnabledSources,
-                profileSourceIds);
+                profile);
 
             var response = new AutoTagScanResponse();
             foreach (var tagName in tags)

@@ -57,7 +57,7 @@ ReelRoulette is a thin-client, API-first system:
 ### Domain execution (`src/core/ReelRoulette.Core` + server services)
 
 - API-authoritative library operations (import, duplicates, auto-tag, playback stats, refresh pipeline).
-- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 10).
+- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 11).
   - A catalog at an older version from 2 is upgraded in place on open in one transaction, one step per version, and `last.log` records it:
     - Version 2 to 3 adds the stored file name sort key and the sort indexes and drops the item tag index that duplicates its primary key and the file name fold index that no query uses.
     - Version 3 to 4 adds each item's loudness analysis version, clears every stored peak, and marks every video as scanned under analysis version 1.
@@ -67,6 +67,7 @@ ReelRoulette is a thin-client, API-first system:
     - Version 7 to 8 adds the rating sort's indexes.
     - Version 8 to 9 adds each item's date added, set to its modified time, with the date added sort's indexes, and renames the modified time's sort indexes for the date created.
     - Version 9 to 10 adds the profile tables, with the default profile, "Main" in `#ef7f22`, which shows every source.
+    - Version 10 to 11 adds whether new profiles show each tag, category, and preset, on for every one, and the tables of the profiles that differ, empty, so everything shows in every profile as before.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - An upgrade that cannot run leaves the catalog unchanged and is reported like a catalog that cannot be read.
   - A `library.db`, `library.db.previous`, or `library.db.incoming` that a newer version saved, or that cannot be opened or read at the moment, is left unchanged.
@@ -131,6 +132,7 @@ ReelRoulette is a thin-client, API-first system:
   - The baseline loudness covers every enabled source's videos.
 - Auto-tag scan and duplicate scan read catalog rows.
   - A full-library auto-tag scan reads every item in the request's profile's sources, and any other scan the enabled ones among them.
+  - The scan matches only the tags the request's profile shows.
   - Duplicate groups include only ready fingerprints.
   - Duplicate apply deletes the non-kept files and rows through the delete-files code, takes the same admin check, and publishes `itemsRemoved`.
 - Source import inserts new files and updates existing paths.
@@ -174,10 +176,18 @@ ReelRoulette is a thin-client, API-first system:
   - The WebUI's Filter tab saves each preset it changed through them, one at a time.
   - Every open WebUI reloads its presets on the event.
 - Profiles: each a named view of the library, with a color, every source, following newly added ones, or a chosen list, and its own default filter, null for the built-in one, kept in the catalog with the default profile first.
-  - `GET /api/profiles` lists them in the order they were added, and `POST /api/profiles/create`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with every profile and the request's `clientId`.
-  - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, the default profile can't be deleted or given a chosen list, and a new profile takes the default profile's default filter.
+  - `GET /api/profiles` lists them in the order they were added, each with what it hides, and what a profile added later would hide, and `POST /api/profiles/create`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with the same and the request's `clientId`.
+  - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, the default profile can't be deleted or given a chosen list or anything to hide, and a new profile takes the default profile's default filter.
   - The library query and both its counts, the ids-only query, random picks and their cycle numbers, library stats' totals, and Auto Tag's scan take an optional `profileId` and keep to its sources, outside the filter.
   - No profile, or an id the library doesn't have, sees every source, and each such id gets one `last.log` line the first time it comes.
+- Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
+  - A tag, category, or preset created with `onlyProfileId`, on `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/create`, for "Only this profile", shows only in that profile and the default one; created without one, such as a tag Auto Tag applies, it shows in every profile.
+  - `POST /api/profiles/visibility` sets whether new profiles show a tag, category, or preset and which other profiles show it, and a profile's create and update take what it hides, `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
+  - A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own.
+  - Each visibility write, each creation with `onlyProfileId`, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
+  - In a profile, the library query and both its counts, the ids-only query, and random picks and their cycle numbers leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides, by the rule `shared/fixtures/profile-filter-projection.json` locks.
+  - In a profile, random picks' tag spread counts only the tags it shows.
+  - A preset updated with a `profileId` keeps its stored conditions on the tags, categories, and sources that profile hides, one at a time, where an empty source list means every source and a result naming every source is stored as an empty list.
 - Every event and response that names a library item carries its catalog item id: `PlaybackItemResponse.itemId` (its `id` is the full path, which the Stats tab shows), `playbackRecorded.itemId`, `itemTagsChanged.resolvedItemIds`, the record-playback response, auto-tag scan files and apply results, and duplicate-apply failures.
   - `itemStateChanged`, `itemRatingChanged`, and each item of `bulkItemStateChanged` and `bulkItemRatingChanged` carry the item's `sourceId`, so a client can leave out items in sources its profile hides.
   - `itemStateChanged` also carries `previousIsFavorite` and `previousIsBlacklisted`, and `clientId`, the client whose favorite or blacklist request made the change, which the WebUI sends.

@@ -121,6 +121,7 @@ internal static class CatalogSeed
             8 => Schema8,
             9 => Schema9,
             10 => Schema10,
+            11 => Schema11,
             _ => throw new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, "The seed has no tables for this schema version.")
         };
 
@@ -166,7 +167,7 @@ internal static class CatalogSeed
             {
                 Execute(
                     connection,
-                    "INSERT INTO categories VALUES ($id, $position, $name, $sort);",
+                    "INSERT INTO categories (id, position, name, sort_order) VALUES ($id, $position, $name, $sort);",
                     ("$id", category.Id),
                     ("$position", position),
                     ("$name", category.Name),
@@ -177,7 +178,7 @@ internal static class CatalogSeed
             {
                 Execute(
                     connection,
-                    "INSERT INTO tags VALUES ($position, $name, $fold, $category);",
+                    "INSERT INTO tags (position, name, name_fold, category_id) VALUES ($position, $name, $fold, $category);",
                     ("$position", position),
                     ("$name", tag.Name),
                     ("$fold", Fold(tag.Name)),
@@ -264,7 +265,7 @@ internal static class CatalogSeed
                 {
                     Execute(
                         connection,
-                        "INSERT INTO presets VALUES ($position, $name, $fold, $filter, $id);",
+                        "INSERT INTO presets (position, name, name_fold, filter_state, id) VALUES ($position, $name, $fold, $filter, $id);",
                         ("$position", position),
                         ("$name", preset.Name),
                         ("$fold", Fold(preset.Name)),
@@ -275,7 +276,7 @@ internal static class CatalogSeed
 
                 Execute(
                     connection,
-                    "INSERT INTO presets VALUES ($position, $name, $fold, $filter);",
+                    "INSERT INTO presets (position, name, name_fold, filter_state) VALUES ($position, $name, $fold, $filter);",
                     ("$position", position),
                     ("$name", preset.Name),
                     ("$fold", Fold(preset.Name)),
@@ -462,6 +463,39 @@ internal static class CatalogSeed
         return dates;
     }
 
+    /// <summary>
+    /// Each tag, category, and preset by name with whether new profiles show it, as "table name=1" in order, and how
+    /// many rows the visibility tables hold, read with SQL.
+    /// </summary>
+    public static (List<string> ShownInNewProfiles, int DifferingRows) ReadVisibility(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        var shown = new List<string>();
+        foreach (var table in new[] { "categories", "presets", "tags" })
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT name, shows_in_new_profiles FROM {table} ORDER BY position;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                shown.Add($"{table} {reader.GetString(0)}={reader.GetInt32(1)}");
+            }
+        }
+
+        using var count = connection.CreateCommand();
+        count.CommandText = """
+            SELECT (SELECT COUNT(*) FROM tag_differing_profiles) + (SELECT COUNT(*) FROM category_differing_profiles)
+                + (SELECT COUNT(*) FROM preset_differing_profiles);
+            """;
+        return (shown, Convert.ToInt32(count.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     /// <summary>The catalog store's case fold; a test keeps the two in step.</summary>
     public static string Fold(string value) => value.ToLowerInvariant();
 
@@ -606,6 +640,35 @@ internal static class CatalogSeed
 
     /// <summary>Schema version 10 added the profile tables, with the default profile.</summary>
     private const string Schema10 = Schema9 + "\n" + ProfileTables;
+
+    /// <summary>
+    /// Schema version 11 added whether new profiles show each tag, category, and preset, as the last column of each
+    /// table, and the visibility tables.
+    /// </summary>
+    private const string Schema11 = Schema10 + "\n" + VisibilitySchema;
+
+    /// <summary>The visibility columns and tables from version 11.</summary>
+    private const string VisibilitySchema =
+        """
+        ALTER TABLE tags ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE categories ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE presets ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;
+        CREATE TABLE tag_differing_profiles (
+            name_fold TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (name_fold, profile_id)
+        );
+        CREATE TABLE category_differing_profiles (
+            category_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (category_id, profile_id)
+        );
+        CREATE TABLE preset_differing_profiles (
+            preset_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (preset_id, profile_id)
+        );
+        """;
 
     /// <summary>The profile tables from version 10, with the default profile the catalog seeds.</summary>
     private const string ProfileTables =

@@ -60,6 +60,9 @@ public sealed class LibraryCatalogMigrationTests
             CatalogSeed.ReadDatesAdded(opened.Session.DatabasePath));
         AssertUpgradedNightPreset(Assert.Single(opened.Session.ReadPresets()));
         AssertOnlyTheDefaultProfile(opened.Session);
+        var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
+        Assert.Equal(["categories Uncategorized=1", "presets Night=1", "tags Ann=1"], visibility.ShownInNewProfiles);
+        Assert.Equal(0, visibility.DifferingRows);
     }
 
     [Theory]
@@ -88,6 +91,9 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal("import", Assert.Single(opened.Snapshot()!.Items).Id);
         AssertUpgradedNightPreset(Assert.Single(opened.Session!.ReadPresets()));
         AssertOnlyTheDefaultProfile(opened.Session);
+        var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
+        Assert.Equal(["categories Uncategorized=1", "presets Night=1"], visibility.ShownInNewProfiles);
+        Assert.Equal(0, visibility.DifferingRows);
     }
 
     // Full filter states in the shapes presets were saved in before the flag modes, with no mode fields, one with modes

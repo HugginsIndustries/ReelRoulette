@@ -5,9 +5,10 @@ using ReelRoulette.Server.Contracts;
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
-/// The library's profiles, kept in the catalog and read from it on every call: lists and writes them, and resolves a
-/// request's profile to the sources it shows. Each write publishes <c>profilesChanged</c> with every profile, within one
-/// lock, so events follow the order of the writes.
+/// The library's profiles, kept in the catalog and read from it on every call: lists and writes them and the visibility
+/// of tags, categories, and presets, and resolves a request's profile to what it shows. Each write, and each tag,
+/// category, or preset write that changes what a profile hides, publishes <c>profilesChanged</c> with every profile,
+/// within one lock, so events follow the order of the writes.
 /// </summary>
 public sealed class LibraryProfileService
 {
@@ -30,17 +31,33 @@ public sealed class LibraryProfileService
         return _catalog.Session.ReadProfiles().Select(Map).ToList();
     }
 
+    /// <summary>Every profile, as <see cref="GetProfiles"/> gives them, and what a profile added later would hide.</summary>
+    public ProfileListResponse GetProfileList()
+    {
+        var hidden = _catalog.Session.ReadHiddenInNewProfiles();
+        return new ProfileListResponse
+        {
+            Profiles = [.. GetProfiles()],
+            NewProfiles = new NewProfilesResponse
+            {
+                HiddenTags = [.. hidden.TagNames],
+                HiddenCategoryIds = [.. hidden.CategoryIds],
+                HiddenPresetIds = [.. hidden.PresetIds]
+            }
+        };
+    }
+
     /// <summary>
-    /// The sources a request's profile shows, or null when it shows every source: a profile that follows all sources,
-    /// the default profile among them, or a request that names none. An id the catalog doesn't have, such as a profile
-    /// another device deleted, is read as the default profile, and <c>last.log</c> gets one line the first time each
-    /// such id comes.
+    /// What a request's profile shows: its sources, or every source for a profile that follows all sources, and the tags
+    /// and categories it hides. A request that names no profile sees everything, as the default profile does. An id the
+    /// catalog doesn't have, such as a profile another device deleted, is read as the default profile, and
+    /// <c>last.log</c> gets one line the first time each such id comes.
     /// </summary>
-    public IReadOnlyCollection<string>? ResolveSourceIds(string? profileId)
+    public LibraryProfileView ResolveView(string? profileId)
     {
         if (string.IsNullOrWhiteSpace(profileId))
         {
-            return null;
+            return LibraryProfileView.Everything;
         }
 
         var profile = _catalog.Session.ReadProfile(profileId);
@@ -57,22 +74,24 @@ public sealed class LibraryProfileService
                 _serverLog?.Append("info", $"Profile id={profileId} is not in the library; using the default profile.");
             }
 
-            return null;
+            return LibraryProfileView.Everything;
         }
 
-        return profile.FollowsAllSources ? null : profile.SourceIds;
+        return LibraryProfileView.Of(profile);
     }
 
     /// <summary>
-    /// Adds a profile after every other one, with a new id and the default profile's default filter. It is refused for
-    /// an empty name or another profile's, ignoring case, and for a color that isn't <c>#rrggbb</c>.
+    /// Adds a profile after every other one, with a new id and the default profile's default filter, hiding what
+    /// <paramref name="hidden"/> names and, for a kind it leaves null, what new profiles hide. It is refused for an
+    /// empty name or another profile's, ignoring case, and for a color that isn't <c>#rrggbb</c>.
     /// </summary>
     public ProfileWriteResult CreateProfile(
         string? name,
         string? color,
         bool followsAllSources,
         IReadOnlyList<string>? sourceIds,
-        string? clientId)
+        string? clientId,
+        ProfileHiddenLists? hidden = null)
     {
         var trimmed = name?.Trim() ?? string.Empty;
         lock (_writeLock)
@@ -92,7 +111,8 @@ public sealed class LibraryProfileService
                 Color = storedColor!,
                 FollowsAllSources = followsAllSources,
                 SourceIds = followsAllSources ? [] : ChosenSources(sourceIds),
-                DefaultFilterJson = profiles.FirstOrDefault(IsDefault)?.DefaultFilterJson
+                DefaultFilterJson = profiles.FirstOrDefault(IsDefault)?.DefaultFilterJson,
+                Hidden = Hiding(hidden, _catalog.Session.ReadHiddenInNewProfiles())
             };
             var unsaved = WriteProfileChange($"create of {profile.Id}", session =>
             {
@@ -106,7 +126,7 @@ public sealed class LibraryProfileService
     /// <summary>
     /// Changes what <paramref name="update"/> names of a profile, keeping the rest. It is refused, as for a new profile,
     /// for an empty name or another profile's and for a color that isn't <c>#rrggbb</c>, for a default filter that isn't
-    /// an object, and for a chosen list of sources on the default profile.
+    /// an object, and for a chosen list of sources or anything hidden on the default profile.
     /// </summary>
     public ProfileWriteResult UpdateProfile(string? id, ProfileUpdate update, string? clientId)
     {
@@ -133,6 +153,11 @@ public sealed class LibraryProfileService
                 return ProfileRefused(ProfileWriteStatus.DefaultProfile, "The default profile always shows every source.");
             }
 
+            if (update.Hidden is { HidesAny: true } && IsDefault(stored))
+            {
+                return ProfileRefused(ProfileWriteStatus.DefaultProfile, "The default profile always shows every tag, category, and preset.");
+            }
+
             var defaultFilter = stored.DefaultFilterJson;
             if (update.DefaultFilter is { ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } filter)
             {
@@ -152,7 +177,8 @@ public sealed class LibraryProfileService
                 Color = color!,
                 FollowsAllSources = followsAll,
                 SourceIds = followsAll ? [] : update.SourceIds == null ? stored.SourceIds : ChosenSources(update.SourceIds),
-                DefaultFilterJson = defaultFilter
+                DefaultFilterJson = defaultFilter,
+                Hidden = IsDefault(stored) ? LibraryCatalogHidden.Nothing : Hiding(update.Hidden, stored.Hidden)
             };
             var unsaved = WriteProfileChange($"update of {profile.Id}", session => session.UpdateProfile(profile));
             return unsaved ?? Changed(profile, clientId);
@@ -180,6 +206,100 @@ public sealed class LibraryProfileService
         }
     }
 
+    /// <summary>
+    /// Sets whether new profiles show a tag (by name), a category, or a preset, and which profiles besides the default
+    /// show it, <paramref name="profileIds"/>; any other profile hides it. It is refused for one the catalog doesn't have.
+    /// </summary>
+    public ProfileWriteResult SetVisibility(
+        LibraryCatalogVisibilityKind kind,
+        string? id,
+        bool showsInNewProfiles,
+        IReadOnlyList<string>? profileIds,
+        string? clientId)
+    {
+        lock (_writeLock)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                return VisibilityTargetMissing(kind);
+            }
+
+            var described = $"{kind.ToString().ToLowerInvariant()} {id.Trim()}";
+            string reason;
+            try
+            {
+                if (_catalog.Session.SetVisibility(kind, id, showsInNewProfiles, profileIds ?? []))
+                {
+                    PublishProfiles(clientId);
+                    return new ProfileWriteResult { Status = ProfileWriteStatus.Done };
+                }
+
+                return VisibilityTargetMissing(kind);
+            }
+            catch (Exception ex)
+            {
+                reason = ex.Message;
+            }
+
+            _serverLog?.Append("warn", $"Visibility of {described} was not saved: {reason}");
+            return ProfileRefused(ProfileWriteStatus.NotSaved, "The server couldn't write to the library.");
+        }
+    }
+
+    /// <summary>
+    /// Runs a tag, category, or preset write, such as a rename or a delete, and publishes <c>profilesChanged</c> when it
+    /// changed what a profile, or a profile added later, hides. The write runs within the profile lock, so the event
+    /// follows the order of the writes.
+    /// </summary>
+    public T WriteTrackingVisibility<T>(Func<T> write, string? clientId)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        lock (_writeLock)
+        {
+            var before = DescribeHiding();
+            var result = write();
+            if (!string.Equals(before, DescribeHiding(), StringComparison.Ordinal))
+            {
+                PublishProfiles(clientId);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>What every profile, and a profile added later, hides, as text that differs whenever any of it does.</summary>
+    private string DescribeHiding()
+    {
+        var hiding = _catalog.Session.ReadProfiles()
+            .Select(profile => (Owner: profile.Id, profile.Hidden))
+            .Append((Owner: "new profiles", Hidden: _catalog.Session.ReadHiddenInNewProfiles()))
+            .Select(entry => new { entry.Owner, entry.Hidden.TagNames, entry.Hidden.CategoryIds, entry.Hidden.PresetIds });
+        return JsonSerializer.Serialize(hiding);
+    }
+
+    /// <summary>
+    /// What a written profile hides: each kind <paramref name="hidden"/> names, and for each it leaves null,
+    /// <paramref name="kept"/>, which is what the profile hid before or, for a new profile, what new profiles hide.
+    /// </summary>
+    private static LibraryCatalogHidden Hiding(ProfileHiddenLists? hidden, LibraryCatalogHidden kept)
+    {
+        return new LibraryCatalogHidden
+        {
+            TagNames = NamedOnce(hidden?.TagNames) ?? kept.TagNames,
+            CategoryIds = NamedOnce(hidden?.CategoryIds) ?? kept.CategoryIds,
+            PresetIds = NamedOnce(hidden?.PresetIds) ?? kept.PresetIds
+        };
+    }
+
+    private static ProfileWriteResult VisibilityTargetMissing(LibraryCatalogVisibilityKind kind) => ProfileRefused(
+        ProfileWriteStatus.NotFound,
+        kind switch
+        {
+            LibraryCatalogVisibilityKind.Tag => "That tag no longer exists.",
+            LibraryCatalogVisibilityKind.Category => "That category no longer exists.",
+            _ => "That preset no longer exists."
+        });
+
     private static bool IsDefault(LibraryCatalogProfile profile) =>
         string.Equals(profile.Id, LibraryCatalogStore.DefaultProfileId, StringComparison.Ordinal);
 
@@ -193,7 +313,10 @@ public sealed class LibraryProfileService
             IsDefault = IsDefault(profile),
             FollowsAllSources = profile.FollowsAllSources,
             SourceIds = [.. profile.SourceIds],
-            DefaultFilter = profile.DefaultFilterJson == null ? null : ParseDefaultFilter(profile.DefaultFilterJson)
+            DefaultFilter = profile.DefaultFilterJson == null ? null : ParseDefaultFilter(profile.DefaultFilterJson),
+            HiddenTags = [.. profile.Hidden.TagNames],
+            HiddenCategoryIds = [.. profile.Hidden.CategoryIds],
+            HiddenPresetIds = [.. profile.Hidden.PresetIds]
         };
     }
 
@@ -213,8 +336,14 @@ public sealed class LibraryProfileService
     /// <summary>The chosen sources a request names, each once, blanks left out.</summary>
     private static List<string> ChosenSources(IReadOnlyList<string>? sourceIds)
     {
-        return (sourceIds ?? [])
-            .Where(sourceId => !string.IsNullOrWhiteSpace(sourceId))
+        return NamedOnce(sourceIds) ?? [];
+    }
+
+    /// <summary>The ids or names a request lists, each once, blanks left out, or null when it lists none.</summary>
+    private static List<string>? NamedOnce(IReadOnlyList<string>? values)
+    {
+        return values?
+            .Where(value => !string.IsNullOrWhiteSpace(value))
             .Distinct(StringComparer.Ordinal)
             .ToList();
     }
@@ -274,12 +403,21 @@ public sealed class LibraryProfileService
         return ProfileRefused(ProfileWriteStatus.NotSaved, "The server couldn't write to the library.");
     }
 
-    /// <summary>Publishes every profile after a write to <paramref name="profile"/>, naming the client that made it.</summary>
+    /// <summary>
+    /// Publishes every profile after a write to <paramref name="profile"/>, naming the client that made it, and answers
+    /// with the profile as the catalog now has it, or as it was before a delete.
+    /// </summary>
     private ProfileWriteResult Changed(LibraryCatalogProfile profile, string? clientId)
     {
-        var profiles = GetProfiles();
-        _state.PublishExternal("profilesChanged", new ProfilesChangedPayload { Profiles = [.. profiles], ClientId = clientId });
-        return new ProfileWriteResult { Status = ProfileWriteStatus.Done, Profile = Map(profile) };
+        PublishProfiles(clientId);
+        return new ProfileWriteResult { Status = ProfileWriteStatus.Done, Profile = Map(_catalog.Session.ReadProfile(profile.Id) ?? profile) };
+    }
+
+    /// <summary>Publishes every profile and what a profile added later would hide, naming the client whose write changed them.</summary>
+    private void PublishProfiles(string? clientId)
+    {
+        var list = GetProfileList();
+        _state.PublishExternal("profilesChanged", new ProfilesChangedPayload { Profiles = list.Profiles, NewProfiles = list.NewProfiles, ClientId = clientId });
     }
 }
 
@@ -297,6 +435,23 @@ public sealed class ProfileUpdate
 
     /// <summary>The profile's new default filter, an object, or null to keep it.</summary>
     public JsonElement? DefaultFilter { get; init; }
+
+    /// <summary>What the profile hides from now on, or null to keep it.</summary>
+    public ProfileHiddenLists? Hidden { get; init; }
+}
+
+/// <summary>
+/// The tags (by name), categories, and presets a profile hides, each by its own visibility. A list left null keeps that
+/// kind as it is: for a new profile, as new profiles have it.
+/// </summary>
+public sealed class ProfileHiddenLists
+{
+    public IReadOnlyList<string>? TagNames { get; init; }
+    public IReadOnlyList<string>? CategoryIds { get; init; }
+    public IReadOnlyList<string>? PresetIds { get; init; }
+
+    /// <summary>Whether any list names something to hide.</summary>
+    public bool HidesAny => TagNames is { Count: > 0 } || CategoryIds is { Count: > 0 } || PresetIds is { Count: > 0 };
 }
 
 public enum ProfileWriteStatus

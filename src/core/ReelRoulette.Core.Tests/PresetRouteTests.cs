@@ -32,10 +32,10 @@ public sealed class PresetRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(rename), "RenamePresetRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(delete), "DeletePresetRequest");
 
-        var created = Written(ServerHostComposition.CreatePreset(create, state));
+        var created = Written(ServerHostComposition.CreatePreset(create, state, Profiles(state)));
         Assert.DoesNotContain(created.Id, ids);
         Assert.Equal(("Photos", """{"mediaTypeFilter":2}"""), (created.Name, Compact(created.FilterState)));
-        var updated = Written(ServerHostComposition.UpdatePreset(ids[1], update, state));
+        var updated = Written(ServerHostComposition.UpdatePreset(ids[1], update, state, Profiles(state)));
         Assert.Equal((ids[1], "Clips", """{"mediaTypeFilter":1}"""), (updated.Id, updated.Name, Compact(updated.FilterState)));
         var renamed = Written(ServerHostComposition.RenamePreset(ids[0], rename, state));
         Assert.Equal((ids[0], "Late", """{"favoritesMode":"only"}"""), (renamed.Id, renamed.Name, Compact(renamed.FilterState)));
@@ -44,9 +44,9 @@ public sealed class PresetRouteTests : IDisposable
             JsonSerializer.Serialize(new { presetIds = new[] { created.Id, ids[2], ids[1], ids[0] }, clientId = "client-2" }));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(reorder), "ReorderPresetsRequest");
         Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.ReorderPresets(reorder, state)));
-        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.DeletePreset(ids[2], delete, state)));
+        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.DeletePreset(ids[2], delete, state, Profiles(state))));
         // A delete may send no body, and names no client.
-        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.DeletePreset(created.Id, null, state)));
+        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.DeletePreset(created.Id, null, state, Profiles(state))));
 
         Assert.Equal([ids[1], ids[0]], state.GetPresetCatalogSnapshot().Select(preset => preset.Id));
         var events = PresetEvents(state, revision);
@@ -83,7 +83,7 @@ public sealed class PresetRouteTests : IDisposable
         [
             Update(state, "Night", """{"mediaTypeFilter":2}"""),
             Rename(state, "Night", "Other"),
-            ServerHostComposition.DeletePreset("Night", null, state)
+            ServerHostComposition.DeletePreset("Night", null, state, Profiles(state))
         ];
         Assert.All(unknown, result => Assert.Equal((404, "That preset no longer exists."), Refusal(result)));
 
@@ -111,7 +111,7 @@ public sealed class PresetRouteTests : IDisposable
             Update(state, ids[1], """{"mediaTypeFilter":2}"""),
             Rename(state, ids[1], "Other"),
             Reorder(state, ids[2], ids[1], ids[0]),
-            ServerHostComposition.DeletePreset(ids[1], null, state)
+            ServerHostComposition.DeletePreset(ids[1], null, state, Profiles(state))
         ];
 
         Assert.All(results, result => Assert.Equal((500, "The server couldn't write to the library."), Refusal(result)));
@@ -178,19 +178,23 @@ public sealed class PresetRouteTests : IDisposable
         return new ServerStateService(catalog: CatalogOpen.Host(_tempDir), serverLog: log);
     }
 
-    private static IResult Create(ServerStateService state, string name, string filterState)
+    private LibraryProfileService Profiles(ServerStateService state) => new(CatalogOpen.Host(_tempDir), state);
+
+    private IResult Create(ServerStateService state, string name, string filterState)
     {
         return ServerHostComposition.CreatePreset(
             Request<CreatePresetRequest>(JsonSerializer.Serialize(new { name, filterState = JsonSerializer.Deserialize<JsonElement>(filterState) })),
-            state);
+            state,
+            Profiles(state));
     }
 
-    private static IResult Update(ServerStateService state, string presetId, string filterState)
+    private IResult Update(ServerStateService state, string presetId, string filterState)
     {
         return ServerHostComposition.UpdatePreset(
             presetId,
             Request<UpdatePresetFilterRequest>(JsonSerializer.Serialize(new { filterState = JsonSerializer.Deserialize<JsonElement>(filterState) })),
-            state);
+            state,
+            Profiles(state));
     }
 
     private static IResult Rename(ServerStateService state, string presetId, string name)

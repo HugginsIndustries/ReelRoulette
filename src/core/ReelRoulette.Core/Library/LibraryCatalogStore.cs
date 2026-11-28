@@ -203,11 +203,37 @@ public sealed class LibraryCatalogProfile
 
     /// <summary>The profile's default filter as it was posted, or null for the WebUI's built-in default filter.</summary>
     public string? DefaultFilterJson { get; init; }
+
+    /// <summary>The tags, categories, and presets the profile hides, nothing for the default profile.</summary>
+    public LibraryCatalogHidden Hidden { get; init; } = LibraryCatalogHidden.Nothing;
+}
+
+/// <summary>
+/// The tags, categories, and presets a profile hides, or a profile added later would, each by its own visibility: a
+/// tag in a hidden category is hidden through it without being listed.
+/// </summary>
+public sealed class LibraryCatalogHidden
+{
+    public static LibraryCatalogHidden Nothing { get; } = new();
+
+    /// <summary>The tags' names as the catalog has them.</summary>
+    public IReadOnlyList<string> TagNames { get; init; } = [];
+
+    public IReadOnlyList<string> CategoryIds { get; init; } = [];
+    public IReadOnlyList<string> PresetIds { get; init; } = [];
+}
+
+/// <summary>What a tag, category, or preset's visibility belongs to.</summary>
+public enum LibraryCatalogVisibilityKind
+{
+    Tag,
+    Category,
+    Preset
 }
 
 public static class LibraryCatalogStore
 {
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
 
     /// <summary>The default profile's fixed id. It always shows every source and can't be deleted.</summary>
     public const string DefaultProfileId = "default";
@@ -334,6 +360,29 @@ public static class LibraryCatalogStore
         VALUES ('{DefaultProfileId}', 0, '{DefaultProfileName}', 'main', '{DefaultProfileColor}', 1, NULL);
         """;
 
+    /// <summary>
+    /// The visibility tables, which a new catalog gets and the 10 to 11 step adds: the profiles that differ from each
+    /// tag's, category's, and preset's choice for new profiles, kept as <c>shows_in_new_profiles</c> beside each. A
+    /// later change to them needs a step and SQL of its own.
+    /// </summary>
+    private const string VisibilityTablesSql = """
+        CREATE TABLE tag_differing_profiles (
+            name_fold TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (name_fold, profile_id)
+        );
+        CREATE TABLE category_differing_profiles (
+            category_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (category_id, profile_id)
+        );
+        CREATE TABLE preset_differing_profiles (
+            preset_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (preset_id, profile_id)
+        );
+        """;
+
     private static readonly string[] Schema2Tables =
     [
         "sources",
@@ -346,6 +395,9 @@ public static class LibraryCatalogStore
     ];
 
     private static readonly string[] Schema10Tables = [.. Schema2Tables, "profiles", "profile_sources"];
+
+    private static readonly string[] Schema11Tables =
+        [.. Schema10Tables, "tag_differing_profiles", "category_differing_profiles", "preset_differing_profiles"];
 
     private static readonly string[] Schema2ItemColumns =
     [
@@ -377,7 +429,8 @@ public static class LibraryCatalogStore
         [7] = new(Schema2Tables, Schema7ItemColumns),
         [8] = new(Schema2Tables, Schema7ItemColumns),
         [9] = new(Schema2Tables, Schema9ItemColumns),
-        [10] = new(Schema10Tables, Schema9ItemColumns)
+        [10] = new(Schema10Tables, Schema9ItemColumns),
+        [11] = new(Schema11Tables, Schema9ItemColumns)
     };
 
     /// <summary>
@@ -394,7 +447,8 @@ public static class LibraryCatalogStore
         [6] = UpgradeSchema6To7,
         [7] = UpgradeSchema7To8,
         [8] = UpgradeSchema8To9,
-        [9] = UpgradeSchema9To10
+        [9] = UpgradeSchema9To10,
+        [10] = UpgradeSchema10To11
     };
 
     /// <summary>
@@ -659,6 +713,18 @@ public static class LibraryCatalogStore
     private static void UpgradeSchema9To10(SqliteConnection connection, SqliteTransaction transaction)
     {
         Execute(connection, transaction, ProfileTablesSql);
+    }
+
+    /// <summary>
+    /// Schema version 10 to 11: adds whether new profiles show each tag, category, and preset, on for every one, so each
+    /// shows in every profile as before, and the visibility tables (see <see cref="VisibilityTablesSql"/>), empty.
+    /// </summary>
+    private static void UpgradeSchema10To11(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, "ALTER TABLE tags ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;");
+        Execute(connection, transaction, "ALTER TABLE categories ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;");
+        Execute(connection, transaction, "ALTER TABLE presets ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;");
+        Execute(connection, transaction, VisibilityTablesSql);
     }
 
     private static string WithFlagModesWritten(string filterStateJson)
@@ -1191,13 +1257,15 @@ public static class LibraryCatalogStore
                 id TEXT PRIMARY KEY,
                 position INTEGER NOT NULL,
                 name TEXT NOT NULL,
-                sort_order INTEGER NOT NULL
+                sort_order INTEGER NOT NULL,
+                shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE tags (
                 position INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
                 name_fold TEXT NOT NULL,
-                category_id TEXT NOT NULL
+                category_id TEXT NOT NULL,
+                shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE item_tags (
                 item_id TEXT NOT NULL,
@@ -1211,7 +1279,8 @@ public static class LibraryCatalogStore
                 name TEXT NOT NULL,
                 name_fold TEXT NOT NULL,
                 filter_state TEXT NOT NULL,
-                id TEXT NOT NULL DEFAULT ''
+                id TEXT NOT NULL DEFAULT '',
+                shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE catalog_meta (
                 key TEXT PRIMARY KEY,
@@ -1227,6 +1296,7 @@ public static class LibraryCatalogStore
         Execute(connection, RatingSortIndexesSql);
         Execute(connection, DateSortIndexesSql);
         Execute(connection, transaction, ProfileTablesSql);
+        Execute(connection, transaction, VisibilityTablesSql);
 
         Execute(
             connection,
@@ -1656,7 +1726,8 @@ public static class LibraryCatalogStore
         return new DateTime(reader.GetInt64(ordinal), DateTimeKind.Utc);
     }
 
-    internal static string Fold(string value) => value.ToLowerInvariant();
+    /// <summary>A name as the catalog compares it, such as a tag's <c>name_fold</c>.</summary>
+    public static string Fold(string value) => value.ToLowerInvariant();
 
     private static string ConnectionString(string databasePath, bool readOnly)
     {

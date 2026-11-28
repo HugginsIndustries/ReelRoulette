@@ -55,6 +55,49 @@ public sealed class FilterStateTests : IDisposable
         }
     }
 
+    // Each filter is read as the server reads a filter state, projected for a profile that hides the case's tags and
+    // categories, and compared with the expected filter: its tag lists in order, its match modes, its sources in order,
+    // and the whole filter as presets compare filters.
+    [Fact]
+    public void ProfileProjection_AgreesWithEveryCaseOfTheSharedFixture()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllText(OpenApiSpec.RepoPath("shared", "fixtures", "profile-filter-projection.json")));
+        var cases = fixture.RootElement.EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        foreach (var testCase in cases)
+        {
+            var name = testCase.GetProperty("name").GetString();
+            var catalogTags = testCase.GetProperty("tags").EnumerateArray()
+                .Select(tag => new LibraryCatalogTag
+                {
+                    Name = tag.GetProperty("name").GetString()!,
+                    NameFold = LibraryCatalogStore.Fold(tag.GetProperty("name").GetString()!),
+                    CategoryId = tag.GetProperty("categoryId").GetString()!
+                })
+                .ToList();
+            var profile = LibraryProfileView.Of(new LibraryCatalogProfile
+            {
+                Hidden = new LibraryCatalogHidden
+                {
+                    TagNames = [.. testCase.GetProperty("hiddenTags").EnumerateArray().Select(tag => tag.GetString()!)],
+                    CategoryIds = [.. testCase.GetProperty("hiddenCategoryIds").EnumerateArray().Select(id => id.GetString()!)]
+                }
+            });
+            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("filter"), out var filter, out var filterError), $"{name}: {filterError}");
+            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("expected"), out var expected, out var expectedError), $"{name}: {expectedError}");
+
+            var projected = ProfileFilterProjection.Apply(filter!, catalogTags, profile);
+
+            Assert.True(expected!.SelectedTags.SequenceEqual(projected.SelectedTags), $"{name}: selected {string.Join(",", projected.SelectedTags)}.");
+            Assert.True(expected.ExcludedTags.SequenceEqual(projected.ExcludedTags), $"{name}: excluded {string.Join(",", projected.ExcludedTags)}.");
+            Assert.True(
+                DescribeModes(expected.CategoryLocalMatchModes) == DescribeModes(projected.CategoryLocalMatchModes),
+                $"{name}: modes {DescribeModes(projected.CategoryLocalMatchModes)}.");
+            Assert.True(expected.IncludedSourceIds.SequenceEqual(projected.IncludedSourceIds), $"{name}: sources {string.Join(",", projected.IncludedSourceIds)}.");
+            Assert.True(FilterStateComparison.SameFilter(expected, projected), $"{name}: the projected filter differs.");
+        }
+    }
+
     [Fact]
     public void Comparison_TellsTheDefaultFilterByEquality()
     {
@@ -445,6 +488,10 @@ public sealed class FilterStateTests : IDisposable
     }
 
     // A fixture writes a preset range as its name and a custom range as its days.
+    /// <summary>A filter's category match modes in key order, keys folded, as one line.</summary>
+    private static string DescribeModes(Dictionary<string, TagMatchModeValue>? modes) =>
+        string.Join(",", (modes ?? []).Select(pair => $"{pair.Key.ToLowerInvariant()}={pair.Value}").Order(StringComparer.Ordinal));
+
     private static FilterDateRange? ExpectedRange(JsonElement expected) => expected.ValueKind switch
     {
         JsonValueKind.Null => null,

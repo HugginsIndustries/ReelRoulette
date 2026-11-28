@@ -42,6 +42,32 @@ public sealed class ProfileResponse
 
     /// <summary>The profile's default filter as it was saved, or null for the built-in default filter.</summary>
     public JsonElement? DefaultFilter { get; set; }
+
+    /// <summary>The tags, by name, that the profile hides by their own visibility, none for the default profile.</summary>
+    public List<string> HiddenTags { get; set; } = [];
+
+    /// <summary>The categories the profile hides, whose tags it hides too, none for the default profile.</summary>
+    public List<string> HiddenCategoryIds { get; set; } = [];
+
+    /// <summary>The presets the profile hides, none for the default profile.</summary>
+    public List<string> HiddenPresetIds { get; set; } = [];
+}
+
+/// <summary>Every profile, the default first, and what a profile added later would hide.</summary>
+public sealed class ProfileListResponse
+{
+    public List<ProfileResponse> Profiles { get; set; } = [];
+    public NewProfilesResponse NewProfiles { get; set; } = new();
+}
+
+/// <summary>What a profile added later would hide: the tags, categories, and presets new profiles don't show.</summary>
+public sealed class NewProfilesResponse
+{
+    /// <summary>The tags, by name, that new profiles don't show.</summary>
+    public List<string> HiddenTags { get; set; } = [];
+
+    public List<string> HiddenCategoryIds { get; set; } = [];
+    public List<string> HiddenPresetIds { get; set; } = [];
 }
 
 public sealed class SourceResponse
@@ -324,12 +350,20 @@ public sealed class CreatePresetRequest
 {
     public string? Name { get; set; }
     public JsonElement? FilterState { get; set; }
+
+    /// <summary>For "Only this profile": the profile that shows the new preset, with the default one. Null shows it in every profile.</summary>
+    public string? OnlyProfileId { get; set; }
+
     public string? ClientId { get; set; }
 }
 
 public sealed class UpdatePresetFilterRequest
 {
     public JsonElement? FilterState { get; set; }
+
+    /// <summary>The profile the update is made in: the preset keeps its stored conditions on what the profile hides.</summary>
+    public string? ProfileId { get; set; }
+
     public string? ClientId { get; set; }
 }
 
@@ -362,6 +396,16 @@ public sealed class CreateProfileRequest
     public bool FollowsAllSources { get; set; } = true;
 
     public List<string>? SourceIds { get; set; }
+
+    /// <summary>The tags, by name, that the profile hides by their own visibility; null for what new profiles hide.</summary>
+    public List<string>? HiddenTags { get; set; }
+
+    /// <summary>The categories the profile hides; null for what new profiles hide.</summary>
+    public List<string>? HiddenCategoryIds { get; set; }
+
+    /// <summary>The presets the profile hides; null for what new profiles hide.</summary>
+    public List<string>? HiddenPresetIds { get; set; }
+
     public string? ClientId { get; set; }
 }
 
@@ -379,6 +423,35 @@ public sealed class UpdateProfileRequest
 
     /// <summary>The profile's new default filter, a filter state object.</summary>
     public JsonElement? DefaultFilter { get; set; }
+
+    /// <summary>The tags, by name, that the profile hides by their own visibility from now on.</summary>
+    public List<string>? HiddenTags { get; set; }
+
+    /// <summary>The categories the profile hides from now on.</summary>
+    public List<string>? HiddenCategoryIds { get; set; }
+
+    /// <summary>The presets the profile hides from now on.</summary>
+    public List<string>? HiddenPresetIds { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+/// <summary>
+/// Sets a tag's, category's, or preset's visibility: whether new profiles show it, and which profiles besides the
+/// default show it; every other profile hides it.
+/// </summary>
+public sealed class SetVisibilityRequest
+{
+    /// <summary><c>tag</c>, <c>category</c>, or <c>preset</c>.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>The tag's name, or the category's or preset's id.</summary>
+    public string? Id { get; set; }
+
+    public bool ShowsInNewProfiles { get; set; }
+
+    /// <summary>The profiles besides the default that show it.</summary>
+    public List<string>? ProfileIds { get; set; }
 
     public string? ClientId { get; set; }
 }
@@ -440,12 +513,18 @@ public sealed class UpsertCategoryRequest
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public int? SortOrder { get; set; }
+
+    /// <summary>For "Only this profile": the profile that shows a new category, with the default one. Null shows it in every profile.</summary>
+    public string? OnlyProfileId { get; set; }
 }
 
 public sealed class UpsertTagRequest
 {
     public string Name { get; set; } = string.Empty;
     public string CategoryId { get; set; } = string.Empty;
+
+    /// <summary>For "Only this profile": the profile that shows a new tag, with the default one. Null shows it in every profile.</summary>
+    public string? OnlyProfileId { get; set; }
 }
 
 public sealed class RenameTagRequest
@@ -865,6 +944,9 @@ public sealed class ProfilesChangedPayload
 {
     /// <summary>Every profile after the change, in the order the profile list gives them.</summary>
     public List<ProfileResponse> Profiles { get; set; } = [];
+
+    /// <summary>What a profile added later would hide after the change.</summary>
+    public NewProfilesResponse NewProfiles { get; set; } = new();
 
     /// <summary>The client whose request changed the profiles, so it can tell its own change from another device's.</summary>
     public string? ClientId { get; set; }

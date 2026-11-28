@@ -60,4 +60,7 @@ public sealed class FilterStateModel
 
     public MediaTypeFilterValue MediaTypeFilter { get; set; } = MediaTypeFilterValue.All;
     public List<string> IncludedSourceIds { get; set; } = new();
+
+    /// <summary>A copy of every field, whose lists and map are the same instances as this filter's.</summary>
+    public FilterStateModel ShallowCopy() => (FilterStateModel)MemberwiseClone();
 }

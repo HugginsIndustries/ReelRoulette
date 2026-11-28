@@ -175,20 +175,20 @@ public sealed class LibraryProfileStoreTests : IDisposable
     }
 
     [Fact]
-    public void ResolveSourceIds_GivesAChosenList_AndEverySourceOtherwise_LoggingEachUnknownIdOnce()
+    public void ResolveView_GivesAChosenList_AndEverySourceOtherwise_LoggingEachUnknownIdOnce()
     {
         var store = Store(out _, log: new ServerLogService(_tempDir));
         var all = store.CreateProfile("Travel", "#f5c518", followsAllSources: true, null, null).Profile!.Id;
         var chosen = store.CreateProfile("Kids", "#3e7bfa", followsAllSources: false, ["src-a"], null).Profile!.Id;
 
-        Assert.Equal(["src-a"], store.ResolveSourceIds(chosen));
-        Assert.Null(store.ResolveSourceIds(all));
-        Assert.Null(store.ResolveSourceIds(LibraryCatalogStore.DefaultProfileId));
-        Assert.Null(store.ResolveSourceIds(null));
-        Assert.Null(store.ResolveSourceIds(" "));
-        Assert.Null(store.ResolveSourceIds("gone"));
-        Assert.Null(store.ResolveSourceIds("gone"));
-        Assert.Null(store.ResolveSourceIds("also-gone"));
+        Assert.Equal(["src-a"], store.ResolveView(chosen).SourceIds);
+        Assert.Null(store.ResolveView(all).SourceIds);
+        Assert.Null(store.ResolveView(LibraryCatalogStore.DefaultProfileId).SourceIds);
+        Assert.Null(store.ResolveView(null).SourceIds);
+        Assert.Null(store.ResolveView(" ").SourceIds);
+        Assert.Null(store.ResolveView("gone").SourceIds);
+        Assert.Null(store.ResolveView("gone").SourceIds);
+        Assert.Null(store.ResolveView("also-gone").SourceIds);
 
         var unknown = File.ReadLines(Path.Combine(_tempDir, "last.log")).Where(line => line.Contains("is not in the library", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, unknown.Count);
@@ -217,8 +217,8 @@ public sealed class LibraryProfileStoreTests : IDisposable
 
         Assert.True(operations.ImportSource(new SourceImportRequest { RootPath = mediaRoot }).Accepted);
 
-        Assert.Equal(2, Listed(operations, store.ResolveSourceIds(all)).Count);
-        Assert.Equal(["a1"], Listed(operations, store.ResolveSourceIds(chosen)));
+        Assert.Equal(2, Listed(operations, store.ResolveView(all)).Count);
+        Assert.Equal(["a1"], Listed(operations, store.ResolveView(chosen)));
     }
 
     public void Dispose()
@@ -243,9 +243,9 @@ public sealed class LibraryProfileStoreTests : IDisposable
         return new LibraryProfileService(CatalogOpen.Host(_tempDir), state, log);
     }
 
-    private static List<string> Listed(LibraryOperationsService operations, IReadOnlyCollection<string>? profileSourceIds)
+    private static List<string> Listed(LibraryOperationsService operations, LibraryProfileView profile)
     {
-        var outcome = operations.QueryLibrary(new LibraryQueryRequest(), profileSourceIds: profileSourceIds);
+        var outcome = operations.QueryLibrary(new LibraryQueryRequest(), profile: profile);
         return outcome.Body!["items"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()).ToList();
     }
 

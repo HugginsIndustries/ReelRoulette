@@ -156,7 +156,7 @@ Reconnect/resync behavior:
 - `bulkItemRatingChanged`, from `POST /api/bulk/rating`, includes `rating`, the rating the request set in stars or null for none, `count`, `items`, the ones whose rating changed, each with `itemId`, `sourceId`, `rating`, and `previousRating`, and `clientId`, published once for the request when `count` is above 0.
   - The WebUI applies it as it applies `itemRatingChanged` to each item, and another client pops up one message for the batch, such as "Rated 3 items 3.5 stars on another device".
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
-- `profilesChanged`, from each profile create, update, and delete, includes `profiles`, every profile after the change, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
+- `profilesChanged`, from each profile create, update, and delete, each visibility write, and each tag, category, or preset write that changes what a profile hides, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
 - `itemsRemoved`, from `POST /api/library/delete-files` and `POST /api/duplicates/apply`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Stats tab, and the library's loudness baseline once.
 - `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to. The WebUI matches tiles and its own saves by them.
 - The WebUI matches every item event to loaded tiles and the playing item by item id only, so two files whose paths differ only in case stay apart. It names items by id in favorite, blacklist, rating, record-playback, and tag-editor requests.
@@ -209,6 +209,7 @@ Reconnect/resync behavior:
 - `POST /api/profiles/create`
 - `POST /api/profiles/{profileId}/update`
 - `POST /api/profiles/{profileId}/delete`
+- `POST /api/profiles/visibility`
 - `POST /api/random`
 - `POST /api/random/cycle`
 - `POST /api/random/reset`
@@ -318,6 +319,11 @@ Reconnect/resync behavior:
 - Each write publishes `presetCatalogChanged` with the preset's id, or a null `presetId` for a reorder, and the request's `clientId`, so a client can tell its own change from another device's.
 - The WebUI's Filter tab saves each preset it changed with these routes, one at a time: deletes, then renames, then filter updates, then new presets, then one reorder, with each rename after the one that frees its name and each update after the one that frees its filter, so none is refused for a name or filter another of its own changes gives up.
 - Changes that would have presets take each other's names or filters, in a loop, can't be sent in any order, so the tab doesn't send them.
+- `POST /api/presets/create` takes an optional `onlyProfileId`, for "Only this profile", as the visibility section below describes.
+- `POST /api/presets/{presetId}/update` takes an optional `profileId`, the profile the update is made in: the preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source the profile hides, decided one at a time.
+  - An empty source list, stored or posted, means every source, and a result naming every source in the catalog, turned on or off, is stored as an empty list; sources are stored as posted when the profile hides none.
+  - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
+  - No `profileId`, the default profile's, or one the library doesn't have stores the filter as posted.
 - Tag rename and delete update the presets that hold the tag, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
 - When their preset write fails, the presets the server holds still change, and `last.log` gets a warning.
 - Presets live in a catalog table, and core settings stay in `core-settings.json`.
@@ -325,13 +331,14 @@ Reconnect/resync behavior:
 #### Profiles
 
 - A profile is a named view of the library that shows every source, following newly added ones, or a chosen list, with its own color and default filter.
-- `GET /api/profiles` lists them as `ProfileResponse`, in the order they were added, so the default profile comes first: `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, and `defaultFilter`, a filter state, or null for the built-in default filter.
+- `GET /api/profiles` answers `ProfileListResponse`: `profiles`, each a `ProfileResponse`, in the order they were added, so the default profile comes first, and `newProfiles`, what a profile added later would hide (see Visibility below).
+  - A `ProfileResponse` has `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, `defaultFilter`, a filter state, or null for the built-in default filter, and `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides.
 - The default profile, `"Main"` in `#ef7f22` in a new library, always shows every source and can't be deleted; its name, color, and default filter change like any profile's.
-- `POST /api/profiles/create` (`{ name, color, followsAllSources?, sourceIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
-- `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
+- `POST /api/profiles/create` (`{ name, color, followsAllSources?, sourceIds?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
+- `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
 - `POST /api/profiles/{profileId}/delete` (an optional `{ clientId? }`) deletes the profile and its chosen list, answering 200 with no body.
 - Names are trimmed, a name another profile has, ignoring case, is **409** with `error` naming it, and a profile may take its own name in another case.
-- An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
+- An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list or anything hidden for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
 - A write the catalog doesn't take answers **500**, changes and publishes nothing, and writes a `last.log` warning.
 - Each write publishes `profilesChanged` with every profile and the request's `clientId`.
 - Profiles live in catalog tables, so they travel with catalog export, import, and backups.
@@ -339,6 +346,23 @@ Reconnect/resync behavior:
   - A filter naming only sources the profile hides finds nothing.
   - No `profileId`, or one the library doesn't have, as for a profile another device deleted, is the default profile, which shows every source, and `last.log` gets one line the first time each such id comes.
   - Item reads, plays, media, thumbnails, and the event stream name no profile.
+
+#### Visibility
+
+- Each tag, category, and preset shows either in every profile or only in some, and the default profile shows them all.
+- It is kept as whether new profiles show it and which profiles differ from that, so a profile added later shows what new profiles show, and hiding one that new profiles show in one profile leaves it shown in profiles added later.
+- A profile hides a tag in a category it hides, and its `hiddenTags` lists only the tags it hides by their own visibility.
+- `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/create` take an optional `onlyProfileId`, for "Only this profile": a new tag, category, or preset then shows only in that profile and the default one, and the route publishes `profilesChanged` too.
+  - The default profile's id, or one the library doesn't have, shows it only in the default profile.
+  - Without one, as for a tag Auto Tag applies or a tag added to a file by a new name, it shows in every profile.
+- `POST /api/profiles/visibility` (`{ kind, id, showsInNewProfiles, profileIds?, clientId? }`) sets a tag's, category's, or preset's visibility: `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
+  - It answers 200 with no body and publishes `profilesChanged`, and answers **404** for a tag, category, or preset the library doesn't have, **400** for another `kind`, and **500** for a write the catalog doesn't take.
+- A profile's create and update take `hiddenTags`, by name, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and names the library doesn't have are ignored.
+- A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility, while a deleted category's tags keep their own.
+  - The rename, delete, and preset delete routes publish `profilesChanged` too when what a profile hides changed.
+- In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, and `POST /api/random/cycle` leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
+  - `shared/fixtures/profile-filter-projection.json` locks this rule.
+- In a profile, random picks' tag spread counts only the tags it shows, so a file whose tags are all hidden counts as having none, and `POST /api/autotag/scan` matches only the tags it shows.
 
 #### Direct item play
 
@@ -508,6 +532,7 @@ Reconnect/resync behavior:
   - Item-tag writes find an item's rows by its primary key, through statements prepared once per write, so an apply on every item of a 49,455-item catalog takes under a second.
   - The WebUI replaces or removes that name in the applied filter and saved presets before it patches or reloads, including on another device.
   - A rename or delete of a tag no file has publishes only `tagCatalogChanged`, without the old name, so on it the WebUI clears a kept Auto Tag scan that names a tag the event's tags leave out.
+- A tag or category upsert takes an optional `onlyProfileId`, for "Only this profile", as Visibility above describes.
 - A change the catalog doesn't take is refused with **409** and a reason the WebUI shows after the step that failed: a new tag already in the category it names, a rename or delete of a tag the catalog doesn't have, a delete of a category it doesn't have, or an item-tag edit that changes nothing. An item-tag edit naming no item still in the library is refused with **404**. A category upsert is refused only for a blank id or name, with **400**.
 
 - `POST /api/tag-editor/model`

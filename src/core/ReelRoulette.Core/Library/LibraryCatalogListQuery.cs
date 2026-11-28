@@ -23,8 +23,8 @@ public sealed class LibraryListRequest
     public string? Search { get; init; }
     public FilterStateModel? Filter { get; init; }
 
-    /// <summary>The sources the request's profile shows, or null when it shows every source.</summary>
-    public IReadOnlyCollection<string>? ProfileSourceIds { get; init; }
+    /// <summary>What the request's profile shows, or null for everything, as the default profile shows.</summary>
+    public LibraryProfileView? Profile { get; init; }
 
     public LibraryListSort Sort { get; init; } = LibraryListSort.Name;
     public bool SortDescending { get; init; }
@@ -58,7 +58,8 @@ internal static class LibraryCatalogListSql
 
     /// <summary>
     /// The query's WHERE clause, with the filter's date ranges resolved against <paramref name="clock"/>. The profile's
-    /// sources are outside the filter, so the count without the filter keeps to them too.
+    /// sources are outside the filter, so the count without the filter keeps to them too, and the filter leaves out its
+    /// conditions on the tags the profile hides (see <see cref="ProfileFilterProjection"/>).
     /// </summary>
     public static string BuildWhere(
         LibraryListRequest request,
@@ -69,10 +70,10 @@ internal static class LibraryCatalogListSql
     {
         var where = new StringBuilder("WHERE 1 = 1");
         AppendSearch(where, request.Search, args);
-        AppendProfileSources(where, request.ProfileSourceIds, args);
+        AppendProfileSources(where, request.Profile?.SourceIds, args);
         if (includeFilter && request.Filter != null)
         {
-            AppendFilter(where, request.Filter, catalogTags, clock, args);
+            AppendFilter(where, ProfileFilterProjection.Apply(request.Filter, catalogTags, request.Profile), catalogTags, clock, args);
         }
 
         return where.ToString();

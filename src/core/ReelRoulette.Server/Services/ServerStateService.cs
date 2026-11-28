@@ -133,10 +133,12 @@ public sealed class ServerStateService
     }
 
     /// <summary>
-    /// Adds a preset after every other one, with a new id. It is refused for an empty name or another preset's,
-    /// ignoring case, for a filter state that is not an object, and for the default filter or another preset's.
+    /// Adds a preset after every other one, with a new id, shown in every profile, or with
+    /// <paramref name="onlyProfileId"/> only in that profile and the default one. It is refused for an empty name or
+    /// another preset's, ignoring case, for a filter state that is not an object, and for the default filter or another
+    /// preset's.
     /// </summary>
-    public PresetWriteResult CreatePreset(string? name, JsonElement? filterState, string? clientId)
+    public PresetWriteResult CreatePreset(string? name, JsonElement? filterState, string? clientId, string? onlyProfileId = null)
     {
         var trimmed = name?.Trim() ?? string.Empty;
         lock (_filterSessionLock)
@@ -150,7 +152,7 @@ public sealed class ServerStateService
             var preset = new StoredPreset { Id = NewPresetId(), Name = trimmed, FilterState = filterState!.Value.Clone() };
             var unsaved = WritePresetChange($"create of {preset.Id}", session =>
             {
-                session.CreatePreset(ToCatalogPreset(preset));
+                session.CreatePreset(ToCatalogPreset(preset), onlyProfileId);
                 return true;
             });
             if (unsaved != null)
@@ -164,10 +166,11 @@ public sealed class ServerStateService
     }
 
     /// <summary>
-    /// Replaces a preset's filter state. It is refused, as for a new preset, for the default filter or another
-    /// preset's; the preset's own filter is taken.
+    /// Replaces a preset's filter state. In a profile (<paramref name="profile"/>), the preset keeps its stored conditions
+    /// on what the profile hides (see <see cref="ProfilePresetUpdate"/>). It is refused, as for a new preset, for the
+    /// default filter or another preset's, as it would be stored; the preset's own filter is taken.
     /// </summary>
-    public PresetWriteResult UpdatePresetFilter(string? id, JsonElement? filterState, string? clientId)
+    public PresetWriteResult UpdatePresetFilter(string? id, JsonElement? filterState, string? clientId, LibraryProfileView? profile = null)
     {
         lock (_filterSessionLock)
         {
@@ -175,6 +178,18 @@ public sealed class ServerStateService
             if (preset == null)
             {
                 return PresetNotFound();
+            }
+
+            if (profile is { HidesTags: true } or { SourceIds: not null } &&
+                filterState is { ValueKind: JsonValueKind.Object } posted &&
+                _catalog is { HasLibrary: true })
+            {
+                filterState = ProfilePresetUpdate.KeepHiddenConditions(
+                    posted,
+                    preset.FilterState,
+                    profile,
+                    _catalog.Session.ReadTagEditor(null).Tags,
+                    [.. _catalog.Session.ReadSources().Select(source => source.Id)]);
             }
 
             var refused = RefuseFilter(filterState, preset.Id);

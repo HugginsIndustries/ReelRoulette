@@ -429,7 +429,7 @@ Last milestone completed: M12n5
 
 ### M12n7 - Profile Tag and Preset Visibility
 
-- **Status**: ⏳ Planned
+- **Status**: 🚧 In Progress
 - **Goal**: Each profile shows only the tags, categories, and presets chosen for it, and in a profile a filter or preset leaves out its conditions on the tags the profile hides.
 - **Depends on**: Library Profiles, Per-Preset Preset Writes, whose preset ids and per-preset routes a preset's visibility and update use, and Random Pick Options, whose tag spread and category list it limits to the profile's tags.
 - **Design**: `docs/mockups/reelroulette/`.
@@ -458,8 +458,8 @@ Last milestone completed: M12n5
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Server | ⏳ Planned | Visibility in a new catalog schema step, kept through tag, category, preset, and profile writes, hidden tags left out of the library query, its counts, random picks, and Auto Tag's scan, and a preset update that keeps its conditions on what the profile hides. |
-| Contract | ⏳ Planned | The creation choice, the visibility writes, each profile's visibility in the profile list, and `profileId` on the preset update, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
+| Server | ✅ Complete | Visibility in a new catalog schema step, kept through tag, category, preset, and profile writes, hidden tags left out of the library query, its counts, random picks, and Auto Tag's scan, and a preset update that keeps its conditions on what the profile hides. |
+| Contract | ✅ Complete | The creation choice, the visibility writes, each profile's visibility in the profile list, and `profileId` on the preset update, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
 | WebUI | ⏳ Planned | Add and Edit Profile's Tags and Presets tabs, the creation question, Show in, hiding in every tab, the modified marker, and reordering in a profile. |
 
 #### Server slice
@@ -499,6 +499,29 @@ Last milestone completed: M12n5
 - A preset updated in a profile keeps its conditions on the tags, categories, and sources the profile hides, empty source lists included, in server tests of the preset update.
 - `dotnet test ReelRoulette.sln` passes.
 
+**Evidence**
+
+- `LibraryCatalogStore.SchemaVersion` is 11. `UpgradeSchema10To11` adds `shows_in_new_profiles INTEGER NOT NULL DEFAULT 1` as the last column of `tags`, `categories`, and `presets` and runs `VisibilityTablesSql`, which a new catalog runs too: `tag_differing_profiles (name_fold, profile_id)`, `category_differing_profiles (category_id, profile_id)`, and `preset_differing_profiles (preset_id, profile_id)`, each keyed on both.
+- Version 11's required tables add the three, and version 10 still passes the schema check without them.
+- A tag, category, or preset shows in a profile besides the default when `shows_in_new_profiles` differs from whether the profile has a row for it, so a new profile, which has none, shows what new profiles show.
+- `LibraryCatalogProfile.Hidden` lists what a profile hides by each one's own visibility, tag names, category ids, and preset ids, nothing for the default profile, and `ReadHiddenInNewProfiles` what a profile added later would hide. A tag in a hidden category is hidden through it without being listed.
+- `UpsertTag`, `UpsertCategory`, and `CreatePreset` take an only-this-profile id, which gives a new tag, category, or preset `shows_in_new_profiles` 0 and a row for that profile, none for the default profile or an id the catalog doesn't have, in the write's own transaction.
+- The session's `SetVisibility` sets whether new profiles show one and gives a row to each profile besides the default whose choice differs, and a profile's create and update write its rows from `Hidden`.
+- `LibraryProfileService` takes `ProfileHiddenLists` on create and update, a list left null keeping that kind, or for a new profile what new profiles hide, refuses a non-empty one on the default profile, and has `SetVisibility`, which publishes `profilesChanged`.
+- `WriteTrackingVisibility` runs a write and publishes `profilesChanged` when what any profile, or a profile added later, hides changed, comparing before and after under the profile lock. The rename-tag, delete-tag, delete-category, and delete-preset handlers write through it.
+- `ResolveSourceIds` became `ResolveView`, which gives a Core `LibraryProfileView` of the profile's sources and the tag folds and category ids it hides, and `LibraryListRequest.ProfileSourceIds` became `Profile`; the six service methods and the session's reads take the view.
+- `LibraryCatalogListSql.BuildWhere` reads the filter through `ProfileFilterProjection.Apply`, so the page, both counts, the ids-only query, random picks, and their cycle numbers leave out what the profile hides. `shared/fixtures/profile-filter-projection.json` has 11 cases, which `FilterStateTests.ProfileProjection_AgreesWithEveryCaseOfTheSharedFixture` reads.
+- The projection takes a tag's category from the first catalog tag of its fold, as the filter groups tags, compares category ids ignoring case, and keeps a tag the catalog doesn't have.
+- Random candidates leave out the tags the profile hides, so tag spread counts only visible ones and a file whose tags are all hidden counts as having none, and Auto Tag's scan matches only the tags the profile shows.
+- `ServerStateService.UpdatePresetFilter` takes the view, and `ProfilePresetUpdate.KeepHiddenConditions` keeps the stored conditions on each hidden tag, each hidden category's match mode, and each source of the catalog the profile hides; the preset refusals apply to the filter as it would be stored.
+- Sources are merged only when the profile hides one, so a list posted in a profile that hides no source is stored as posted rather than rewritten to an empty list. "Every source" counts every source in the catalog, turned on or off.
+- `LibraryCatalogStore.Fold` became public, for the preset update's tag matching, and `LibraryListFilterParser.Strings` internal, for its list reads.
+- `CatalogSeed` writes version 11, as version 10 plus its columns and tables, and its tag, category, and preset inserts name their columns. The upgrade and import theories check that every existing tag, category, and preset shows in new profiles with no rows.
+- New tests: `LibraryProfileVisibilityTests`, for the creation choice, `SetVisibility`, a profile's hidden lists, the default profile's refusal, renames, merges, deletes, and the handlers' `profilesChanged`, and `LibraryProfileHiddenTagsTests`, for each read in a profile and the preset update.
+- Each guarded behavior broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): the projection left out of `BuildWhere` or ignoring hidden categories, keeping their match modes, or dropping no excluded tag; random candidates or Auto Tag ignoring the profile; the 10→11 step without the tables or a column, a new catalog without the tables, version 10 requiring them, and an upgrade hiding everything; "Only this profile" without the flag or the row; `SetVisibility` writing no rows, keeping the old flag, or publishing nothing; a profile's hidden lists writing no rows, a kind left null hiding nothing, and the default profile taking hidden lists; a rename leaving the rows, a merge keeping them or keeping new profiles hiding the result; each of the four deletes keeping its rows; tracked writes publishing always or never; and the preset update dropping hidden tags or modes, taking every source from the post, keeping a list that names every source, rewriting sources when none is hidden, or ignoring the profile.
+- `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln` (836 tests), and the Core system checks pass (measured).
+- `CONTEXT.md`, `docs/domain-inventory.md`, and `docs/dev-setup.md` describe schema version 11 and visibility. `CHANGELOG.md` gets no entry, since nothing users see changes before the WebUI slice.
+
 #### Contract slice
 
 **Scope**
@@ -522,6 +545,20 @@ Last milestone completed: M12n5
 - A tag, category, or preset created with a profile shows only in it and the default profile, in server tests of each create.
 - `docs/api.md` describes the creation choice, the visibility route, and `profileId` on the preset update, checked by reading it.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- The creation choice is `onlyProfileId` on `UpsertTagRequest`, `UpsertCategoryRequest`, and `CreatePresetRequest`, named apart from `profileId`, which elsewhere names the active profile, so a client sending its active profile never makes a creation "Only this profile". Those three handlers write through `WriteTrackingVisibility`, so a creation with it publishes `profilesChanged`.
+- `POST /api/profiles/visibility` takes `SetVisibilityRequest`, `{ kind, id, showsInNewProfiles, profileIds, clientId }`, where `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, which Show in's checkboxes hold. It answers an empty 200, 404 for one the library doesn't have, 400 for another kind, and 500 for a write the catalog didn't take.
+- A profile's create and update take `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides, in place of the Scope's "which tags, categories, and presets it shows": the same choice, as compact as the profile list gives it back. A write answers with the profile as the catalog then has it, so names come back as the catalog has them, and ones it doesn't have drop out.
+- `GET /api/profiles` answers `ProfileListResponse`, `{ profiles, newProfiles }`, in place of a bare array, and `profilesChanged` carries `newProfiles` beside `profiles`: each `ProfileResponse` gains `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, and `newProfiles` (`NewProfilesResponse`) lists what a profile added later would hide. That carries each tag's, category's, and preset's visibility in the profile list and `profilesChanged`, as the Scope says, in one place.
+- `POST /api/presets/{presetId}/update` takes `profileId`, which its handler resolves through `ResolveView` for the preset update the Server slice built.
+- `LibraryOperationsService.UpsertTag` and `UpsertCategory` read `onlyProfileId` from the request, in place of the separate parameter the Server slice gave them.
+- `npm run generate:contracts` regenerated `src/types/openapi.generated.ts`; no WebUI code reads the profile list yet, so none needed a change (measured).
+- `docs/api.md` has a Visibility section and describes `onlyProfileId`, the visibility route, the profile writes' hidden lists, the profile list's and `profilesChanged`'s visibility, `profileId` on the preset update, and the routes that publish `profilesChanged`; `CONTEXT.md` and `docs/domain-inventory.md` describe the routes.
+- New tests: `VisibilityRouteTests`, for each create with and without a profile, the visibility route's answers and refusals, the profile writes' hidden lists, the profile list's and `profilesChanged`'s visibility against their schemas, a write's answer, and the preset update's `profileId`.
+- Each guarded behavior broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): each of the three creates dropping `onlyProfileId`, the tag create publishing no `profilesChanged`, the visibility route misreading its kind, the profile create and update dropping their hidden lists, the preset update dropping `profileId`, the profile response without its hidden tags, `profilesChanged` without `newProfiles`, a write answering with the lists it was sent, and the spec without the visibility route, the tag upsert's `onlyProfileId`, or the event's `newProfiles`.
+- `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln`, and `npm run verify` pass (measured).
 
 #### WebUI slice
 
@@ -554,6 +591,10 @@ Last milestone completed: M12n5
 - Edit Tag allows another tag's name on purpose, since the server merges the two.
 - The in-app confirmation offers Cancel and one action (`src/dialogs/dialogs.ts`).
 - The Tags tab's Save sends adds and removes through `apply-item-tags`, never an item's whole tag list.
+- Each profile in the profile list and `profilesChanged` lists what it hides by each one's own visibility, so a tag in a hidden category is hidden without being in `hiddenTags`, and `newProfiles` lists what a profile added later would hide, which "Profiles added later" leaves unchecked and Add Profile starts unchecked (`LibraryProfileService`).
+- `POST /api/profiles/visibility` takes the profiles besides the default that show it, and a profile's create and update take what it hides, a list left out keeping that kind as it is.
+- The creation choice is `onlyProfileId`, and the preset update's `profileId` makes the server keep the preset's conditions on what the profile hides, so the WebUI sends the filter as the profile shows it.
+- A tag created "Only this profile" in the default profile shows in no other profile, and an `onlyProfileId` the library doesn't have counts as the default profile's.
 
 **Acceptance**
 

@@ -55,7 +55,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     [Fact]
     public void LibraryQuery_KeepsOnlyTheProfilesSources_InItsPageAndBothCounts()
     {
-        var sources = _profiles.ResolveSourceIds(_onlyA);
+        var sources = _profiles.ResolveView(_onlyA);
 
         Assert.Equal(("a-photo,a-video", 2, 2), Query(sources));
         // The count before the filter keeps to the profile's sources too.
@@ -66,7 +66,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     [Fact]
     public void IdsQuery_KeepsOnlyTheProfilesSources()
     {
-        var response = _operations.QueryLibraryIds(new LibraryIdsQueryRequest(), out var error, _profiles.ResolveSourceIds(_onlyA));
+        var response = _operations.QueryLibraryIds(new LibraryIdsQueryRequest(), out var error, _profiles.ResolveView(_onlyA));
 
         Assert.Null(error);
         Assert.Equal(["a-photo", "a-video"], response!.Ids.Order(StringComparer.Ordinal));
@@ -75,7 +75,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     [Fact]
     public void RandomPicksAndTheirCycle_KeepOnlyTheProfilesSources()
     {
-        var sources = _profiles.ResolveSourceIds(_onlyA);
+        var sources = _profiles.ResolveView(_onlyA);
         var picked = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < 6; i++)
         {
@@ -94,7 +94,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     [Fact]
     public void AFilterNamingOnlySourcesTheProfileHides_FindsNothing()
     {
-        var sources = _profiles.ResolveSourceIds(_onlyA);
+        var sources = _profiles.ResolveView(_onlyA);
         const string onlyB = """{"includedSourceIds":["src-b"]}""";
 
         Assert.Equal(("", 0, 2), Query(sources, onlyB));
@@ -106,7 +106,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     [Fact]
     public void AChosenSourceThatIsDisabled_StaysOut()
     {
-        Assert.Equal(("a-photo,a-video", 2, 2), Query(_profiles.ResolveSourceIds(_aAndOff)));
+        Assert.Equal(("a-photo,a-video", 2, 2), Query(_profiles.ResolveView(_aAndOff)));
     }
 
     // Removing a source from the library leaves a chosen list that named only it empty.
@@ -115,7 +115,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     {
         var none = _profiles.CreateProfile("None", "#8e4ec6", followsAllSources: false, [], null).Profile!.Id;
 
-        Assert.Equal(("", 0, 0), Query(_profiles.ResolveSourceIds(none)));
+        Assert.Equal(("", 0, 0), Query(_profiles.ResolveView(none)));
     }
 
     [Fact]
@@ -123,28 +123,28 @@ public sealed class LibraryProfileSourcesTests : IDisposable
     {
         var everything = ("a-photo,a-video,b-video", 3, 3);
 
-        Assert.Equal(everything, Query(_profiles.ResolveSourceIds(null)));
-        Assert.Equal(everything, Query(_profiles.ResolveSourceIds("gone")));
-        Assert.Equal(everything, Query(_profiles.ResolveSourceIds(LibraryCatalogStore.DefaultProfileId)));
+        Assert.Equal(everything, Query(_profiles.ResolveView(null)));
+        Assert.Equal(everything, Query(_profiles.ResolveView("gone")));
+        Assert.Equal(everything, Query(_profiles.ResolveView(LibraryCatalogStore.DefaultProfileId)));
     }
 
     [Fact]
     public void AutoTagScan_KeepsOnlyTheProfilesSources()
     {
-        var sources = _profiles.ResolveSourceIds(_aAndOff);
+        var sources = _profiles.ResolveView(_aAndOff);
 
         // A full scan takes every item in the profile's sources, a disabled one's included, and the other scan only the
         // enabled ones.
         Assert.Equal(["a-video", "off-video"], ScannedBeach(fullLibrary: true, sources));
         Assert.Equal(["a-video"], ScannedBeach(fullLibrary: false, sources));
-        Assert.Equal(["a-video", "b-video", "off-video"], ScannedBeach(fullLibrary: true, profileSourceIds: null));
-        Assert.Equal(["a-video", "b-video"], ScannedBeach(fullLibrary: false, profileSourceIds: null));
+        Assert.Equal(["a-video", "b-video", "off-video"], ScannedBeach(fullLibrary: true, profile: null));
+        Assert.Equal(["a-video", "b-video"], ScannedBeach(fullLibrary: false, profile: null));
     }
 
     [Fact]
     public void LibraryStats_WithAProfile_TotalOnlyItsSources_WhileTheBaselineAndEachSourceStayWhole()
     {
-        var stats = _operations.GetLibraryStats(_profiles.ResolveSourceIds(_onlyA));
+        var stats = _operations.GetLibraryStats(_profiles.ResolveView(_onlyA));
 
         Assert.Equal((1, 1, 2, 1, 1), (stats.Global.TotalVideos, stats.Global.TotalPhotos, stats.Global.TotalMedia, stats.Global.Favorites, stats.Global.VideosWithAudio));
         // The baseline is the 75th percentile of every enabled source's videos, -30 and -10, leaving out Off's -5.
@@ -168,13 +168,13 @@ public sealed class LibraryProfileSourcesTests : IDisposable
 
     /// <summary>The page's ids in name order, the total after the filter, and the count before it.</summary>
     private (string Ids, int Total, int Baseline) Query(
-        IReadOnlyCollection<string>? profileSourceIds,
+        LibraryProfileView? profile,
         string? filter = null,
         string? search = null)
     {
         var outcome = _operations.QueryLibrary(
             new LibraryQueryRequest { FilterState = filter == null ? null : Filter(filter), Search = search },
-            profileSourceIds: profileSourceIds);
+            profile: profile);
         Assert.True(outcome.Accepted, outcome.Error);
         var body = outcome.Body!;
         return (
@@ -183,9 +183,9 @@ public sealed class LibraryProfileSourcesTests : IDisposable
             body["searchBaselineCount"]!.GetValue<int>());
     }
 
-    private List<string> ScannedBeach(bool fullLibrary, IReadOnlyCollection<string>? profileSourceIds)
+    private List<string> ScannedBeach(bool fullLibrary, LibraryProfileView? profile)
     {
-        var scan = _operations.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = fullLibrary }, profileSourceIds);
+        var scan = _operations.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = fullLibrary }, profile);
         return Assert.Single(scan.Rows).Files.Select(file => file.ItemId).Order(StringComparer.Ordinal).ToList();
     }
 

@@ -215,23 +215,23 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// The items random selection picks from: the list filter over enabled sources and the profile's sources
-    /// (<see cref="LibraryListRequest.ProfileSourceIds"/>), plus the media type, with only the columns selection reads,
-    /// in ordinal id order. The order is applied here rather than with ORDER BY, which walks the id index and looks up
-    /// every row. With <paramref name="includeTags"/>, each item also gets its tags, each with its category from the tag
-    /// catalog, or none for a tag the catalog doesn't have. Everything comes from one read.
+    /// (<see cref="LibraryListRequest.Profile"/>), plus the media type, with only the columns selection reads, in ordinal
+    /// id order. The order is applied here rather than with ORDER BY, which walks the id index and looks up every row.
+    /// With <paramref name="includeTags"/>, each item also gets the tags the profile shows, each with its category from
+    /// the tag catalog, or none for a tag the catalog doesn't have. Everything comes from one read.
     /// </summary>
     public List<RandomizationItem> QueryRandomCandidates(
         FilterStateModel filter,
         MediaTypeValue? requiredMediaType = null,
         bool includeTags = false,
-        IReadOnlyCollection<string>? profileSourceIds = null)
+        LibraryProfileView? profile = null)
     {
         ArgumentNullException.ThrowIfNull(filter);
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         LibraryCatalogListSql.RegisterCollation(connection);
         using var transaction = connection.BeginTransaction(deferred: true);
 
-        var request = new LibraryListRequest { Filter = filter, ProfileSourceIds = profileSourceIds };
+        var request = new LibraryListRequest { Filter = filter, Profile = profile };
         var catalogTags = ReadCatalogTags(connection);
         var args = new LibraryCatalogListSql.SqlArgs();
         var where = LibraryCatalogListSql.BuildWhere(request, includeFilter: true, catalogTags, FilterClock.From(Time), args);
@@ -263,7 +263,7 @@ public sealed class LibraryCatalogSession
 
         if (includeTags)
         {
-            AttachRandomizationTags(connection, catalogTags, items);
+            AttachRandomizationTags(connection, catalogTags, items, profile);
         }
 
         transaction.Commit();
@@ -273,12 +273,14 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// Reads every item's tags once and gives each candidate its own, in their order, with each tag's category from the
-    /// first catalog tag of its fold, as the filter matches them, or none when the catalog has no such tag.
+    /// first catalog tag of its fold, as the filter matches them, or none when the catalog has no such tag. Tags the
+    /// profile hides, itself or through their category, are left out, so tag spread never counts them.
     /// </summary>
     private static void AttachRandomizationTags(
         SqliteConnection connection,
         IReadOnlyList<LibraryCatalogTag> catalogTags,
-        List<RandomizationItem> items)
+        List<RandomizationItem> items,
+        LibraryProfileView? profile)
     {
         var categoryByFold = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var tag in catalogTags)
@@ -300,10 +302,14 @@ public sealed class LibraryCatalogSession
                 continue;
             }
 
-            var tags = new RandomizationTag[folds.Count];
-            for (var i = 0; i < folds.Count; i++)
+            var tags = new List<RandomizationTag>(folds.Count);
+            foreach (var fold in folds)
             {
-                tags[i] = new RandomizationTag(folds[i], categoryByFold.GetValueOrDefault(folds[i], string.Empty));
+                var categoryId = categoryByFold.GetValueOrDefault(fold, string.Empty);
+                if (profile?.HidesTag(fold, categoryId) != true)
+                {
+                    tags.Add(new RandomizationTag(fold, categoryId));
+                }
             }
 
             item.Tags = tags;
@@ -395,11 +401,11 @@ public sealed class LibraryCatalogSession
     /// Global and per-source figures from one pass over the items, grouped by source id and media type.
     /// An item counts toward the source whose id it holds, and is a photo when its media type is photo
     /// and a video otherwise. The global totals count only enabled sources, as lists and random picks do, and of those
-    /// only the profile's (<paramref name="profileSourceIds"/>, null for every source); each source's own figures count
+    /// only the profile's (<paramref name="profile"/>, null for every source); each source's own figures count
     /// all its items. The baseline loudness covers every enabled source, whatever the profile, since it is loudness
     /// normalization's target rather than a count.
     /// </summary>
-    public CatalogLibraryStats ReadLibraryStats(IReadOnlyCollection<string>? profileSourceIds = null)
+    public CatalogLibraryStats ReadLibraryStats(LibraryProfileView? profile = null)
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var transaction = connection.BeginTransaction(deferred: true);
@@ -408,7 +414,7 @@ public sealed class LibraryCatalogSession
         var counted = sources
             .Where(source => source.IsEnabled)
             .Select(source => source.SourceId)
-            .Where(id => profileSourceIds == null || profileSourceIds.Contains(id, StringComparer.OrdinalIgnoreCase))
+            .Where(id => profile?.SourceIds == null || profile.SourceIds.Contains(id, StringComparer.OrdinalIgnoreCase))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var stats = new CatalogLibraryStats
         {
@@ -419,16 +425,17 @@ public sealed class LibraryCatalogSession
         return stats;
     }
 
-    public IReadOnlyList<string> ReadAutoTagNames()
+    /// <summary>The names of the catalog's tags that Auto Tag matches: those the profile shows, itself and through its category.</summary>
+    public IReadOnlyList<string> ReadAutoTagNames(LibraryProfileView? profile = null)
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM tags ORDER BY position;";
+        command.CommandText = "SELECT name, name_fold, category_id FROM tags ORDER BY position;";
         using var reader = command.ExecuteReader();
         var names = new List<string>();
         while (reader.Read())
         {
-            if (!reader.IsDBNull(0))
+            if (!reader.IsDBNull(0) && profile?.HidesTag(reader.GetString(1), reader.GetString(2)) != true)
             {
                 names.Add(reader.GetString(0));
             }
@@ -439,11 +446,11 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// The items Auto Tag's scan matches, with their tags: every item, or only those in enabled sources, and of those
-    /// only the ones in the profile's sources (<paramref name="profileSourceIds"/>, null for every source).
+    /// only the ones in the profile's sources (<paramref name="profile"/>, null for every source).
     /// </summary>
     public IReadOnlyList<CatalogAutoTagScanItem> ReadAutoTagScanItems(
         CatalogAutoTagScanScope scope,
-        IReadOnlyCollection<string>? profileSourceIds = null)
+        LibraryProfileView? profile = null)
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         LibraryCatalogListSql.RegisterCollation(connection);
@@ -455,7 +462,7 @@ public sealed class LibraryCatalogSession
         }
 
         var args = new LibraryCatalogListSql.SqlArgs();
-        LibraryCatalogListSql.AppendProfileSources(where, profileSourceIds, args);
+        LibraryCatalogListSql.AppendProfileSources(where, profile?.SourceIds, args);
         command.CommandText = $"""
             SELECT items.id, items.full_path, items.relative_path, items.file_name
             FROM items
@@ -659,8 +666,11 @@ public sealed class LibraryCatalogSession
         return presets;
     }
 
-    /// <summary>Adds a preset after every other one.</summary>
-    public void CreatePreset(LibraryCatalogPreset preset)
+    /// <summary>
+    /// Adds a preset after every other one, shown in every profile, or with <paramref name="onlyProfileId"/> only in that
+    /// profile and the default one (see <see cref="MarkOnlyInProfile"/>).
+    /// </summary>
+    public void CreatePreset(LibraryCatalogPreset preset, string? onlyProfileId = null)
     {
         ArgumentNullException.ThrowIfNull(preset);
         Commit((connection, transaction) =>
@@ -670,6 +680,7 @@ public sealed class LibraryCatalogSession
                 "SELECT COALESCE(MAX(position) + 1, 0) FROM presets;",
                 transaction);
             InsertPreset(connection, transaction, position, preset);
+            MarkOnlyInProfile(connection, transaction, LibraryCatalogVisibilityKind.Preset, preset.Id, onlyProfileId);
             return true;
         });
     }
@@ -741,11 +752,14 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    /// <summary>Deletes the preset with this id. False when there is none.</summary>
+    /// <summary>Deletes the preset with this id and its visibility. False when there is none.</summary>
     public bool DeletePreset(string id)
     {
         return Commit((connection, transaction) =>
-            LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM presets WHERE id = $id;", ("$id", id)) > 0);
+        {
+            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Preset, id);
+            return LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM presets WHERE id = $id;", ("$id", id)) > 0;
+        });
     }
 
     private static void InsertPreset(SqliteConnection connection, SqliteTransaction transaction, int position, LibraryCatalogPreset preset)
@@ -789,7 +803,7 @@ public sealed class LibraryCatalogSession
         return profile;
     }
 
-    /// <summary>Adds a profile after every other one.</summary>
+    /// <summary>Adds a profile after every other one, hiding what its <see cref="LibraryCatalogProfile.Hidden"/> names.</summary>
     public void CreateProfile(LibraryCatalogProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -814,11 +828,15 @@ public sealed class LibraryCatalogSession
                 ("$all", profile.FollowsAllSources ? 1 : 0),
                 ("$filter", (object?)profile.DefaultFilterJson ?? DBNull.Value));
             WriteProfileSources(connection, transaction, profile);
+            WriteProfileVisibility(connection, transaction, profile);
             return true;
         });
     }
 
-    /// <summary>Replaces the profile with this id, its chosen sources included, keeping its place. False when there is none.</summary>
+    /// <summary>
+    /// Replaces the profile with this id, its chosen sources and what it hides included, keeping its place. False when
+    /// there is none.
+    /// </summary>
     public bool UpdateProfile(LibraryCatalogProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -849,16 +867,19 @@ public sealed class LibraryCatalogSession
                 "DELETE FROM profile_sources WHERE profile_id = $id;",
                 ("$id", profile.Id));
             WriteProfileSources(connection, transaction, profile);
+            DeleteProfileVisibility(connection, transaction, profile.Id);
+            WriteProfileVisibility(connection, transaction, profile);
             return true;
         });
     }
 
-    /// <summary>Deletes the profile with this id and its chosen sources. False when there is none.</summary>
+    /// <summary>Deletes the profile with this id, its chosen sources, and its visibility. False when there is none.</summary>
     public bool DeleteProfile(string id)
     {
         return Commit((connection, transaction) =>
         {
             LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM profile_sources WHERE profile_id = $id;", ("$id", id));
+            DeleteProfileVisibility(connection, transaction, id);
             return LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM profiles WHERE id = $id;", ("$id", id)) > 0;
         });
     }
@@ -936,9 +957,260 @@ public sealed class LibraryCatalogSession
                 Color = row.Color,
                 FollowsAllSources = row.FollowsAll,
                 SourceIds = row.FollowsAll ? [] : sourcesByProfile.GetValueOrDefault(row.Id) ?? [],
-                DefaultFilterJson = row.DefaultFilter
+                DefaultFilterJson = row.DefaultFilter,
+                Hidden = IsDefaultProfile(row.Id) ? LibraryCatalogHidden.Nothing : ReadHidden(connection, transaction, row.Id)
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// What a profile added later would hide: the tags, categories, and presets new profiles don't show, from one read.
+    /// </summary>
+    public LibraryCatalogHidden ReadHiddenInNewProfiles()
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var hidden = ReadHidden(connection, transaction, profileId: null);
+        transaction.Commit();
+        return hidden;
+    }
+
+    /// <summary>
+    /// Sets whether new profiles show a tag (by name), a category, or a preset, and which other profiles show it: each
+    /// profile besides the default whose choice in <paramref name="shownProfileIds"/> differs from new profiles' gets a
+    /// row. False, changing nothing, when the catalog doesn't have it.
+    /// </summary>
+    public bool SetVisibility(
+        LibraryCatalogVisibilityKind kind,
+        string key,
+        bool showsInNewProfiles,
+        IReadOnlyCollection<string> shownProfileIds)
+    {
+        ArgumentNullException.ThrowIfNull(shownProfileIds);
+        var table = VisibilityTable.Of(kind);
+        var lookup = kind == LibraryCatalogVisibilityKind.Tag ? LibraryCatalogStore.Fold(key.Trim()) : key.Trim();
+        var shown = shownProfileIds.ToHashSet(StringComparer.Ordinal);
+        return Commit((connection, transaction) =>
+        {
+            var stored = ScalarString(
+                connection,
+                transaction,
+                $"SELECT {table.Key} FROM {table.Table} WHERE {table.Key} = $key{table.Collate} LIMIT 1;",
+                ("$key", lookup));
+            if (stored == null)
+            {
+                return false;
+            }
+
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                $"UPDATE {table.Table} SET shows_in_new_profiles = $shows WHERE {table.Key} = $key{table.Collate};",
+                ("$shows", showsInNewProfiles ? 1 : 0),
+                ("$key", stored));
+            DeleteDifferingProfiles(connection, transaction, kind, stored);
+            foreach (var profileId in ReadProfileIds(connection, transaction).Where(id => !IsDefaultProfile(id)))
+            {
+                if (shown.Contains(profileId) != showsInNewProfiles)
+                {
+                    InsertDifferingProfile(connection, transaction, table, stored, profileId);
+                }
+            }
+
+            return true;
+        });
+    }
+
+    private static bool IsDefaultProfile(string id) => string.Equals(id, LibraryCatalogStore.DefaultProfileId, StringComparison.Ordinal);
+
+    private static List<string> ReadProfileIds(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT id FROM profiles ORDER BY position;";
+        using var reader = command.ExecuteReader();
+        var ids = new List<string>();
+        while (reader.Read())
+        {
+            ids.Add(reader.GetString(0));
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// What one profile hides, or with no profile what new profiles hide. A tag, category, or preset shows in a profile
+    /// when whether new profiles show it differs from whether the profile has a row for it, so the profile hides it when
+    /// the two agree; a new profile has no rows.
+    /// </summary>
+    private static LibraryCatalogHidden ReadHidden(SqliteConnection connection, SqliteTransaction transaction, string? profileId)
+    {
+        List<string> Read(LibraryCatalogVisibilityKind kind)
+        {
+            var table = VisibilityTable.Of(kind);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            var differs = profileId == null
+                ? "0"
+                : $"EXISTS (SELECT 1 FROM {table.Rows} AS d WHERE d.{table.RowsKey} = {table.Table}.{table.Key}{table.Collate} AND d.profile_id = $profile)";
+            command.CommandText = $"SELECT {table.Listed} FROM {table.Table} WHERE shows_in_new_profiles = {differs} ORDER BY position;";
+            if (profileId != null)
+            {
+                command.Parameters.AddWithValue("$profile", profileId);
+            }
+
+            using var reader = command.ExecuteReader();
+            var listed = new List<string>();
+            while (reader.Read())
+            {
+                listed.Add(reader.GetString(0));
+            }
+
+            return listed;
+        }
+
+        return new LibraryCatalogHidden
+        {
+            TagNames = Read(LibraryCatalogVisibilityKind.Tag),
+            CategoryIds = Read(LibraryCatalogVisibilityKind.Category),
+            PresetIds = Read(LibraryCatalogVisibilityKind.Preset)
+        };
+    }
+
+    /// <summary>
+    /// The rows that make a profile hide what its <see cref="LibraryCatalogProfile.Hidden"/> names, by each one's own
+    /// visibility, and show the rest. The default profile shows everything and has none; names the catalog doesn't have
+    /// are ignored.
+    /// </summary>
+    private static void WriteProfileVisibility(SqliteConnection connection, SqliteTransaction transaction, LibraryCatalogProfile profile)
+    {
+        if (IsDefaultProfile(profile.Id))
+        {
+            return;
+        }
+
+        WriteKind(LibraryCatalogVisibilityKind.Tag, profile.Hidden.TagNames.Select(LibraryCatalogStore.Fold).ToHashSet(StringComparer.Ordinal));
+        WriteKind(LibraryCatalogVisibilityKind.Category, profile.Hidden.CategoryIds.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        WriteKind(LibraryCatalogVisibilityKind.Preset, profile.Hidden.PresetIds.ToHashSet(StringComparer.Ordinal));
+
+        void WriteKind(LibraryCatalogVisibilityKind kind, HashSet<string> hidden)
+        {
+            var table = VisibilityTable.Of(kind);
+            var differing = new List<string>();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = $"SELECT {table.Key}, shows_in_new_profiles FROM {table.Table};";
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    var key = reader.GetString(0);
+                    if (!hidden.Contains(key) != (reader.GetInt32(1) != 0))
+                    {
+                        differing.Add(key);
+                    }
+                }
+            }
+
+            foreach (var key in differing)
+            {
+                InsertDifferingProfile(connection, transaction, table, key, profile.Id);
+            }
+        }
+    }
+
+    private static void DeleteProfileVisibility(SqliteConnection connection, SqliteTransaction transaction, string profileId)
+    {
+        foreach (var kind in Enum.GetValues<LibraryCatalogVisibilityKind>())
+        {
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                $"DELETE FROM {VisibilityTable.Of(kind).Rows} WHERE profile_id = $profile;",
+                ("$profile", profileId));
+        }
+    }
+
+    /// <summary>Deletes the rows of the profiles that differ for one tag (by fold), category, or preset.</summary>
+    private static void DeleteDifferingProfiles(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        LibraryCatalogVisibilityKind kind,
+        string key)
+    {
+        var table = VisibilityTable.Of(kind);
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            $"DELETE FROM {table.Rows} WHERE {table.RowsKey} = $key{table.Collate};",
+            ("$key", key));
+    }
+
+    private static void InsertDifferingProfile(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        VisibilityTable table,
+        string key,
+        string profileId)
+    {
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            $"INSERT OR IGNORE INTO {table.Rows} ({table.RowsKey}, profile_id) VALUES ($key, $profile);",
+            ("$key", key),
+            ("$profile", profileId));
+    }
+
+    /// <summary>
+    /// Makes a tag (by fold), category, or preset just created show only in <paramref name="profileId"/> and the default
+    /// profile, for "Only this profile": new profiles don't show it, and that profile differs. With no profile it shows
+    /// everywhere, and with the default profile's id or one the catalog doesn't have, only in the default profile.
+    /// </summary>
+    private static void MarkOnlyInProfile(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        LibraryCatalogVisibilityKind kind,
+        string key,
+        string? profileId)
+    {
+        if (profileId == null)
+        {
+            return;
+        }
+
+        var table = VisibilityTable.Of(kind);
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            $"UPDATE {table.Table} SET shows_in_new_profiles = 0 WHERE {table.Key} = $key{table.Collate};",
+            ("$key", key));
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            $"""
+            INSERT OR IGNORE INTO {table.Rows} ({table.RowsKey}, profile_id)
+            SELECT $key, id FROM profiles WHERE id = $profile AND id != '{LibraryCatalogStore.DefaultProfileId}';
+            """,
+            ("$key", key),
+            ("$profile", profileId));
+    }
+
+    /// <summary>
+    /// Where one kind's visibility is kept: its table and key, whose rows the profiles that differ have, and what lists
+    /// it as hidden: a tag's name, keyed by its fold, or a category's or preset's id. Category ids compare ignoring case.
+    /// </summary>
+    private sealed record VisibilityTable(string Table, string Key, string Listed, string Rows, string RowsKey, string Collate)
+    {
+        private static readonly VisibilityTable Tags = new("tags", "name_fold", "name", "tag_differing_profiles", "name_fold", string.Empty);
+        private static readonly VisibilityTable Categories = new("categories", "id", "id", "category_differing_profiles", "category_id", " COLLATE NOCASE");
+        private static readonly VisibilityTable Presets = new("presets", "id", "id", "preset_differing_profiles", "preset_id", string.Empty);
+
+        public static VisibilityTable Of(LibraryCatalogVisibilityKind kind) => kind switch
+        {
+            LibraryCatalogVisibilityKind.Tag => Tags,
+            LibraryCatalogVisibilityKind.Category => Categories,
+            _ => Presets
+        };
     }
 
     public bool SetThumbnail(string itemId, string? revision, int? width, int? height)
@@ -1725,7 +1997,11 @@ public sealed class LibraryCatalogSession
                 ("$write", lastWriteTimeUtc is null ? DBNull.Value : lastWriteTimeUtc.Value.ToUniversalTime().Ticks)) > 0);
     }
 
-    public bool UpsertCategory(string? id, string name, int? sortOrder)
+    /// <summary>
+    /// Creates a category, shown in every profile, or with <paramref name="onlyProfileId"/> only in that profile and the
+    /// default one (see <see cref="MarkOnlyInProfile"/>), or renames one, and moves it when a sort order is given.
+    /// </summary>
+    public bool UpsertCategory(string? id, string name, int? sortOrder, string? onlyProfileId = null)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -1744,14 +2020,16 @@ public sealed class LibraryCatalogSession
             if (existing == null)
             {
                 var position = NextPosition(connection, transaction, "categories");
-                return LibraryCatalogStore.Execute(
+                LibraryCatalogStore.Execute(
                     connection,
                     transaction,
                     "INSERT INTO categories (id, position, name, sort_order) VALUES ($id, $position, $name, $sort);",
                     ("$id", categoryId),
                     ("$position", position),
                     ("$name", name.Trim()),
-                    ("$sort", sortOrder ?? position)) > 0;
+                    ("$sort", sortOrder ?? position));
+                MarkOnlyInProfile(connection, transaction, LibraryCatalogVisibilityKind.Category, categoryId, onlyProfileId);
+                return true;
             }
 
             if (sortOrder.HasValue)
@@ -1774,7 +2052,12 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    public bool UpsertTag(string name, string? categoryId)
+    /// <summary>
+    /// Creates a tag, shown in every profile, or with <paramref name="onlyProfileId"/> only in that profile and the
+    /// default one (see <see cref="MarkOnlyInProfile"/>), or moves an existing one to the category named. False when
+    /// the tag exists and no other category is named.
+    /// </summary>
+    public bool UpsertTag(string name, string? categoryId, string? onlyProfileId = null)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -1792,14 +2075,16 @@ public sealed class LibraryCatalogSession
             if (position == null)
             {
                 var next = NextPosition(connection, transaction, "tags");
-                return LibraryCatalogStore.Execute(
+                LibraryCatalogStore.Execute(
                     connection,
                     transaction,
                     "INSERT INTO tags (position, name, name_fold, category_id) VALUES ($position, $name, $fold, $category);",
                     ("$position", next),
                     ("$name", trimmed),
                     ("$fold", fold),
-                    ("$category", category)) > 0;
+                    ("$category", category));
+                MarkOnlyInProfile(connection, transaction, LibraryCatalogVisibilityKind.Tag, fold, onlyProfileId);
+                return true;
             }
 
             if (!categorySpecified)
@@ -1831,6 +2116,11 @@ public sealed class LibraryCatalogSession
         return RenameTag(oldName, newName, newCategoryId, out _);
     }
 
+    /// <summary>
+    /// Renames a tag, merging it into the tag that has the new name, if any, and moving it to the new category when one
+    /// is named. Its visibility follows it, and a merge leaves the tag shown in every profile, with no profile differing,
+    /// so it shows everywhere rather than vanishing. <paramref name="changedItemIds"/> are the items that held it.
+    /// </summary>
     public bool RenameTag(string oldName, string newName, string? newCategoryId, out List<string> changedItemIds)
     {
         changedItemIds = [];
@@ -1868,6 +2158,7 @@ public sealed class LibraryCatalogSession
                 collapsing.Add(row);
             }
 
+            var merging = collapsing.Count > 1 && !string.Equals(oldFold, newFold, StringComparison.Ordinal);
             collapsing.Sort(static (left, right) => left.Position.CompareTo(right.Position));
             var winnerCategory = WinningCategory(collapsing);
             var changed = LibraryCatalogStore.Execute(
@@ -1884,6 +2175,25 @@ public sealed class LibraryCatalogSession
                 ("$name", trimmed),
                 ("$fold", newFold),
                 ("$category", winnerCategory)) > 0;
+            if (merging)
+            {
+                DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, oldFold);
+                DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, newFold);
+                LibraryCatalogStore.Execute(
+                    connection,
+                    transaction,
+                    "UPDATE tags SET shows_in_new_profiles = 1 WHERE position = $position;",
+                    ("$position", source.Position));
+            }
+            else
+            {
+                LibraryCatalogStore.Execute(
+                    connection,
+                    transaction,
+                    "UPDATE tag_differing_profiles SET name_fold = $fold WHERE name_fold = $old;",
+                    ("$fold", newFold),
+                    ("$old", oldFold));
+            }
 
             changed |= LibraryCatalogStore.Execute(
                 connection,
@@ -1934,6 +2244,7 @@ public sealed class LibraryCatalogSession
         var removed = Commit((connection, transaction) =>
         {
             affected.AddRange(ReadItemIdsForTagFold(connection, transaction, fold));
+            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, fold);
             var deleted = LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM tags WHERE name_fold = $fold;", ("$fold", fold)) > 0;
             deleted |= LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM item_tags WHERE name_fold = $fold;", ("$fold", fold)) > 0;
             return deleted;
@@ -1946,6 +2257,10 @@ public sealed class LibraryCatalogSession
         return removed;
     }
 
+    /// <summary>
+    /// Deletes a category and its visibility, moving its tags, which keep their own, to the category named or
+    /// Uncategorized. Uncategorized itself can't be deleted.
+    /// </summary>
     public bool DeleteCategory(string categoryId, string? newCategoryId)
     {
         if (string.IsNullOrWhiteSpace(categoryId))
@@ -1964,6 +2279,7 @@ public sealed class LibraryCatalogSession
             : LibraryCatalogStore.NormalizeCategoryId(newCategoryId);
         return Commit((connection, transaction) =>
         {
+            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Category, sourceId);
             var changed = LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM categories WHERE id = $id COLLATE NOCASE;", ("$id", sourceId)) > 0;
             changed |= LibraryCatalogStore.Execute(
                 connection,

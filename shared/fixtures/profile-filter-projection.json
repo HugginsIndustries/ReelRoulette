@@ -1,0 +1,90 @@
+[
+  {
+    "name": "a profile that hides nothing reads the filter as it is",
+    "tags": [{ "name": "Ann", "categoryId": "people" }, { "name": "Bob", "categoryId": "people" }],
+    "hiddenTags": [],
+    "hiddenCategoryIds": [],
+    "filter": { "selectedTags": ["Ann"], "excludedTags": ["Bob"], "categoryLocalMatchModes": { "people": 1 }, "globalMatchMode": false },
+    "expected": { "selectedTags": ["Ann"], "excludedTags": ["Bob"], "categoryLocalMatchModes": { "people": 1 }, "globalMatchMode": false }
+  },
+  {
+    "name": "a hidden selected tag is left out and the others keep their order",
+    "tags": [{ "name": "Ann", "categoryId": "people" }, { "name": "Bob", "categoryId": "people" }, { "name": "Cid", "categoryId": "people" }],
+    "hiddenTags": ["Bob"],
+    "hiddenCategoryIds": [],
+    "filter": { "selectedTags": ["Cid", "Bob", "Ann"] },
+    "expected": { "selectedTags": ["Cid", "Ann"] }
+  },
+  {
+    "name": "a hidden excluded tag is left out",
+    "tags": [{ "name": "Ann", "categoryId": "people" }, { "name": "Bob", "categoryId": "people" }],
+    "hiddenTags": ["Bob"],
+    "hiddenCategoryIds": [],
+    "filter": { "excludedTags": ["Ann", "Bob"] },
+    "expected": { "excludedTags": ["Ann"] }
+  },
+  {
+    "name": "tags compare ignoring case",
+    "tags": [{ "name": "Bob", "categoryId": "people" }],
+    "hiddenTags": ["Bob"],
+    "hiddenCategoryIds": [],
+    "filter": { "selectedTags": ["BOB"], "excludedTags": ["bOb"] },
+    "expected": { "selectedTags": [], "excludedTags": [] }
+  },
+  {
+    "name": "a tag in a hidden category is left out of the selected and excluded tags",
+    "tags": [{ "name": "Ann", "categoryId": "people" }, { "name": "Paris", "categoryId": "places" }, { "name": "Rome", "categoryId": "places" }],
+    "hiddenTags": [],
+    "hiddenCategoryIds": ["places"],
+    "filter": { "selectedTags": ["Ann", "Paris"], "excludedTags": ["Rome"] },
+    "expected": { "selectedTags": ["Ann"], "excludedTags": [] }
+  },
+  {
+    "name": "category ids compare ignoring case",
+    "tags": [{ "name": "Paris", "categoryId": "Places" }],
+    "hiddenTags": [],
+    "hiddenCategoryIds": ["places"],
+    "filter": { "selectedTags": ["Paris"], "categoryLocalMatchModes": { "PLACES": 1 } },
+    "expected": { "selectedTags": [] }
+  },
+  {
+    "name": "a hidden category's match mode is left out and the others stay",
+    "tags": [{ "name": "Ann", "categoryId": "people" }, { "name": "Paris", "categoryId": "places" }],
+    "hiddenTags": [],
+    "hiddenCategoryIds": ["places"],
+    "filter": { "selectedTags": ["Ann", "Paris"], "categoryLocalMatchModes": { "people": 1, "places": 1 } },
+    "expected": { "selectedTags": ["Ann"], "categoryLocalMatchModes": { "people": 1 } }
+  },
+  {
+    "name": "a hidden tag's category keeps its match mode",
+    "tags": [{ "name": "Ann", "categoryId": "people" }, { "name": "Bob", "categoryId": "people" }],
+    "hiddenTags": ["Bob"],
+    "hiddenCategoryIds": [],
+    "filter": { "selectedTags": ["Ann", "Bob"], "categoryLocalMatchModes": { "people": 1 } },
+    "expected": { "selectedTags": ["Ann"], "categoryLocalMatchModes": { "people": 1 } }
+  },
+  {
+    "name": "a tag the catalog doesn't have stays",
+    "tags": [{ "name": "Paris", "categoryId": "places" }],
+    "hiddenTags": [],
+    "hiddenCategoryIds": ["places", "uncategorized"],
+    "filter": { "selectedTags": ["Paris", "Gone"], "excludedTags": ["Lost"] },
+    "expected": { "selectedTags": ["Gone"], "excludedTags": ["Lost"] }
+  },
+  {
+    "name": "the global match mode stays when every selected tag is left out",
+    "tags": [{ "name": "Bob", "categoryId": "people" }],
+    "hiddenTags": ["Bob"],
+    "hiddenCategoryIds": [],
+    "filter": { "selectedTags": ["Bob"], "globalMatchMode": false },
+    "expected": { "selectedTags": [], "globalMatchMode": false }
+  },
+  {
+    "name": "sources and every other condition stay",
+    "tags": [{ "name": "Bob", "categoryId": "people" }],
+    "hiddenTags": ["Bob"],
+    "hiddenCategoryIds": ["people"],
+    "filter": { "selectedTags": ["Bob"], "includedSourceIds": ["src-a", "src-b"], "favoritesMode": "only", "mediaTypeFilter": 1, "minRating": 3 },
+    "expected": { "selectedTags": [], "includedSourceIds": ["src-a", "src-b"], "favoritesMode": "only", "mediaTypeFilter": 1, "minRating": 3 }
+  }
+]

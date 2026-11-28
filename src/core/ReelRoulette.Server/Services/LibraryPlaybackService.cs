@@ -63,9 +63,9 @@ public sealed class LibraryPlaybackService
     }
 
     /// <summary>
-    /// Picks one of the eligible items, in the profile's sources (<paramref name="profileSourceIds"/>, null for every
-    /// source), with the request's options and remembers it for the request's device. On success the response holds
-    /// the item, or null when nothing is eligible, and the cycle numbers after the pick.
+    /// Picks one of the eligible items, as <paramref name="profile"/> shows the library (null for everything), with the
+    /// request's options and remembers it for the request's device. On success the response holds the item, or null
+    /// when nothing is eligible, and the cycle numbers after the pick.
     /// </summary>
     public bool TrySelectRandom(
         RandomRequest request,
@@ -73,12 +73,12 @@ public sealed class LibraryPlaybackService
         out RandomPickResponse? response,
         out int statusCode,
         out string? error,
-        IReadOnlyCollection<string>? profileSourceIds = null)
+        LibraryProfileView? profile = null)
     {
         var stopwatch = Stopwatch.StartNew();
         response = null;
         var options = ReadPickOptions(request.Options);
-        if (!TryQueryEligible(request, presets, options, profileSourceIds, out var eligible, out statusCode, out error))
+        if (!TryQueryEligible(request, presets, options, profile, out var eligible, out statusCode, out error))
         {
             return false;
         }
@@ -136,7 +136,7 @@ public sealed class LibraryPlaybackService
     }
 
     /// <summary>
-    /// The cycle numbers a pick with the same request and profile's sources would start from, for the request's device.
+    /// The cycle numbers a pick with the same request and profile would start from, for the request's device.
     /// Changes nothing, and a device without a memory has picked nothing.
     /// </summary>
     public bool TryGetRandomCycle(
@@ -145,11 +145,11 @@ public sealed class LibraryPlaybackService
         out RandomPickCycleResponse? response,
         out int statusCode,
         out string? error,
-        IReadOnlyCollection<string>? profileSourceIds = null)
+        LibraryProfileView? profile = null)
     {
         response = null;
         var options = ReadPickOptions(request.Options);
-        if (!TryQueryEligible(request, presets, options, profileSourceIds, out var eligible, out statusCode, out error))
+        if (!TryQueryEligible(request, presets, options, profile, out var eligible, out statusCode, out error))
         {
             return false;
         }
@@ -253,14 +253,15 @@ public sealed class LibraryPlaybackService
     }
 
     /// <summary>
-    /// The library's eligible items for a pick or a cycle read: the filter's, in the profile's sources, of the media
-    /// types asked for, with their tags only under tag spread. Null when the request asks for neither media type.
+    /// The library's eligible items for a pick or a cycle read: the filter's, as the profile reads it, in the profile's
+    /// sources, of the media types asked for, with the tags the profile shows only under tag spread. Null when the
+    /// request asks for neither media type.
     /// </summary>
     private bool TryQueryEligible(
         RandomRequest request,
         IReadOnlyList<StoredPreset> presets,
         RandomPickOptions options,
-        IReadOnlyCollection<string>? profileSourceIds,
+        LibraryProfileView? profile,
         out List<RandomizationItem>? eligible,
         out int statusCode,
         out string? error)
@@ -315,7 +316,7 @@ public sealed class LibraryPlaybackService
                 filter,
                 requiredMediaType,
                 includeTags: options.SpreadByTags != TagSpreadValue.Off,
-                profileSourceIds);
+                profile);
         }
         catch (Exception ex)
         {

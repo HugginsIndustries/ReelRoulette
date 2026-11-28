@@ -368,7 +368,9 @@ export interface paths {
         put?: never;
         /**
          * Add a preset after every other one
-         * @description Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`.
+         * @description Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. With
+         *     `onlyProfileId`, for "Only this profile", it shows only in that profile and the default one, and the route
+         *     publishes `profilesChanged` too.
          */
         post: operations["postPresetCreate"];
         delete?: never;
@@ -389,7 +391,8 @@ export interface paths {
         /**
          * Replace a preset's filter
          * @description Publishes `presetCatalogChanged` with the preset's id and the request's `clientId`. The preset's own filter,
-         *     as presets compare filters, is taken.
+         *     as presets compare filters, is taken. With `profileId`, the preset keeps its stored conditions on the tags,
+         *     categories, and sources that profile hides, and the checks apply to the filter as it is stored.
          */
         post: operations["postPresetUpdate"];
         delete?: never;
@@ -451,7 +454,8 @@ export interface paths {
         put?: never;
         /**
          * Delete a preset
-         * @description Publishes `presetCatalogChanged` with the deleted preset's id and the request's `clientId`.
+         * @description Publishes `presetCatalogChanged` with the deleted preset's id and the request's `clientId`, and
+         *     `profilesChanged` too when a profile hid the preset.
          */
         post: operations["postPresetDelete"];
         delete?: never;
@@ -469,7 +473,8 @@ export interface paths {
         };
         /**
          * Get the profiles
-         * @description Every profile, in the order they were added, so the default profile comes first.
+         * @description Every profile, in the order they were added, so the default profile comes first, each with what it hides, and
+         *     what a profile added later would hide.
          */
         get: operations["getProfiles"];
         put?: never;
@@ -537,6 +542,28 @@ export interface paths {
          *     the request's `clientId`.
          */
         post: operations["postProfileDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a tag's, category's, or preset's visibility
+         * @description Sets whether new profiles show it and which profiles besides the default show it; every other profile hides
+         *     it, and the default profile always shows it. Publishes `profilesChanged` with every profile and the request's
+         *     `clientId`.
+         */
+        post: operations["postProfilesVisibility"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1097,7 +1124,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create or update category metadata */
+        /**
+         * Create or update category metadata
+         * @description A new category shows in every profile, or with `onlyProfileId`, for "Only this profile", only in that profile
+         *     and the default one, and the route then publishes `profilesChanged` too.
+         */
         post: operations["postTagEditorUpsertCategory"];
         delete?: never;
         options?: never;
@@ -1114,7 +1145,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create or update tag metadata */
+        /**
+         * Create or update tag metadata
+         * @description A new tag shows in every profile, or with `onlyProfileId`, for "Only this profile", only in that profile and
+         *     the default one, and the route then publishes `profilesChanged` too.
+         */
         post: operations["postTagEditorUpsertTag"];
         delete?: never;
         options?: never;
@@ -1135,7 +1170,8 @@ export interface paths {
          * Rename tag and optionally move category
          * @description Renames the tag in the catalog and on every item, merging it into a tag with the new name, and publishes one
          *     `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
-         *     from it.
+         *     from it. The tag keeps its visibility, a merge shows the result in every profile, and the route publishes
+         *     `profilesChanged` too when a profile hid either tag.
          */
         post: operations["postTagEditorRenameTag"];
         delete?: never;
@@ -1156,7 +1192,8 @@ export interface paths {
         /**
          * Delete a tag
          * @description Deletes the tag from the catalog and every item, and publishes one `itemTagsChanged` listing every item that
-         *     held it, however many, since other devices retarget their filters from it.
+         *     held it, however many, since other devices retarget their filters from it, and `profilesChanged` too when a
+         *     profile hid the tag.
          */
         post: operations["postTagEditorDeleteTag"];
         delete?: never;
@@ -1174,7 +1211,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a category and optionally reassign tags */
+        /**
+         * Delete a category and optionally reassign tags
+         * @description Its tags keep their own visibility. Publishes `profilesChanged` too when a profile hid the category.
+         */
         post: operations["postTagEditorDeleteCategory"];
         delete?: never;
         options?: never;
@@ -2369,12 +2409,16 @@ export interface components {
             name: string;
             /** @description Stored as posted. Omitted or null is the default filter, which a preset can't hold. */
             filterState: components["schemas"]["FilterState"] | null;
+            /** @description For "Only this profile": the profile that shows the new preset, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
+            onlyProfileId?: string | null;
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
         };
         UpdatePresetFilterRequest: {
-            /** @description Stored as posted. Omitted or null is the default filter, which a preset can't hold. */
+            /** @description Stored as posted, apart from what `profileId`'s profile hides. Omitted or null is the default filter, which a preset can't hold. */
             filterState: components["schemas"]["FilterState"] | null;
+            /** @description The profile the update is made in. The preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source it hides; an empty source list means every source, and a result naming every source is stored as an empty list. Omitted, null, or an id the library doesn't have stores the filter as posted. */
+            profileId?: string | null;
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
         };
@@ -2409,6 +2453,24 @@ export interface components {
             sourceIds: string[];
             /** @description The profile's default filter, which None and Clear all load, as it was saved, or null for the built-in default filter. A new profile starts with the default profile's. */
             defaultFilter: components["schemas"]["FilterState"] | null;
+            /** @description The tags, by name, that the profile hides by their own visibility, none for the default profile. A tag in a hidden category is hidden too, without being listed. */
+            hiddenTags: string[];
+            /** @description The categories the profile hides, with their tags, none for the default profile. */
+            hiddenCategoryIds: string[];
+            /** @description The presets the profile hides, none for the default profile. */
+            hiddenPresetIds: string[];
+        };
+        ProfileListResponse: {
+            /** @description Every profile, in the order they were added, so the default profile comes first. */
+            profiles: components["schemas"]["ProfileResponse"][];
+            newProfiles: components["schemas"]["NewProfilesResponse"];
+        };
+        /** @description What a profile added later would hide: the tags, categories, and presets new profiles don't show, which Show in's "Profiles added later" leaves unchecked. A new profile shows the rest. */
+        NewProfilesResponse: {
+            /** @description The tags, by name, that new profiles don't show. */
+            hiddenTags: string[];
+            hiddenCategoryIds: string[];
+            hiddenPresetIds: string[];
         };
         CreateProfileRequest: {
             /** @description Trimmed. Refused when empty or another profile's, ignoring case. */
@@ -2422,6 +2484,12 @@ export interface components {
             followsAllSources: boolean;
             /** @description The chosen sources, read only when `followsAllSources` is false. */
             sourceIds?: string[] | null;
+            /** @description The tags, by name, that the profile hides by their own visibility. Omitted or null hides what new profiles hide. */
+            hiddenTags?: string[] | null;
+            /** @description The categories the profile hides. Omitted or null hides what new profiles hide. */
+            hiddenCategoryIds?: string[] | null;
+            /** @description The presets the profile hides. Omitted or null hides what new profiles hide. */
+            hiddenPresetIds?: string[] | null;
             /** @description The client making the change, which `profilesChanged` carries back. */
             clientId?: string | null;
         };
@@ -2437,10 +2505,28 @@ export interface components {
             sourceIds?: string[] | null;
             /** @description The profile's new default filter. */
             defaultFilter?: components["schemas"]["FilterState"] | null;
+            /** @description The tags, by name, that the profile hides by their own visibility from now on. */
+            hiddenTags?: string[] | null;
+            /** @description The categories the profile hides from now on. */
+            hiddenCategoryIds?: string[] | null;
+            /** @description The presets the profile hides from now on. */
+            hiddenPresetIds?: string[] | null;
             /** @description The client making the change, which `profilesChanged` carries back. */
             clientId?: string | null;
         };
         DeleteProfileRequest: {
+            /** @description The client making the change, which `profilesChanged` carries back. */
+            clientId?: string | null;
+        };
+        SetVisibilityRequest: {
+            /** @enum {string} */
+            kind: "tag" | "category" | "preset";
+            /** @description The tag's name, or the category's or preset's id. */
+            id: string;
+            /** @description Whether profiles added later show it, "Profiles added later" in Show in. */
+            showsInNewProfiles: boolean;
+            /** @description The profiles besides the default that show it; every other profile hides it. */
+            profileIds?: string[] | null;
             /** @description The client making the change, which `profilesChanged` carries back. */
             clientId?: string | null;
         };
@@ -2488,10 +2574,14 @@ export interface components {
             name: string;
             /** Format: int32 */
             sortOrder?: number | null;
+            /** @description For "Only this profile": the profile that shows a new category, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
+            onlyProfileId?: string | null;
         };
         UpsertTagRequest: {
             name: string;
             categoryId?: string;
+            /** @description For "Only this profile": the profile that shows a new tag, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
+            onlyProfileId?: string | null;
         };
         RenameTagRequest: {
             oldName: string;
@@ -2883,10 +2973,11 @@ export interface components {
             /** @description The client whose request made the change, so it can tell its own change from another device's. */
             clientId: string | null;
         };
-        /** @description Published by each profile create, update, and delete. */
+        /** @description Published by each profile create, update, and delete, each visibility write, and each tag, category, or preset write that changes what a profile hides. */
         ProfilesChangedPayload: {
             /** @description Every profile after the change, in the order `GET /api/profiles` gives them. */
             profiles: components["schemas"]["ProfileResponse"][];
+            newProfiles: components["schemas"]["NewProfilesResponse"];
             /** @description The client whose request made the change, so it can tell its own change from another device's. */
             clientId: string | null;
         };
@@ -4113,7 +4204,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProfileResponse"][];
+                    "application/json": components["schemas"]["ProfileListResponse"];
                 };
             };
             /** @description Unauthorized when auth is required and request is not paired */
@@ -4213,7 +4304,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProfileResponse"];
                 };
             };
-            /** @description The name is empty, the color isn't `#rrggbb`, the default filter isn't an object, or the request gives the default profile a chosen list of sources */
+            /** @description The name is empty, the color isn't `#rrggbb`, the default filter isn't an object, or the request gives the default profile a chosen list of sources or anything to hide */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4302,6 +4393,65 @@ export interface operations {
                 };
             };
             /** @description No profile has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postProfilesVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetVisibilityRequest"];
+            };
+        };
+        responses: {
+            /** @description The visibility is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The kind isn't `tag`, `category`, or `preset` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog has no such tag, category, or preset */
             404: {
                 headers: {
                     [name: string]: unknown;

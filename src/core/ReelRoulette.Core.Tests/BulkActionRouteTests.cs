@@ -737,7 +737,7 @@ public sealed class BulkActionRouteTests : IDisposable
         var ids = SeedItems(1001, tags: ["Night"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Night", NewName = "Evening" }, state, CreateOperations());
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Night", NewName = "Evening" }, state, CreateOperations(), CreateProfiles(state));
 
         var renamed = SingleItemTagsChanged(state);
         Assert.Equal(ids, renamed.ResolvedItemIds);
@@ -750,7 +750,7 @@ public sealed class BulkActionRouteTests : IDisposable
         var ids = SeedItems(1001, tags: ["Night"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Night" }, state, CreateOperations());
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Night" }, state, CreateOperations(), CreateProfiles(state));
 
         var deleted = SingleItemTagsChanged(state);
         Assert.Equal(ids, deleted.ResolvedItemIds);
@@ -1048,9 +1048,9 @@ public sealed class BulkActionRouteTests : IDisposable
         return new LibraryOperationsService(CatalogOpen.Host(_dataDir), NullLogger<LibraryOperationsService>.Instance, _dataDir);
     }
 
-    private LibraryProfileService CreateProfiles()
+    private LibraryProfileService CreateProfiles(ServerStateService? state = null)
     {
-        return new LibraryProfileService(CatalogOpen.Host(_dataDir), new ServerStateService());
+        return new LibraryProfileService(CatalogOpen.Host(_dataDir), state ?? new ServerStateService());
     }
 
     private string[] LogLines()

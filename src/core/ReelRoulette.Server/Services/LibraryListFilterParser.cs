@@ -195,7 +195,8 @@ internal static class LibraryListFilterParser
         return null;
     }
 
-    private static List<string> Strings(JsonElement element, string name)
+    /// <summary>The non-blank strings of the array named <paramref name="name"/>, as a filter state's lists are read.</summary>
+    internal static List<string> Strings(JsonElement element, string name)
     {
         var values = new List<string>();
         if (!element.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.Array)
