@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultFilterState, HEADER_PRESET_STARRED_VALUE, serializeFilterStateForApi } from "../filter/filterStateModel";
+import type { Profile } from "../profiles/profileModel";
 import { createAppStore, type AppStoreOptions, type PlayingItem } from "../state/appStore";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
+import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 
 const FAVORITES = {
   id: "preset-favorites",
@@ -305,8 +307,31 @@ describe("createAppStore", () => {
   });
 });
 
+const MAIN = MAIN_PROFILE;
+const KIDS = KIDS_PROFILE;
+const TRAVEL = TRAVEL_PROFILE;
+
+const FILTERS_KEY = "rr_device.filter.appliedByProfile";
+const ACTIVE_KEY = "rr_device.profiles.active";
+
+/** A remembered filter as the device keeps it. */
+function rememberedRecord(filter: Partial<ReturnType<typeof createDefaultFilterState>>, presetId: string | null, unchanged: boolean) {
+  return { filter: serializeFilterStateForApi({ ...createDefaultFilterState(), ...filter }), presetId, unchanged };
+}
+
+/** The device's memory of `records`, by profile id, with the active profile `active`. */
+function savedProfiles(active: Profile, records: Record<string, ReturnType<typeof rememberedRecord>>): Record<string, string> {
+  return { [ACTIVE_KEY]: JSON.stringify({ id: active.id, name: active.name }), [FILTERS_KEY]: JSON.stringify(records) };
+}
+
+/** The remembered filter of the profile with `id`, as the device keeps it now. */
+function rememberedOf(storage: { values: Map<string, string> }, id: string): any {
+  const raw = storage.values.get(FILTERS_KEY);
+  return raw === undefined ? undefined : JSON.parse(raw)[id];
+}
+
 describe("remembered filter", () => {
-  const KEY = "rr_device.filter.applied";
+  const KEY = FILTERS_KEY;
   const BEACH = {
     id: "preset-beach",
     name: "Beach",
@@ -314,20 +339,23 @@ describe("remembered filter", () => {
   };
 
   function remembered(storage: { values: Map<string, string> }): any {
-    const raw = storage.values.get(KEY);
-    return raw === undefined ? undefined : JSON.parse(raw);
+    return rememberedOf(storage, MAIN.id);
   }
 
+  /** The default profile's remembered filter, kept as the device keeps it, as `setup`'s saved values. */
   function record(filter: Partial<ReturnType<typeof createDefaultFilterState>>, presetId: string | null, unchanged: boolean) {
-    return JSON.stringify({
-      filter: serializeFilterStateForApi({ ...createDefaultFilterState(), ...filter }),
-      presetId,
-      unchanged
-    });
+    return savedProfiles(MAIN, { [MAIN.id]: rememberedRecord(filter, presetId, unchanged) });
+  }
+
+  /** Sets up a store whose profile list, Main alone, has loaded, so the device's memory can be written. */
+  function setupLoaded(options: Parameters<typeof setup>[0] = {}) {
+    const loaded = setup(options);
+    loaded.store.takeProfiles([MAIN]);
+    return loaded;
   }
 
   it("keeps the applied filter and its preset, round trip, and writes only when they change", () => {
-    const first = setup();
+    const first = setupLoaded();
     first.store.presets.value = [FAVORITES];
     first.store.presetsLoaded();
     expect(remembered(first.storage)).toBeUndefined();
@@ -357,17 +385,18 @@ describe("remembered filter", () => {
     expect(again.store.appliedFilter.value).toEqual(full);
     expect(again.store.activePresetId.value).toBeNull();
 
-    // Nothing is written while presets load, nor when they bring back the remembered preset unchanged.
-    const quiet = setup({ saved: { [KEY]: record({ favoritesMode: "only" }, "preset-favorites", true) } });
+    // Nothing is written while presets and profiles load, nor when they bring back the remembered preset unchanged.
+    const saved = record({ favoritesMode: "only" }, "preset-favorites", true);
+    const quiet = setupLoaded({ saved });
     expect(quiet.storage.writtenKeys).toEqual([]);
     quiet.store.presets.value = [FAVORITES];
     quiet.store.presetsLoaded();
     expect(quiet.storage.writtenKeys).toEqual([]);
-    expect(quiet.storage.values.get(KEY)).toBe(record({ favoritesMode: "only" }, "preset-favorites", true));
+    expect(quiet.storage.values.get(KEY)).toBe(saved[KEY]);
   });
 
   it("writes one record for each preset pick", () => {
-    const { store, storage } = setup();
+    const { store, storage } = setupLoaded();
     store.presets.value = [FAVORITES];
     store.presetsLoaded();
     const writes = () => storage.writtenKeys.filter((key) => key === KEY).length;
@@ -376,13 +405,14 @@ describe("remembered filter", () => {
     expect(writes()).toBe(1);
     expect(remembered(storage)).toMatchObject({ presetId: "preset-favorites", unchanged: true });
 
+    // None on the default filter keeps no record.
     store.pickHeaderPreset("");
     expect(writes()).toBe(2);
-    expect(remembered(storage)).toMatchObject({ presetId: null, unchanged: false });
+    expect(remembered(storage)).toBeUndefined();
   });
 
   it("keeps the remembered preset to apply again on a later load when presets never load", () => {
-    const first = setup({ saved: { [KEY]: record({ selectedTags: ["Beach"] }, "preset-beach", true) } });
+    const first = setupLoaded({ saved: record({ selectedTags: ["Beach"] }, "preset-beach", true) });
     first.store.showPresetMenuMessage("Error loading presets");
     expect(first.storage.writtenKeys).toEqual([]);
 
@@ -394,27 +424,17 @@ describe("remembered filter", () => {
   });
 
   it("reads a record it can't use as the default filter on None", () => {
-    for (const raw of ["{", "[]", JSON.stringify({ filter: {}, preset: 3, unchanged: true })]) {
-      const { store } = setup({ saved: { [KEY]: raw } });
+    const active = JSON.stringify({ id: MAIN.id, name: MAIN.name });
+    for (const raw of ["{", "[]", JSON.stringify({ [MAIN.id]: { filter: {}, preset: 3, unchanged: true } })]) {
+      const { store } = setup({ saved: { [ACTIVE_KEY]: active, [KEY]: raw } });
       expect(store.appliedFilter.value).toEqual(createDefaultFilterState());
       expect(store.activePresetId.value).toBeNull();
     }
   });
 
-  it("reads a record from before presets had ids, which names its preset in preset, as None with the default filter", () => {
-    const before = JSON.stringify({ filter: serializeFilterStateForApi({ ...createDefaultFilterState(), favoritesMode: "only" }), preset: "Favorites", unchanged: true });
-    const { store } = setup({ saved: { [KEY]: before } });
-    expect(store.appliedFilter.value).toEqual(createDefaultFilterState());
-    expect(store.activePresetId.value).toBeNull();
-    store.presets.value = [FAVORITES];
-    store.presetsLoaded();
-    expect(store.appliedFilter.value).toEqual(createDefaultFilterState());
-    expect(store.selectedPresetValue()).toBe("");
-  });
-
   it("reads a remembered filter and a picked preset without AND match modes, so a preset saved with a leftover one shows unchanged", () => {
     const { store } = setup({
-      saved: { [KEY]: record({ selectedTags: ["Beach"], categoryLocalMatchModes: { "cat-places": 0, "cat-mood": 1 } }, null, false) }
+      saved: record({ selectedTags: ["Beach"], categoryLocalMatchModes: { "cat-places": 0, "cat-mood": 1 } }, null, false)
     });
     expect(store.appliedFilter.value.categoryLocalMatchModes).toEqual({ "cat-mood": 1 });
 
@@ -431,7 +451,7 @@ describe("remembered filter", () => {
   });
 
   it("applies a remembered preset's own filter again as the server has it now, so a tag renamed elsewhere follows", () => {
-    const { store, storage } = setup({ saved: { [KEY]: record({ selectedTags: ["Beach"] }, "preset-beach", true) } });
+    const { store, storage } = setupLoaded({ saved: record({ selectedTags: ["Beach"] }, "preset-beach", true) });
     const changed = vi.fn();
     store.on("headerFilterChanged", changed);
     expect(store.appliedFilter.value.selectedTags).toEqual(["Beach"]);
@@ -452,13 +472,13 @@ describe("remembered filter", () => {
   });
 
   it("keeps a remembered changed filter as it was, starred, and shows a deleted preset as None*, keeping its id", () => {
-    const starred = setup({ saved: { [KEY]: record({ selectedTags: ["Beach"], onlyNeverPlayed: true }, "preset-beach", false) } });
+    const starred = setup({ saved: record({ selectedTags: ["Beach"], onlyNeverPlayed: true }, "preset-beach", false) });
     starred.store.presets.value = [{ ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) }];
     starred.store.presetsLoaded();
     expect(starred.store.appliedFilter.value.selectedTags).toEqual(["Beach"]);
     expect(starred.store.presetMenu.value.entries[0]!.label).toBe("Beach*");
 
-    const deleted = setup({ saved: { [KEY]: record({ selectedTags: ["Beach"] }, "preset-beach", true) } });
+    const deleted = setup({ saved: record({ selectedTags: ["Beach"] }, "preset-beach", true) });
     deleted.store.presets.value = [FAVORITES];
     deleted.store.presetsLoaded();
     expect(deleted.store.appliedFilter.value.selectedTags).toEqual(["Beach"]);
@@ -467,7 +487,7 @@ describe("remembered filter", () => {
   });
 
   it("keeps the active preset through a list that lacks it, so a modified preset shows starred once a list has it again", () => {
-    const { store } = setup({ saved: { [KEY]: record({ selectedTags: ["Beach"], onlyNeverPlayed: true }, "preset-beach", false) } });
+    const { store } = setup({ saved: record({ selectedTags: ["Beach"], onlyNeverPlayed: true }, "preset-beach", false) });
     store.presets.value = [];
     store.presetsLoaded();
     expect(store.presetMenu.value.entries[0]!.label).toBe("None*");
@@ -479,7 +499,7 @@ describe("remembered filter", () => {
   });
 
   it("finds a remembered preset renamed elsewhere by its id", () => {
-    const { store } = setup({ saved: { [KEY]: record({ favoritesMode: "only" }, "preset-favorites", true) } });
+    const { store } = setup({ saved: record({ favoritesMode: "only" }, "preset-favorites", true) });
     store.presets.value = [{ ...FAVORITES, name: "Starred" }];
     store.presetsLoaded();
     expect(store.selectedPresetValue()).toBe("preset-favorites");
@@ -488,7 +508,7 @@ describe("remembered filter", () => {
   });
 
   it("doesn't apply the remembered preset again once another filter applied before presets loaded", () => {
-    const { store } = setup({ saved: { [KEY]: record({ selectedTags: ["Beach"] }, "preset-beach", true) } });
+    const { store } = setup({ saved: record({ selectedTags: ["Beach"] }, "preset-beach", true) });
     store.appliedFilter.value = { ...createDefaultFilterState(), onlyNeverPlayed: true };
     store.activePresetId.value = null;
     store.presets.value = [{ ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) }];
@@ -497,7 +517,7 @@ describe("remembered filter", () => {
   });
 
   it("follows the active preset's new filter from reloaded presets, writing one record, and tells listeners without a pick", () => {
-    const { store, storage } = setup();
+    const { store, storage } = setupLoaded();
     store.presets.value = [BEACH];
     store.presetsLoaded();
     store.pickHeaderPreset(BEACH.id);
@@ -506,7 +526,7 @@ describe("remembered filter", () => {
     const picked = vi.fn();
     const followed = vi.fn();
     store.on("headerFilterChanged", picked);
-    store.on("appliedPresetFollowed", followed);
+    store.on("appliedFilterFollowed", followed);
 
     const shore = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) };
     expect(store.presetsReloaded([shore], BEACH)).toBe(true);
@@ -526,5 +546,202 @@ describe("remembered filter", () => {
     expect(store.presetsReloaded([coast], BEACH)).toBe(false);
     expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
     expect(followed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("profiles", () => {
+  const BEACH = {
+    id: "preset-beach",
+    name: "Beach",
+    filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Beach"] })
+  };
+
+  /** A store on `active` with `records`, whose presets and profile list have loaded. */
+  function loaded(active: Profile, records: Record<string, ReturnType<typeof rememberedRecord>>, profiles: Profile[] = [MAIN, KIDS, TRAVEL]) {
+    const result = setup({ saved: savedProfiles(active, records) });
+    result.store.presets.value = [FAVORITES, BEACH];
+    result.store.presetsLoaded();
+    result.store.takeProfiles(profiles);
+    return result;
+  }
+
+  it("keeps no record for a profile on None with its default filter, so another device's new default reaches it after a switch and a reload", () => {
+    const { store, storage } = loaded(KIDS, {});
+    store.pickHeaderPreset(BEACH.id);
+    expect(rememberedOf(storage, KIDS.id)).toMatchObject({ presetId: BEACH.id });
+    store.pickHeaderPreset("");
+    expect(rememberedOf(storage, KIDS.id)).toBeUndefined();
+
+    // Another device changes Kids' default filter while this device shows Main.
+    store.enterProfile(MAIN.id);
+    const unplayed = { ...createDefaultFilterState(), onlyNeverPlayed: true };
+    const changed = [MAIN, { ...KIDS, defaultFilter: serializeFilterStateForApi(unplayed) }, TRAVEL];
+    store.takeProfiles(changed);
+    store.enterProfile(KIDS.id);
+    expect(store.appliedFilter.value).toEqual(unplayed);
+    expect(store.presetMenu.value.entries[0]!.label).toBe("None");
+
+    const again = setup({ saved: Object.fromEntries(storage.values) });
+    again.store.presets.value = [FAVORITES, BEACH];
+    again.store.presetsLoaded();
+    again.store.takeProfiles(changed);
+    expect(again.store.appliedFilter.value).toEqual(unplayed);
+  });
+
+  it("takes a saved profile in place of its old self, or after the others, counting it as a list taken", () => {
+    const { store } = loaded(MAIN, {}, [MAIN, KIDS]);
+    const taken = store.profileListsTaken();
+    store.takeSavedProfile({ ...KIDS, name: "Children" });
+    store.takeSavedProfile(TRAVEL);
+    expect(store.profiles.value!.map((profile) => profile.name)).toEqual(["Main", "Children", "Travel"]);
+    expect(store.profileListsTaken()).toBe(taken + 2);
+  });
+
+  it("takes a renamed tag into each profile's default filter and each profile's remembered filter", () => {
+    const leavesOutBeach = serializeFilterStateForApi({ ...createDefaultFilterState(), excludedTags: ["Beach"] });
+    const { store, storage } = loaded(MAIN, { [KIDS.id]: rememberedRecord({ selectedTags: ["Beach"] }, null, false) }, [MAIN, { ...KIDS, defaultFilter: leavesOutBeach }, TRAVEL]);
+    const rename = (tags: string[]) => {
+      const at = tags.indexOf("Beach");
+      if (at >= 0) tags[at] = "Shore";
+      return at >= 0;
+    };
+
+    store.reviseFilterTags((selected, excluded) => rename(selected) || rename(excluded));
+    expect(rememberedOf(storage, KIDS.id).filter.selectedTags).toEqual(["Shore"]);
+    expect(store.profiles.value!.find((profile) => profile.id === KIDS.id)!.defaultFilter!.excludedTags).toEqual(["Shore"]);
+    store.enterProfile(KIDS.id);
+    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
+  });
+
+  it("keeps each profile's filter apart, and a switch applies the new profile's filter and preset together", () => {
+    const { store, storage } = loaded(MAIN, { [KIDS.id]: rememberedRecord({ onlyNeverPlayed: true }, null, false) });
+    const switched = vi.fn();
+    store.on("profileSwitched", switched);
+    store.pickHeaderPreset(FAVORITES.id);
+    expect(rememberedOf(storage, MAIN.id)).toMatchObject({ presetId: FAVORITES.id, unchanged: true });
+
+    store.enterProfile(KIDS.id);
+    expect(store.activeProfileId.value).toBe(KIDS.id);
+    expect(store.appliedFilter.value).toEqual({ ...createDefaultFilterState(), onlyNeverPlayed: true });
+    expect(store.presetMenu.value.entries[0]!.label).toBe("None*");
+    expect(switched).toHaveBeenCalledTimes(1);
+    // Neither profile's record took the other's filter.
+    expect(rememberedOf(storage, MAIN.id)).toMatchObject({ presetId: FAVORITES.id, unchanged: true });
+    expect(rememberedOf(storage, KIDS.id)).toMatchObject({ presetId: null, filter: { onlyNeverPlayed: true } });
+    expect(JSON.parse(storage.values.get(ACTIVE_KEY)!)).toEqual({ id: KIDS.id, name: KIDS.name });
+
+    store.enterProfile(MAIN.id);
+    expect(store.appliedFilter.value.favoritesMode).toBe("only");
+    expect(store.selectedPresetValue()).toBe(FAVORITES.id);
+  });
+
+  it("applies a profile's remembered preset again as the server has it now, and a changed one's filter as it was", () => {
+    const { store } = loaded(MAIN, {
+      [KIDS.id]: rememberedRecord({ selectedTags: ["Beach"] }, BEACH.id, true),
+      [TRAVEL.id]: rememberedRecord({ selectedTags: ["Beach"], onlyNeverPlayed: true }, BEACH.id, false)
+    });
+    store.presets.value = [{ ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) }];
+
+    store.enterProfile(KIDS.id);
+    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
+    expect(store.selectedPresetValue()).toBe(BEACH.id);
+
+    store.enterProfile(TRAVEL.id);
+    expect(store.appliedFilter.value).toEqual({ ...createDefaultFilterState(), selectedTags: ["Beach"], onlyNeverPlayed: true });
+    expect(store.presetMenu.value.entries[0]!.label).toBe("Beach*");
+  });
+
+  it("starts a profile with no remembered filter on its default filter", () => {
+    const unplayed = serializeFilterStateForApi({ ...createDefaultFilterState(), onlyNeverPlayed: true });
+    const { store } = loaded(MAIN, {}, [MAIN, { ...KIDS, defaultFilter: unplayed }]);
+    store.pickHeaderPreset(BEACH.id);
+
+    store.enterProfile(KIDS.id);
+    expect(store.appliedFilter.value).toEqual({ ...createDefaultFilterState(), onlyNeverPlayed: true });
+    expect(store.defaultFilter.value).toEqual(store.appliedFilter.value);
+    expect(store.activePresetId.value).toBeNull();
+  });
+
+  it("starts on the active profile's default filter once the first list gives it, while nothing else applied", () => {
+    const favorites = serializeFilterStateForApi({ ...createDefaultFilterState(), favoritesMode: "only" });
+    const { store } = setup({ saved: { [ACTIVE_KEY]: JSON.stringify({ id: KIDS.id, name: KIDS.name }) } });
+    const followed = vi.fn();
+    store.on("appliedFilterFollowed", followed);
+    expect(store.appliedFilter.value).toEqual(createDefaultFilterState());
+
+    store.takeProfiles([MAIN, { ...KIDS, defaultFilter: favorites }]);
+    expect(store.appliedFilter.value.favoritesMode).toBe("only");
+    expect(followed).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a device without an active profile the default one, and a page load that changes nothing writes nothing more", () => {
+    const first = setup();
+    expect(first.store.activeProfileId.value).toBeNull();
+    first.store.takeProfiles([MAIN, KIDS]);
+    expect(first.store.activeProfileId.value).toBe(MAIN.id);
+    expect(first.storage.writtenKeys).toEqual([ACTIVE_KEY]);
+
+    const again = setup({ saved: Object.fromEntries(first.storage.values) });
+    again.store.presets.value = [FAVORITES];
+    again.store.presetsLoaded();
+    again.store.takeProfiles([MAIN, KIDS]);
+    expect(again.storage.writtenKeys).toEqual([]);
+  });
+
+  it("writes no filter until the profile list has loaded or failed to, though the device knows its profile", () => {
+    const { store, storage } = setup({ saved: { [ACTIVE_KEY]: JSON.stringify({ id: KIDS.id, name: KIDS.name }) } });
+    store.presets.value = [FAVORITES];
+    store.presetsLoaded();
+    store.pickHeaderPreset(FAVORITES.id);
+    expect(storage.writtenKeys).toEqual([]);
+
+    store.takeProfiles([MAIN, KIDS]);
+    expect(rememberedOf(storage, KIDS.id)).toMatchObject({ presetId: FAVORITES.id });
+
+    // A list that fails to load lets it write all the same.
+    const failed = setup({ saved: { [ACTIVE_KEY]: JSON.stringify({ id: KIDS.id, name: KIDS.name }) } });
+    failed.store.presets.value = [FAVORITES];
+    failed.store.presetsLoaded();
+    failed.store.profilesSettled.value = true;
+    failed.store.pickHeaderPreset(FAVORITES.id);
+    expect(rememberedOf(failed.storage, KIDS.id)).toMatchObject({ presetId: FAVORITES.id });
+  });
+
+  it("keeps the active profile's name as the list names it, and forgets the filters of profiles the list lacks", () => {
+    const { store, storage } = loaded(KIDS, {
+      [KIDS.id]: rememberedRecord({ onlyNeverPlayed: true }, null, false),
+      [TRAVEL.id]: rememberedRecord({ favoritesMode: "only" }, null, false)
+    });
+    store.takeProfiles([MAIN, { ...KIDS, name: "Children" }]);
+    expect(store.activeProfileName.value).toBe("Children");
+    expect(JSON.parse(storage.values.get(ACTIVE_KEY)!)).toEqual({ id: KIDS.id, name: "Children" });
+    expect(rememberedOf(storage, TRAVEL.id)).toBeUndefined();
+    expect(rememberedOf(storage, KIDS.id)).toMatchObject({ filter: { onlyNeverPlayed: true } });
+  });
+
+  it("reads an active profile the list lacks as the default profile, as the server does, until the device moves on", () => {
+    const { store } = loaded(KIDS, {});
+    expect(store.profileSourceIds.value).toEqual(new Set(["videos"]));
+
+    store.takeProfiles([MAIN, TRAVEL]);
+    expect(store.activeProfileId.value).toBe(KIDS.id);
+    expect(store.activeProfile.value?.id).toBe(MAIN.id);
+    expect(store.profileSourceIds.value).toBeNull();
+    expect(store.activeProfileName.value).toBe(KIDS.name);
+  });
+
+  it("says when the active profile's sources change, and not for another profile's or a rename", () => {
+    const { store } = loaded(KIDS, {});
+    const changed = vi.fn();
+    store.on("profileSourcesChanged", changed);
+
+    store.takeProfiles([MAIN, { ...KIDS, name: "Children" }, { ...TRAVEL, followsAllSources: false, sourceIds: ["photos"] }]);
+    expect(changed).not.toHaveBeenCalled();
+    store.takeProfiles([MAIN, { ...KIDS, sourceIds: ["videos", "photos"] }, TRAVEL]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(store.profileSourceIds.value).toEqual(new Set(["videos", "photos"]));
+    store.takeProfiles([MAIN, { ...KIDS, followsAllSources: true, sourceIds: [] }, TRAVEL]);
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(store.profileSourceIds.value).toBeNull();
   });
 });

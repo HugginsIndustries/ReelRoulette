@@ -29,8 +29,6 @@ import { useApp } from "./appContext";
 import { NameDialog } from "./Dialog";
 import {
   HeldButton,
-  SECTION_PROBLEM_TITLE,
-  SectionProblemMark,
   ValidatedField,
   useFieldValidation,
   type ValidatedControlProps
@@ -39,6 +37,7 @@ import { useMenuSurface } from "./Menu";
 import { RatingStars } from "./RatingStars";
 import { DragHandle, useReorder, type Reorder } from "./Reorder";
 import { TagCategory as Category, tagsInUse } from "./TagCategory";
+import { TextTabs } from "./TextTabs";
 
 // The `data-*` attributes keep the markup as it was before the dialog moved to a component; nothing reads them.
 
@@ -128,24 +127,21 @@ export function FilterDialog() {
         <div class="filter-dialog-header">
           <h2 id="filter-dialog-heading">{view ? view.heading : "Preset: None"}</h2>
         </div>
-        <div class="filter-dialog-tabstrip" role="tablist" aria-label="Filter sections">
-          {TABS.map(({ tab, label }) => {
-            const problem = sectionFlagged(view, tab);
-            return (
-              <button key={tab} type="button" class="tab text-tab filter-tab" role="tab" data-filter-tab={tab} aria-selected={tab === active ? "true" : "false"} title={problem ? SECTION_PROBLEM_TITLE : undefined} onClick={() => filterDialog.showTab(tab)}>
-                {label}
-                <SectionProblemMark shown={problem} />
-              </button>
-            );
-          })}
-        </div>
+        <TextTabs
+          class="filter-dialog-tabstrip"
+          label="Filter sections"
+          tabClass="filter-tab"
+          tabs={TABS.map(({ tab, label }) => ({ tab, label, problem: sectionFlagged(view, tab) }))}
+          active={active}
+          onShow={(tab) => filterDialog.showTab(tab)}
+        />
         <div class="filter-dialog-body themed-scrollbar">
           <div id="filter-panel-general" class="filter-panel" style={panelStyle(shown, general!)}>{view ? <GeneralPanel view={view} /> : null}</div>
           <div id="filter-panel-tags" class="filter-panel" style={panelStyle(shown, tags!)}>{view ? <TagsPanel view={view} /> : null}</div>
           <div id="filter-panel-presets" class="filter-panel" style={panelStyle(shown, presets!)}>{view ? <PresetsPanel view={view} /> : null}</div>
         </div>
         <div class="filter-dialog-footer">
-          <button id="filter-clear-all-btn" class="icon-btn" type="button" title="Clear all filters" aria-label="Clear all filters" disabled={!view || view.defaultFilter} onClick={() => filterDialog.clearAll()}><span class="material-symbol-icon">filter_alt_off</span></button>
+          <button id="filter-clear-all-btn" class="icon-btn" type="button" title="Clear all filters" aria-label="Clear all filters" disabled={!view || view.filterIsDefault} onClick={() => filterDialog.clearAll()}><span class="material-symbol-icon">filter_alt_off</span></button>
           <button id="filter-discard-btn" class="icon-btn" type="button" title="Discard changes" aria-label="Discard changes" disabled={!view?.unsaved} onClick={() => filterDialog.discardChanges()}><span class="material-symbol-icon">undo</span></button>
           <HeldButton id="filter-apply-btn" class={view?.unsaved ? "icon-btn has-pending" : "icon-btn"} label="Apply" dot={!!view?.unsaved} {...apply} disabled={!view?.unsaved || apply.disabled} onClick={() => void filterDialog.apply()}><span class="material-symbol-icon">save</span></HeldButton>
         </div>
@@ -595,7 +591,7 @@ function PresetsPanel({ view }: { view: FilterDialogView }) {
           <button type="button" id="filter-load-preset-btn" class="icon-btn" aria-label="Load preset" title="Load preset" disabled={view.loadDisabled} onClick={() => filterDialog.loadPreset()}>
             <span class="material-symbol-icon">sync</span>
           </button>
-          <HeldButton id="filter-update-preset-btn" class="icon-btn" label="Update preset" heldDot {...heldAction(view, "updatePreset")} onClick={() => filterDialog.updatePreset()}>
+          <HeldButton id="filter-update-preset-btn" class="icon-btn" label={view.chosenPreset ? "Update preset" : "Update default filter"} heldDot {...heldAction(view, "updatePreset")} onClick={() => filterDialog.updatePreset()}>
             <span class="material-symbol-icon">save</span>
           </HeldButton>
         </div>

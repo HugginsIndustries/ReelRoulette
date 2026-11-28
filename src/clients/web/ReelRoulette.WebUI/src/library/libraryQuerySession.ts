@@ -3,7 +3,7 @@ import type { FilterState, FlagFilterMode } from "../filter/filterStateModel";
 import { cloneFilterState, createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
 import { parseRating } from "../rating/rating";
 import type { components } from "../types/openapi.generated";
-import type { ItemRatingChangedPayload } from "../types/serverContracts";
+import type { ItemRatingChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
 import {
   createDefaultBrowseControls,
   formatBrowseResultSummary,
@@ -19,7 +19,7 @@ import {
   findProjectionItem,
   indexProjectionItems
 } from "./libraryProjectionSync";
-import type { ItemStateChangedPayload, PlaybackRecordedPayload } from "./libraryProjectionSync";
+import type { PlaybackRecordedPayload } from "./libraryProjectionSync";
 
 export const LIBRARY_QUERY_WINDOW_SIZE = 200;
 /** The server's query limit, so a reload of up to this many loaded tiles is one request. */
@@ -34,12 +34,13 @@ export type LibraryWindowPhase = "idle" | "loading" | "ready" | "empty" | "error
 type LibraryIdsQueryRequest = components["schemas"]["LibraryIdsQueryRequest"];
 
 /**
- * What a query matches by: the filter and the search, without its sort or its page, as `POST /api/library/query-ids`
- * takes them, always with both.
+ * What a query matches by: the filter, the search, and the active profile, without its sort or its page, as
+ * `POST /api/library/query-ids` takes them, always with the filter and the search, and with the profile unless it is
+ * the default one before the profile list has given its id.
  */
 export type LibraryMatchQuery = {
   [Key in "filterState" | "search"]-?: NonNullable<LibraryIdsQueryRequest[Key]>;
-};
+} & Pick<LibraryIdsQueryRequest, "profileId">;
 
 export interface LibraryQueryRequest extends LibraryMatchQuery {
   sortMode: LibrarySortMode;
@@ -157,8 +158,9 @@ export interface LibraryQuerySession {
   resync(): Promise<void>;
 }
 
-export function createAutoTagScanRequest(scanFullLibrary: boolean): { scanFullLibrary: boolean } {
-  return { scanFullLibrary };
+/** Auto Tag's scan, of the whole library or the enabled sources, within the active profile's sources. */
+export function createAutoTagScanRequest(scanFullLibrary: boolean, profileId: string | null): components["schemas"]["AutoTagScanRequest"] {
+  return profileId === null ? { scanFullLibrary } : { scanFullLibrary, profileId };
 }
 
 export function isEmptyLibraryResult(totalCount: number, searchBaselineCount: number, searchQuery: string): boolean {
@@ -354,7 +356,11 @@ function errorHttpStatus(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
-export function createLibraryQuerySession(query: LibraryQueryFn): LibraryQuerySession {
+/**
+ * The Library tab's query and the window of items it has loaded. `profileId` reads the device's active profile, which
+ * each query keeps to, as it stood when the query was set.
+ */
+export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () => string | null = () => null): LibraryQuerySession {
   let items: LibraryProjectionItem[] = [];
   let totalCount = 0;
   let searchBaselineCount = 0;
@@ -369,6 +375,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn): LibraryQuerySe
   let exhausted = false;
   let filterState: FilterState = createDefaultFilterState();
   let controls: LibraryBrowseControls = createDefaultBrowseControls();
+  let profile: string | null = null;
   let abort: AbortController | null = null;
   let listener: (event: LibraryQuerySessionEvent) => void = () => {};
 
@@ -419,6 +426,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn): LibraryQuerySe
 
   function storeQuery(filter: FilterState, nextControls: LibraryBrowseControls): void {
     filterState = cloneFilterState(filter);
+    profile = profileId();
     controls = {
       sortMode: nextControls.sortMode,
       sortDescending: nextControls.sortDescending,
@@ -426,12 +434,16 @@ export function createLibraryQuerySession(query: LibraryQueryFn): LibraryQuerySe
     };
   }
 
-  function matchQueryFor(filter: FilterState, searchQuery: string): LibraryMatchQuery {
-    return { filterState: serializeFilterStateForApi(filter), search: searchQuery };
+  function matchQueryFor(filter: FilterState, searchQuery: string, profileIdNow: string | null): LibraryMatchQuery {
+    const match: LibraryMatchQuery = { filterState: serializeFilterStateForApi(filter), search: searchQuery };
+    if (profileIdNow !== null) {
+      match.profileId = profileIdNow;
+    }
+    return match;
   }
 
   function matchQuery(): LibraryMatchQuery {
-    return matchQueryFor(filterState, controls.searchQuery);
+    return matchQueryFor(filterState, controls.searchQuery, profile);
   }
 
   function requestFor(offset: number, limit: number): LibraryQueryRequest {
@@ -541,9 +553,10 @@ export function createLibraryQuerySession(query: LibraryQueryFn): LibraryQuerySe
   return {
     snapshot,
     matchQuery,
-    // The requests compare as they would be sent.
+    // The requests compare as they would be sent. A switch of profile ends a selection itself, since the first profile
+    // list gives a device the default profile's id after its first query, which isn't another profile.
     changesMatch(filter, nextControls) {
-      return JSON.stringify(matchQueryFor(filter, nextControls.searchQuery)) !== JSON.stringify(matchQuery());
+      return JSON.stringify(matchQueryFor(filter, nextControls.searchQuery, profile)) !== JSON.stringify(matchQuery());
     },
     setListener(next) {
       listener = next;

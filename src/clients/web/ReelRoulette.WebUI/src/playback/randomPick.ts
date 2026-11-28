@@ -24,6 +24,8 @@ export interface RandomPickInputs {
   selectedPresetValue: string;
   /** The Randomization tab's options. */
   options: RandomOptions;
+  /** The device's active profile, whose sources the pick keeps to, or null for the default profile. */
+  profileId: string | null;
 }
 
 /**
@@ -52,19 +54,26 @@ export function randomPickRequest(inputs: RandomPickInputs): RandomPickRequest {
   if (presetId) {
     body.presetId = presetId;
   }
+  if (inputs.profileId !== null) {
+    body.profileId = inputs.profileId;
+  }
   return body;
 }
 
-/** The pick body for the applied filter, the preset dropdown's preset, and the Randomization tab's options as they are now. */
+/**
+ * The pick body for the applied filter, the preset dropdown's preset, the Randomization tab's options, and the active
+ * profile as they are now.
+ */
 export function currentRandomPickRequest(
-  store: Pick<AppStore, "identity" | "appliedFilter" | "presets" | "selectedPresetValue" | "randomOptions">
+  store: Pick<AppStore, "identity" | "appliedFilter" | "presets" | "selectedPresetValue" | "randomOptions" | "activeProfileId">
 ): RandomPickRequest {
   return randomPickRequest({
     clientId: store.identity.clientId,
     appliedFilter: store.appliedFilter.peek(),
     presets: store.presets.peek(),
     selectedPresetValue: store.selectedPresetValue(),
-    options: store.randomOptions.peek()
+    options: store.randomOptions.peek(),
+    profileId: store.activeProfileId.peek()
   });
 }
 

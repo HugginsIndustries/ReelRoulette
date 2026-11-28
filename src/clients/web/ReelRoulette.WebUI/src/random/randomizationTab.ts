@@ -206,6 +206,9 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
   // catalog, has new numbers and tags for a tab that shows.
   connection.on("serverReady", reload);
   connection.on("resyncRequired", reload);
+  // The cycle counts the active profile's eligible files, so another profile, or new sources for it, has new numbers.
+  store.on("profileSwitched", () => void loadCycle());
+  store.on("profileSourcesChanged", () => void loadCycle());
   connection.on("stopped", () => {
     stopped = true;
   });

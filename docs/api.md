@@ -341,6 +341,7 @@ Reconnect/resync behavior:
 - An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list or anything hidden for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
 - A write the catalog doesn't take answers **500**, changes and publishes nothing, and writes a `last.log` warning.
 - Each write publishes `profilesChanged` with every profile and the request's `clientId`.
+- Tag rename and delete rewrite each profile's default filter as they rewrite presets, and publish one `profilesChanged` when that or what a profile hides changed, with a null `clientId`.
 - Profiles live in catalog tables, so they travel with catalog export, import, and backups.
 - `POST /api/library/query`, `POST /api/library/query-ids`, `POST /api/random`, `POST /api/random/cycle`, and `POST /api/autotag/scan` take an optional `profileId` in their body, and `GET /api/library/stats` as a query parameter, and keep to that profile's sources, together with enabled sources and the filter.
   - A filter naming only sources the profile hides finds nothing.

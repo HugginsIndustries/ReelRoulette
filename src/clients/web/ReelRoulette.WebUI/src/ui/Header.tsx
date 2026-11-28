@@ -3,11 +3,12 @@ import { nowPlayingView } from "../playback/nowPlaying";
 import { useApp } from "./appContext";
 import { HeldButton } from "./FieldValidation";
 import { useMenuSurface } from "./Menu";
+import { ProfileButton, ProfilePicker } from "./ProfilePicker";
 
 /**
- * The top bar: logo, pairing prompt, and the playing file. The stylesheet shows one of the logo's images, by theme and
- * width, and each carries the name "ReelRoulette" for the heading. On a phone on its side it shows only while the
- * server asks for pairing.
+ * The top bar: logo, the playing file, which fills the space after it, the pairing prompt, and at the right the profile
+ * button, with its picker. The stylesheet shows one of the logo's images, by theme and width, and each carries the name
+ * "ReelRoulette" for the heading. On a phone on its side it shows only while the server asks for pairing.
  */
 export function Header() {
   const { store } = useApp();
@@ -18,8 +19,12 @@ export function Header() {
         <img class="brand-on-light" src="/icons/logo-lockup-dark.svg" alt="ReelRoulette" />
         <img class="brand-icon" src="/icons/logo-icon.svg" alt="ReelRoulette" />
       </h1>
-      <PairingPrompt />
       <NowPlaying />
+      <PairingPrompt />
+      <div class="top-bar-end">
+        <ProfileButton />
+      </div>
+      <ProfilePicker />
     </header>
   );
 }
@@ -53,7 +58,7 @@ function NowPlaying() {
         id="now-playing-name"
         class="is-link menu-surface"
         ref={name}
-        title={view ? `${view.title}\nShow stats` : undefined}
+        title={view ? `${view.name}\nShow stats` : undefined}
         onClick={showStats}
       >
         {view?.name}

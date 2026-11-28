@@ -16,11 +16,13 @@ import { failureLine, playbackTraceLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
+import { profileSources, showsSource } from "../profiles/profileModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { heldBackText, playRefusalNotice } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
+import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { RuntimeConfig } from "../types/runtimeConfig";
 import type { RefreshKeptSource } from "../types/serverContracts";
@@ -220,6 +222,8 @@ export interface LibraryOptions {
   store: AppStore;
   api: AppApi;
   connection: ServerConnection;
+  /** The source list, which the Filters line counts and the kept-source notice names. */
+  sources: SourceList;
   /** Plays a chosen tile, and moves on, as Next does, after a delete removes the playing item. */
   player: Pick<Player, "playCurrent" | "noteUserPlay" | "next">;
   /**
@@ -253,7 +257,7 @@ export interface LibraryOptions {
 }
 
 export function createLibrary(options: LibraryOptions): Library {
-  const { store, api, connection, player, panel, device, dialogs, notifications, controlAccess, tagCatalog, contextMenu } = options;
+  const { store, api, connection, sources, player, panel, device, dialogs, notifications, controlAccess, tagCatalog, contextMenu } = options;
   const apiBaseUrl = String(options.config.apiBaseUrl || "").replace(/\/+$/, "");
   const createGrid: CreateLibraryGrid =
     options.createGrid ?? ((host, gridOptions) => createLibraryGridController(host, apiBaseUrl, gridOptions));
@@ -271,7 +275,11 @@ export function createLibrary(options: LibraryOptions): Library {
   const gridZoom = signal<GridZoomFigures | null>(null);
   /** Ends the zoom figures' stay after a zoom settles. */
   let gridZoomTimer: ReturnType<typeof setTimeout> | null = null;
-  const filterSummary = computed(() => filterSummaryParts(store.appliedFilter.value, store.sources.value));
+  // The sources it counts out of are the active profile's, as the Filter tab lists them.
+  const filterSummary = computed(() => {
+    const sources = store.sources.value;
+    return filterSummaryParts(store.appliedFilter.value, sources && profileSources(sources, store.profileSourceIds.value));
+  });
   const randomLine = computed(() => randomLineText(store.randomOptions.value, spreadCategories(tagCatalog.catalog.value)));
   const summary = signal<string | null>(null);
   /** How many items the search and the filter match, while the window is ready. */
@@ -317,8 +325,6 @@ export function createLibrary(options: LibraryOptions): Library {
   let playInFlight = false;
   /** The server passed the compatibility check with a library, so the library can load. */
   let serverReady = false;
-  /** The source list's load under way, which a second caller waits for rather than sending another. */
-  let sourcesLoad: Promise<SourcesLoad> | null = null;
   /** The folders a kept-source notice has named, which no later notice names again. */
   const namedKeptFolders = new Set<string>();
   /** Kept source ids the source list didn't have even when loaded again, so later events don't load it again. */
@@ -326,7 +332,10 @@ export function createLibrary(options: LibraryOptions): Library {
   /** Kept-source events, handled one at a time, so a folder is named once though its events arrive together. */
   let keptSourcesQueue: Promise<void> = Promise.resolve();
 
-  const session = createLibraryQuerySession((request, signal) => postQuery(request, signal));
+  const session = createLibraryQuerySession(
+    (request, signal) => postQuery(request, signal),
+    () => store.activeProfileId.peek()
+  );
   session.setListener((event) => {
     renderWindow(event.scroll);
     closeTileMenuIfGone();
@@ -362,6 +371,7 @@ export function createLibrary(options: LibraryOptions): Library {
       {
         filterState: request.filterState,
         search: request.search,
+        profileId: request.profileId,
         sortMode: request.sortMode,
         sortDescending: request.sortDescending,
         offset: request.offset,
@@ -483,27 +493,19 @@ export function createLibrary(options: LibraryOptions): Library {
   /**
    * Loads the source list into `store.sources`, which the Filters line counts and the kept-source notice names, and
    * returns it, or null when it fails, or "unauthorized" when the server answered 401, whose pairing prompt is the only
-   * signal, so the caller logs no failure of its own. A load under way is shared rather than sent again.
+   * signal, so the caller logs no failure of its own.
    */
-  function loadSources(): Promise<SourcesLoad> {
-    sourcesLoad ??= (async () => {
-      try {
-        const sources = await api.getJson("/api/sources");
-        const list: FilterSource[] = Array.isArray(sources) ? sources : [];
-        store.sources.value = list;
-        return list;
-      } catch (error) {
-        return error instanceof UnauthorizedError ? "unauthorized" : null;
-      } finally {
-        sourcesLoad = null;
-      }
-    })();
-    return sourcesLoad;
+  async function loadSources(): Promise<SourcesLoad> {
+    try {
+      return await sources.load();
+    } catch (error) {
+      return error instanceof UnauthorizedError ? "unauthorized" : null;
+    }
   }
 
   /** Loads the sources for the Filters line, which counts them, when the applied filter chooses some. */
   async function loadSourcesForSummary(): Promise<void> {
-    if (store.sources.peek() !== null || sourcesLoad || store.appliedFilter.peek().includedSourceIds.length === 0) {
+    if (store.sources.peek() !== null || sources.loading() || store.appliedFilter.peek().includedSourceIds.length === 0) {
       return;
     }
     if ((await loadSources()) === null) {
@@ -530,10 +532,12 @@ export function createLibrary(options: LibraryOptions): Library {
 
   /**
    * Names the folders of the sources a refresh kept, from the source list, loading it when it hasn't loaded or lacks
-   * one of them. A folder named before, or a source the list doesn't have even then, is left out.
+   * one of them. A folder named before, a source the list doesn't have even then, or one the active profile hides is
+   * left out.
    */
   async function noticeKeptSources(keptSources: readonly RefreshKeptSource[]): Promise<void> {
-    const pending = keptSources.filter((kept) => !unlistedKeptIds.has(kept.sourceId));
+    const shown = store.profileSourceIds.peek();
+    const pending = keptSources.filter((kept) => !unlistedKeptIds.has(kept.sourceId) && showsSource(shown, kept.sourceId));
     if (pending.length === 0) {
       return;
     }
@@ -908,7 +912,8 @@ export function createLibrary(options: LibraryOptions): Library {
     grid?.setSelection(selection.has);
   });
 
-  // A preset picked in the dropdown, or the applied preset's new filter from another device, starts the library over.
+  // A preset picked in the dropdown, a filter applied from elsewhere, another profile, or new sources for the active
+  // one start the library over. Another profile ends a selection, as another filter does.
   const appliedFilterChanged = () => {
     void commitQuery();
     if (serverReady && !store.heldBack.peek()) {
@@ -916,7 +921,12 @@ export function createLibrary(options: LibraryOptions): Library {
     }
   };
   store.on("headerFilterChanged", appliedFilterChanged);
-  store.on("appliedPresetFollowed", appliedFilterChanged);
+  store.on("appliedFilterFollowed", appliedFilterChanged);
+  store.on("profileSwitched", () => {
+    selection.clear();
+    appliedFilterChanged();
+  });
+  store.on("profileSourcesChanged", appliedFilterChanged);
   connection.on("serverReady", () => {
     serverReady = true;
     void session.ensureLoaded(store.appliedFilter.peek(), controls.peek());
@@ -926,13 +936,16 @@ export function createLibrary(options: LibraryOptions): Library {
   // A resync drops the catalog, so the Random line loads it again.
   tagCatalog.catalog.subscribe(() => loadCatalogForRandomLine());
   // The player updates the playing item and its buttons first.
+  // An item in a source the active profile hides can't be in the window or come into it, so its changes are left out.
+  const shown = <T extends { sourceId?: string | null }>(items: readonly T[]): T[] =>
+    items.filter((item) => showsSource(store.profileSourceIds.peek(), item.sourceId));
   connection.on("itemStateChanged", (payload) => {
-    if (!payload?.itemId) return;
+    if (!payload?.itemId || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) return;
     void session.applyFavorites([payload]);
   });
   // A batch reloads the window at most once, and otherwise patches each loaded tile it names.
   connection.on("bulkItemStateChanged", (payload) => {
-    void session.applyFavorites(payload?.items ?? []);
+    void session.applyFavorites(shown(payload?.items ?? []));
   });
   connection.on("playbackRecorded", (payload) => {
     void session.applyPlayback(payload);
@@ -940,11 +953,11 @@ export function createLibrary(options: LibraryOptions): Library {
   // Under Only unrated, a minimum rating, or the rating sort, a rating change can take a tile out, bring an item in, or
   // move one.
   connection.on("itemRatingChanged", (payload) => {
-    if (!payload?.itemId) return;
+    if (!payload?.itemId || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) return;
     void session.applyRatings([payload]);
   });
   connection.on("bulkItemRatingChanged", (payload) => {
-    void session.applyRatings(payload?.items ?? []);
+    void session.applyRatings(shown(payload?.items ?? []));
   });
   // A finished refresh can add items and rewrite thumbnails, so the loaded window reloads once per run.
   connection.on("refreshCompleted", () => {

@@ -178,6 +178,7 @@ ReelRoulette is a thin-client, API-first system:
 - Profiles: each a named view of the library, with a color, every source, following newly added ones, or a chosen list, and its own default filter, null for the built-in one, kept in the catalog with the default profile first.
   - `GET /api/profiles` lists them in the order they were added, each with what it hides, and what a profile added later would hide, and `POST /api/profiles/create`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with the same and the request's `clientId`.
   - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, the default profile can't be deleted or given a chosen list or anything to hide, and a new profile takes the default profile's default filter.
+  - A tag rename or delete rewrites each profile's default filter as it rewrites presets, and publishes one `profilesChanged` when that, or what a profile hides, changed.
   - The library query and both its counts, the ids-only query, random picks and their cycle numbers, library stats' totals, and Auto Tag's scan take an optional `profileId` and keep to its sources, outside the filter.
   - No profile, or an id the library doesn't have, sees every source, and each such id gets one `last.log` line the first time it comes.
 - Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
@@ -224,7 +225,7 @@ ReelRoulette is a thin-client, API-first system:
   - Presets, the library, and a panel remembered open load when a check first finds the server compatible with a library, and not again while later checks find it still so.
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
 - The page is a Preact root with `@preact/signals` shared state.
-  - The header (logo, pairing prompt, now playing), the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Stats, Filter, Randomization, and Settings tabs (the library, the tag editor, the stats, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, and the server connection are components and typed modules.
+  - The header (logo, now playing, pairing prompt, and the profile button with its picker), the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Stats, Filter, Randomization, and Settings tabs (the library, the tag editor, the stats, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
   - A screen that fails to render stops showing, relays `ui-error screen=<name> error=<type>` to `last.log`, and leaves the others working.
   - A startup error shows its message as text.
 - Session-aware identity propagation (`clientId`/`sessionId`) through API + SSE paths.
@@ -313,11 +314,13 @@ ReelRoulette is a thin-client, API-first system:
   - Other devices:
     - "Added to favorites on another device", "Removed from favorites on another device", "Blacklisted on another device", and "Removed from blacklist on another device", with the file name as the second line, which `last.log` leaves out, for an `itemStateChanged` whose `clientId` isn't this device's, one without a client id counting as another device's.
     - "Rated {rating} on another device" and "Rating cleared on another device", with the file name as the second line, which `last.log` leaves out, for such an `itemRatingChanged`, under a key per item apart from the favorite's.
-    - One message for another device's batch of favorites, blacklistings, or ratings, "Added {n} items to favorites on another device", "Removed {n} items from favorites on another device", "Blacklisted {n} items on another device", "Removed {n} items from the blacklist on another device", "Rated {n} items {rating} on another device", or "Cleared the rating on {n} items on another device", with "1 item" for one and {n} grouped as the count line is, under one key for favorites and blacklistings and one for ratings.
+    - None of these shows for an item in a source the active profile hides, by the event's `sourceId`.
+    - One message for another device's batch of favorites, blacklistings, or ratings, counting the items it changed that the active profile shows, and none when it changed none of them, "Added {n} items to favorites on another device", "Removed {n} items from favorites on another device", "Blacklisted {n} items on another device", "Removed {n} items from the blacklist on another device", "Rated {n} items {rating} on another device", or "Cleared the rating on {n} items on another device", with "1 item" for one and {n} grouped as the count line is, under one key for favorites and blacklistings and one for ratings.
     - For presets another device added, renamed, updated, or deleted, told apart by `presetCatalogChanged`'s `clientId` and by comparing the reloaded list with each preset as the page held it when its event came, `Preset "{name}" added on another device`, `Preset "{name}" renamed to "{new name}" on another device`, `Preset "{name}" updated on another device`, or `Preset "{name}" deleted on another device`, a preset renamed and updated in one burst reading as updated by its new name, and several in one burst `{n} presets changed on another device`, all under one key.
       - A reorder and this device's own changes show none.
       - The preset this device has applied keeps a popup of its own, under its own key, for an update its filter followed, `Your preset "{name}" was updated on another device. The library has been updated.`, and for a delete, `Your preset "{name}" was deleted on another device. Its filter is still applied.`, which are all a resync shows.
       - `last.log` gets each without the presets' names, such as `Preset updated on another device`.
+    - `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, which `last.log` gets without the names, as Profiles below describes.
   - Library refresh (how a refresh ended).
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
   - Connection ("Reconnected." when Reconnecting… ends, unless the server comes back failing the compatibility check, and a further library page that fails).
@@ -353,6 +356,41 @@ ReelRoulette is a thin-client, API-first system:
   - A library choice, the couldn't-load message, the next one after ten skips, and Previous at the oldest entry stop on the message, holding the photo timer.
 - Every step through the history, by Next, Previous, autoplay, or a skip, gets a fresh media URL through `POST /api/play/{itemId}`, which counts the step's play in place of `record-playback` unless Don't record plays is on, except while the server fails the compatibility check or runs without a library, when the step plays the entry's kept URL and counts nothing.
 - The probe's `401` logs its route as `/api/media/{token}`.
+
+#### Profiles (`src/profiles/profiles.ts`, `src/ui/ProfilePicker.tsx`, `src/ui/ProfileDialog.tsx`)
+
+- The header's right-hand group starts with the profile button: the active profile's circle in its color with its first letter, white where white reaches 3:1 contrast on the color and `#1a1a1a` otherwise, named and titled `Profile: {name}`.
+  - It shows once `GET /api/profiles` has loaded, as the server becomes ready and after each resync, and `profilesChanged` brings the whole list, as does each write's answer.
+  - A load that fails relays `profiles=load-failed` with the error and changes nothing.
+- Its picker, styled like the bell's list under the button, lined up with its right edge, reads "Profiles" with a Close, lists the default profile first and the others alphabetically, ignoring case, each with an edit icon, the active one bold with an orange check, and has Add Profile at its foot.
+  - A choice switches to that profile and closes it.
+  - It closes on its Close, the button, Escape, a press outside it, the panel opening as the overlay, fullscreen, and a phone turning on its side, where the header hides.
+  - A row's menu, from a right-click or a long press on the name, and the dialogs it opens keep it open, so its list shows their changes.
+  - A row's menu holds Edit…, which opens Edit Profile, and Delete…, which asks `Delete profile "{name}"?`, disabled on the default profile with "The default profile can't be deleted".
+- Add Profile and Edit Profile are one in-app dialog whose General and Sources pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`).
+  - General holds the name, flagged with "Use a name no other profile has." when another profile has it, ignoring case, and the color button, the profile's circle with its hex value, which opens the color picker (`src/ui/ColorPicker.tsx`).
+  - Sources holds "All sources", with "Sources added later show too.", or "Only these sources", whose checkboxes list every source, one turned off on the server too, and are flagged with "Check at least one source." while none is checked.
+  - A page holding a flagged field shows the red badge on its tab, and any problem disables Save.
+  - The default profile's dialog has no tabs, says "The default profile always shows every source, tag, and preset.", saves only the name and color, and has no Delete; any other's Edit Profile has a red Delete that asks first.
+  - Save sends the write, `POST /api/profiles/create` or `POST /api/profiles/{id}/update`, and closes once the server takes it, popping up `Profile "{name}" added.` or `saved.`; a refusal shows "Adding the profile failed: {the server's reason}" or "Saving the profile failed: …" in the notice and keeps the dialog open.
+  - Saving a new profile doesn't switch to it.
+  - A delete pops up `Profile "{name}" deleted.`, and deleting the active profile moves this device to the default profile.
+- The color picker, in a fixed popover under the color button, or above it where the window has no room below, has a 200 px saturation and brightness square and a 32 px hue slider, each set by a press or a drag, which never scrolls, the 7 quick picks, the hex field, and a random button (`casino`).
+  - The hex field always shows the color's value, takes `#rgb` or `#rrggbb`, with or without the `#`, and is flagged with "Use a hex color, such as #ef7f22." while empty or not a color, which goes back to the last valid color as the picker closes.
+  - Each change applies at once, and the popover closes on its button, a press outside it, and Escape, before the dialog.
+  - Add Profile opens on, and the random button picks, a random color at least 0.12 apart in OKLab from every other profile's color and from the color shown, or the most distinct of 20 tries (`src/profiles/profileColors.ts`).
+- Each device keeps its active profile, with its name, as `profiles.active`, the default profile until it has chosen one, and each profile's applied filter and preset as `filter.appliedByProfile`.
+  - A profile on None with its default filter keeps no record, which reads as its default filter as it is then, so another device's change to that default reaches it at the next page load or switch.
+  - Records of profiles the list no longer has are dropped.
+- A switch asks "Discard changes?" while the Filter or Tags tab holds unsaved changes, then applies the new profile's remembered filter and preset, its preset again as the server has it now, or its default filter.
+  - It starts the library and the Filter tab over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Stats tab and the Shuffle cycle again, and ends a selection, leaving the playing item and the history as they are.
+  - It pops up nothing and relays `profile=switched`.
+- The library query and its ids-only query, random picks and the cycle, the Stats tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
+- A change to the active profile's sources, here or on another device, starts the library over, loads the Stats tab and the cycle again, and clears Auto Tag's scan, keeping the tabs' unsaved changes.
+- The Library and Stats tabs leave out another device's favorite, blacklist, and rating changes to items in sources the profile hides, one item's or a batch's, so they reload for none of them; the Stats tab still loads again for a change to the playing file, which a switch can leave playing from such a source.
+- Each profile's default filter, the built-in one until it has its own, is what **None**, Load on None, and Clear all load, and the Filter tab's Update writes into while Choose Preset is on None, which Apply saves after the preset writes with `POST /api/profiles/{id}/update`, saying "Saving the default filter failed: {the server's reason}" and applying nothing on a refusal.
+  - Another device's change to it becomes the Filter tab's saved copy, and the tab's own while the tab hasn't changed it, and a device on None follows it, starting the library over.
+- A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, goes to the default profile, drops the Filter and Tags tabs' unsaved changes without asking, pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and relays `profile=fallback-deleted`.
 
 #### Side panel
 
@@ -521,7 +559,7 @@ ReelRoulette is a thin-client, API-first system:
   - Over the library grid it zooms the grid's rows.
 - A shortcut takes focus off the focused control before it runs, so Space's release can't press a button.
 - A dropdown gives up focus right after a pick, so → after a preset pick plays the next item.
-- Escape is the bell's list's, the rating's popover's, the Selection actions menu's, a tile's menu's, and the stage's, not a shortcut: an open dialog takes it, then it closes the bell's list, the rating's popover, the Selection actions menu, or a tile's menu, then ends the Library tab's selection while that tab shows, then closes the panel, then leaves pseudo-fullscreen.
+- Escape is the profile picker's, the bell's list's, the rating's popover's, the Selection actions menu's, a tile's menu's, and the stage's, not a shortcut: an open dialog takes it, then a context menu, then it closes the profile picker, the bell's list, the rating's popover, the Selection actions menu, or a tile's menu, then ends the Library tab's selection while that tab shows, then closes the panel, then leaves pseudo-fullscreen.
 
 #### Enhanced audio
 
@@ -632,6 +670,7 @@ ReelRoulette is a thin-client, API-first system:
 
 - Current file, then Library, with Show exact times (`calendar_clock`) at the right of its header, as Auto Tag sits in the Tags tab's: off by default, orange while on, and kept per device as `stats.exactTimes`.
 - The header's file name opens the panel on it with a click, and its tooltip is the full name, then "Show stats".
+- The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
 - With nothing playing, Current file says "Nothing is playing yet."
   - Otherwise it shows the playing file's name and full path, each with a menu of the file items, as Context menus below describes.
   - Then, from `POST /api/library/item`, the Rating line, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, and the file's tags as chips in a row of their own below them, right-aligned and wrapping, with no label, and nothing there for a file without tags.
@@ -847,7 +886,9 @@ ReelRoulette is a thin-client, API-first system:
   - Then Only files this browser can play.
   - Then Only unrated and Min Rating (set with the rating's stars, which wrap under the label on a narrow screen, and change only the tab's filter, never a rating).
   - Media type.
-  - Client source inclusion with each source labeled by its name and, when it differs, its folder, as "Videos (/media/videos)".
+  - Client source inclusion of the active profile's sources, each labeled by its name and, when it differs, its folder, as "Videos (/media/videos)".
+    - Checking all of them stores no source list, which the server reads within the profile, and a list naming none of them leaves every box unchecked, flagged.
+    - A change to the profile's sources lists the new ones at once, keeping the tab's changes, and a switch starts the tab over on the new profile's.
     - A source turned off on the server shows disabled and doesn't count toward the sources checked, with "This source is turned off on the server" as its tooltip.
   - Audio filter.
   - Minimum and maximum duration typed as whole MM:SS or HH:MM:SS with seconds under 60, and minutes under 60 in HH:MM:SS, or a number of seconds, where an empty field means no limit and its placeholder says "No minimum" or "No maximum".
@@ -869,36 +910,38 @@ ReelRoulette is a thin-client, API-first system:
   - Choose Preset only chooses the preset that its Load (`sync`) and Update (`save`) icon buttons act on:
     - It starts on the preset the heading names, its base while starred, each time the Presets section comes into view.
     - A choice lasts while the section stays in view, until Apply or Discard changes starts it over.
-  - Load puts the chosen preset's filter in the tab, or the default filter for None, keeping the preset list, and is disabled while the filter already is that one.
-  - Update writes the tab's filter into the chosen preset, and on None is disabled with "Choose a preset to update.".
+  - Load puts the chosen preset's filter in the tab, or the tab's default filter for None, keeping the preset list, and is disabled while the filter already is that one.
+  - Update writes the tab's filter into the chosen preset.
+    - On None it reads "Update default filter", as its name and tooltip, and writes the tab's filter into the tab's copy of the active profile's default filter, popping up "Updated the default filter locally — Apply to save.".
+    - On None it is disabled with "This is the default filter already." while the filter is that one, and with `Preset "{name}" already has this filter.` while a preset has it.
   - Add Preset, an `add` icon button, adds the preset last.
-  - Add Preset and Update are disabled while the filter, as its General fields read, is the default one, which the WebUI doesn't save as a preset, with "Choose a filter to save as a preset." as their tooltip, or a preset's, the chosen one's included, with `Preset "{name}" already has this filter.` naming the first such preset.
+  - Add Preset and Update are disabled while the filter, as its General fields read, is the tab's default filter or the built-in one, which the server refuses as a preset, with "Choose a filter to save as a preset." as their tooltip, or a preset's, the chosen one's included, with `Preset "{name}" already has this filter.` naming the first such preset.
   - A held Add Preset or Update shows a red dot where Apply's dot sits, in place of the badge.
-  - A preset that holds the default filter anyway, which a tag delete, the retired desktop's Add Preset, or an earlier release's WebUI can leave, shows as None.
+  - A preset that holds the active profile's default filter anyway, which a tag delete, the retired desktop's Add Preset, or an earlier release's WebUI can leave, shows as None.
 - The Library tab's preset dropdown reads a bold "Preset:" before the name it shows, in its left padding, its options keeping their plain names, and shows **None** for the default filter, a saved preset when the filter matches it, and a starred row first while it matches none.
   - It is disabled, with "Preset:" dimmed, while it shows "Loading…", "Error loading presets", the compatibility failure, or "Running without a library" in place of the presets.
   - Choosing the starred row leaves the filter in place.
-  - **None** applies the default filter.
+  - **None** applies the active profile's default filter.
   - The Filter tab's heading is `Preset:` plus that same label.
-- Random playback sends authoritative `filterState` on every `POST /api/random` and includes `presetId` only when the applied filter still equals the selected named preset.
+- Random playback sends authoritative `filterState` and the active profile's `profileId` on every `POST /api/random` and includes `presetId` only when the applied filter still equals the selected named preset.
 - Presets refetch each time the tab shows, after Apply, and once for each burst of `presetCatalogChanged` events and `resyncRequired`, sharing one reload 250 ms after the first, which the preset dropdown takes, and the tab too, shown or not, except while Apply's preset writes are being sent, since Apply reloads after them.
   - When another device changes the filter of the preset this device has applied unchanged, or a resync finds it changed, the applied filter takes the new filter and the library starts over, without `headerFilterChanged`, so the tab keeps its changes, its working filter taking the new filter only while it is the applied filter, as its General fields read.
   - A preset another device deleted while applied keeps its filter, shown as **None\***.
   - Tabs in one browser share a client id, so they follow none of each other's filter changes.
   - A preset event's reload, a load for a server event, opening the tab, and a refused save take the server's preset list by a merge that keeps the tab's renames, filter changes, deletes, new presets, and order, and takes the server's version of every other preset, dropping one another device deleted.
   - A list put back as it was is no change.
-- Apply sends deletes, then renames, then filter updates, then new presets, then one reorder, each rename and update after the one that frees its name or filter, and stops at the first write the server refuses, saying `Saving presets failed: {the server's reason}`, or `Saving presets failed.` when it gives none, logged with only the status, keeping what didn't land as unsaved and applying nothing.
+- Apply sends deletes, then renames, then filter updates, each naming the active profile, so the server keeps a preset's conditions on what the profile hides, then new presets, then one reorder, each rename and update after the one that frees its name or filter, and stops at the first write the server refuses, saying `Saving presets failed: {the server's reason}`, or `Saving presets failed.` when it gives none, logged with only the status, keeping what didn't land as unsaved and applying nothing.
   - While presets would take each other's names or filters, in a loop of any size, Apply shows as unavailable, its dot red, saying why and to apply in two steps.
   - Pressing it shows that in a notice, logged without the presets' names.
 - Nothing loads into the tab while the server fails the compatibility check or runs without a library, and its Apply and its loads for server events do nothing, as they also do while Apply's preset writes are being sent.
   - While it shows, it loads once a check finds the library ready, keeping its changes.
 - Its footer is icon buttons with tooltips:
-  - Clear all filters (`filter_alt_off`), disabled while the filter is the default one.
+  - Clear all filters (`filter_alt_off`), which puts back the active profile's saved default filter and the saved presets, disabled while the filter is the tab's default one.
   - Discard changes (`undo`), which puts back the applied filter and the saved presets at once and leaves the tab open, in the overlay too.
   - Apply (`save`), orange with the unsaved-changes dot while the tab has changes.
   - Discard changes and Apply are disabled while it has none.
 - Leaving the tab keeps its changes until Apply or Discard changes, and it shows again on the section it was left on.
-- A tag renamed or deleted in the Tags tab, or by another client when a file has it, is renamed or removed in its changes and in a preset list Apply hasn't saved.
+- A tag renamed or deleted in the Tags tab, or by another client when a file has it, is renamed or removed in its changes, in a preset list Apply hasn't saved, and in the tab's default filter, as in each profile's default filter and remembered filter on the device, so None stays None.
   - Another client's rename or delete of a tag no file has doesn't reach them.
 - The dots compare it with the applied filter and the saved presets, so a change put back clears them, and Clear all is an unsaved change while the applied filter differs.
   - A duration counts as its field's text reads, empty being no limit, before the field is left too, and text that isn't valid, or a custom range with a flagged date, is a change, for the heading's star, the dots, Clear all filters, Load, and Add Preset and Update alike, while the heading keeps naming the working filter's preset, so text passed through while typing, such as an emptied field, doesn't change it.
@@ -953,10 +996,10 @@ ReelRoulette is a thin-client, API-first system:
 - The browser's own right-click menu is off across the page except in text fields, textareas and text, search, url, tel, email, password, and number inputs, which keep it for copy, paste, and spell check.
 - A part of the page with a menu registers as a surface with the context menu (`addSurface` in `src/ui/menuModel.ts`), and the elements its menu opens on carry the `menu-surface` class, which turns off the browser's long-press callout and, on a touch screen, text selection.
   - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, and Auto Tag's results, for its file rows, register themselves.
-  - A component gives the header's now-playing name, the Stats tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter tab's preset rows and sources, the bell's list rows, the popups, and the Settings tab's client and session ids a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
+  - A component gives the header's now-playing name, the Stats tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter tab's preset rows and sources, the bell's list rows, the popups, the profile picker's rows, and the Settings tab's client and session ids a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
   - The name's menu and the Stats tab's file name's and path's open through the menus on the playing item, so they close when another item plays.
 - A mouse's right-click anywhere on a surface opens the innermost surface's menu at the pointer, and one where no menu exists opens nothing.
-- A long press with a finger or a pen (`src/ui/longPress.ts`: half a second, started only by the first finger down, so a pinch never starts one, and cancelled by moving 8 px, a second finger, a scroll the browser takes over, or lifting first) opens it where the press began, except on buttons, but those a surface counts as part of it (`pressOn`), as a tag category's header does its name, drag handles, the loop markers, the rating's stars, and the panel's resize handle.
+- A long press with a finger or a pen (`src/ui/longPress.ts`: half a second, started only by the first finger down, so a pinch never starts one, and cancelled by moving 8 px, a second finger, a scroll the browser takes over, or lifting first) opens it where the press began, except on buttons, but those a surface counts as part of it (`pressOn`), as a tag category's header does its name and a profile picker row its profile's name, drag handles, the loop markers, the rating's stars, and the panel's resize handle.
   - The click it ends with is stopped before anything hears it.
   - The right-click Chrome on Android sends for a long press opens nothing more.
 - The menu closes on a scroll outside it, a resize, and the browser tab hiding, and tints the element it acts on while open, unless the surface marks it its own way, as a tile's ring does.
@@ -1035,9 +1078,9 @@ ReelRoulette is a thin-client, API-first system:
   - Auto Tag's status is empty.
   - The preset dropdown keeps "Loading…".
   - Nothing pops up for it.
-  - It sends one `last.log` line, "Unauthorized. Pair first. ({method} {route})", naming the request's route without the server, the query, an item or preset id, or a media token, such as "POST /api/play/{itemId}" or "POST /api/presets/{presetId}/rename", in place of the failure's, which the server refuses from a device that isn't paired, as it refuses the request, so the line doesn't reach `last.log`.
+  - It sends one `last.log` line, "Unauthorized. Pair first. ({method} {route})", naming the request's route without the server, the query, an item, preset, or profile id, or a media token, such as "POST /api/play/{itemId}", "POST /api/presets/{presetId}/rename", or "POST /api/profiles/{profileId}/update", in place of the failure's, which the server refuses from a device that isn't paired, as it refuses the request, so the line doesn't reach `last.log`.
   - Pairing itself, whose 401 is a wrong token, says "Pairing failed: {the server's reason}", or "Pairing failed." without one, and one that couldn't reach the server "Pairing failed: Couldn't reach the server.".
-- When a refresh keeps a source's items because its folder listed no media files, a notice, once the refresh's source stage has finished, names each folder the page hasn't named yet, as the Filter tab labels its source, with the items kept, loading the source list when it hasn't loaded or lacks the source.
+- When a refresh keeps a source's items because its folder listed no media files, a notice, once the refresh's source stage has finished, names each folder the page hasn't named yet, as the Filter tab labels its source, with the items kept, loading the source list when it hasn't loaded or lacks the source, and leaves out the folders of sources the active profile hides.
   - Its `last.log` line names no folder.
 
 #### Library tab (the panel's, same shell as the Filter and Tags tabs)
@@ -1051,7 +1094,7 @@ ReelRoulette is a thin-client, API-first system:
   - "Only unrated".
   - The minimum rating as "Min 3.5 stars" or "Min 1 star".
   - A media type or audio choice other than the first.
-  - "{n} of {total} sources" (loading `GET /api/sources` once when a source filter applies and the Filter tab hasn't loaded them).
+  - "{n} of {total} sources", out of the active profile's sources (loading `GET /api/sources` once when a source filter applies and the Filter tab hasn't loaded them).
   - "Min" and "Max" with the duration as the Filter tab shows it.
   - "Added in last 30 days", "Added this year", or a custom range in the device's own date format, such as "Added Jan 3 – Mar 31, 2026", and Created the same way.
   - "{n} tags" and "{n} tags excluded" ("1 tag" for one).
@@ -1070,11 +1113,11 @@ ReelRoulette is a thin-client, API-first system:
   - Search and sort are disabled while the server fails the compatibility check or runs without a library.
 - The tab remembers per device whether its controls are collapsed, its sort and direction, and the grid's row height.
   - The search text is not remembered.
-- The applied filter and its preset by id (including **None**) are remembered per device too, and the first query and random pick after a page refresh use them.
+- Each profile's applied filter and its preset by id (including **None**) are remembered per device too, as `filter.appliedByProfile`, and the first query and random pick after a page refresh use the active profile's.
   - Presets stay on the server.
+  - A profile with none remembered starts on its default filter once the profile list gives it.
   - On the first preset load a remembered preset whose own filter was applied applies again as the server has it now, so tag renames and deletions made elsewhere reach the filter, a remembered preset renamed elsewhere shows by its new name, and one a loaded list lacks shows **None\*** with the filter kept, staying remembered, so a list that has it again names it.
-  - A record from before presets had ids reads as **None** with the default filter.
-- Browse uses `POST /api/library/query` (filter, search, sort, fill-on-scroll) with 200-item pages, and reloads the loaded window in one request for up to 10,000 tiles.
+- Browse uses `POST /api/library/query` (filter, search, the active profile's `profileId`, sort, fill-on-scroll) with 200-item pages, and reloads the loaded window in one request for up to 10,000 tiles.
   - The first page loads after the session can reach the server, before the tab is shown.
   - Hiding or showing the tab keeps that window and the scroll position and does not query again.
   - The header counts stay the current query totals after a filter or preset change that finishes while the tab is hidden.
@@ -1163,13 +1206,13 @@ ReelRoulette is a thin-client, API-first system:
 - Both menus read what applies from the loaded tiles, or, for one item not loaded, from `POST /api/library/item`, and for several that reach items not loaded, from `POST /api/library/item-summary`, as they open, showing once it answers.
   - A newer open, a close, or a change to the selection drops the answer.
   - A failed read only logs and shows every add and remove.
-- Select all sends the search and filter the grid shows, not search text still being typed, to `POST /api/library/query-ids` and adds every id it answers, loaded or not.
+- Select all sends the search, filter, and profile the grid shows, not search text still being typed, to `POST /api/library/query-ids` and adds every id it answers, loaded or not.
   - It is disabled with the tooltip "Everything is already selected" while as many items are selected as match.
   - A press while its request is under way does nothing.
   - Clear selection drops its answer.
   - A failure shows "Select all failed: {the server's reason}" in the in-app notice.
 - Selection lasts while the panel shows another tab or is closed.
-  - A new search or filter, a preset pick included, ends it.
+  - A new search or filter, a preset pick included, or a profile switch ends it.
   - A new sort keeps it.
   - `itemsRemoved` drops the removed items, ending selection when none are left.
 - After each reload of the window while selecting, the WebUI sends the selected ids with the window's search and filter to `POST /api/library/query-ids` and drops the ones it doesn't answer, so selected items that leave the results, by an action here, a change on another device, a refresh, or a removal sent as `resyncRequired`, leave the selection, loaded or not, and the bar's count and Select all follow.

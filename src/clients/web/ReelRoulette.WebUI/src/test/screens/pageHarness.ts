@@ -11,7 +11,9 @@ import { renderApp } from "../../shell";
 import { createAppServices, type AppServices } from "../../state/appServices";
 import type { RuntimeConfig } from "../../types/runtimeConfig";
 import { App } from "../../ui/App";
+import { MAIN_PROFILE, profileList } from "../profileFixtures";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "../stubs";
+export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
 export { randomAnswer } from "../randomAnswer";
 
 /**
@@ -89,6 +91,22 @@ export const LIBRARY_STATS = {
 /** The Shuffle cycle the fake server answers with until a test sets its own: a device with no picks of nothing eligible. */
 export const EMPTY_CYCLE = { picked: 0, eligible: 0, remaining: 0 };
 
+
+/** Where the device keeps each profile's applied filter, by profile id. */
+const REMEMBERED_FILTERS_KEY = "rr_device.filter.appliedByProfile";
+
+/** Keeps `record` as the default profile's applied filter on this device, its active profile, as a page load finds it. */
+export function rememberFilter(record: unknown): void {
+  localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: MAIN_PROFILE.id, name: MAIN_PROFILE.name }));
+  localStorage.setItem(REMEMBERED_FILTERS_KEY, JSON.stringify({ [MAIN_PROFILE.id]: record }));
+}
+
+/** The applied filter this device keeps for the profile with `id`, the default profile's unless named, or null. */
+export function rememberedFilter(id: string = MAIN_PROFILE.id): any {
+  const raw = localStorage.getItem(REMEMBERED_FILTERS_KEY);
+  return raw === null ? null : (JSON.parse(raw)[id] ?? null);
+}
+
 /** Answers the page's requests by method and path. Unknown routes answer 404. */
 export class FakeServer {
   readonly calls: FetchCall[] = [];
@@ -98,6 +116,7 @@ export class FakeServer {
   constructor() {
     this.on("GET", "/api/version", () => json(COMPATIBLE_VERSION));
     this.on("GET", "/api/presets", () => json([]));
+    this.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE])));
     this.on("POST", "/api/logs/client", () => status(204));
     this.on("POST", "/api/library/query", () => json({ items: [], totalCount: 0, searchBaselineCount: 0 }));
     this.on("POST", "/api/record-playback", () => json({}));

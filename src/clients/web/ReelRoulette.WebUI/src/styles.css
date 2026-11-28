@@ -634,12 +634,16 @@ body {
   max-height: 100%;
   object-fit: contain;
 }
+/* The header: the logo, then the playing file, which fills the space before the right-hand group, the pairing prompt
+   while the server asks for it, and at the right the profile button. */
 .top-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 6px 16px;
+  margin-bottom: 12px;
+  min-width: 0;
+  flex-shrink: 0;
 }
 /* The logo in the header: the lockup with light text in the dark theme and dark text in the light theme, and the icon
    alone on a phone. Its images carry the name "ReelRoulette", so the heading keeps it. */
@@ -709,8 +713,8 @@ body {
   filter: brightness(0.95);
 }
 .now-playing {
+  flex: 1 1 0;
   font-size: 0.95rem;
-  margin-left: auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -720,6 +724,101 @@ body {
 /* The file name opens the Stats tab. */
 .now-playing .is-link { cursor: pointer; }
 .now-playing .is-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.top-bar-end { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; margin-left: auto; }
+
+/* Profiles. A profile's circle shows its color with its first letter, white where white reaches 3:1 on the color, as
+   large bold text needs, and dark otherwise. The header's profile button, first in the header's right-hand group, shows
+   the active profile's, ringed while its picker is open. */
+.profile-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--profile-color, var(--huggins-orange));
+  color: var(--profile-letter, #1a1a1a);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.profile-btn.is-open .profile-circle { box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4px var(--page-fg); }
+/* The picker, styled like the bell's list: the default profile first, then the others alphabetically, each with its
+   edit icon, and Add Profile at the bottom. The active profile's name is bold, with an orange check. */
+.profile-picker { width: min(320px, calc(100vw - 16px)); }
+.profile-rows { list-style: none; margin: 0; padding: 0; }
+.profile-row { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-bottom: 1px solid var(--surface-border); }
+.profile-row:last-child { border-bottom: 0; }
+.profile-choose {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) { .profile-choose:hover { background: rgba(127, 127, 127, 0.12); } }
+.profile-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-row.is-active .profile-name { font-weight: 700; }
+.profile-check { font-size: 22px; color: var(--huggins-orange); }
+.profile-row .icon-btn .material-symbol-icon { font-size: 24px; }
+/* Add Profile and Edit Profile: one dialog whose text tabs follow the shared tab rule, as the Filter tab's sections do.
+   With its tabs it keeps one height, so switching tabs doesn't move its buttons, and only the tab's page scrolls. */
+.app-dialog.profile-dialog { width: min(520px, calc(100vw - 32px)); }
+.app-dialog.profile-dialog.has-tabs { height: min(620px, calc(100dvh - 32px)); overflow: hidden; }
+.profile-dialog.has-tabs .dialog-body { height: 100%; }
+.profile-dialog .profile-tabstrip { display: flex; gap: 0; flex: 0 0 auto; margin-bottom: 6px; overflow-x: auto; scrollbar-width: none; }
+/* Its tabs keep the shared tab rule's look over the dialog's own button style. */
+.app-dialog.profile-dialog .text-tab {
+  flex: 0 0 auto;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--page-fg);
+}
+.app-dialog.profile-dialog .text-tab:hover:not(:disabled) { background: rgba(127, 127, 127, 0.16); }
+.app-dialog.profile-dialog .text-tab[aria-selected="true"] { color: var(--huggins-orange); }
+body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
+.profile-pages { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -14px; padding: 2px 14px 6px; }
+.profile-page { display: flex; flex-direction: column; gap: 8px; }
+.profile-page[hidden] { display: none; }
+.profile-page .filter-hint { margin: 0; }
+.profile-field-label { font-weight: 600; margin-top: 6px; }
+.profile-page > .profile-field-label:first-child { margin-top: 0; }
+/* The color: a button showing the profile's circle and its hex value, which opens the color picker. */
+.app-dialog .profile-color-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 2px 14px 2px 2px;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--control-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.app-dialog .profile-color-btn:hover:not(:disabled) { background: var(--control-bg-hover); }
+.profile-color-btn .profile-circle { width: 38px; height: 38px; font-size: 1.1rem; }
+.profile-color-btn.is-open .profile-circle { box-shadow: 0 0 0 2px var(--control-bg), 0 0 0 4px var(--page-fg); }
+.profile-page .choice-stack label { min-height: 36px; }
+.profile-sources { border: 0; margin: 0; padding: 0; min-width: 0; }
+.profile-sources .setting-sub { margin: 0 0 0 26px; gap: 0; }
+.profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.profile-sources:disabled label { opacity: 0.55; }
 /* The player keeps its rounded corners in every view, fullscreen and a phone on its side too. It is clipped by a rounded
    clip-path as well as overflow: WebKit doesn't clip a layer of its own, such as ambient mode's blurred canvas, to its
    parent's rounded corners, so on iOS they turned square once ambient mode drew. It claims its touches, so a two-finger
@@ -1634,9 +1733,10 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .tag-chip .icon-btn { color: #fff; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); }
 .tag-chip .icon-btn.is-selected { color: var(--huggins-orange); }
 
-/* The Filter tab's sections are text tabs. Without a border to cover, a section's badge needs no disc. */
+/* The Filter tab's sections are text tabs, as the profile dialog's pages are. Without a border to cover, a text tab's
+   badge needs no disc. */
 .filter-dialog-tabstrip { display: flex; gap: 4px; flex: 0 0 auto; }
-.filter-tab .section-problem {
+.text-tab .section-problem {
   top: 2px;
   right: -6px;
   background: none;
@@ -2166,13 +2266,11 @@ body.sorting * {
   overflow: hidden;
 }
 @media (max-width: 600px) {
-  .top-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
+  /* The playing file and the pairing prompt each take a row of their own under the logo and the profile button. */
+  .now-playing { order: 3; flex-basis: 100%; }
   .pair-section {
-    flex: 0 0 auto;
-    width: 100%;
+    order: 4;
+    flex: 1 1 100%;
     max-width: 100%;
     flex-wrap: nowrap;
     align-items: stretch;
@@ -2194,7 +2292,6 @@ body.sorting * {
     flex: 0 0 auto;
     align-self: center;
   }
-  .now-playing { margin-left: 0; }
 }
 
 /* The side panel: beside the player at its width, or the full-screen overlay as the stage's panel mode says. */
@@ -2468,4 +2565,101 @@ body.short-screen .dialog-body {
 }
 .is-menu-target:not(.toast, .tag-chip, .stats-tag, .library-grid-tile) {
   border-radius: 4px;
+}
+
+/* The color picker, drawn by the app so it looks the same on every device, in a popover under the color button: a
+   square for saturation and brightness, big enough to aim with a finger, the hue slider beside it, the palette's colors
+   as quick picks, and the hex field with the random button at its right. It is fixed, so the dialog's scrolling page
+   doesn't clip it. A drag on the square or the slider never scrolls. Its buttons keep their own look in a dialog. */
+.color-popover {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: max-content;
+  padding: 12px;
+  background: var(--surface-raised);
+  color: var(--page-fg);
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.color-picker-main {
+  display: flex;
+  gap: 12px;
+}
+.color-sv,
+.color-hue {
+  position: relative;
+  height: 200px;
+  border-radius: 8px;
+  touch-action: none;
+}
+.color-sv {
+  width: 200px;
+  cursor: crosshair;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--hue, 25) 100% 50%));
+}
+.color-hue {
+  width: 32px;
+  cursor: ns-resize;
+  background: linear-gradient(to bottom, #f00 0%, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00 100%);
+}
+.color-sv-thumb,
+.color-hue-thumb {
+  position: absolute;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.color-sv-thumb {
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  background: var(--thumb);
+}
+.color-hue-thumb {
+  left: -4px;
+  right: -4px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 7px;
+  background: hsl(var(--hue, 25) 100% 50%);
+}
+.color-quick {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.color-popover .color-quick button,
+.color-popover .color-quick button:hover:not(:disabled) {
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch);
+  cursor: pointer;
+}
+.color-popover .color-quick button.is-chosen {
+  box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--page-fg);
+}
+.color-hex-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.color-popover .color-hex-row .vfield {
+  flex: 1 1 auto;
+  width: auto;
+}
+.color-popover .icon-btn,
+.color-popover .icon-btn:hover:not(:disabled) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--icon);
 }

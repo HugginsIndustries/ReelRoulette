@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 
@@ -247,18 +248,19 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
-    /// Runs a tag, category, or preset write, such as a rename or a delete, and publishes <c>profilesChanged</c> when it
-    /// changed what a profile, or a profile added later, hides. The write runs within the profile lock, so the event
-    /// follows the order of the writes.
+    /// Runs a tag, category, or preset write, such as a rename or a delete, and publishes <c>profilesChanged</c> once
+    /// when it changed what a profile, or a profile added later, hides, or a profile's default filter, as
+    /// <see cref="ReviseDefaultFilters"/> run within it changes them. The write runs within the profile lock, so the
+    /// event follows the order of the writes.
     /// </summary>
     public T WriteTrackingVisibility<T>(Func<T> write, string? clientId)
     {
         ArgumentNullException.ThrowIfNull(write);
         lock (_writeLock)
         {
-            var before = DescribeHiding();
+            var before = DescribeProfiles();
             var result = write();
-            if (!string.Equals(before, DescribeHiding(), StringComparison.Ordinal))
+            if (!string.Equals(before, DescribeProfiles(), StringComparison.Ordinal))
             {
                 PublishProfiles(clientId);
             }
@@ -267,14 +269,55 @@ public sealed class LibraryProfileService
         }
     }
 
-    /// <summary>What every profile, and a profile added later, hides, as text that differs whenever any of it does.</summary>
-    private string DescribeHiding()
+    /// <summary>
+    /// Gives each profile's default filter a tag catalog change's rewrite, <paramref name="revise"/>, as presets get it,
+    /// and writes the ones it changed. Run within <see cref="WriteTrackingVisibility"/>, which publishes their change.
+    /// A write the catalog doesn't take is logged and leaves the default filters as they were.
+    /// </summary>
+    public void ReviseDefaultFilters(string change, Func<JsonObject, bool> revise)
     {
-        var hiding = _catalog.Session.ReadProfiles()
-            .Select(profile => (Owner: profile.Id, profile.Hidden))
-            .Append((Owner: "new profiles", Hidden: _catalog.Session.ReadHiddenInNewProfiles()))
-            .Select(entry => new { entry.Owner, entry.Hidden.TagNames, entry.Hidden.CategoryIds, entry.Hidden.PresetIds });
-        return JsonSerializer.Serialize(hiding);
+        ArgumentNullException.ThrowIfNull(revise);
+        lock (_writeLock)
+        {
+            var revised = new List<LibraryCatalogProfile>();
+            foreach (var profile in _catalog.Session.ReadProfiles())
+            {
+                if (profile.DefaultFilterJson != null && FilterTagRevision.Revise(profile.DefaultFilterJson, revise) is { } root)
+                {
+                    revised.Add(new LibraryCatalogProfile
+                    {
+                        Id = profile.Id,
+                        Name = profile.Name,
+                        Color = profile.Color,
+                        FollowsAllSources = profile.FollowsAllSources,
+                        SourceIds = profile.SourceIds,
+                        DefaultFilterJson = root.ToJsonString(),
+                        Hidden = profile.Hidden
+                    });
+                }
+            }
+
+            if (revised.Count > 0)
+            {
+                _ = WriteProfileChange($"{change} in default filters", session =>
+                {
+                    session.RunInTransaction(() => revised.ForEach(profile => session.UpdateProfile(profile)));
+                    return true;
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// What every profile, and a profile added later, hides, and each profile's default filter, as text that differs
+    /// whenever any of it does.
+    /// </summary>
+    private string DescribeProfiles()
+    {
+        var profiles = _catalog.Session.ReadProfiles()
+            .Select(profile => new { Owner = profile.Id, profile.Hidden.TagNames, profile.Hidden.CategoryIds, profile.Hidden.PresetIds, profile.DefaultFilterJson });
+        var hiddenInNew = _catalog.Session.ReadHiddenInNewProfiles();
+        return JsonSerializer.Serialize(new { profiles, hiddenInNew.TagNames, hiddenInNew.CategoryIds, hiddenInNew.PresetIds });
     }
 
     /// <summary>

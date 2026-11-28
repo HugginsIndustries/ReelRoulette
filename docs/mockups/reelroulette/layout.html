@@ -6988,14 +6988,14 @@ applyHold = holdAction($("filter-apply"), () => generalFields, {
   reason: (field) => generalReason(field, "to apply"),
   beforeReveal: () => showSub("general")
 });
-// No preset may hold the profile's default filter or another preset's, so Add Preset and Update are disabled while the
-// tab's filter, with each duration as its field reads, is the default one or a preset's, the chosen preset's included,
-// since updating a preset with the filter it has changes nothing. They say why, the default filter first, and name the
-// first preset that has the filter. Update on None writes into the default filter, so it says so while the tab's filter
-// is the default one already.
+// No preset may hold the profile's default filter, the built-in one, which the server refuses, or another preset's, so
+// Add Preset and Update are disabled while the tab's filter, with each duration as its field reads, is either default
+// one or a preset's, the chosen preset's included, since updating a preset with the filter it has changes nothing. They
+// say why, the default filter first, and name the first preset that has the filter. Update on None writes into the
+// profile's default filter, so it says so while the tab's filter is that one already.
 const presetHolder = (value) => shownPresets().find((id) => sameShown(presetFilters.get(id), value));
 function presetReason() {
-  if (filterIsDefault()) return "Choose a filter to save as a preset.";
+  if (filterIsDefault() || sameShown(filterValue(), DEFAULT_FILTER)) return "Choose a filter to save as a preset.";
   const holder = presetHolder(filterValue());
   return holder ? `Preset "${presetNames.get(holder)}" already has this filter.` : null;
 }

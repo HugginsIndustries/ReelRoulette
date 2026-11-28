@@ -1246,8 +1246,9 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Renames a tag, merging it into one that has the new name, and refuses a tag the catalog doesn't have. It publishes
-    /// <c>profilesChanged</c> too when a profile hid either tag.
+    /// Renames a tag, merging it into one that has the new name, in presets and profiles' default filters too, and
+    /// refuses a tag the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid either tag or a
+    /// default filter named the old one.
     /// </summary>
     internal static IResult RenameTag(
         RenameTagRequest request,
@@ -1262,7 +1263,20 @@ public static class ServerHostComposition
 
         var oldName = request.OldName.Trim();
         List<string> changedItemIds = [];
-        if (!profiles.WriteTrackingVisibility(() => operations.RenameTag(request, out changedItemIds), clientId: null))
+        // Each profile's default filter takes the new name, as presets do, within the one profilesChanged.
+        var renamed = profiles.WriteTrackingVisibility(
+            () =>
+            {
+                if (!operations.RenameTag(request, out changedItemIds))
+                {
+                    return false;
+                }
+
+                profiles.ReviseDefaultFilters("tag rename", root => FilterTagRevision.RenameTag(root, request.OldName, request.NewName));
+                return true;
+            },
+            clientId: null);
+        if (!renamed)
         {
             return TagChangeRefused($"There's no tag named \"{oldName}\".");
         }
@@ -1286,8 +1300,9 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Deletes a tag from the catalog and every item, and refuses one that neither has. It publishes
-    /// <c>profilesChanged</c> too when a profile hid the tag.
+    /// Deletes a tag from the catalog, every item, presets, and profiles' default filters, and refuses one that neither
+    /// the catalog nor an item has. It publishes <c>profilesChanged</c> too when a profile hid the tag or a default
+    /// filter named it.
     /// </summary>
     internal static IResult DeleteTag(
         DeleteTagRequest request,
@@ -1302,7 +1317,20 @@ public static class ServerHostComposition
 
         var name = request.Name.Trim();
         List<string> changedItemIds = [];
-        if (!profiles.WriteTrackingVisibility(() => operations.DeleteTag(request, out changedItemIds), clientId: null))
+        // Each profile's default filter loses the tag, as presets do, within the one profilesChanged.
+        var deleted = profiles.WriteTrackingVisibility(
+            () =>
+            {
+                if (!operations.DeleteTag(request, out changedItemIds))
+                {
+                    return false;
+                }
+
+                profiles.ReviseDefaultFilters("tag delete", root => FilterTagRevision.RemoveTag(root, request.Name));
+                return true;
+            },
+            clientId: null);
+        if (!deleted)
         {
             return TagChangeRefused($"There's no tag named \"{name}\".");
         }

@@ -5,16 +5,18 @@ import {
   DEFAULT_FILTER_PRESET_REASON,
   DURATION_PROBLEM,
   FLAG_MODES_PROBLEM,
-  NO_CHOSEN_PRESET_REASON,
+  DEFAULT_FILTER_ALREADY_REASON,
   RATING_FILTERS_PROBLEM
 } from "../filter/filterDialogModel";
 import type { FilterDialog } from "../filter/filterDialog";
-import { createDefaultFilterState, TAG_MATCH_MODE } from "../filter/filterStateModel";
+import { createDefaultFilterState, serializeFilterStateForApi, TAG_MATCH_MODE } from "../filter/filterStateModel";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type ApiPreset } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
+import { createSourceList } from "../state/sourceList";
 import { memoryStorage } from "./memoryStorage";
+import { KIDS_PROFILE, MAIN_PROFILE } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "./fakePresetServer";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
@@ -50,6 +52,9 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     /** While set, the sources request waits for it, so a test can act while the dialog loads. */
     held: null as Promise<void> | null,
     requests: [] as Array<{ method: string; path: string; body: any }>,
+    /** A profile update's status, and the reason a refusal gives. */
+    profileUpdateStatus: 200,
+    profileUpdateReason: null as string | null,
     /** Holds the next loads until the returned function is called. */
     hold(): () => void {
       let release!: () => void;
@@ -76,6 +81,14 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
       const answer = server.modelStatus >= 400 && server.modelReason ? { error: server.modelReason } : model;
       const body = server.modelType === "application/json" ? JSON.stringify(answer) : "<html>Bad gateway</html>";
       return new Response(body, { status: server.modelStatus, headers: { "Content-Type": server.modelType } });
+    }
+    const profileUpdate = /^\/api\/profiles\/([^/]+)\/update$/.exec(path);
+    if (profileUpdate) {
+      if (server.profileUpdateStatus !== 200) {
+        return json(server.profileUpdateReason ? { error: server.profileUpdateReason } : {}, server.profileUpdateStatus);
+      }
+      const own = store.profiles.peek()!.find((profile) => profile.id === decodeURIComponent(profileUpdate[1]!))!;
+      return json({ ...own, defaultFilter: body.defaultFilter });
     }
     return fakePresets.answer(method, path, body) ?? json({}, 404);
   }) as typeof fetch;
@@ -186,7 +199,7 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
       void dialog.open();
     })
   };
-  const dialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs: { confirm, notice }, notifications });
+  const dialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs: { confirm, notice }, notifications, sources: createSourceList({ store, api }) });
   const view = () => dialog.view.value!;
   /** The fields the dialog moved to, each with the section it showed as it did, as the fields' components move. */
   const moves: string[] = [];
@@ -758,7 +771,7 @@ describe("Presets tab", () => {
     expect(view().actions).toEqual({
       apply: heldBy("minDuration"),
       addPreset: DISABLED,
-      updatePreset: { ...DISABLED, reason: NO_CHOSEN_PRESET_REASON }
+      updatePreset: heldBy("minDuration")
     });
     dialog.addPreset();
     expect(dialog.tab.value).toBe("presets");
@@ -845,10 +858,6 @@ describe("Presets tab", () => {
     const { dialog, view, messages, notified, notices } = setup([FAVORITES, RECENT]);
     await dialog.open();
     dialog.changeGeneral({ maxText: "10:00" });
-    expect(view().actions.updatePreset).toEqual({ ...DISABLED, reason: NO_CHOSEN_PRESET_REASON });
-    dialog.updatePreset();
-    expect(notices).toEqual([]);
-    expect(messages).toEqual([]);
 
     dialog.choosePreset(RECENT.id);
     dialog.loadPreset();
@@ -1297,6 +1306,8 @@ describe("applying", () => {
   it("writes the remembered filter once for an Apply that changes the filter and its preset", async () => {
     const { dialog, store, deviceWrites } = setup([FAVORITES]);
     store.presetsLoaded();
+    store.takeProfiles([MAIN_PROFILE]);
+    deviceWrites.length = 0;
     await dialog.open();
     dialog.choosePreset(FAVORITES.id);
     dialog.loadPreset();
@@ -1304,7 +1315,7 @@ describe("applying", () => {
     await dialog.apply();
 
     expect(store.activePresetId.value).toBe(FAVORITES.id);
-    expect(deviceWrites).toEqual(["rr_device.filter.applied"]);
+    expect(deviceWrites).toEqual(["rr_device.filter.appliedByProfile"]);
   });
   it("keeps the dialog open and applies nothing when the presets cannot be saved", async () => {
     const { dialog, view, store, server, messages, notices, library, panel } = setup([FAVORITES]);
@@ -1414,7 +1425,7 @@ describe("applying", () => {
     // It differs from the applied filter, so Apply has something to apply, and it is an unsaved change, which the tab
     // keeps while it hides. It is the default filter, so Clear all filters is disabled.
     expect(view().unsaved).toBe(true);
-    expect(view().defaultFilter).toBe(true);
+    expect(view().filterIsDefault).toBe(true);
     dialog.close();
     await dialog.open();
     expect(view().working).toEqual(createDefaultFilterState());
@@ -1435,23 +1446,23 @@ describe("applying", () => {
     const { dialog, view, store } = setup([FAVORITES, RECENT]);
     store.pickHeaderPreset("preset-recent");
     await dialog.open();
-    expect(view().defaultFilter).toBe(false);
+    expect(view().filterIsDefault).toBe(false);
     dialog.clearAll();
-    expect(view()).toMatchObject({ defaultFilter: true, unsaved: true });
+    expect(view()).toMatchObject({ filterIsDefault: true, unsaved: true });
 
     // A duration counts as its field reads, before the field is left, and text that isn't valid is no filter.
     dialog.typeDuration("min", "1:30");
-    expect(view().defaultFilter).toBe(false);
+    expect(view().filterIsDefault).toBe(false);
     dialog.typeDuration("min", "1:7x");
-    expect(view().defaultFilter).toBe(false);
+    expect(view().filterIsDefault).toBe(false);
     dialog.typeDuration("min", "");
-    expect(view().defaultFilter).toBe(true);
+    expect(view().filterIsDefault).toBe(true);
 
     // A change to the preset list alone leaves it the default filter.
     dialog.movePreset(0, 1);
-    expect(view()).toMatchObject({ defaultFilter: true, presetsChanged: true });
+    expect(view()).toMatchObject({ filterIsDefault: true, presetsChanged: true });
     dialog.toggleTag("Beach", "include");
-    expect(view().defaultFilter).toBe(false);
+    expect(view().filterIsDefault).toBe(false);
   });
 });
 
@@ -1664,8 +1675,8 @@ describe("presets need a filter of their own", () => {
     dialog.typeNewPresetName("Mine");
     const unavailable = (reason: string) => ({ disabled: true, heldBy: null, reason });
     const noDefault = unavailable(DEFAULT_FILTER_PRESET_REASON);
-    // On None, Update says first that it has nothing to write into.
-    expect(view().actions).toMatchObject({ addPreset: noDefault, updatePreset: unavailable(NO_CHOSEN_PRESET_REASON) });
+    // On None, Update writes into the default filter, which the filter is already.
+    expect(view().actions).toMatchObject({ addPreset: noDefault, updatePreset: unavailable(DEFAULT_FILTER_ALREADY_REASON) });
     dialog.addPreset();
     dialog.updatePreset();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent"]);
@@ -2045,5 +2056,125 @@ describe("server events", () => {
     expect(view().sources).toHaveLength(2);
     expect(view()).toMatchObject({ unsaved: true });
     expect(view().working.onlyNeverPlayed).toBe(true);
+  });
+});
+
+describe("presets in a profile", () => {
+  it("names the active profile on a preset's update, so the server keeps its conditions on what the profile hides", async () => {
+    const { dialog, store, server } = setup([FAVORITES, RECENT]);
+    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
+    store.enterProfile(KIDS_PROFILE.id);
+    await dialog.open();
+    dialog.choosePreset(RECENT.id);
+    dialog.loadPreset();
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.updatePreset();
+    await dialog.apply();
+
+    const updates = server.requests.filter((request) => request.path === "/api/presets/preset-recent/update");
+    expect(updates.map((request) => request.body.profileId)).toEqual([KIDS_PROFILE.id]);
+  });
+});
+
+describe("the profile's default filter", () => {
+  /** The filter Update on None makes the default one here: only files without known loudness. */
+  const LOUDNESS = { ...createDefaultFilterState(), onlyKnownLoudness: true };
+
+  it("is what None loads, and Update on None writes the filter into it, until Apply saves it into the profile", async () => {
+    const { dialog, view, store, server, messages, library } = setup([FAVORITES]);
+    store.takeProfiles([MAIN_PROFILE]);
+    await dialog.open();
+    expect(view().actions.updatePreset).toEqual({ ...DISABLED, reason: DEFAULT_FILTER_ALREADY_REASON });
+
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    expect(view().actions.updatePreset).toEqual({ disabled: false, heldBy: null });
+    dialog.updatePreset();
+    expect(messages.at(-1)).toBe("Updated the default filter locally — Apply to save.");
+    expect(view()).toMatchObject({ unsaved: true, filterIsDefault: true, heading: "Preset: None" });
+    expect(view().actions.updatePreset).toEqual({ ...DISABLED, reason: DEFAULT_FILTER_ALREADY_REASON });
+    // A preset may not hold it, nor the built-in one, which the server refuses.
+    expect(view().actions.addPreset).toMatchObject({ disabled: true, reason: DEFAULT_FILTER_PRESET_REASON });
+    dialog.changeGeneral({ onlyKnownLoudness: false });
+    expect(view().actions.addPreset).toMatchObject({ disabled: true, reason: DEFAULT_FILTER_PRESET_REASON });
+    expect(view().heading).toBe("Preset: None*");
+    // The filter is the applied one again, and the default filter's change alone is still one to apply.
+    expect(view().unsaved).toBe(true);
+    dialog.loadPreset();
+    expect(view().working).toEqual(LOUDNESS);
+
+    await dialog.apply();
+    expect(server.requests.filter((request) => request.path === "/api/profiles/default/update").map((request) => request.body)).toEqual([
+      { defaultFilter: serializeFilterStateForApi(LOUDNESS), clientId: "client-1" }
+    ]);
+    expect(store.defaultFilter.value).toEqual(LOUDNESS);
+    expect(store.appliedFilter.value).toEqual(LOUDNESS);
+    expect(store.presetMenu.value.entries[0]!.label).toBe("None");
+    expect(view().unsaved).toBe(false);
+    expect(library.commitQuery).toHaveBeenCalled();
+  });
+
+  it("goes back to the saved one on Clear all and Discard changes", async () => {
+    const { dialog, view, store } = setup([FAVORITES]);
+    store.takeProfiles([MAIN_PROFILE]);
+    await dialog.open();
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.updatePreset();
+    dialog.clearAll();
+    expect(view().defaultFilter).toEqual(createDefaultFilterState());
+    expect(view().working).toEqual(createDefaultFilterState());
+    expect(view().unsaved).toBe(false);
+
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.updatePreset();
+    dialog.discardChanges();
+    expect(view().defaultFilter).toEqual(createDefaultFilterState());
+    expect(view().unsaved).toBe(false);
+  });
+
+  it("keeps the change unsaved and applies nothing when the server refuses it, saying why", async () => {
+    const { dialog, view, store, server, notices } = setup([FAVORITES]);
+    store.takeProfiles([MAIN_PROFILE]);
+    server.profileUpdateStatus = 400;
+    server.profileUpdateReason = "The default filter isn't a filter the server can read.";
+    await dialog.open();
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.updatePreset();
+    await dialog.apply();
+
+    expect(notices).toEqual(["Saving the default filter failed: The default filter isn't a filter the server can read."]);
+    expect(store.appliedFilter.value).toEqual(createDefaultFilterState());
+    expect(view()).toMatchObject({ unsaved: true, defaultFilter: LOUDNESS });
+  });
+
+  it("takes a renamed tag into the tab's default filter and its saved copy, so None stays None", async () => {
+    const { dialog, view, store } = setup([FAVORITES]);
+    store.takeProfiles([{ ...MAIN_PROFILE, defaultFilter: { excludedTags: ["Beach"] } }]);
+    await dialog.open();
+    dialog.loadPreset();
+    expect(view().filterIsDefault).toBe(true);
+
+    dialog.reviseTags((selected, excluded) => {
+      excluded.splice(0, excluded.length, ...excluded.map((tag) => (tag === "Beach" ? "Shore" : tag)));
+    });
+    expect(view().defaultFilter.excludedTags).toEqual(["Shore"]);
+    expect(view().savedDefaultFilter.excludedTags).toEqual(["Shore"]);
+    expect(view().filterIsDefault).toBe(true);
+    expect(view().actions.updatePreset).toEqual({ ...DISABLED, reason: DEFAULT_FILTER_ALREADY_REASON });
+  });
+
+  it("takes another device's change as the saved one, and the tab's own while it hasn't changed it", async () => {
+    const { dialog, view, store } = setup([FAVORITES]);
+    store.takeProfiles([MAIN_PROFILE]);
+    await dialog.open();
+    store.takeProfiles([{ ...MAIN_PROFILE, defaultFilter: serializeFilterStateForApi(LOUDNESS) }]);
+    expect(view()).toMatchObject({ defaultFilter: LOUDNESS, savedDefaultFilter: LOUDNESS });
+    // The device was on None, so its applied filter followed the new default.
+    expect(store.appliedFilter.value).toEqual(LOUDNESS);
+
+    const unplayed = { ...createDefaultFilterState(), onlyNeverPlayed: true };
+    dialog.changeGeneral({ onlyNeverPlayed: true, onlyKnownLoudness: false });
+    dialog.updatePreset();
+    store.takeProfiles([MAIN_PROFILE]);
+    expect(view()).toMatchObject({ defaultFilter: unplayed, savedDefaultFilter: createDefaultFilterState() });
   });
 });

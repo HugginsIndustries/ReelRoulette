@@ -110,6 +110,14 @@ describe("requestRoute", () => {
     expect(requestRoute("http://server/api/presets/reorder", { method: "POST" })).toBe("POST /api/presets/reorder");
   });
 
+  it("names a profile route's id as {profileId}, and not create's last part", () => {
+    for (const action of ["update", "delete"]) {
+      expect(requestRoute(`http://server/api/profiles/kids/${action}`, { method: "POST" })).toBe(`POST /api/profiles/{profileId}/${action}`);
+    }
+    expect(requestRoute("http://server/api/profiles/create", { method: "POST" })).toBe("POST /api/profiles/create");
+    expect(requestRoute("http://server/api/profiles")).toBe("GET /api/profiles");
+  });
+
   it("names a media route's token as {token}, so a log line never carries it", () => {
     expect(requestRoute("http://server/api/media/3f9a2c71-tok", { method: "GET" })).toBe("GET /api/media/{token}");
     expect(requestRoute("https://host/reelroulette/api/media/3f9a2c71-tok?x=1")).toBe("GET /api/media/{token}");

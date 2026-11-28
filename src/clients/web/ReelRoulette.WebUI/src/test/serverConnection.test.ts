@@ -1208,7 +1208,7 @@ describe("preset events", () => {
     const server = { presets: initial.slice() };
     const t = setup({ "GET /api/presets": () => json(server.presets) });
     const steps: string[] = [];
-    t.store.on("appliedPresetFollowed", () => steps.push(`followed ${t.store.appliedFilter.peek().selectedTags.join()}`));
+    t.store.on("appliedFilterFollowed", () => steps.push(`followed ${t.store.appliedFilter.peek().selectedTags.join()}`));
     t.connection.on("presetsReloaded", () => steps.push("presetsReloaded"));
     t.connection.start();
     await vi.advanceTimersByTimeAsync(0);

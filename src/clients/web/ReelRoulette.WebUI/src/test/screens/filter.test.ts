@@ -23,6 +23,7 @@ import {
   pointerDown,
   pointerMove,
   pointerUp,
+  MAIN_PROFILE,
   popupsShown,
   randomAnswer,
   ratingRequests,
@@ -2253,10 +2254,6 @@ describe("Presets tab", () => {
     await click(box("Only never played"));
     await showTab("Presets");
 
-    // On None it has nothing to write into, which it says, whatever the filter.
-    expect(dialogButton("Update preset").disabled).toBe(true);
-    expect(dialogButton("Update preset").title).toBe("Choose a preset to update.");
-
     await loadInDialog("Favorites");
     expect(dialogButton("Update preset").title).toBe('Preset "Favorites" already has this filter.');
     await click(box("Blacklisted"));
@@ -3063,15 +3060,15 @@ describe("presets need a filter of their own", () => {
     expect(button.title, button.id).toBe(title);
   }
 
-  it("Add Preset and Update are unavailable while the filter is the default, with why as their tooltip, and Update on None says it needs a preset", async () => {
+  it("Add Preset and Update are unavailable while the filter is the default, with why as their tooltip, and Update on None says it is the default filter already", async () => {
     await mountFilter([FAVORITES_PRESET]);
     await openDialog();
     await showTab("Presets");
     fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
     await settle();
     expectReason(addButton(), DEFAULT_REASON);
-    // On None, Update says first that it has nothing to write into.
-    expectReason(updateButton(), "Choose a preset to update.");
+    // On None, Update writes into the default filter, which the filter is already.
+    expectReason(updateButton(), "This is the default filter already.");
     await chooseInDialog("Favorites");
     expectReason(updateButton(), DEFAULT_REASON);
 
@@ -3080,7 +3077,7 @@ describe("presets need a filter of their own", () => {
     expectAvailable(addButton(), "Add preset");
     expectAvailable(updateButton(), "Update preset");
     await chooseInDialog("");
-    expectReason(updateButton(), "Choose a preset to update.");
+    expectAvailable(updateButton(), "Update default filter");
   });
 
   it("Add Preset and Update are unavailable while a preset has the filter, the chosen one included, naming it", async () => {
@@ -3434,5 +3431,37 @@ describe("menus on presets and sources", () => {
     await fingerPress(sourceRow(PHOTOS), 500);
     expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Only this source"]));
     expect(box(PHOTOS).checked).toBe(true);
+  });
+});
+
+describe("the profile's default filter", () => {
+  it("is what Update on None writes into, named Update default filter, and Apply saves it into the active profile", async () => {
+    const { server } = await mountFilter([FAVORITES_PRESET], (fake) =>
+      fake.fallback((call) => (call.path === "/api/profiles/default/update" ? json({ ...MAIN_PROFILE, defaultFilter: call.body.defaultFilter }) : null))
+    );
+    await openDialog();
+    await showTab("Presets");
+    const update = () => within(dialog()).getByRole("button", { name: /^Update/, hidden: true }) as HTMLButtonElement;
+    expect(update().getAttribute("aria-label")).toBe("Update default filter");
+    expect([update().disabled, update().title]).toEqual([true, "This is the default filter already."]);
+
+    await showTab("General");
+    await click(within(dialog()).getByLabelText("Only videos with known loudness"));
+    await showTab("Presets");
+    expect([update().disabled, update().title]).toEqual([false, "Update default filter"]);
+    await click(update());
+    expect(popupsShown()).toEqual(["Updated the default filter locally — Apply to save."]);
+    expect(update().disabled).toBe(true);
+    expect(dialog().querySelector("#filter-dialog-heading")!.textContent).toBe("Preset: None");
+
+    await apply();
+    await waitFor(() => expect(server.requests("POST", "/api/profiles/default/update")).toHaveLength(1));
+    expect(server.requests("POST", "/api/profiles/default/update")[0]!.body.defaultFilter.onlyKnownLoudness).toBe(true);
+    await waitFor(() => expect(selectedPresetLabel()).toBe("None"));
+
+    // Choosing a preset names the button for it again.
+    fireEvent.change(byId("filter-dialog-preset-select"), { target: { value: FAVORITES_PRESET.id } });
+    await settle();
+    expect(update().getAttribute("aria-label")).toBe("Update preset");
   });
 });

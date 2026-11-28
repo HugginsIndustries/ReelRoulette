@@ -1,17 +1,6 @@
 import { parseRating } from "../rating/rating";
-import type { ItemRatingChangedPayload } from "../types/serverContracts";
+import type { ItemRatingChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
-
-export interface ItemStateChangedPayload {
-  itemId?: string | null;
-  path?: string | null;
-  isFavorite?: boolean;
-  isBlacklisted?: boolean;
-  previousIsFavorite?: boolean | null;
-  previousIsBlacklisted?: boolean | null;
-  /** The device whose favorite or blacklist request made the change, when it sent one. */
-  clientId?: string | null;
-}
 
 export interface PlaybackRecordedPayload {
   itemId?: string | null;

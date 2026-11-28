@@ -8,6 +8,7 @@ import { createAppApi } from "../state/appApi";
 import { createAppStore, type ApiPreset, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
+import { KIDS_PROFILE, MAIN_PROFILE } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createTagEditor } from "../tags/tagEditor";
 import type { TagEditorModel } from "../tags/tagEditorModel";
@@ -102,6 +103,10 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     }
     server.posts.push({ path, body });
     steps.push(`post ${path}`);
+    const waiting = server.held.get(path);
+    if (waiting) {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    }
     if (path === "/api/tag-editor/model") {
       const ids: string[] = body?.itemIds ?? [];
       const reply = countedModel(server.model, server.items, ids);
@@ -115,10 +120,6 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
         throw new TypeError("Load failed");
       }
       return server.scanStatus === 200 ? reply200(server.scan) : refused(server.scanStatus);
-    }
-    const waiting = server.held.get(path);
-    if (waiting) {
-      await new Promise<void>((resolve) => waiting.push(resolve));
     }
     const failure = server.failures.get(path);
     if (failure === 0) {
@@ -1389,6 +1390,49 @@ describe("saving", () => {
 });
 
 describe("Auto Tag", () => {
+  it("drops the tab's unsaved changes and the kept scan on a profile switch, and a scan still running then shows nothing", async () => {
+    const context = setup();
+    const { editor, server, store } = context;
+    server.scan = SCAN;
+    await openOn(context);
+    editor.toggleTag("Bob", "add");
+    await editor.scan();
+    expect([context.view().savePending, context.view().autoTag.hasRun]).toEqual([true, true]);
+
+    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
+    store.enterProfile(KIDS_PROFILE.id);
+    await settle();
+    expect(context.view().savePending).toBe(false);
+    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
+
+    const replies: Array<() => void> = [];
+    server.held.set("/api/autotag/scan", replies);
+    const scanning = editor.scan();
+    await settle();
+    store.enterProfile(MAIN_PROFILE.id);
+    replies.forEach((reply) => reply());
+    await scanning;
+    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [], scanning: false });
+    // Each scan keeps to the profile active as it went.
+    expect(server.posts.filter((post) => post.path === "/api/autotag/scan").map((post) => post.body.profileId)).toEqual([undefined, KIDS_PROFILE.id]);
+  });
+
+  it("drops the kept scan when the active profile's sources change, keeping the tab's unsaved changes", async () => {
+    const context = setup();
+    const { editor, server, store } = context;
+    server.scan = SCAN;
+    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
+    store.enterProfile(KIDS_PROFILE.id);
+    await openOn(context);
+    editor.toggleTag("Bob", "add");
+    await editor.scan();
+    expect(context.view().autoTag.hasRun).toBe(true);
+
+    store.takeProfiles([MAIN_PROFILE, { ...KIDS_PROFILE, sourceIds: ["videos", "photos"] }]);
+    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
+    expect(context.view().savePending).toBe(true);
+  });
+
   const SCAN = {
     rows: [
       {

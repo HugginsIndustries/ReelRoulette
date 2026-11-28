@@ -141,7 +141,7 @@ Last milestone completed: M12n5
 
 ### M12n6 - Library Profiles
 
-- **Status**: 🚧 In Progress
+- **Status**: ✅ Complete
 - **Goal**: Each device chooses a profile from a picker in the header, a named view of the library that shows only the sources picked for it.
 - **Depends on**: Per-Preset Preset Writes, whose preset ids each profile remembers its preset by, Item Ratings, whose rating event gains the item's source id, Browser-Playable Filter, whose shared tab rule Add Profile and Edit Profile's tabs use, Random Pick Options, whose cycle route the profile's sources apply to, WebUI Multi-Select and Bulk Actions, whose ids-only query, selection, and bulk events follow the active profile, and WebUI Context Menus, whose menu and long press a picker row's menu uses.
 - **Design**: `docs/mockups/reelroulette/`.
@@ -173,7 +173,7 @@ Last milestone completed: M12n5
 | Mockup | ✅ Complete | The whole profiles design, including the tag, category, and preset visibility that Profile Tag and Preset Visibility builds, approved on a desktop browser, the iPad, and an Android phone. |
 | Server | ✅ Complete | Profiles and their sources in a new catalog schema step, the profile store, the profile's sources in the library query, its counts, random picks, library stats, and Auto Tag's scan, library stats without disabled sources, and `profilesChanged`. |
 | Contract | ✅ Complete | The profile routes, `profileId` on the scoped requests, `sourceId` on the item events, and `profilesChanged`, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
-| WebUI | ⏳ Planned | The header's profile button and picker, Add and Edit Profile's General and Sources tabs, switching, the per-device memory, the scoped tabs, and the profile rule for popups and notices. |
+| WebUI | ✅ Complete | The header's profile button and picker, Add and Edit Profile's General and Sources tabs, switching, the per-device memory, the scoped tabs, and the profile rule for popups and notices. |
 
 #### Mockup slice
 
@@ -412,6 +412,45 @@ Last milestone completed: M12n5
 - Other devices popups and the kept-folder notice leave out hidden sources' items and folders, and a bulk popup counts only the items it shows, in WebUI tests of the popups.
 - The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes, and a spot check on the user's phone.
+
+**Evidence**
+
+- The slice stayed one, in three commits: parts one to six of the plan, then each profile's default filter, then the docs and the mockup; splitting the default filter into a slice of its own was the other choice.
+- The preset update names the active profile, so the server, as Profile Tag and Preset Visibility's server side built it, keeps a preset's conditions on the sources the profile hides, which checking every listed source would otherwise drop.
+- `src/profiles/profiles.ts` loads the profile list as the server becomes ready and after each resync, takes `profilesChanged` and each write's answer, switches, falls back, and holds the picker's and the dialog's state; `src/profiles/profileModel.ts` and `src/profiles/profileColors.ts` hold the pure rules, and `src/ui/ProfilePicker.tsx`, `ProfileCircle.tsx`, `ProfileDialog.tsx`, and `ColorPicker.tsx` the components.
+- The store holds the profile list, the active profile, its sources, and its default filter, with `takeProfiles` and `enterProfile`, and sends `profileSwitched` and `profileSourcesChanged`, which the library, the Filter and Tags tabs, the Stats tab, and the Randomization tab follow.
+- `profiles.active` keeps the profile's name with its id, so a device whose profile was deleted while its page was closed can name it in the popup.
+- The first profile list writes `profiles.active` for a device that has none, so the default profile's filter has a key at the next page load; a screen test's page load now writes that one key.
+- The memory of each profile's filter waits until the profile list has loaded or failed, as well as presets, since before then the default filter isn't known.
+- The profile button shows once the profile list has loaded.
+- Profile writes wait for the server before the dialog closes, and a refusal keeps it open with the server's reason, a deviation from the mockup, which has no server and closes at once, since the WebUI's writes are API-first.
+- Edit Profile closes when its profile leaves the list, as after another device deletes it.
+- A switch ends a selection itself, not through the query's match, since the first profile list gives a device the default profile's id after its first query, which isn't another profile.
+- A switch also loads the Randomization tab's cycle numbers again while it shows, and a change to the active profile's sources starts the library over and loads the Stats tab and the cycle again, as the mockup's tabs follow it.
+- An Auto Tag scan still running at a switch, or at a change to the active profile's sources, drops its rows, which were for the old sources.
+- A bulk Other devices popup counts the items the batch changed that the profile shows, in every profile, so the number means the same thing everywhere, and a batch that changed none pops up nothing, since the server's count also covers items that already had the state, which carry no source; keeping the server's count while the profile shows every source was the other choice.
+- None, Load on None, the Library tab's None, and Clear all take the profile's default filter through a required parameter of the filter model's preset functions, and `isDefaultFilter` now names only the built-in filter, which the server refuses as a preset.
+- Add Preset and Update stay disabled on the built-in filter as well as the profile's, since the server refuses a preset holding the built-in one; the mockup checked only the profile's, so its `presetReason` now checks both, for that technical reason.
+- A device on None follows its profile's new default filter from another device, as a device follows its applied preset's new filter, which `appliedPresetFollowed`, renamed `appliedFilterFollowed`, now covers.
+- Apply saves the default filter after the preset writes and applies the filter before the store takes the saved profile, so the device on None doesn't also follow its own change.
+- The Filter tab's section strip became `src/ui/TextTabs.tsx`, which the dialog shares, and the bell list's placement became `placeUnder` in `src/ui/placement.ts`, which the picker shares.
+- `NOW_PLAYING_MAX_CHARS` and `truncateName` are gone, and the now-playing view's `title`, which only repeated the name, with them.
+- The dialog's text tabs and color button override the `.app-dialog button` style, and the color picker its quick picks and random button, since the app styles every button in a dialog, which the mockup doesn't.
+- A 401's `last.log` route names a profile id as `{profileId}`, as it names a preset id.
+- The implementer that built the color picker found that `.app-dialog` sets nothing that would make the fixed popover place against the dialog, and that the dialog needs the picker's flagged state for its General badge, which `onFlaggedChange` gives.
+- New tests: `screens/profiles.test.ts`, which mounts the whole page as the Filter, Library, and Stats screen tests do, for the button, the picker, its row menus, the dialog, switching, the page refresh, the fallback, the scoped tabs, and the popups; `screens/colorPicker.test.tsx` and `profileColors.test.ts` for the color picker; Escape's order in `screens/keyboard.test.ts`; the store's profile memory in `appStore.test.ts`; the default filter in `filterDialog.test.ts`, `filterStateModel.test.ts`, and `screens/filter.test.ts`; and each scoped request in `randomPick.test.ts`, `libraryQuerySession.test.ts`, `tagEditor.test.ts`, and `screens/tags.test.ts`.
+- Each guarded behavior broken on its own, 64 breaks restored from copies under `artifacts/scratch/`, failed its tests (measured); four that first passed, the memory gate, the Stats reload, the selection's end, and a default filter changed alone counting as unsaved, got tighter tests that then failed broken.
+- The button, picker, row-menu, dialog, and scoped-tab criteria are covered in `screens/profiles.test.ts`, in place of the Header, profile dialog, Filter, Library, and Stats screen tests the Acceptance names.
+- The review found that a None record went stale once another device changed the profile's default filter, so a profile on None with its default filter now keeps no record, which reads as its default filter as it is then.
+- The review found that a tag rename or delete left profiles' default filters naming the old tag: the server's rename and delete handlers rewrite each default filter through `FilterTagRevision`, which presets now share, inside `WriteTrackingVisibility`, which publishes one `profilesChanged` when hiding or a default filter changed, and the WebUI takes the tag into each profile's default filter and remembered filter (`reviseFilterTags`) and the Filter tab's default filter and its saved copy.
+- The review's other fixes: one `GET /api/sources` loader (`state/sourceList.ts`) shared by the Filter tab, the Library tab, and the profile dialog; one `takeSavedProfile` for Edit Profile's save and the Filter tab's Apply, with the overtaken-load guard counted in the store; Edit Profile closing on any list that lacks its profile; the generated `ItemStateChangedPayload` and `LibraryIdsQueryRequest` types; the Library and Stats tabs leaving out item events in hidden sources; Auto Tag's scan cleared on a change to the profile's sources; and the dialog's tabs at 1rem on a phone on its side.
+- The Stats tab still loads again for a change to the playing file in a hidden source, since its current file shows that item, which the review's rule for item events in hidden sources would otherwise leave stale.
+- New tests for the review's fixes: the stale None record, a saved profile and an overtaken load, and renamed tags in `appStore.test.ts`; renames and deletes in profiles' default filters in `LibraryProfileVisibilityTests` and the Tags screen tests; the Filter tab's renamed default filter and the preset update's `profileId` in `filterDialog.test.ts`; the shared loader in `sourceList.test.ts`; hidden item events, the playing file's exception, Edit Profile closing, and a scan in Kids in `screens/profiles.test.ts`; and the scan cleared on new sources in `tagEditor.test.ts`.
+- Each of the review fixes' guarded behaviors broken on its own, 21 more breaks restored from copies under `artifacts/scratch/`, failed its tests (measured); two that first passed, Edit Profile's close and the Library's rating events under the default sort, got tighter tests that then failed broken.
+- The second review's fixes: a tag's move to another category, which the WebUI sends as a rename to the same name, rewrites no preset or default filter and publishes nothing, since `FilterTagRevision` skips a value that already is the new name, while a rename that only changes the case still rewrites; tests show that move publishing no `profilesChanged`, one rename that changes a hidden tag and a default filter publishing once, and the Filter tab's Apply of a default filter keeping it when a profile list load it overtook answers with the older one.
+- Those four guarded behaviors broken on their own failed their tests (measured); the Filter tab's test first passed broken, since a device on None followed the older list back, and now checks the library's query.
+- `npm run verify` passes, 2,691 tests, `dotnet build ReelRoulette.sln` and `dotnet test ReelRoulette.sln` pass, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
+- `CONTEXT.md` has a Profiles section and the Filter tab's, Library tab's, Stats tab's, popups', and Escape's profile rules, `docs/domain-inventory.md` the new modules, `CHANGELOG.md` a Profiles bullet and a WebUI header bullet in place of its earlier one on the shortened file name, and the testing checklist the two Release checks.
 
 #### Release checks
 

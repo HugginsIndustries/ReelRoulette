@@ -3,6 +3,7 @@ import { HttpStatusError, requestFailure, UnauthorizedError } from "../api/serve
 import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
 import type { LoudnessNormalization } from "../playback/loudnessNormalization";
 import { playingFileName } from "../playback/nowPlaying";
+import { showsSource } from "../profiles/profileModel";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
@@ -54,6 +55,11 @@ export interface StatsTabOptions {
 }
 
 const EXACT_TIMES_KEY = "stats.exactTimes";
+
+/** The library stats, whose totals count the profile with `profileId`'s sources, or every source without one. */
+function statsPath(profileId: string | null): string {
+  return profileId === null ? "/api/library/stats" : `/api/library/stats?profileId=${encodeURIComponent(profileId)}`;
+}
 
 interface LoadedItem {
   itemId: string;
@@ -137,7 +143,7 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     const itemId = store.current.peek()?.itemId || null;
     try {
       const [loadedStats, rawItem] = await Promise.all([
-        api.getJson("/api/library/stats") as Promise<LibraryStats>,
+        api.getJson(statsPath(store.activeProfileId.peek())) as Promise<LibraryStats>,
         itemId ? readItem(itemId) : Promise.resolve(null),
         // The tags show by name without the catalog, so a catalog that fails to load doesn't fail the tab.
         tagCatalog.ensureLoaded().catch(() => {})
@@ -175,13 +181,24 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     lastPlayedChanged.value += 1;
     request();
   });
-  connection.on("itemStateChanged", request);
-  connection.on("bulkItemStateChanged", request);
-  connection.on("itemRatingChanged", request);
-  connection.on("bulkItemRatingChanged", request);
+  // An item in a source the active profile hides changes neither its totals nor, unless it plays, the current file.
+  const affects = (item: { itemId?: string | null; sourceId?: string | null } | null | undefined) =>
+    !!item && (showsSource(store.profileSourceIds.peek(), item.sourceId) || item.itemId === store.current.peek()?.itemId);
+  const requestFor = (payload: { itemId?: string | null; sourceId?: string | null } | null | undefined) => {
+    if (affects(payload)) request();
+  };
+  const requestForAny = (payload: { items?: readonly { itemId?: string | null; sourceId?: string | null }[] } | null | undefined) => {
+    if ((payload?.items ?? []).some(affects)) request();
+  };
+  connection.on("itemStateChanged", requestFor);
+  connection.on("bulkItemStateChanged", requestForAny);
+  connection.on("itemRatingChanged", requestFor);
+  connection.on("bulkItemRatingChanged", requestForAny);
   connection.on("itemsRemoved", request);
-  // The library totals count only enabled sources.
+  // The library totals count only enabled sources, and of those only the active profile's.
   connection.on("sourceStateChanged", request);
+  store.on("profileSwitched", request);
+  store.on("profileSourcesChanged", request);
   connection.on("itemTagsChanged", request);
   connection.on("tagCatalogChanged", request);
   connection.on("refreshCompleted", request);

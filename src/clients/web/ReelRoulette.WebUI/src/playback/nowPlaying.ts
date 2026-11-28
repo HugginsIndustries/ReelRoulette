@@ -8,15 +8,11 @@ export interface NowPlayingItem {
 }
 
 export interface NowPlayingView {
-  /** The file name, shortened to fit the header. */
+  /** The file name, whole, which the header's ellipsis cuts where it doesn't fit, and its tooltip shows. */
   name: string;
-  /** The full file name, shown as a tooltip. */
-  title: string;
   /** The duration as m:ss, or h:mm:ss from an hour, or empty when it is not known. */
   duration: string;
 }
-
-const NOW_PLAYING_MAX_CHARS = 45;
 
 /** Whole seconds, or 0 for an unknown time, as a video's `Infinity` length is. */
 function wholeSeconds(seconds: number | null | undefined): number {
@@ -63,22 +59,13 @@ export function playingFileName(item: Pick<NowPlayingItem, "id" | "displayName">
   return basenameFromPath(item.displayName || item.id);
 }
 
-/** `name` cut to `maxChars`, ending in "…" where it was cut. */
-export function truncateName(name: string | null | undefined, maxChars: number): string {
-  const text = String(name || "");
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
-}
-
 /** What the now-playing line shows for an item, or null before anything has played. */
 export function nowPlayingView(item: NowPlayingItem | null | undefined): NowPlayingView | null {
   if (!item) {
     return null;
   }
-  const title = playingFileName(item);
   return {
-    name: truncateName(title, NOW_PLAYING_MAX_CHARS),
-    title,
+    name: playingFileName(item),
     duration: item.durationSeconds != null ? formatPlaybackTime(item.durationSeconds) : ""
   };
 }

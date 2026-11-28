@@ -1,0 +1,241 @@
+import { useId, useRef, useState } from "preact/hooks";
+import { SOURCE_OFF_REASON, SOURCES_PROBLEM, sourceLabel, type FilterSource } from "../filter/filterDialogModel";
+import { HEX_COLOR_PROBLEM, randomProfileColor } from "../profiles/profileColors";
+import { profileNameProblem, type Profile } from "../profiles/profileModel";
+import type { ProfileDialogTarget } from "../profiles/profiles";
+import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
+import { useApp } from "./appContext";
+import { ColorPicker } from "./ColorPicker";
+import { Dialog } from "./Dialog";
+import { HeldButton, useFieldValidation, ValidatedField } from "./FieldValidation";
+import { ProfileCircle } from "./ProfileCircle";
+import { TextTabs } from "./TextTabs";
+
+type ProfileTab = "general" | "sources";
+type ProfileField = "name" | "color" | "sources";
+
+/** The fields Save needs, in order: any problem in one disables it, since each is a field of the dialog Save is in. */
+const FIELDS: readonly ProfileField[] = ["name", "color", "sources"];
+
+/** Add Profile or Edit Profile, while one shows. */
+export function ProfileDialogHost() {
+  const { profiles } = useApp();
+  const target = profiles.dialog.value;
+  return target ? <ProfileDialog key={target.kind === "edit" ? target.id : "add"} target={target} /> : null;
+}
+
+/**
+ * The source checks as they start: every listed source for Add Profile and a profile that follows all sources, so
+ * choosing "Only these sources" starts from all of them, or the profile's chosen list, by id lower-cased.
+ */
+function startingChecks(own: Profile | null): ReadonlySet<string> | "all" {
+  return !own || own.isDefault || own.followsAllSources ? "all" : new Set(own.sourceIds.map((id) => id.toLowerCase()));
+}
+
+/**
+ * Add Profile and Edit Profile: one in-app dialog whose General and Sources pages are text tabs of the shared tab rule.
+ * General holds the name, under the field validation pattern, flagged when another profile has it, and the color, from
+ * the color picker its color button opens, which starts Add Profile on a random color clearly different from the other
+ * profiles'. Sources holds all of them, following newly added ones, or a chosen list, of every source, those turned off
+ * on the server too. A page holding a flagged field shows the tab's badge, and any problem disables Save. Edit Profile
+ * has a red Delete that asks first. The default profile's has only the General fields, and no Delete.
+ */
+function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
+  const { store, profiles } = useApp();
+  const list = store.profiles.value ?? [];
+  const own = target.kind === "edit" ? (list.find((profile) => profile.id === target.id) ?? null) : null;
+  const tabs = !own?.isDefault;
+  const id = useId();
+  const nameInput = useRef<HTMLInputElement>(null);
+  const colorButton = useRef<HTMLButtonElement>(null);
+  const [name, setName] = useState(own?.name ?? "");
+  const [color, setColor] = useState(() => own?.color ?? randomProfileColor(list.map((profile) => profile.color)));
+  const [colorOpen, setColorOpen] = useState(false);
+  const [colorFlagged, setColorFlagged] = useState(false);
+  const [followsAll, setFollowsAll] = useState(!own || own.isDefault || own.followsAllSources);
+  const [checks, setChecks] = useState(() => startingChecks(own));
+  const [tab, setTab] = useState<ProfileTab>("general");
+  const sources = store.sources.value ?? [];
+  const checked = (source: FilterSource) => checks === "all" || checks.has(source.id.toLowerCase());
+  const chosen = sources.filter(checked);
+
+  const problems: Record<ProfileField, FieldProblem | null> = {
+    name: profileNameProblem(name, list, own?.id ?? null),
+    color: colorFlagged ? { message: HEX_COLOR_PROBLEM } : null,
+    sources: tabs && !followsAll && chosen.length === 0 ? { message: SOURCES_PROBLEM } : null
+  };
+  const saveDisabled = actionBlock(FIELDS, problems, FIELDS).disabled || profiles.saving.value;
+  const others = list.filter((profile) => profile.id !== own?.id).map((profile) => profile.color);
+
+  function showTab(next: ProfileTab): void {
+    setColorOpen(false);
+    setTab(next);
+  }
+
+  function toggleSource(source: FilterSource, on: boolean): void {
+    const next = new Set(sources.filter(checked).map((each) => each.id.toLowerCase()));
+    if (on) {
+      next.add(source.id.toLowerCase());
+    } else {
+      next.delete(source.id.toLowerCase());
+    }
+    setChecks(next);
+  }
+
+  function save(): void {
+    if (saveDisabled) {
+      return;
+    }
+    void profiles.save(target, { name: name.trim(), color, followsAllSources: followsAll, sourceIds: chosen.map((source) => source.id) });
+  }
+
+  return (
+    <Dialog
+      labelledBy={`${id}-title`}
+      class={tabs ? "app-dialog profile-dialog has-tabs" : "app-dialog profile-dialog"}
+      onCancel={() => profiles.closeDialog()}
+      initialFocus={nameInput}
+      selectInitial
+    >
+      <div class="dialog-body">
+        <h3 id={`${id}-title`}>{own ? "Edit Profile" : "Add Profile"}</h3>
+        {tabs ? (
+          <TextTabs
+            class="profile-tabstrip"
+            label="Profile sections"
+            tabs={[
+              { tab: "general", label: "General", problem: isFlagged(problems.name) || colorFlagged },
+              { tab: "sources", label: "Sources", problem: isFlagged(problems.sources) }
+            ]}
+            active={tab}
+            onShow={showTab}
+          />
+        ) : null}
+        <div class="profile-pages themed-scrollbar">
+          <div class="profile-page" hidden={tab !== "general"}>
+            <label class="profile-field-label" for={`${id}-name`}>
+              Name
+            </label>
+            <ValidatedField problem={problems.name} flagged={isFlagged(problems.name)} controlRef={nameInput}>
+              {(control) => (
+                <input
+                  {...control}
+                  type="text"
+                  id={`${id}-name`}
+                  autocomplete="off"
+                  value={name}
+                  onInput={(event) => setName(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.isComposing) {
+                      event.preventDefault();
+                      save();
+                    }
+                  }}
+                />
+              )}
+            </ValidatedField>
+            <span class="profile-field-label">Color</span>
+            <button
+              type="button"
+              ref={colorButton}
+              class={colorOpen ? "profile-color-btn is-open" : "profile-color-btn"}
+              title="Choose a color"
+              onClick={() => setColorOpen((open) => !open)}
+            >
+              <ProfileCircle name={name} color={color} />
+              <span class="profile-color-value">{color}</span>
+            </button>
+            <ColorPicker
+              open={colorOpen}
+              anchor={colorButton}
+              color={color}
+              onChange={setColor}
+              onClose={() => setColorOpen(false)}
+              pickRandom={(current) => randomProfileColor([...others, current])}
+              onFlaggedChange={setColorFlagged}
+            />
+            {tabs ? null : <p class="filter-hint">The default profile always shows every source, tag, and preset.</p>}
+          </div>
+          {tabs ? (
+            <div class="profile-page" hidden={tab !== "sources"}>
+              <div class="choice-stack">
+                <label>
+                  <input type="radio" name={`${id}-sources`} checked={followsAll} onChange={() => setFollowsAll(true)} />
+                  <span>
+                    All sources<small>Sources added later show too.</small>
+                  </span>
+                </label>
+                <label>
+                  <input type="radio" name={`${id}-sources`} checked={!followsAll} onChange={() => setFollowsAll(false)} />
+                  <span>Only these sources</span>
+                </label>
+              </div>
+              <fieldset class="profile-sources" disabled={followsAll}>
+                <div class="setting-sub">
+                  <SourceChecks sources={sources} checked={checked} problem={problems.sources} onToggle={toggleSource} />
+                </div>
+              </fieldset>
+            </div>
+          ) : null}
+        </div>
+        <div class="dialog-actions">
+          {own && !own.isDefault ? (
+            <button type="button" class="btn-danger" onClick={() => void profiles.confirmDelete(own.id)}>
+              Delete
+            </button>
+          ) : null}
+          <span class="dialog-spacer" />
+          <button type="button" onClick={() => profiles.closeDialog()}>
+            Cancel
+          </button>
+          <HeldButton id="profile-save" disabled={saveDisabled} heldReason={null} onClick={save}>
+            Save
+          </HeldButton>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Every source, each a checkbox, checked together: with none checked the field is flagged, its icon just after the
+ * first source's label. A source turned off on the server can be chosen, and says so as its tooltip.
+ */
+function SourceChecks({
+  sources,
+  checked,
+  problem,
+  onToggle
+}: {
+  sources: readonly FilterSource[];
+  checked: (source: FilterSource) => boolean;
+  problem: FieldProblem | null;
+  onToggle: (source: FilterSource, on: boolean) => void;
+}) {
+  const pair = useFieldValidation<HTMLInputElement>({ problem, flagged: isFlagged(problem) });
+  return (
+    <>
+      {sources.map((source, index) => {
+        const row = (
+          <label key={source.id} title={source.isEnabled === false ? SOURCE_OFF_REASON : undefined}>
+            <input
+              {...(index === 0 ? pair.control : pair.partner)}
+              type="checkbox"
+              checked={checked(source)}
+              onChange={(event) => onToggle(source, event.currentTarget.checked)}
+            />{" "}
+            {sourceLabel(source)}
+          </label>
+        );
+        return index === 0 ? (
+          <span key={source.id} class="vfield vfield-after">
+            {row}
+            {pair.mark}
+          </span>
+        ) : (
+          row
+        );
+      })}
+    </>
+  );
+}

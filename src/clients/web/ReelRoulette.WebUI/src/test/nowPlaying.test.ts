@@ -50,22 +50,17 @@ describe("nowPlaying", () => {
   it("shows the display name's file name, falling back to the path, with the duration when known", () => {
     expect(nowPlayingView({ id: "C:\\media\\clip.mp4", displayName: "clip.mp4", durationSeconds: 125 })).toEqual({
       name: "clip.mp4",
-      title: "clip.mp4",
       duration: "2:05"
     });
     expect(nowPlayingView({ id: "/media/film.mkv", displayName: "film.mkv", durationSeconds: 6517 })?.duration).toBe("1:48:37");
     expect(nowPlayingView({ id: "/mnt/media/photo.jpg", displayName: "", durationSeconds: null })).toEqual({
       name: "photo.jpg",
-      title: "photo.jpg",
       duration: ""
     });
   });
 
-  it("shortens a name over 45 characters with \"…\" and keeps the full name as the title", () => {
+  it("gives a long name whole, for the header's ellipsis to cut", () => {
     const longName = `${"b".repeat(50)}.mkv`;
-    const view = nowPlayingView({ id: longName, displayName: longName });
-    expect(view?.name).toBe(`${"b".repeat(44)}…`);
-    expect(view?.name).toHaveLength(45);
-    expect(view?.title).toBe(longName);
+    expect(nowPlayingView({ id: longName, displayName: longName })?.name).toBe(longName);
   });
 });

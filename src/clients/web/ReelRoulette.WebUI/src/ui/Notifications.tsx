@@ -6,7 +6,7 @@ import { useApp } from "./appContext";
 import { useLightDismiss } from "./LightDismiss";
 import { inContextMenu, useMenuSurface } from "./Menu";
 import type { MenuGroups } from "./menuModel";
-import { keepInside } from "./placement";
+import { placeUnder } from "./placement";
 
 /** How far a swipe on a touch screen has to go, to either side, to close a popup. */
 const SWIPE_CLOSE_PX = 64;
@@ -228,10 +228,11 @@ export function NotificationList() {
     const element = list.current;
     if (!anchor || !element) return;
     const width = element.offsetWidth || Math.min(380, window.innerWidth - 16);
-    const left = anchor.left < window.innerWidth / 2 ? anchor.left : anchor.right - width;
-    element.style.left = `${keepInside(left, width, window.innerWidth)}px`;
-    element.style.top = `${Math.round(anchor.bottom + 6)}px`;
-    element.style.maxHeight = `${Math.max(220, Math.round(window.innerHeight - anchor.bottom - 18))}px`;
+    const edge = anchor.left < window.innerWidth / 2 ? "left" : "right";
+    const { left, top, maxHeight } = placeUnder(anchor, width, { width: window.innerWidth, height: window.innerHeight }, edge);
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    element.style.maxHeight = `${maxHeight}px`;
   }
 
   // Closing the list, however it closes, leaves focus on the page rather than on a control it hides.

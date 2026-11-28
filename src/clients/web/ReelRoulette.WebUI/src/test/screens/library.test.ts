@@ -31,6 +31,11 @@ import {
   popupsShown,
   presetSelect,
   randomAnswer,
+  KIDS_PROFILE,
+  MAIN_PROFILE,
+  profileList,
+  rememberedFilter,
+  rememberFilter,
   REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
@@ -1385,7 +1390,8 @@ describe("tiles", () => {
     await openLibrary();
     await click(tile("item-1")!);
 
-    expect(storageKeys(localStorage)).toEqual(["rr_clientId", "rr_device.library.sort", "rr_device.panel.open", "rr_device.panel.tab"]);
+    // The first profile list keeps the default profile as the device's active one.
+    expect(storageKeys(localStorage)).toEqual(["rr_clientId", "rr_device.library.sort", "rr_device.panel.open", "rr_device.panel.tab", "rr_device.profiles.active"]);
     expect(storageKeys(sessionStorage)).toEqual(["rr_sessionId"]);
   });
 });
@@ -1479,7 +1485,6 @@ const SOURCES = [
   { id: "source-3", rootPath: "C:\\media\\archive", displayName: "Archive", isEnabled: false }
 ];
 
-const REMEMBERED_FILTER_KEY = "rr_device.filter.applied";
 
 describe("controls", () => {
   it("show Choose preset and Sort as their only dropdowns, with no randomization dropdown", async () => {
@@ -2023,9 +2028,10 @@ describe("selection", () => {
     expect(barButton("Select all").disabled).toBe(false);
   });
 
-  it("a search, filter, or preset change ends selection, and a sort change keeps it", async () => {
+  it("a search, filter, preset, or profile change ends selection, and a sort change keeps it", async () => {
     const { library } = await mountLibrary(libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () => json([ALL_FAVORITES_PRESET]));
+      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, KIDS_PROFILE])));
     });
     await openLibrary();
     await click(check("item-1"));
@@ -2041,6 +2047,14 @@ describe("selection", () => {
     await click(check("item-1"));
     await pickPreset("preset-favorites");
     expect(selecting()).toBe(false);
+
+    // Kids starts on the default filter, so only the profile changes.
+    await pickPreset("");
+    await click(check("item-1"));
+    await click(document.getElementById("profile-btn")!);
+    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Kids"))!);
+    expect(selecting()).toBe(false);
+    await waitFor(() => expect(library.queries().at(-1)).toMatchObject({ profileId: "kids" }));
   });
 
   it("removed items leave the selection, which ends when none are left", async () => {
@@ -2403,10 +2417,11 @@ describe("bulk actions", () => {
 
     expect(badges()).toEqual(["thumb_down"]);
     expect(popupsShown()).toEqual([`Blacklisted ${grouped(ANSWERED)} items.`]);
-    // Another device's same event pops up, so only the client id keeps this device's own quiet.
+    // Another device's same event pops up, so only the client id keeps this device's own quiet. It counts the items
+    // the change changed.
     page.stream().emit("bulkItemStateChanged", 6, event("another-client"));
     await flush();
-    expect(otherDevicePopups()).toEqual([`Blacklisted ${grouped(ANSWERED)} items on another device`]);
+    expect(otherDevicePopups()).toEqual(["Blacklisted 1 item on another device"]);
   });
 
   it("the tiles take Add to favorites clearing a blacklisting from this device's own bulk event", async () => {
@@ -2841,7 +2856,7 @@ describe("memory", () => {
       server.on("GET", "/api/presets", () => json([BEACH_PRESET]));
     });
     await pickPreset("preset-beach");
-    expect(JSON.parse(localStorage.getItem(REMEMBERED_FILTER_KEY)!)).toMatchObject({ presetId: "preset-beach", unchanged: true });
+    expect(rememberedFilter()).toMatchObject({ presetId: "preset-beach", unchanged: true });
 
     const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, selectedTags: ["Shore"] } };
     const second = await refresh(page, libraryItems(3), (server) => {
@@ -2861,14 +2876,11 @@ describe("memory", () => {
   });
 
   it("keeps a changed filter's tags as remembered, starred, as the open page keeps a tag no item held", async () => {
-    localStorage.setItem(
-      REMEMBERED_FILTER_KEY,
-      JSON.stringify({
-        filter: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [], onlyNeverPlayed: true },
-        presetId: "preset-beach",
-        unchanged: false
-      })
-    );
+    rememberFilter({
+      filter: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [], onlyNeverPlayed: true },
+      presetId: "preset-beach",
+      unchanged: false
+    });
     const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, selectedTags: ["Shore"] } };
     const { library } = await mountLibrary(libraryItems(3), (server) => server.on("GET", "/api/presets", () => json([shore])));
     await waitFor(() => expect(selectedPresetLabel()).toBe("Beach*"));
@@ -2876,14 +2888,11 @@ describe("memory", () => {
   });
 
   it("sends a remembered source as it was, and counts it out of the sources there are now", async () => {
-    localStorage.setItem(
-      REMEMBERED_FILTER_KEY,
-      JSON.stringify({
-        filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-gone"] },
-        presetId: null,
-        unchanged: false
-      })
-    );
+    rememberFilter({
+      filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-gone"] },
+      presetId: null,
+      unchanged: false
+    });
     const { library } = await mountLibrary(libraryItems(3), (server) => server.on("GET", "/api/sources", () => json(SOURCES)));
     expect(library.queries()[0].filterState.includedSourceIds).toEqual(["source-gone"]);
     await openLibrary();
@@ -2938,14 +2947,11 @@ describe("kept sources", () => {
   });
 
   it("names several folders in one notice from the source list already loaded", async () => {
-    localStorage.setItem(
-      REMEMBERED_FILTER_KEY,
-      JSON.stringify({
-        filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] },
-        presetId: null,
-        unchanged: false
-      })
-    );
+    rememberFilter({
+      filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] },
+      presetId: null,
+      unchanged: false
+    });
     const { page, server } = await mountLibrary(libraryItems(3), (fake) => fake.on("GET", "/api/sources", () => json(SOURCES)));
     await waitFor(() => expect(server.requests("GET", "/api/sources")).toHaveLength(1));
 
@@ -2966,14 +2972,11 @@ describe("kept sources", () => {
   });
 
   it("loads the source list again when it lacks a kept source, and leaves out a source it still lacks", async () => {
-    localStorage.setItem(
-      REMEMBERED_FILTER_KEY,
-      JSON.stringify({
-        filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-2"] },
-        presetId: null,
-        unchanged: false
-      })
-    );
+    rememberFilter({
+      filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-2"] },
+      presetId: null,
+      unchanged: false
+    });
     // The Filters line loads the list before Movies is added.
     let listed = [SOURCES[1]!];
     const { page, server } = await mountLibrary(libraryItems(3), (fake) => fake.on("GET", "/api/sources", () => json(listed)));

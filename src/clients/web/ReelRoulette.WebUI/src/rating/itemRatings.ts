@@ -3,6 +3,7 @@ import { requestWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import { basenameFromPath } from "../playback/nowPlaying";
+import { showsSource, shownChangeCount } from "../profiles/profileModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import type { ServerConnection } from "../state/serverConnection";
@@ -41,7 +42,7 @@ export interface ItemRatings {
 }
 
 export interface ItemRatingsOptions {
-  store: Pick<AppStore, "identity" | "current">;
+  store: Pick<AppStore, "identity" | "current" | "profileSourceIds">;
   api: Pick<AppApi, "post">;
   connection: Pick<ServerConnection, "on">;
   dialogs: Pick<Dialogs, "notice">;
@@ -61,9 +62,9 @@ function changeText(rating: number | null): string {
   return rating === null ? "Rating cleared" : `Rated ${ratingText(rating)}`;
 }
 
-/** The Other devices popup for a rating set, or cleared, on several items at once. */
-function bulkRatingText(payload: BulkItemRatingChangedPayload): string {
-  const items = countText(payload.count, "item");
+/** The Other devices popup for a rating set, or cleared, on `count` items at once. */
+function bulkRatingText(payload: BulkItemRatingChangedPayload, count: number): string {
+  const items = countText(count, "item");
   const rating = parseRating(payload.rating);
   return rating === null
     ? `Cleared the rating on ${items} on another device`
@@ -144,8 +145,9 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
     keepConfirmed(itemId, rating);
     changed();
     // This device's own change already said so, as Your actions. An event without a client id counts as another
-    // device's. Its own key keeps it from replacing another device's favorite popup for the same file.
-    if (payload.clientId && payload.clientId === store.identity.clientId) {
+    // device's. Its own key keeps it from replacing another device's favorite popup for the same file. An item in a
+    // source the active profile hides doesn't pop up.
+    if ((payload.clientId && payload.clientId === store.identity.clientId) || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) {
       return;
     }
     notifications.notify({
@@ -161,11 +163,13 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
       keepConfirmed(item.itemId, parseRating(item.rating));
     }
     changed();
-    // As for one item's change, this device's own batch already said so, and one without a client id is another's.
-    if (payload.clientId && payload.clientId === store.identity.clientId) {
+    // As for one item's change, this device's own batch already said so, and one without a client id is another's. It
+    // counts only the items it changed that the active profile shows, and with none it doesn't pop up.
+    const count = shownChangeCount(payload.items ?? [], store.profileSourceIds.peek());
+    if ((payload.clientId && payload.clientId === store.identity.clientId) || count === 0) {
       return;
     }
-    notifications.notify({ kind: "devices", text: bulkRatingText(payload), key: "sync-bulk-rating" });
+    notifications.notify({ kind: "devices", text: bulkRatingText(payload, count), key: "sync-bulk-rating" });
   });
   // Events may have been missed, so the ratings they brought may be out of date; the reads that follow have them.
   connection.on("resyncRequired", () => {

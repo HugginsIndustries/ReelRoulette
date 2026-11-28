@@ -6,6 +6,8 @@ export type RefreshStages = components["schemas"]["RefreshStages"];
 /** `refreshStatusChanged`: the refresh's whole status, sent on every change. */
 export type RefreshStatusChangedPayload = components["schemas"]["RefreshStatusChangedPayload"];
 export type RefreshKeptSource = components["schemas"]["RefreshKeptSource"];
+/** `itemStateChanged` as the WebUI reads it, each field optional: the item's favorite and blacklist, and the ones before. */
+export type ItemStateChangedPayload = Partial<components["schemas"]["ItemStateChangedPayload"]>;
 /** `itemRatingChanged` as the WebUI reads it, each field optional: the item's rating and the one before, in stars. */
 export type ItemRatingChangedPayload = Partial<components["schemas"]["ItemRatingChangedPayload"]>;
 /** `bulkItemStateChanged`: one favorite or blacklist change to several items, listing only the items it changed. */

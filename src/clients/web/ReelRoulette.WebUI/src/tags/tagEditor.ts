@@ -1,4 +1,4 @@
-import { signal, type ReadonlySignal } from "@preact/signals";
+import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import { noticeRequestFailure, refusalError, requestFailure, UnauthorizedError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import type { FilterDialog } from "../filter/filterDialog";
@@ -599,9 +599,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
     const applied = cloneFilterState(store.appliedFilter.peek());
     const filterChanged = retargetTagFilter(applied.selectedTags, applied.excludedTags, step);
-    if (filterChanged) {
-      store.appliedFilter.value = applied;
-    }
+    // Each profile's default filter and remembered filter take the tag with the applied filter, so None stays None.
+    batch(() => {
+      store.reviseFilterTags((selected, excluded) => retargetTagFilter(selected, excluded, step));
+      if (filterChanged) {
+        store.appliedFilter.value = applied;
+      }
+    });
     library.session.reviseStoredFilter((selected, excluded) => {
       retargetTagFilter(selected, excluded, step);
     });
@@ -1260,10 +1264,17 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         return;
       }
       update({ autoTag: { ...state.autoTag, scanning: true, status: AUTO_TAG_SCANNING } });
+      // A profile switch clears the scan while it runs, and its rows, from the old profile's sources, then go unshown.
+      const started = scans;
       let rows: AutoTagRow[];
       try {
-        rows = autoTagRowsFromScan(await api.postJson("/api/autotag/scan", createAutoTagScanRequest(state.autoTag.scanFull)));
+        rows = autoTagRowsFromScan(
+          await api.postJson("/api/autotag/scan", createAutoTagScanRequest(state.autoTag.scanFull, store.activeProfileId.peek()))
+        );
       } catch (error) {
+        if (scans !== started) {
+          return;
+        }
         // A failed scan shows its failure in place, and relays it, with the results as before any scan and nothing to
         // apply. A 401 shows nothing there, since the pairing prompt, which the request has asked for, is the only thing
         // to show.
@@ -1275,6 +1286,9 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
           store.relayStatus(failure.logText);
         }
         update({ autoTag: { ...state.autoTag, rows: [], hasRun: false, scanning: false, status } });
+        return;
+      }
+      if (scans !== started) {
         return;
       }
       scans += 1;
@@ -1297,6 +1311,14 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       updateRows(state.autoTag.rows.map((row) => (row.rowId === rowId ? selectFile(row, itemId, checked) : row)));
     }
   };
+
+  // A profile switch drops the tab's unsaved changes, which its "Discard changes?" asked about, and Auto Tag's kept scan,
+  // which covered the old profile's sources, as new sources for the active profile drop the scan too.
+  store.on("profileSwitched", () => {
+    editor.discardChanges();
+    clearScan();
+  });
+  store.on("profileSourcesChanged", clearScan);
 
   return editor;
 }

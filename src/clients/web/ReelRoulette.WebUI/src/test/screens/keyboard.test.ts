@@ -2,6 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  contextMenuShown,
   FakeServer,
   json,
   mountPage,
@@ -12,6 +13,7 @@ import {
   ratingAnswer,
   ratingRequests,
   resetPage,
+  rightClick,
   settle,
   STAR_WIDTH,
   STARS_LEFT,
@@ -926,5 +928,41 @@ describe("Escape", () => {
     expect([shownTab(), isPseudoFullscreen()]).toEqual([null, true]);
     await press("Escape");
     expect(isPseudoFullscreen()).toBe(false);
+  });
+
+  it("closes a profile picker row's menu, then the picker, before the panel", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    await mount(server);
+    await waitFor(() => expect(document.getElementById("profile-btn")).not.toBeNull());
+    await press("p");
+    await click(document.getElementById("profile-btn")!);
+    const picker = document.getElementById("profile-picker")!;
+    const main = Array.from(picker.querySelectorAll<HTMLElement>(".profile-row")).find((row) => row.textContent?.includes("Main"))!;
+    expect(rightClick(main)).toBe(false);
+    await settle();
+    expect([contextMenuShown() !== null, picker.hidden, shownTab()]).toEqual([true, false, "library"]);
+
+    await press("Escape");
+    expect([contextMenuShown(), picker.hidden, shownTab()]).toEqual([null, false, "library"]);
+    await press("Escape");
+    expect([picker.hidden, shownTab()]).toEqual([true, "library"]);
+    await press("Escape");
+    expect(shownTab()).toBeNull();
+  });
+
+  it("never leaves the profile picker and the bell's list open together, so one Escape closes only one of them", async () => {
+    await mount(serverPicking(VIDEO_ITEM));
+    await waitFor(() => expect(document.getElementById("profile-btn")).not.toBeNull());
+    const picker = document.getElementById("profile-picker")!;
+    const list = document.getElementById("notify-list")!;
+    const bell = document.getElementById("notify-btn")!;
+    await click(document.getElementById("profile-btn")!);
+    // A press on the bell is a press outside the picker.
+    fireEvent.pointerDown(bell, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
+    await click(bell);
+    expect([picker.hidden, list.hidden]).toEqual([true, false]);
+    fireEvent.pointerDown(document.getElementById("profile-btn")!, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
+    await click(document.getElementById("profile-btn")!);
+    expect([picker.hidden, list.hidden]).toEqual([false, true]);
   });
 });

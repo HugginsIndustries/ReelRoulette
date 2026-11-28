@@ -92,6 +92,27 @@ describe("libraryQuerySession", () => {
     expect(calls[0]?.filterState.onlyBrowserPlayable).toBe(true);
   });
 
+  it("keeps each query to the active profile it was set in, which select all's query names too", async () => {
+    const calls: LibraryQueryRequest[] = [];
+    let profileId: string | null = null;
+    const session = createLibraryQuerySession(
+      async (request) => {
+        calls.push(request);
+        return page([item("a")], 1, 1);
+      },
+      () => profileId
+    );
+
+    await session.ensureLoaded(createDefaultFilterState(), controls());
+    expect("profileId" in calls[0]!).toBe(false);
+    profileId = "kids";
+    expect("profileId" in session.matchQuery()).toBe(false);
+    await session.resetQuery(createDefaultFilterState(), controls());
+
+    expect(calls[1]?.profileId).toBe("kids");
+    expect(session.matchQuery().profileId).toBe("kids");
+  });
+
   it("loads the first window and reads header counts from the server totals", async () => {
     const calls: LibraryQueryRequest[] = [];
     const session = createLibraryQuerySession(async (request) => {
@@ -968,8 +989,9 @@ describe("library query decisions", () => {
     expect(session.snapshot().items).toHaveLength(5_000);
   });
 
-  it("sends auto-tag scan with only its scope", () => {
-    expect(createAutoTagScanRequest(false)).toEqual({ scanFullLibrary: false });
-    expect(createAutoTagScanRequest(true)).toEqual({ scanFullLibrary: true });
+  it("sends auto-tag scan with its scope and the active profile", () => {
+    expect(createAutoTagScanRequest(false, null)).toEqual({ scanFullLibrary: false });
+    expect(createAutoTagScanRequest(true, null)).toEqual({ scanFullLibrary: true });
+    expect(createAutoTagScanRequest(true, "kids")).toEqual({ scanFullLibrary: true, profileId: "kids" });
   });
 });

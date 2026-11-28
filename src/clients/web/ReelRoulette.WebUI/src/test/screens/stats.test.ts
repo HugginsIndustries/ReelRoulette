@@ -998,7 +998,7 @@ describe("Stats tab's tag menus", () => {
     fireEvent.click(menuItemIn(contextMenuShown()!, "Filter by this tag"));
     await waitFor(() => expect(filterIncluded()).toEqual(["Beach"]));
     expect(document.getElementById("panel-page-filter")!.hidden).toBe(false);
-    expect(document.querySelector("#filter-dialog [data-filter-tab][aria-selected='true']")?.getAttribute("data-filter-tab")).toBe("tags");
+    expect(document.querySelector("#filter-dialog [data-tab][aria-selected='true']")?.getAttribute("data-tab")).toBe("tags");
     expect(document.getElementById("filter-apply-btn")!.classList.contains("has-pending")).toBe(true);
 
     // Back on the Stats tab, the tag the filter includes has no menu, and the browser's own stays off.

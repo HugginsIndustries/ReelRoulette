@@ -293,9 +293,7 @@ public sealed class ServerStateService
             return false;
         }
 
-        return RevisePresetFilters("tag rename", root =>
-            RenameTagInFilterArray(root, "selectedTags", oldName, newName) |
-            RenameTagInFilterArray(root, "excludedTags", oldName, newName));
+        return RevisePresetFilters("tag rename", root => FilterTagRevision.RenameTag(root, oldName, newName));
     }
 
     /// <summary>
@@ -309,9 +307,7 @@ public sealed class ServerStateService
             return false;
         }
 
-        return RevisePresetFilters("tag delete", root =>
-            RemoveTagFromFilterArray(root, "selectedTags", tagName) |
-            RemoveTagFromFilterArray(root, "excludedTags", tagName));
+        return RevisePresetFilters("tag delete", root => FilterTagRevision.RemoveTag(root, tagName));
     }
 
     public IReadOnlyList<SourceResponse> GetSourcesSnapshot()
@@ -785,70 +781,9 @@ public sealed class ServerStateService
 
     private static bool TryMutatePresetFilterState(JsonElement source, Func<JsonObject, bool> mutate, out JsonElement updated)
     {
-        updated = source;
-        JsonObject root;
-        try
-        {
-            root = JsonNode.Parse(source.GetRawText()) as JsonObject ?? new JsonObject();
-        }
-        catch
-        {
-            return false;
-        }
-
-        if (!mutate(root))
-        {
-            return false;
-        }
-
-        updated = JsonSerializer.SerializeToElement(root, JsonOptions);
-        return true;
-    }
-
-    private static bool RenameTagInFilterArray(JsonObject root, string arrayName, string oldName, string newName)
-    {
-        if (root[arrayName] is not JsonArray array)
-        {
-            return false;
-        }
-
-        var changed = false;
-        for (var i = 0; i < array.Count; i++)
-        {
-            var value = array[i]?.GetValue<string>();
-            if (!string.Equals(value, oldName, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            array[i] = newName;
-            changed = true;
-        }
-
-        return changed;
-    }
-
-    private static bool RemoveTagFromFilterArray(JsonObject root, string arrayName, string tagName)
-    {
-        if (root[arrayName] is not JsonArray array)
-        {
-            return false;
-        }
-
-        var changed = false;
-        for (var i = array.Count - 1; i >= 0; i--)
-        {
-            var value = array[i]?.GetValue<string>();
-            if (!string.Equals(value, tagName, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            array.RemoveAt(i);
-            changed = true;
-        }
-
-        return changed;
+        var root = FilterTagRevision.Revise(source.GetRawText(), mutate);
+        updated = root == null ? source : JsonSerializer.SerializeToElement(root, JsonOptions);
+        return root != null;
     }
 
     private void BootstrapFromDisk()

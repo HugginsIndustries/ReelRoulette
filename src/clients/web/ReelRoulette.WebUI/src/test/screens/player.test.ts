@@ -920,6 +920,11 @@ describe("favorite and blacklist", () => {
     return { itemId, isFavorite: after[0], isBlacklisted: after[1], previousIsFavorite: before[0], previousIsBlacklisted: before[1] };
   }
 
+  /** `count` other items a batch changed from `before` to `after`. */
+  function otherItems(count: number, after: [boolean, boolean], before: [boolean, boolean]) {
+    return Array.from({ length: count }, (_, index) => batchItem(`item-other-${index}`, after, before));
+  }
+
   it("follow a batch's item states for the playing item and an item played again, and another device's batch pops up once", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     const page = await mountAndPlay(server);
@@ -927,8 +932,9 @@ describe("favorite and blacklist", () => {
     page.stream().emit("bulkItemStateChanged", 2, {
       flag: "favorite",
       value: true,
-      count: 3,
-      items: [batchItem("item-video", [true, false], [false, false]), batchItem("item-elsewhere", [true, false], [false, false])],
+      // One of the four named was a favorite already, so the batch changed three.
+      count: 4,
+      items: [batchItem("item-video", [true, false], [false, false]), ...otherItems(2, [true, false], [false, false])],
       clientId: "another-client"
     });
     await flush();
@@ -940,7 +946,7 @@ describe("favorite and blacklist", () => {
       flag: "blacklist",
       value: true,
       count: 1234,
-      items: [batchItem("item-video", [false, true], [true, false])],
+      items: [batchItem("item-video", [false, true], [true, false]), ...otherItems(1233, [false, true], [false, false])],
       clientId: "another-client"
     });
     await flush();
@@ -978,21 +984,25 @@ describe("favorite and blacklist", () => {
     expect(isLit("Favorite")).toBe(true);
     expect(popupsShown()).toEqual([]);
 
-    const batches: Array<[{ flag: string; value: boolean; count: number }, string]> = [
-      [{ flag: "favorite", value: false, count: 2 }, "Removed 2 items from favorites on another device"],
-      [{ flag: "blacklist", value: false, count: 1 }, "Removed 1 item from the blacklist on another device"]
+    const batches: Array<[{ flag: string; value: boolean; items: ReturnType<typeof otherItems> }, string]> = [
+      [{ flag: "favorite", value: false, items: otherItems(2, [false, false], [true, false]) }, "Removed 2 items from favorites on another device"],
+      [{ flag: "blacklist", value: false, items: otherItems(1, [false, false], [false, true]) }, "Removed 1 item from the blacklist on another device"]
     ];
     let revision = 3;
     for (const [batch, text] of batches) {
-      page.stream().emit("bulkItemStateChanged", revision++, { ...batch, items: [], clientId: "another-client" });
+      page.stream().emit("bulkItemStateChanged", revision++, { ...batch, count: 5, clientId: "another-client" });
       await flush();
       expect(popupsShown()).toEqual([text]);
     }
     // A batch without a client id counts as another device's.
-    page.stream().emit("bulkItemStateChanged", revision++, { flag: "favorite", value: true, count: 1, items: [] });
+    page.stream().emit("bulkItemStateChanged", revision++, { flag: "favorite", value: true, count: 1, items: otherItems(1, [true, false], [false, false]) });
     await flush();
     expect(popupsShown()).toEqual(["Added 1 item to favorites on another device"]);
     expect(server.logLines().some((line) => line.includes("Added 4 items"))).toBe(false);
+    // A batch that changed nothing, every item already as asked, pops up nothing.
+    page.stream().emit("bulkItemStateChanged", revision++, { flag: "favorite", value: true, count: 3, items: [], clientId: "another-client" });
+    await flush();
+    expect(popupsShown()).toEqual(["Added 1 item to favorites on another device"]);
   });
 });
 
@@ -3593,7 +3603,9 @@ describe("page structure", () => {
       "rr_device.notifications.recent",
       "rr_device.player.autoplay",
       "rr_device.player.loop",
-      "rr_device.player.muted"
+      "rr_device.player.muted",
+      // The first profile list keeps the default profile as the device's active one.
+      "rr_device.profiles.active"
     ]);
     expect(storageKeys(sessionStorage)).toEqual(["rr_sessionId"]);
   });
@@ -4220,7 +4232,10 @@ describe("the player's rating", () => {
     page.stream().emit("bulkItemRatingChanged", 3, {
       rating: null,
       count: 1234,
-      items: [{ itemId: "item-video", rating: null, previousRating: 3.5 }],
+      items: [
+        { itemId: "item-video", rating: null, previousRating: 3.5 },
+        ...Array.from({ length: 1233 }, (_, index) => ({ itemId: `item-other-${index}`, rating: null, previousRating: 2 }))
+      ],
       clientId: "another-client"
     });
     await flush();

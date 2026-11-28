@@ -6,6 +6,7 @@ import { findPresetById } from "../filter/filterStateModel";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
 import { createSseClient, type EventSourceLike, type SseClient } from "../events/sseClient";
 import type { Notifications } from "../notifications/notifications";
+import type { ProfilesChangedPayload } from "../profiles/profileModel";
 import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { components } from "../types/openapi.generated";
 import type {
@@ -62,6 +63,8 @@ export interface ServerConnectionEvents {
   tagCatalogChanged: (payload: any) => void;
   /** A source was enabled or disabled, which changes the sources the Filter tab lists. */
   sourceStateChanged: (payload: any) => void;
+  /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
+  profilesChanged: (payload: ProfilesChangedPayload) => void;
   /** A refresh run finished. Sent once per run. */
   refreshCompleted: () => void;
   /**
@@ -145,6 +148,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     itemTagsChanged: [],
     tagCatalogChanged: [],
     sourceStateChanged: [],
+    profilesChanged: [],
     refreshCompleted: [],
     refreshKeptSources: [],
     resyncRequired: [],
@@ -556,6 +560,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         presetCatalogChanged(payload) {
           recordPresetEvent(payload);
+        },
+        profilesChanged(payload: ProfilesChangedPayload) {
+          emit("profilesChanged", payload);
         },
         refreshStatusChanged(payload: RefreshStatusChangedPayload) {
           const snapshot = payload.snapshot;

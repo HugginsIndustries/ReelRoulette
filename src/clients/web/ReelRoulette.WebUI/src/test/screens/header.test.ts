@@ -98,7 +98,7 @@ describe("header logo", () => {
 });
 
 describe("the now-playing name's menu", () => {
-  /** A name longer than the header shows, which it cuts short. */
+  /** A name longer than the header has room for, which only the stylesheet's ellipsis cuts. */
   const LONG_NAME = "a holiday clip whose name runs well past what the header shows.mp4";
   const ITEM = {
     id: `C:\\media\\${LONG_NAME}`,
@@ -140,7 +140,9 @@ describe("the now-playing name's menu", () => {
 
   it("opens at a right-click on the name with Show stats, Copy name, and Copy path, tinting the name while it's open", async () => {
     await mountPlaying();
-    expect(name().textContent).not.toBe(LONG_NAME);
+    // The name shows whole, past 45 characters too, for the stylesheet's ellipsis to cut where it doesn't fit.
+    expect(name().textContent).toBe(LONG_NAME);
+    expect(name().title).toBe(`${LONG_NAME}\nShow stats`);
 
     expect(rightClick(name())).toBe(false);
     await settle();

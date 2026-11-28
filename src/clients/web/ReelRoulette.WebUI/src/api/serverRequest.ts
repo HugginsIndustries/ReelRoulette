@@ -94,9 +94,12 @@ const MEDIA_ROUTE = "/api/media/";
 /** The routes that name a preset by id, which `requestRoute` names as `{presetId}`. */
 const PRESET_ID_ROUTE = /^\/api\/presets\/[^/]+\/(update|rename|delete)$/;
 
+/** The routes that name a profile by id, which `requestRoute` names as `{profileId}`. */
+const PROFILE_ID_ROUTE = /^\/api\/profiles\/[^/]+\/(update|delete)$/;
+
 /**
  * The request's method and route, such as "POST /api/play/{itemId}": without the server, any path the server is
- * reached under before `/api/`, the query, an item or preset id, or a media token, so a log line can name it.
+ * reached under before `/api/`, the query, an item, preset, or profile id, or a media token, so a log line can name it.
  */
 export function requestRoute(input: RequestInfo | URL, init?: RequestInit): string {
   const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
@@ -112,7 +115,11 @@ export function requestRoute(input: RequestInfo | URL, init?: RequestInit): stri
     return `${method} ${MEDIA_ROUTE}{token}`;
   }
   const presetRoute = PRESET_ID_ROUTE.exec(route);
-  return `${method} ${presetRoute ? `/api/presets/{presetId}/${presetRoute[1]}` : route}`;
+  if (presetRoute) {
+    return `${method} /api/presets/{presetId}/${presetRoute[1]}`;
+  }
+  const profileRoute = PROFILE_ID_ROUTE.exec(route);
+  return `${method} ${profileRoute ? `/api/profiles/{profileId}/${profileRoute[1]}` : route}`;
 }
 
 /** The one `last.log` line for a 401, naming the request's route as `requestRoute` does. */

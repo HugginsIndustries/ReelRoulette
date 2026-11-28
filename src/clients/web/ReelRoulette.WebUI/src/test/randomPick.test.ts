@@ -156,7 +156,8 @@ describe("randomPickRequest", () => {
     appliedFilter: { ...createDefaultFilterState(), favoritesMode: "only" },
     presets: [favorites],
     selectedPresetValue: " preset-favorites ",
-    options: DEFAULT_RANDOM_OPTIONS
+    options: DEFAULT_RANDOM_OPTIONS,
+    profileId: null
   };
 
   it("names the preset dropdown's preset while its filter equals the applied filter", () => {
@@ -197,6 +198,11 @@ describe("randomPickRequest", () => {
       favorNewlyCreated: false,
       favorHigherRated: true
     });
+  });
+
+  it("names the active profile, and leaves it out for the default profile before its id is known", () => {
+    expect(randomPickRequest({ ...inputs, profileId: "kids" }).profileId).toBe("kids");
+    expect("profileId" in randomPickRequest(inputs)).toBe(false);
   });
 
   it("leaves the preset out for None, the starred row, and a preset whose filter no longer matches", () => {

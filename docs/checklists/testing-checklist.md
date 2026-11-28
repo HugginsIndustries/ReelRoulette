@@ -146,6 +146,8 @@ These need a person, real devices, or the Windows VM.
 - [ ] After an in-app update between two dev releases that both have the update notice, a page left open in Firefox on the desktop, in the iPad's installed app, and in the Android phone's installed app shows the notice, and a tap reloads it onto the new version with the bell's messages still listed.
 - [ ] On the iPad and a desktop browser, setting, moving, and clearing the markers on the scrub bar works by touch and by mouse, and a video repeats between them.
 - [ ] On the iPad, the Android phone, and a desktop browser, the scrub bar and the volume slider grow under a finger or the mouse and show the value above it.
+- [ ] On two devices on two profiles, each one's library, random picks, and Stats tab show only its profile's sources, and an Other devices popup for an item in a source one profile hides doesn't show there.
+- [ ] On the iPad and an Android phone, the picker opens, switches profiles, and adds and edits a profile.
 
 ## Release Flow
 

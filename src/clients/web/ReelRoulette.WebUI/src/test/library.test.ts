@@ -13,6 +13,7 @@ import { createDeviceStore, type DeviceStorage } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { NO_LIBRARY_PLAY_NOTICE, noLibraryText } from "../state/lastingStates";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
+import { createSourceList } from "../state/sourceList";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createCopyText } from "../ui/copyText";
 import { createContextMenu } from "../ui/menuModel";
@@ -204,6 +205,7 @@ function setup(options: { storage?: DeviceStorage } = {}) {
     store,
     api,
     connection,
+    sources: createSourceList({ store, api }),
     player,
     dialogs,
     notifications,

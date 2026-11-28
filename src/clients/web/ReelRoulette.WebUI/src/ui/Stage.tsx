@@ -9,6 +9,7 @@ import { ContextMenuHost } from "./Menu";
 import { NotificationList, Popups } from "./Notifications";
 import { Panel } from "./Panel";
 import { Player } from "./Player";
+import { ProfileDialogHost } from "./ProfileDialog";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { blockWheelPageZoom } from "./wheel";
 
@@ -99,6 +100,9 @@ export function Stage() {
       </ScreenBoundary>
       <ScreenBoundary screen="autotag" relay={api.relayLog}>
         <AutoTag />
+      </ScreenBoundary>
+      <ScreenBoundary screen="profiles" relay={api.relayLog}>
+        <ProfileDialogHost />
       </ScreenBoundary>
       <ScreenBoundary screen="dialogs" relay={api.relayLog}>
         <DialogHost />

@@ -2,6 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
+import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import { noTagNamed } from "../serverReasons";
 import {
@@ -37,6 +38,10 @@ import {
   stubLayoutSize,
   stubRowLayout,
   stubScroller,
+  KIDS_PROFILE,
+  MAIN_PROFILE,
+  profileList,
+  rememberedFilter,
   useStylesheet,
   type MountedPage
 } from "./pageHarness";
@@ -1866,7 +1871,7 @@ describe("menus", () => {
     if (panel().hidden || byId("panel-page-filter").hidden) {
       return null;
     }
-    return byId("filter-dialog").querySelector("[data-filter-tab][aria-selected='true']")?.getAttribute("data-filter-tab") ?? null;
+    return byId("filter-dialog").querySelector("[data-tab][aria-selected='true']")?.getAttribute("data-tab") ?? null;
   }
 
   /** The Filter tab's categories that show their tags. */
@@ -2305,7 +2310,8 @@ describe("saving", () => {
     // The preset is left with the default filter, which is None.
     expect(selectedPresetLabel()).toBe("None");
     expect((document.getElementById("library-filter-summary") as HTMLElement).hidden).toBe(true);
-    expect(JSON.parse(localStorage.getItem("rr_device.filter.applied")!).filter.selectedTags).toEqual([]);
+    // None on the default filter keeps no record, which reads as the default filter.
+    expect(rememberedFilter()).toBeNull();
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual([]);
     expect(pick.presetId).toBeUndefined();
@@ -2333,7 +2339,7 @@ describe("saving", () => {
     expect(libraryQueries(server)).toHaveLength(before + 1);
     expect(libraryQueries(server)[before].filterState.selectedTags).toEqual(["Shore"]);
     expect(selectedPresetLabel()).toBe("Beach days");
-    expect(JSON.parse(localStorage.getItem("rr_device.filter.applied")!)).toMatchObject({
+    expect(rememberedFilter()).toMatchObject({
       filter: { selectedTags: ["Shore"] },
       presetId: "preset-beach",
       unchanged: true
@@ -2341,6 +2347,55 @@ describe("saving", () => {
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual(["Shore"]);
     expect(pick.presetId).toBe("preset-beach");
+  });
+});
+
+describe("a profile's own default filter", () => {
+  /** Mounts the page on Kids, the device's active profile, showing every source, with `defaultFilter`. */
+  async function mountKids(defaultFilter: Profile["defaultFilter"]): Promise<TagPage> {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: KIDS_PROFILE.id, name: KIDS_PROFILE.name }));
+    const kids = { ...KIDS_PROFILE, followsAllSources: true, sourceIds: [], defaultFilter };
+    const mounted = await mountTags({
+      setup: (fake) => {
+        serveLibrary(fake);
+        fake.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, kids])));
+      }
+    });
+    await waitFor(() => expect(libraryQueries(mounted.server).at(-1)?.profileId).toBe(KIDS_PROFILE.id));
+    return mounted;
+  }
+
+  it("takes another client's rename, so the device stays on None with the renamed tag left out", async () => {
+    const { page, server } = await mountKids({ excludedTags: ["Beach"] });
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTags).toEqual(["Beach"]));
+    expect(selectedPresetLabel()).toBe("None");
+
+    page.stream().emit("itemTagsChanged", 2, {
+      resolvedItemIds: ["item-video", "item-2"],
+      addedTags: ["Shore"],
+      removedTags: ["Beach"],
+      catalogReplacedTag: "Beach",
+      catalogReplacementTag: "Shore"
+    });
+    await settle();
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTags).toEqual(["Shore"]));
+    expect(selectedPresetLabel()).toBe("None");
+    expect(rememberedFilter(KIDS_PROFILE.id)).toBeNull();
+  });
+
+  it("takes another client's delete, so a default filter that held only that tag no longer empties the library", async () => {
+    const { page, server } = await mountKids({ selectedTags: ["Beach"] });
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.selectedTags).toEqual(["Beach"]));
+
+    page.stream().emit("itemTagsChanged", 2, {
+      resolvedItemIds: ["item-video"],
+      addedTags: [],
+      removedTags: ["Beach"],
+      catalogReplacedTag: "Beach"
+    });
+    await settle();
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.selectedTags).toEqual([]));
+    expect(selectedPresetLabel()).toBe("None");
   });
 });
 
@@ -2432,11 +2487,12 @@ describe("Auto Tag", () => {
     expect(autoTagBox("Scan full library").checked).toBe(false);
 
     await scan();
-    expect(tags.scans()).toEqual([{ scanFullLibrary: false }]);
+    // Within the device's active profile, the default one here.
+    expect(tags.scans()).toEqual([{ scanFullLibrary: false, profileId: MAIN_PROFILE.id }]);
     await click(autoTagBox("Scan full library"));
     expect(localStorage.getItem("rr_device.tags.scanFullLibrary")).toBe("true");
     await scan();
-    expect(tags.scans()[1]).toEqual({ scanFullLibrary: true });
+    expect(tags.scans()[1]).toEqual({ scanFullLibrary: true, profileId: MAIN_PROFILE.id });
     await click(autoTagBox("Scan full library"));
     expect(localStorage.getItem("rr_device.tags.scanFullLibrary")).toBe("false");
   });

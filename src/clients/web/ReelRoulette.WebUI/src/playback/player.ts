@@ -12,7 +12,6 @@ import type { Dialogs } from "../dialogs/dialogs";
 import { applyItemStateToCurrent, type ItemFlags } from "../library/currentItemState";
 import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { playRefusalFailure } from "../library/libraryPlayModel";
-import type { ItemStateChangedPayload } from "../library/libraryProjectionSync";
 import { errorType, playbackTraceLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { ItemRatings } from "../rating/itemRatings";
@@ -22,7 +21,7 @@ import { playRefusalNotice } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
-import type { BulkItemStateChangedPayload } from "../types/serverContracts";
+import type { BulkItemStateChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
 import type { AudioStage } from "./audioStage";
 import { createFrameClock, type FramedVideo } from "./frameStep";
 import {
@@ -39,6 +38,7 @@ import {
 import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
 import { basenameFromPath, formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
+import { showsSource, shownChangeCount } from "../profiles/profileModel";
 import { createRandomPicker, currentRandomPickRequest } from "./randomPick";
 import { createSeekIndicator, type SeekIndicator } from "./seekIndicator";
 
@@ -346,9 +346,9 @@ type LibraryStateResponse = components["schemas"]["LibraryStateResponse"];
 /** The time shown while no video's or photo timer's time is known, so the controls keep their look. */
 const NO_TIME = "0:00 / 0:00";
 
-/** The Other devices popup for a favorite or blacklist set or cleared on several items at once. */
-function bulkItemStateText(payload: BulkItemStateChangedPayload): string {
-  const items = countText(payload.count, "item");
+/** The Other devices popup for a favorite or blacklist set or cleared on `count` items at once. */
+function bulkItemStateText(payload: BulkItemStateChangedPayload, count: number): string {
+  const items = countText(count, "item");
   if (payload.flag === "favorite") {
     return payload.value
       ? `Added ${items} to favorites on another device`
@@ -1603,7 +1603,8 @@ export function createPlayer(options: PlayerOptions): Player {
     takeItemState(itemId, { isFavorite: !!payload.isFavorite, isBlacklisted: !!payload.isBlacklisted });
     // This device's own change already said so, as Your actions. An event without a client id counts as another
     // device's.
-    if (payload.clientId && payload.clientId === store.identity.clientId) {
+    // An item in a source the active profile hides doesn't pop up.
+    if ((payload.clientId && payload.clientId === store.identity.clientId) || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) {
       return;
     }
     const text = payload.isBlacklisted
@@ -1627,11 +1628,13 @@ export function createPlayer(options: PlayerOptions): Player {
     if (currentChanged) {
       showToggles();
     }
-    // As for one item's change, this device's own batch already said so, and one without a client id is another's.
-    if (payload.clientId && payload.clientId === store.identity.clientId) {
+    // As for one item's change, this device's own batch already said so, and one without a client id is another's. It
+    // counts only the items it changed that the active profile shows, and with none it doesn't pop up.
+    const count = shownChangeCount(payload.items ?? [], store.profileSourceIds.peek());
+    if ((payload.clientId && payload.clientId === store.identity.clientId) || count === 0) {
       return;
     }
-    notifications.notify({ kind: "devices", text: bulkItemStateText(payload), key: "sync-bulk" });
+    notifications.notify({ kind: "devices", text: bulkItemStateText(payload, count), key: "sync-bulk" });
   });
 
   // Events may have been missed, so the playing item's favorite, blacklist, and rating may be out of date, and it is read

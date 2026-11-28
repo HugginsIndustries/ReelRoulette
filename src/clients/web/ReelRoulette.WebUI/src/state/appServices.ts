@@ -21,6 +21,7 @@ import { createPlayingItemMenus, type PlayingItemMenus } from "../playback/playi
 import { createItemRatings } from "../rating/itemRatings";
 import { createPlayerRating, type PlayerRating } from "../rating/playerRating";
 import { createStageFullscreen, type StageFullscreen } from "../playback/stageFullscreen";
+import { createProfiles, type Profiles } from "../profiles/profiles";
 import { createRandomizationTab, type RandomizationTab } from "../random/randomizationTab";
 import { createSettings, type Settings } from "../settings/settings";
 import { createLibraryBaseline } from "../stats/libraryBaseline";
@@ -36,6 +37,7 @@ import { createAppStore, type AppStore } from "./appStore";
 import { browserStorage, createDeviceStore } from "./deviceStore";
 import { createPlayerIndicator, type LastingState } from "./lastingStates";
 import { createServerConnection, type ServerConnection } from "./serverConnection";
+import { createSourceList } from "./sourceList";
 import { webUiBuildOf } from "./webUiBuild";
 
 /** Whether the Filter and Tags tabs hold unsaved changes, which their tab icons and the panel button mark with a dot. */
@@ -78,6 +80,8 @@ export interface AppServices {
   tagEditor: TagEditor;
   statsTab: StatsTab;
   randomization: RandomizationTab;
+  /** The profiles the header's picker switches between, and Add Profile and Edit Profile. */
+  profiles: Profiles;
   /** Whether the Filter and Tags tabs hold unsaved changes, which the tabs' dots and the panel button's dot both show. */
   unsaved: ReadonlySignal<UnsavedTabs>;
   /** The lasting state the player's indicator shows, or null. */
@@ -195,12 +199,15 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // By category lists and the Library tab's Random line names.
   const tagCatalog = createTagCatalog({ api, connection });
   const contextMenu = createContextMenu();
+  // The sources every screen that lists them loads through, sharing a load under way.
+  const sources = createSourceList({ store, api });
   // After the player, so the player handles an item-state event before the library does.
   const library = createLibrary({
     config,
     store,
     api,
     connection,
+    sources,
     player,
     dialogs,
     notifications,
@@ -213,7 +220,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     // The tag editor, created after the library, which it reads, takes Edit tags… from the library's menus.
     editTags: (target) => tagEditor.editTags(target)
   });
-  const filterDialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs, notifications, tagCatalog });
+  const filterDialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs, notifications, tagCatalog, sources });
   const tagEditor = createTagEditor({
     store,
     api,
@@ -225,6 +232,11 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     notifications,
     tagCatalog
   });
+  const unsaved = computed(() => ({
+    filter: filterDialog.view.value?.unsaved ?? false,
+    tags: tagEditor.view.value?.savePending ?? false
+  }));
+  const profiles = createProfiles({ store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources });
   const statsTab = createStatsTab({
     store,
     api,
@@ -313,10 +325,6 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
       panel.startRememberedTab();
     }
   });
-  const unsaved = computed(() => ({
-    filter: filterDialog.view.value?.unsaved ?? false,
-    tags: tagEditor.view.value?.savePending ?? false
-  }));
   return {
     config,
     store,
@@ -338,6 +346,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagEditor,
     statsTab,
     randomization,
+    profiles,
     unsaved,
     indicator: createPlayerIndicator(store),
     async reloadForUpdate() {
