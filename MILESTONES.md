@@ -451,6 +451,7 @@ Last milestone completed: M12n5
 - Those four guarded behaviors broken on their own failed their tests (measured); the Filter tab's test first passed broken, since a device on None followed the older list back, and now checks the library's query.
 - `npm run verify` passes, 2,691 tests, `dotnet build ReelRoulette.sln` and `dotnet test ReelRoulette.sln` pass, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
 - `CONTEXT.md` has a Profiles section and the Filter tab's, Library tab's, Stats tab's, popups', and Escape's profile rules, `docs/domain-inventory.md` the new modules, `CHANGELOG.md` a Profiles bullet and a WebUI header bullet in place of its earlier one on the shortened file name, and the testing checklist the two Release checks.
+- The user's spot check on main after the merge passed: the catalog upgraded to schema 11 as the server started and the library loaded as before; on the phone, a profile added with one source and a color, once switched to, limited the library and the Filter tab to that source, switching back to the default profile worked, and the header matched the mockup, with the whole now-playing name and the profile button at the right.
 
 #### Release checks
 
@@ -560,6 +561,7 @@ Last milestone completed: M12n5
 - Each guarded behavior broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): the projection left out of `BuildWhere` or ignoring hidden categories, keeping their match modes, or dropping no excluded tag; random candidates or Auto Tag ignoring the profile; the 10→11 step without the tables or a column, a new catalog without the tables, version 10 requiring them, and an upgrade hiding everything; "Only this profile" without the flag or the row; `SetVisibility` writing no rows, keeping the old flag, or publishing nothing; a profile's hidden lists writing no rows, a kind left null hiding nothing, and the default profile taking hidden lists; a rename leaving the rows, a merge keeping them or keeping new profiles hiding the result; each of the four deletes keeping its rows; tracked writes publishing always or never; and the preset update dropping hidden tags or modes, taking every source from the post, keeping a list that names every source, rewriting sources when none is hidden, or ignoring the profile.
 - `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln` (836 tests), and the Core system checks pass (measured).
 - `CONTEXT.md`, `docs/domain-inventory.md`, and `docs/dev-setup.md` describe schema version 11 and visibility. `CHANGELOG.md` gets no entry, since nothing users see changes before the WebUI slice.
+- The user's spot check on main after the merge passed: the catalog upgraded to schema 11 as the server started, and the library loaded as before; nothing users see uses visibility before the WebUI slice.
 
 #### Contract slice
 
@@ -598,6 +600,7 @@ Last milestone completed: M12n5
 - New tests: `VisibilityRouteTests`, for each create with and without a profile, the visibility route's answers and refusals, the profile writes' hidden lists, the profile list's and `profilesChanged`'s visibility against their schemas, a write's answer, and the preset update's `profileId`.
 - Each guarded behavior broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): each of the three creates dropping `onlyProfileId`, the tag create publishing no `profilesChanged`, the visibility route misreading its kind, the profile create and update dropping their hidden lists, the preset update dropping `profileId`, the profile response without its hidden tags, `profilesChanged` without `newProfiles`, a write answering with the lists it was sent, and the spec without the visibility route, the tag upsert's `onlyProfileId`, or the event's `newProfiles`.
 - `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln`, and `npm run verify` pass (measured).
+- The user's spot check on main after the merge passed, as the Server slice's records; nothing in the app reads visibility before the WebUI slice.
 
 #### WebUI slice
 
