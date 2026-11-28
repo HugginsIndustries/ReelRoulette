@@ -1,4 +1,6 @@
 import { requestFailure, UnauthorizedError, type RequestFailure } from "../api/serverRequest";
+import type { SetVisibilityRequest } from "../profiles/profileVisibility";
+import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID } from "../tags/uncategorized";
 import { mergeLibraryItemTags } from "./libraryQuerySession";
 
 export type TagSaveCategory = {
@@ -7,12 +9,17 @@ export type TagSaveCategory = {
   sortOrder: number;
 };
 
+/**
+ * One request of a save. A new category's or tag's `onlyProfileId`, the creation question's "Only this profile", is
+ * there only when it was given.
+ */
 export type TagSaveStep =
-  | { kind: "upsert-category"; id: string; name: string; sortOrder: number }
+  | { kind: "upsert-category"; id: string; name: string; sortOrder: number; onlyProfileId?: string }
   | { kind: "delete-category"; categoryId: string }
-  | { kind: "upsert-tag"; name: string; categoryId: string }
+  | { kind: "upsert-tag"; name: string; categoryId: string; onlyProfileId?: string }
   | { kind: "rename-tag"; oldName: string; newName: string; newCategoryId: string | null }
   | { kind: "delete-tag"; name: string }
+  | { kind: "set-visibility"; request: SetVisibilityRequest }
   | { kind: "apply-item-tags"; itemIds: string[]; addTags: string[]; removeTags: string[] }
   | { kind: "apply-auto-tag"; assignments: AutoTagSaveAssignment[] };
 
@@ -21,11 +28,15 @@ export type AutoTagSaveAssignment = { tagName: string; itemPaths: string[]; item
 
 export type TagSavePlanInput = {
   baselineCategories: readonly TagSaveCategory[];
-  displayCategories: readonly TagSaveCategory[];
+  /** The categories in the order shown, a new one with the creation question's answer when it chose one profile. */
+  displayCategories: readonly (TagSaveCategory & { onlyProfileId?: string | null })[];
   deleteCategoryIds: readonly string[];
-  upsertTags: readonly { name: string; categoryId: string }[];
+  /** The tags to create or move, a new one with the creation question's answer when it chose one profile. */
+  upsertTags: readonly { name: string; categoryId: string; onlyProfileId?: string | null }[];
   renameTags: readonly { oldName: string; newName: string; newCategoryId: string | null }[];
   deleteTags: readonly { name: string }[];
+  /** The Show in choices to save, sent once the catalog's tags and categories have their final names. */
+  visibility?: readonly SetVisibilityRequest[];
   itemIds: readonly string[];
   addTags: readonly string[];
   removeTags: readonly string[];
@@ -68,11 +79,7 @@ export interface TagSaveClient {
   label(step: TagSaveStep): string;
 }
 
-const UNCATEGORIZED = "uncategorized";
 
-function isUncategorized(id: string): boolean {
-  return id.trim().toLowerCase() === UNCATEGORIZED;
-}
 
 function sameCategoryName(left: string, right: string): boolean {
   return left.trim() === right.trim();
@@ -84,14 +91,14 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
   const baselineIndex = new Map<string, number>();
   for (const category of input.baselineCategories) {
     const id = category.id.trim();
-    if (!id || isUncategorized(id) || baselineIndex.has(id.toLowerCase())) {
+    if (!id || isUncategorizedCategoryId(id) || baselineIndex.has(id.toLowerCase())) {
       continue;
     }
     baselineIndex.set(id.toLowerCase(), baselineIndex.size);
   }
   const displayCategories = input.displayCategories.filter((category) => {
     const id = category.id.trim();
-    return id && !isUncategorized(id);
+    return id && !isUncategorizedCategoryId(id);
   });
   displayCategories.forEach((category, index) => {
     const id = category.id.trim();
@@ -107,13 +114,14 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
       kind: "upsert-category",
       id,
       name: category.name.trim(),
-      sortOrder: index
+      sortOrder: index,
+      ...(category.onlyProfileId ? { onlyProfileId: category.onlyProfileId } : {})
     });
   });
 
   for (const categoryId of input.deleteCategoryIds) {
     const id = categoryId.trim();
-    if (!id || isUncategorized(id)) {
+    if (!id || isUncategorizedCategoryId(id)) {
       continue;
     }
     steps.push({ kind: "delete-category", categoryId: id });
@@ -124,7 +132,12 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
     if (!name) {
       continue;
     }
-    steps.push({ kind: "upsert-tag", name, categoryId: tag.categoryId || UNCATEGORIZED });
+    steps.push({
+      kind: "upsert-tag",
+      name,
+      categoryId: tag.categoryId || UNCATEGORIZED_CATEGORY_ID,
+      ...(tag.onlyProfileId ? { onlyProfileId: tag.onlyProfileId } : {})
+    });
   }
 
   for (const rename of input.renameTags) {
@@ -147,6 +160,10 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
       continue;
     }
     steps.push({ kind: "delete-tag", name });
+  }
+
+  for (const request of input.visibility ?? []) {
+    steps.push({ kind: "set-visibility", request });
   }
 
   const itemIds = input.itemIds.map((id) => id.trim()).filter(Boolean);

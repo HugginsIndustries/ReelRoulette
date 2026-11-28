@@ -34,6 +34,7 @@ import {
   KIDS_PROFILE,
   MAIN_PROFILE,
   profileList,
+  TRAVEL_PROFILE,
   rememberedFilter,
   rememberFilter,
   REQUIRED_CAPABILITIES,
@@ -1409,6 +1410,17 @@ function randomLine(): HTMLButtonElement {
   return document.getElementById("library-random-line") as HTMLButtonElement;
 }
 
+/** Makes the profile `name` the active one from the header's picker. */
+async function chooseProfile(name: string): Promise<void> {
+  await click(document.getElementById("profile-btn")!);
+  await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
+}
+
+/** The preset dropdown's entries, by their labels. */
+function presetLabels(): string[] {
+  return Array.from(presetSelect().options).map((option) => option.textContent ?? "");
+}
+
 /** A Filters or Random line's text, its label included, before the chevron at its end. */
 function lineText(line: HTMLButtonElement): string {
   return line.querySelector(".library-line-text")?.textContent ?? "";
@@ -1689,6 +1701,61 @@ describe("Filters line", () => {
     await pickPreset("preset-one-source");
     await waitFor(() => expect(lineText(filtersLine())).toBe("Filters: 1 of 3 sources"));
     expect(server.requests("GET", "/api/sources")).toHaveLength(1);
+  });
+
+  it("counts only the tags the active profile shows, following a change to what it hides, while the default profile counts them all", async () => {
+    const { page } = await mountLibrary(libraryItems(3), (server) => {
+      server.on("GET", "/api/presets", () => json([RICH_PRESET]));
+      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["beach", "RAIN"] }])));
+    });
+    await openLibrary();
+    await pickPreset("preset-rich");
+    const rest = "Filters: Favorites only · Only never played · Photos only · Min 01:30";
+    expect(lineText(filtersLine())).toBe(`${rest} · 2 tags · 1 tag excluded`);
+
+    await chooseProfile("Travel");
+    await pickPreset("preset-rich");
+    expect(lineText(filtersLine())).toBe(`${rest} · 1 tag`);
+
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, TRAVEL_PROFILE]), clientId: "another-client" });
+    await flush();
+    expect(lineText(filtersLine())).toBe(`${rest} · 2 tags · 1 tag excluded`);
+  });
+
+  it("loads the tag catalog as soon as the active profile hides a category, with nothing else asking for it", async () => {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: TRAVEL_PROFILE.id, name: TRAVEL_PROFILE.name }));
+    const { server } = await mountLibrary(libraryItems(3), (fake) => {
+      fake.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenCategoryIds: ["sky"] }])));
+      fake.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
+    });
+    await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
+  });
+
+  it("asks for no tag catalog while the active profile hides no category and nothing else asks for it", async () => {
+    const { server } = await mountLibrary(libraryItems(3), (fake) => {
+      fake.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
+    });
+    await flush();
+    expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(0);
+  });
+
+  it("leaves out the tags in a category the active profile hides", async () => {
+    await mountLibrary(libraryItems(3), (fake) => {
+      fake.on("GET", "/api/presets", () => json([RICH_PRESET]));
+      fake.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenCategoryIds: ["sky"] }])));
+      fake.on("POST", "/api/tag-editor/model", () =>
+        json({
+          categories: [{ id: "sky", name: "Sky", sortOrder: 0 }],
+          tags: [{ name: "Sunset", categoryId: "sky" }, { name: "Rain", categoryId: "sky" }, { name: "Beach", categoryId: "uncategorized" }],
+          tagCounts: [],
+          itemCount: 0
+        })
+      );
+    });
+    await openLibrary();
+    await chooseProfile("Travel");
+    await pickPreset("preset-rich");
+    await waitFor(() => expect(lineText(filtersLine())).toBe("Filters: Favorites only · Only never played · Photos only · Min 01:30 · 1 tag"));
   });
 
   it("opens the Filter tab when tapped or clicked", async () => {
@@ -2849,6 +2916,39 @@ describe("memory", () => {
     const third = await refresh(second.page, libraryItems(3), (server) => server.on("GET", "/api/presets", () => json([])));
     await waitFor(() => expect(selectedPresetLabel()).toBe("None*"));
     expect(third.library.queries().at(-1)).toMatchObject({ filterState: { favoritesMode: "only" } });
+  });
+
+  it("lists in the preset dropdown only the presets the active profile shows, while the default profile lists them all", async () => {
+    const { page } = await mountLibrary(libraryItems(3), (server) => {
+      server.on("GET", "/api/presets", () => json([ALL_FAVORITES_PRESET, UNRATED_PRESET]));
+      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: ["preset-favorites"] }])));
+    });
+    await openLibrary();
+    await waitFor(() => expect(presetLabels()).toEqual(["None", "Favorites", "Unrated"]));
+
+    await chooseProfile("Travel");
+    expect(presetLabels()).toEqual(["None", "Unrated"]);
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, TRAVEL_PROFILE]), clientId: "another-client" });
+    await flush();
+    expect(presetLabels()).toEqual(["None", "Favorites", "Unrated"]);
+  });
+
+  it("shows a remembered preset the active profile hides as None*, keeping its filter", async () => {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: TRAVEL_PROFILE.id, name: TRAVEL_PROFILE.name }));
+    const presets = (server: FakeServer) => server.on("GET", "/api/presets", () => json([ALL_FAVORITES_PRESET, UNRATED_PRESET]));
+    const { page } = await mountLibrary(libraryItems(3), (server) => {
+      presets(server);
+      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE])));
+    });
+    await pickPreset("preset-favorites");
+
+    const second = await refresh(page, libraryItems(3), (server) => {
+      presets(server);
+      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: ["preset-favorites"] }])));
+    });
+    await waitFor(() => expect(selectedPresetLabel()).toBe("None*"));
+    expect(presetLabels()).not.toContain("Favorites");
+    expect(second.library.queries().at(-1)).toMatchObject({ profileId: "travel", filterState: { favoritesMode: "only" } });
   });
 
   it("takes a tag renamed or deleted elsewhere into a remembered preset's own filter, as the open page does", async () => {

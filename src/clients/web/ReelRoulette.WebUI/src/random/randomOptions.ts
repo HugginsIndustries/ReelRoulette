@@ -1,3 +1,4 @@
+import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { isRecord } from "../state/deviceStore";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
 import { categoriesWithTags } from "../tags/tagEditorModel";
@@ -104,17 +105,21 @@ export interface SpreadCategory {
 }
 
 /**
- * The categories By category lists, those with tags, in the tag catalog's order, as the Filter tab lists them; null
- * before the catalog has loaded.
+ * The categories By category lists, those with tags the active profile shows, in the tag catalog's order, as the Filter
+ * tab lists them, leaving out the categories and tags the profile hides, `hidden`; null before the catalog has loaded.
  */
-export function spreadCategories(catalog: TagCatalogSnapshot | null): SpreadCategory[] | null {
+export function spreadCategories(catalog: TagCatalogSnapshot | null, hidden: ProfileHidden | null): SpreadCategory[] | null {
   if (!catalog) {
     return null;
   }
-  return categoriesWithTags(catalog.categories, catalog.tags).map(({ category }) => ({ id: category.id, name: category.name }));
+  const shown = shownCatalog(catalog, hidden);
+  return categoriesWithTags(shown.categories, shown.tags).map(({ category }) => ({ id: category.id, name: category.name }));
 }
 
-/** The chosen categories the list shows, in its order. A chosen id the catalog no longer lists is left out. */
+/**
+ * The chosen categories the list shows, in its order. A chosen id the list doesn't have, as one the catalog no longer
+ * lists or the active profile hides, is left out.
+ */
 export function chosenCategories(options: RandomOptions, categories: readonly SpreadCategory[]): SpreadCategory[] {
   return categories.filter((category) => options.spreadCategoryIds.includes(category.id));
 }

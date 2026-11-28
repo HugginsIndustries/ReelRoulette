@@ -36,6 +36,7 @@ import {
 import { useMenuSurface } from "./Menu";
 import { RatingStars } from "./RatingStars";
 import { DragHandle, useReorder, type Reorder } from "./Reorder";
+import { ShowIn } from "./ShowIn";
 import { TagCategory as Category, tagsInUse } from "./TagCategory";
 import { TextTabs } from "./TextTabs";
 
@@ -151,23 +152,29 @@ export function FilterDialog() {
   );
 }
 
-/** Edit Preset: renames a preset, or deletes it after asking. It shows while the dialog's preset edit is open. */
+/**
+ * Edit Preset: renames a preset and chooses the profiles that show it, or deletes it after asking. It shows while the
+ * dialog's preset edit is open.
+ */
 function EditPresetDialog({ view }: { view: FilterDialogView }) {
   const { filterDialog } = useApp();
+  const edit = view.presetEdit;
   return (
     <NameDialog
       title="Edit Preset"
       label="Preset Name"
       fieldId="filter-preset-edit-name"
       saveId="filter-preset-edit-save-btn"
-      value={view.presetEdit?.name ?? ""}
+      value={edit?.name ?? ""}
       problem={view.presetEditProblem}
       flagged={view.presetEditFlagged}
       onInput={(text) => filterDialog.typePresetName(text)}
       onSave={() => filterDialog.savePresetEdit()}
       onCancel={() => filterDialog.cancelPresetEdit()}
       onDelete={() => void filterDialog.deleteEditedPreset()}
-    />
+    >
+      {edit ? <ShowIn kind="preset" choice={edit.showIn} onChange={(choice) => filterDialog.choosePresetShowIn(choice)} /> : null}
+    </NameDialog>
   );
 }
 
@@ -504,8 +511,9 @@ function DurationRow({ which, view }: { which: "min" | "max"; view: FilterDialog
 }
 
 function TagsPanel({ view }: { view: FilterDialogView }) {
-  const { filterDialog } = useApp();
-  const categories = filterTagCategories(view.tagModel, view.working, view.expanded, view.applied);
+  const { filterDialog, store } = useApp();
+  // In a profile, the tags and categories it hides don't show.
+  const categories = filterTagCategories(view.tagModel, view.working, view.expanded, view.applied, store.profileHidden.value);
   if (categories.length === 0) {
     return <p class="filter-hint">No tags yet. Add them in the Tags tab.</p>;
   }
@@ -571,10 +579,12 @@ function TagChip({ chip }: { chip: FilterTagChip }) {
   );
 }
 
+/** The presets the active profile shows, which Choose Preset offers and Manage Presets lists and reorders. */
 function PresetsPanel({ view }: { view: FilterDialogView }) {
   const { filterDialog } = useApp();
-  const ids = view.presets.map((preset) => preset.id);
-  const nameOf = (id: string) => view.presets.find((preset) => preset.id === id)?.name ?? id;
+  const shown = view.shownPresets;
+  const ids = shown.map((preset) => preset.id);
+  const nameOf = (id: string) => shown.find((preset) => preset.id === id)?.name ?? id;
   const chosen = view.chosenPreset ?? "";
   const reorder = useReorder({ keys: ids, nameOf, onMove: (from, to) => filterDialog.movePreset(from, to) });
   return (
@@ -584,7 +594,7 @@ function PresetsPanel({ view }: { view: FilterDialogView }) {
         <div class="filter-row choose-preset-row">
           <select id="filter-dialog-preset-select" class="ctl grow" aria-label="Choose preset" value={chosen} onChange={(event) => filterDialog.choosePreset(event.currentTarget.value)}>
             <option value="">None</option>
-            {view.presets.map((preset) => (
+            {shown.map((preset) => (
               <option key={preset.id} value={preset.id}>{preset.name}</option>
             ))}
           </select>
@@ -604,7 +614,7 @@ function PresetsPanel({ view }: { view: FilterDialogView }) {
               <input {...control} type="text" id="filter-new-preset-name" class="ctl" aria-label="New preset name" placeholder="Enter preset name" autocomplete="off" value={view.newPresetName} onInput={(event) => filterDialog.typeNewPresetName(event.currentTarget.value)} />
             )}
           </ValidatedField>
-          <HeldButton id="filter-add-preset-btn" class="icon-btn" label="Add preset" heldDot {...heldAction(view, "addPreset")} onClick={() => filterDialog.addPreset()}>
+          <HeldButton id="filter-add-preset-btn" class="icon-btn" label="Add preset" heldDot {...heldAction(view, "addPreset")} onClick={() => void filterDialog.addPreset()}>
             <span class="material-symbol-icon">add</span>
           </HeldButton>
         </div>
@@ -612,8 +622,8 @@ function PresetsPanel({ view }: { view: FilterDialogView }) {
       <div class="filter-section filter-section-manage">
         <h3>Manage Presets</h3>
         <div class="filter-preset-list themed-scrollbar">
-          {view.presets.length > 0 ? (
-            view.presets.map((preset, index) => <PresetListRow key={preset.id} preset={preset} index={index} reorder={reorder} />)
+          {shown.length > 0 ? (
+            shown.map((preset, index) => <PresetListRow key={preset.id} preset={preset} index={index} reorder={reorder} />)
           ) : (
             <span class="filter-hint">No presets</span>
           )}

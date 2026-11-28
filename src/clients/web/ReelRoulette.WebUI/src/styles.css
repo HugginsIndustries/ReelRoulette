@@ -743,6 +743,7 @@ body {
   font-weight: 700;
   line-height: 1;
 }
+.profile-circle.is-small { width: 22px; height: 22px; font-size: 0.75rem; }
 .profile-btn.is-open .profile-circle { box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4px var(--page-fg); }
 /* The picker, styled like the bell's list: the default profile first, then the others alphabetically, each with its
    edit icon, and Add Profile at the bottom. The active profile's name is bold, with an orange check. */
@@ -819,6 +820,18 @@ body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
 .profile-sources .setting-sub { margin: 0 0 0 26px; gap: 0; }
 .profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .profile-sources:disabled label { opacity: 0.55; }
+/* Tags: each category, its tags greyed while it is off, and Presets: one checkbox each. */
+.profile-tag-category > label { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; }
+.profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
+.profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.profile-tag-grid:disabled { opacity: 0.45; }
+.profile-check-list { display: flex; flex-direction: column; }
+.profile-check-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+/* Show in, in Edit Tag, Edit Category, and Edit Preset: a checkbox for each profile but the default one, and one for
+   profiles added later. */
+.show-in-list { display: flex; flex-direction: column; }
+.show-in-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.dialog-body .filter-hint { margin: 0; }
 /* The player keeps its rounded corners in every view, fullscreen and a phone on its side too. It is clipped by a rounded
    clip-path as well as overflow: WebKit doesn't clip a layer of its own, such as ambient mode's blurred canvas, to its
    parent's rounded corners, so on iOS they turned square once ambient mode drew. It claims its touches, so a two-finger

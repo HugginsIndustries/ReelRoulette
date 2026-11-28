@@ -8,9 +8,11 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
+import type { TagCatalog } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
 import type { MenuGroups } from "../ui/menuModel";
 import { DEFAULT_PROFILE_KEPT_REASON, defaultProfileOf, type Profile, type ProfileListResponse } from "./profileModel";
+import type { NewProfiles, VisibilityKind } from "./profileVisibility";
 
 type Schemas = components["schemas"];
 
@@ -24,7 +26,22 @@ export interface ProfileFields {
   followsAllSources: boolean;
   /** The chosen sources, read while it doesn't follow all sources. */
   sourceIds: string[];
+  /**
+   * What the profile hides by each one's own visibility, as its Tags and Presets tabs leave unchecked, or null to keep
+   * what it hides, or for a new profile what new profiles hide, as while the tags or presets couldn't load.
+   */
+  hidden: { tags: string[]; categoryIds: string[] } | null;
+  hiddenPresetIds: string[] | null;
 }
+
+/** The creation question's answer: the profile "Only this profile" names, or null for "All profiles". */
+export interface CreationChoice {
+  onlyProfileId: string | null;
+}
+
+/** The creation question's buttons. */
+export const ONLY_THIS_PROFILE = "Only this profile";
+export const ALL_PROFILES = "All profiles";
 
 /**
  * The profiles the header's button and picker show and switch between, and Add Profile and Edit Profile, which write
@@ -62,6 +79,28 @@ export interface Profiles {
   rowGroups(profile: Profile): MenuGroups;
 }
 
+/**
+ * The creation question, once a second profile exists: which profiles show the new tag, category, or preset `name`.
+ * "Only this profile" names the active profile, the default one included, which then keeps it out of the others, and
+ * "All profiles" shows it in every profile. With one profile it answers "All profiles" without asking. Null when
+ * Escape or a press outside cancels the creation.
+ */
+export async function askWhichProfiles(
+  store: Pick<AppStore, "profiles" | "activeProfile">,
+  dialogs: Pick<Dialogs, "choose">,
+  kind: VisibilityKind,
+  name: string
+): Promise<CreationChoice | null> {
+  if ((store.profiles.peek()?.length ?? 0) < 2) {
+    return { onlyProfileId: null };
+  }
+  const answer = await dialogs.choose({ message: `Which profiles show the new ${kind} "${name}"?`, choices: [ONLY_THIS_PROFILE, ALL_PROFILES] });
+  if (answer === null) {
+    return null;
+  }
+  return { onlyProfileId: answer === ONLY_THIS_PROFILE ? (store.activeProfile.peek()?.id ?? null) : null };
+}
+
 export interface ProfilesOptions {
   store: AppStore;
   api: AppApi;
@@ -74,10 +113,12 @@ export interface ProfilesOptions {
   unsaved: ReadonlySignal<{ filter: boolean; tags: boolean }>;
   /** The source list, which Add Profile and Edit Profile's Sources list. */
   sources: SourceList;
+  /** The tag catalog, whose categories and tags Add Profile and Edit Profile's Tags list. */
+  tagCatalog: Pick<TagCatalog, "ensureLoaded">;
 }
 
 export function createProfiles(options: ProfilesOptions): Profiles {
-  const { store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources } = options;
+  const { store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources, tagCatalog } = options;
   const pickerOpen = signal(false);
   const dialog = signal<ProfileDialogTarget | null>(null);
   const saving = signal(false);
@@ -94,15 +135,15 @@ export function createProfiles(options: ProfilesOptions): Profiles {
   }
 
   /**
-   * Takes a list from the server: a load, `profilesChanged` with the client that made the change, or the list left after
-   * this device's delete. A list that lacks the active profile moves the device to the default profile, saying so
-   * unless this device deleted it.
+   * Takes a list from the server: a load or `profilesChanged`, with what new profiles hide and the client that made the
+   * change, or the list left after this device's delete. A list that lacks the active profile moves the device to the
+   * default profile, saying so unless this device deleted it.
    */
-  function take(list: Profile[], clientId: string | null): void {
+  function take(list: Profile[], clientId: string | null, newProfiles?: NewProfiles): void {
     const activeId = store.activeProfileId.peek();
     const name = store.activeProfileName.peek();
     const gone = activeId !== null && !list.some((profile) => profile.id === activeId);
-    store.takeProfiles(list);
+    store.takeProfiles(list, newProfiles);
     const fallback = defaultProfileOf(list);
     if (!gone || !fallback) {
       return;
@@ -128,7 +169,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     try {
       const answer = (await api.getJson("/api/profiles")) as ProfileListResponse | null;
       if (store.profileListsTaken() === taken && Array.isArray(answer?.profiles)) {
-        take(answer.profiles, null);
+        take(answer.profiles, null, answer.newProfiles ?? undefined);
       }
     } catch (error) {
       // A 401 shows only the pairing prompt, and pairing loads them again once the server is ready.
@@ -145,7 +186,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
   connection.on("resyncRequired", () => void load());
   connection.on("profilesChanged", (payload) => {
     if (Array.isArray(payload?.profiles)) {
-      take(payload.profiles, payload.clientId ?? null);
+      take(payload.profiles, payload.clientId ?? null, payload.newProfiles ?? undefined);
     }
   });
 
@@ -206,6 +247,24 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     }
   }
 
+  /**
+   * Loads the tag catalog for the Tags tab when it hasn't loaded. The store keeps it, for the tabs that show tags too. A
+   * failure shows in a notice, and the tab lists no tags, which Save then leaves as they were.
+   */
+  async function loadTags(): Promise<void> {
+    try {
+      await tagCatalog.ensureLoaded();
+    } catch (error) {
+      noticeRequestFailure(dialogs, "Loading the tags failed", error);
+    }
+  }
+
+  /** Loads what Add Profile and Edit Profile list besides the presets, which the page already holds. */
+  function loadLists(): void {
+    void loadSources();
+    void loadTags();
+  }
+
   const profilesApi: Profiles = {
     pickerOpen,
     togglePicker() {
@@ -217,14 +276,14 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     dialog,
     openAdd() {
       dialog.value = { kind: "add" };
-      void loadSources();
+      loadLists();
     },
     openEdit(id) {
       const profile = current().find((candidate) => candidate.id === id);
       if (profile) {
         dialog.value = { kind: "edit", id };
         if (!profile.isDefault) {
-          void loadSources();
+          loadLists();
         }
       }
     },
@@ -258,6 +317,11 @@ export function createProfiles(options: ProfilesOptions): Profiles {
         return false;
       }
       const sources = { followsAllSources: fields.followsAllSources, sourceIds: fields.followsAllSources ? null : fields.sourceIds };
+      // A list left out keeps what the profile hides of that kind, or for a new profile what new profiles hide.
+      const hidden = {
+        ...(fields.hidden ? { hiddenTags: fields.hidden.tags, hiddenCategoryIds: fields.hidden.categoryIds } : {}),
+        ...(fields.hiddenPresetIds ? { hiddenPresetIds: fields.hiddenPresetIds } : {})
+      };
       saving.value = true;
       let saved: Profile;
       try {
@@ -266,13 +330,14 @@ export function createProfiles(options: ProfilesOptions): Profiles {
               name: fields.name,
               color: fields.color,
               ...sources,
+              ...hidden,
               clientId: store.identity.clientId
             } satisfies Schemas["CreateProfileRequest"])) as Profile)
           : ((await api.postJson(`/api/profiles/${encodeURIComponent(own!.id)}/update`, {
               name: fields.name,
               color: fields.color,
-              // The default profile always shows every source.
-              ...(own!.isDefault ? {} : sources),
+              // The default profile always shows every source, tag, and preset.
+              ...(own!.isDefault ? {} : { ...sources, ...hidden }),
               clientId: store.identity.clientId
             } satisfies Schemas["UpdateProfileRequest"])) as Profile);
       } catch (error) {

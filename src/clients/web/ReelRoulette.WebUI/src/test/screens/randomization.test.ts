@@ -5,14 +5,17 @@ import {
   COMPATIBLE_VERSION,
   FakeServer,
   json,
+  MAIN_PROFILE,
   mountPage,
   openNotices,
   pageReady,
   popupsShown,
+  profileList,
   randomAnswer,
   resetPage,
   settle,
   status,
+  TRAVEL_PROFILE,
   type MountedPage
 } from "./pageHarness";
 
@@ -459,6 +462,32 @@ describe("Spread by tags", () => {
     expect(categoryLabels()).toEqual(["Friends", "Places"]);
     expect(categoryBox("Friends").checked).toBe(true);
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and Friends");
+  });
+
+  it("leaves out of the list and the Random line the categories the active profile hides, and those whose tags it hides", async () => {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: TRAVEL_PROFILE.id, name: TRAVEL_PROFILE.name }));
+    localStorage.setItem(
+      "rr_device.randomization.options",
+      JSON.stringify({ spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["people", "places"] })
+    );
+    const server = serverPicking();
+    server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenCategoryIds: ["people"] }])));
+    const page = await mount(server);
+    await openTab();
+    await waitFor(() => expect(categoryLabels()).toEqual(["Places"]));
+    expect(categoryBox("Places").checked).toBe(true);
+    expect(randomLine()).toBe("Random: Shuffle · Spread by folder and Places");
+
+    // A tag hidden in another case takes its category's only tag.
+    page.stream().emit("profilesChanged", 1, { ...profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["BEACH"] }]), clientId: "another-client" });
+    await settle();
+    expect(categoryLabels()).toEqual(["People"]);
+    expect(randomLine()).toBe("Random: Shuffle · Spread by folder and People");
+
+    await click(document.getElementById("profile-btn")!);
+    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Main"))!);
+    expect(categoryLabels()).toEqual(["People", "Places"]);
+    expect(randomLine()).toBe("Random: Shuffle · Spread by folder, People, and Places");
   });
 
   it("flags By category with no category chosen, and lets it be once one is", async () => {

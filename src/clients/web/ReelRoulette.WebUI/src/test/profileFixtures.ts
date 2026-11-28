@@ -42,7 +42,10 @@ export const TRAVEL_PROFILE: Profile = {
   hiddenPresetIds: []
 };
 
-/** `GET /api/profiles`'s answer for `profiles`, with nothing hidden from a profile added later. */
-export function profileList(profiles: Profile[]): ProfileListResponse {
-  return { profiles, newProfiles: { hiddenTags: [], hiddenCategoryIds: [], hiddenPresetIds: [] } };
+/** Nothing hidden from a profile added later. */
+export const NOTHING_HIDDEN: ProfileListResponse["newProfiles"] = { hiddenTags: [], hiddenCategoryIds: [], hiddenPresetIds: [] };
+
+/** `GET /api/profiles`'s answer for `profiles`, with what a profile added later would hide, nothing unless given. */
+export function profileList(profiles: Profile[], newProfiles: ProfileListResponse["newProfiles"] = NOTHING_HIDDEN): ProfileListResponse {
+  return { profiles, newProfiles };
 }

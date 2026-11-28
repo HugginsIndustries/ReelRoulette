@@ -4412,11 +4412,15 @@ const shownCategories = (tags) => tags.filter((category) => showsIn(category)).m
 // The source folders a profile shows: all of them, those added later included, or its chosen list.
 const profileRoots = (profile = activeProfile()) => SOURCES.filter((source) => profile.allSources || profile.sources.includes(source.id)).map((source) => source.root);
 const inProfile = (item) => profileRoots().includes(sourceOf(item)?.root);
-// A reorder in a profile moves the ones it shows only among the places they held, and the ones it hides keep theirs.
-function mergeOrder(all, shownKeys) {
-  const shown = new Set(shownKeys);
-  const queue = [...shownKeys];
-  return all.map((key) => (shown.has(key) ? queue.shift() : key));
+// A reorder in a profile moves only the dragged one: it goes right before the shown one it was dropped in front of, or
+// right after the last shown one when dropped at the end, and every other one, those it hides included, keeps its
+// order. Each drag commits on its own, so several drags apply in turn.
+function mergeOrder(all, shownKeys, dragged) {
+  const rest = all.filter((key) => key !== dragged);
+  const next = shownKeys[shownKeys.indexOf(dragged) + 1];
+  const at = next === undefined ? rest.indexOf(shownKeys.filter((key) => key !== dragged).at(-1)) + 1 : rest.indexOf(next);
+  rest.splice(at, 0, dragged);
+  return rest;
 }
 
 // Whole `seconds` as h:mm:ss with hours, or m:ss, its first part padded to `digits`.
@@ -5942,8 +5946,8 @@ function dragHandle(label) {
 }
 
 /**
- * Rows of `list` that carry a handle reorder by dragging the handle. `commit(keys)` receives the new order of those rows
- * and redraws the list.
+ * Rows of `list` that carry a handle reorder by dragging the handle. `commit(keys, dragged)` receives the new order of
+ * those rows and the dragged row's key, and redraws the list.
  */
 function makeSortable({ list, rowSelector, keyOf, commit }) {
   // A row whose handle is disabled, such as Uncategorized, stays where it is.
@@ -6016,7 +6020,7 @@ function makeSortable({ list, rowSelector, keyOf, commit }) {
       document.body.classList.remove("sorting");
       row.style.transform = "";
       const keys = movable().map(keyOf);
-      if (keys.join("\n") !== before.join("\n")) commit(keys);
+      if (keys.join("\n") !== before.join("\n")) commit(keys, keyOf(row));
       if (scroller) scroller.scrollTop = scrollTop;
     };
     document.addEventListener("pointermove", move);
@@ -6499,8 +6503,9 @@ function pickLibPreset(id) {
   lib.preset = id;
   saveLibState();
   restoreSavedPresets();
-  applyFilterValue(lib.preset ? savedPresetFilters.get(lib.preset) : savedDefault);
-  takeSnapshot();
+  const stored = lib.preset ? savedPresetFilters.get(lib.preset) : savedDefault;
+  applyFilterValue(stored);
+  takeSnapshot(stored);
   startOver();
   renderPresets();
   saveFilterState();
@@ -6606,8 +6611,12 @@ function keepHidden(value, stored) {
   };
 }
 // The applied filter, its fields, the saved presets, the applied tags, and the applied match modes, which Discard changes
-// puts back.
+// puts back. The applied filter keeps its conditions on the tags the profile hides, as a preset picked in the dropdown
+// or a remembered filter brings them, which the server leaves out; the tab's fields, `appliedFields` as applied, hold it
+// as the profile sees it, and the Filters line and the grid read it so too, so a tag shown again brings its condition
+// back.
 let appliedValue = null;
+let appliedFields = null;
 let snapshot = null;
 let presetSnapshot = presets.slice();
 let tagSnapshot = new Map();
@@ -6884,7 +6893,7 @@ function filterChanges() {
   const presetList = presets.length !== presetSnapshot.length ||
     presets.some((id, i) => id !== presetSnapshot[i] || presetNames.get(id) !== savedPresetNames.get(id) ||
       !sameFilter(presetFilters.get(id), savedPresetFilters.get(id)) || !sameFilter(presetVisibility.get(id), savedPresetVisibility.get(id)));
-  return !sameFilter(value, appliedValue) || presetList || !sameFilter(tabDefault, savedDefault);
+  return !sameFilter(value, appliedFields) || presetList || !sameFilter(tabDefault, savedDefault);
 }
 let applyHold = null;
 let addPresetHold = null;
@@ -6992,27 +7001,46 @@ applyHold = holdAction($("filter-apply"), () => generalFields, {
 // Add Preset and Update are disabled while the tab's filter, with each duration as its field reads, is either default
 // one or a preset's, the chosen preset's included, since updating a preset with the filter it has changes nothing. They
 // say why, the default filter first, and name the first preset that has the filter. Update on None writes into the
-// profile's default filter, so it says so while the tab's filter is that one already.
+// profile's default filter, so it says so while the tab's filter is that one already. The server also refuses a filter,
+// as it would store it, that a preset the profile hides has, which they don't name. It stores the tab's filter for Add
+// Preset and an Update into a preset that holds no condition on what the profile hides, in a profile that hides no
+// source, so those check the hidden presets; any other Update is left to the server's refusal.
 const presetHolder = (value) => shownPresets().find((id) => sameShown(presetFilters.get(id), value));
-function presetReason() {
+const hiddenHolder = (stored) => presets.some((id) => !presetShown(id) && sameFilter(presetFilters.get(id), stored));
+// Whether an Update into the preset `id` keeps a condition on what the profile hides: it holds one on a tag or category
+// the profile hides, or the profile hides a source.
+function keepsHidden(id) {
+  const value = presetFilters.get(id);
+  const hidden = hiddenTags(savedTags);
+  const onHiddenTag = [...value.include, ...value.exclude].some((key) => hidden.keys.has(key));
+  return onHiddenTag || Object.keys(value.local).some((category) => hidden.categories.has(category)) || profileRoots().length < SOURCES.length;
+}
+const HIDDEN_HOLDER_REASON = "A preset this profile hides already has this filter.";
+// Why Add Preset, or Update into the preset `target`, is disabled, or null.
+function presetReason(target = null) {
   if (filterIsDefault() || sameShown(filterValue(), DEFAULT_FILTER)) return "Choose a filter to save as a preset.";
   const holder = presetHolder(filterValue());
-  return holder ? `Preset "${presetNames.get(holder)}" already has this filter.` : null;
+  if (holder) return `Preset "${presetNames.get(holder)}" already has this filter.`;
+  if (target && keepsHidden(target)) return null;
+  return hiddenHolder(filterValue()) ? HIDDEN_HOLDER_REASON : null;
 }
+// Update on None writes the profile's default filter, which the server never compares with presets, so a hidden one
+// doesn't hold it back.
 function defaultReason() {
   if (filterIsDefault()) return "This is the default filter already.";
   const holder = presetHolder(filterValue());
-  return holder ? `Preset "${presetNames.get(holder)}" already has this filter.` : null;
+  if (holder) return `Preset "${presetNames.get(holder)}" already has this filter.`;
+  return null;
 }
 addPresetHold = holdAction($("filter-add-preset"), () => [nameField, ...generalFields], {
   beside: () => [nameField],
-  unavailable: presetReason,
+  unavailable: () => presetReason(),
   reason: (field) => generalReason(field, "first"),
   beforeReveal: () => showSub("general")
 });
 // Update writes into the chosen preset, or into the profile's default filter while Choose Preset is on None.
 updatePresetHold = holdAction($("filter-update-preset"), () => generalFields, {
-  unavailable: () => (chosenPreset ? presetReason() : defaultReason()),
+  unavailable: () => (chosenPreset ? presetReason(chosenPreset) : defaultReason()),
   reason: (field) => generalReason(field, "first"),
   beforeReveal: () => showSub("general")
 });
@@ -7025,8 +7053,9 @@ filterBody.addEventListener("change", (event) => {
   renderApply();
 });
 
-// The tab's presets, their visibility, and the profile's default filter become the saved ones, as Apply saves them.
-function takeSnapshot() {
+// The tab's presets, their visibility, and the profile's default filter become the saved ones, as Apply saves them. The
+// applied filter becomes `value`, the stored filter a pick or a remembered filter applies, or the tab's filter.
+function takeSnapshot(value) {
   snapshot = [...filterBody.querySelectorAll("input, select")].map((el) => [el, el.value, el.checked, el.disabled]);
   presetSnapshot = presets.slice();
   savedPresetNames = new Map(presetNames);
@@ -7036,7 +7065,8 @@ function takeSnapshot() {
   activeProfile().defaultFilter = tabDefault;
   tagSnapshot = new Map(filterTagState);
   localSnapshot = new Map(filterLocalModes);
-  appliedValue = filterValue();
+  appliedFields = filterValue();
+  appliedValue = value || appliedFields;
 }
 function restoreSnapshot() {
   durationsTyped.clear();
@@ -7074,7 +7104,9 @@ function restoreFilterState() {
   const kept = record?.value ? { ...DEFAULT_FILTER, ...record.value } : null;
   const current = kept && !record.starred && presetSnapshot.includes(record.preset) ? savedPresetFilters.get(record.preset) : null;
   lib.preset = kept ? record.preset || "" : "";
-  applyFilterValue(current || kept || savedDefault);
+  const value = current || kept || savedDefault;
+  applyFilterValue(value);
+  return value;
 }
 
 $("filter-apply").addEventListener("click", () => {
@@ -7119,13 +7151,13 @@ function loadPresetIntoFilter(id) {
   tabBase = id;
   renderApply();
 }
-// Update saves the tab's filter into the chosen preset, or into the profile's default filter for None, until Apply
-// saves them, keeping their conditions on what the profile hides.
+// Update saves the tab's filter into the chosen preset, keeping its conditions on what the profile hides, or into the
+// profile's own default filter for None, as the tab holds it, until Apply saves them.
 $("filter-update-preset").addEventListener("click", () => updatePresetFromFilter(chosenPreset));
 function updatePresetFromFilter(id) {
   if (!id) {
     acknowledge("Updated the default filter locally — Apply to save.", "filter");
-    tabDefault = keepHidden(filterValue(), tabDefault);
+    tabDefault = filterValue();
   } else {
     acknowledge(`Updated preset "${presetNames.get(id)}" locally — Apply to save.`, "filter");
     presetFilters.set(id, keepHidden(filterValue(), presetFilters.get(id)));
@@ -7137,14 +7169,14 @@ function updatePresetFromFilter(id) {
 // shown while it isn't the applied filter and waiting while the tab holds changes; Load into filter and Update from
 // filter, as Load and Update do for the chosen preset, shown while the tab's filter isn't the preset's; and Edit… and
 // Delete…, as the Edit Preset dialog's. All but Apply wait for Apply, as the list's other changes do. Update from
-// filter is disabled while Update would be, with its reason, naming another preset that has the filter.
+// filter is disabled while Update into that preset would be, with its reason, naming another preset that has the filter.
 contextMenu.add("#filter-preset-list .filter-preset-row", (row) => {
   const id = row.dataset.key;
   if (!presets.includes(id)) return null;
   const anchor = presetAnchor(appliedValue || savedDefault, lib.preset, shownSavedPresets(), savedPresetFilters, savedDefault);
   const own = sameShown(filterValue(), presetFilters.get(id));
   const flagged = generalFields.find((field) => field.flagged);
-  const updateReason = flagged ? generalReason(flagged, "first") : presetReason();
+  const updateReason = flagged ? generalReason(flagged, "first") : presetReason(id);
   return [
     [(anchor.id !== id || anchor.starred) && menuItem("filter_alt", "Apply", () => pickLibPreset(id), { reason: unsaved.filter ? "Apply or discard the Filter tab's changes first" : null })],
     [
@@ -7214,8 +7246,8 @@ makeSortable({
   list: $("filter-preset-list"),
   rowSelector: ".filter-preset-row",
   keyOf: (row) => row.dataset.key,
-  commit: (keys) => {
-    presets.splice(0, presets.length, ...mergeOrder(presets, keys));
+  commit: (keys, dragged) => {
+    presets.splice(0, presets.length, ...mergeOrder(presets, keys, dragged));
     presetsChanged();
   }
 });
@@ -7288,18 +7320,20 @@ function takeLoadedPresets(order, names, filters) {
   presetsChanged();
 }
 // The applied filter takes `value`, as when another device changes the filter of the preset this device applied
-// unchanged, and the library reloads, as a page load does. The tab's working filter takes it too while it is the
-// applied filter unchanged, and otherwise stays as the user left it. The tab's unsaved preset changes stay either way.
+// unchanged, and the library reloads, as a page load does, or keeps it as the profile now shows it, after what the
+// profile hides changed. The tab's working filter takes it too while it is the applied filter unchanged, and otherwise
+// stays as the user left it. The tab's unsaved preset changes stay either way.
 function followAppliedFilter(value) {
   const fields = [...filterBody.querySelectorAll('[data-subpanel="general"] input, [data-subpanel="general"] select'), $("filter-global")];
-  const follows = sameFilter(filterValue(), appliedValue);
+  const follows = sameFilter(filterValue(), appliedFields);
   const working = { fields: fields.map((el) => [el, el.value, el.checked]), tags: new Map(filterTagState), local: new Map(filterLocalModes), base: tabBase };
   // The applied filter goes into the tab's fields, which the applied state and the Filters line read.
   applyFilterValue(value);
   snapshot = snapshot.map((entry) => (fields.includes(entry[0]) ? [entry[0], entry[0].value, entry[0].checked, entry[0].disabled] : entry));
   tagSnapshot = new Map(filterTagState);
   localSnapshot = new Map(filterLocalModes);
-  appliedValue = filterValue();
+  appliedFields = filterValue();
+  appliedValue = value;
   saveFilterState();
   readApplied();
   // A working filter that differed stays as the user left it.
@@ -7668,9 +7702,9 @@ makeSortable({
   list: $("tags-body"),
   rowSelector: ".tag-category",
   keyOf: (row) => row.dataset.key,
-  commit: (keys) => {
+  commit: (keys, dragged) => {
     const byId = new Map(TAGS.map((category) => [category.id, category]));
-    const ordered = mergeOrder(TAGS.map((category) => category.id).filter((id) => id !== UNCATEGORIZED), keys).map((key) => byId.get(key));
+    const ordered = mergeOrder(TAGS.map((category) => category.id).filter((id) => id !== UNCATEGORIZED), keys, dragged).map((key) => byId.get(key));
     TAGS.splice(0, TAGS.length, ...ordered, byId.get(UNCATEGORIZED));
     tagsChanged();
   }
@@ -7690,6 +7724,8 @@ $("tags-save").addEventListener("click", () => {
   tagsDirty = false;
   savedTags = snapshotTags();
   followPlayingItem();
+  // A Show in saved here can hide a tag the applied filter names, or show one again, which the grid follows.
+  if (appliedValue) followAppliedFilter(appliedValue);
   renderFilterTags();
   renderStats();
   renderCategoryList();
@@ -8158,9 +8194,9 @@ function enterProfile(id) {
   nameField.reset("");
   newTagField.reset("");
   renderFilterSources();
-  restoreFilterState();
+  const restored = restoreFilterState();
   resetUnusedFields();
-  takeSnapshot();
+  takeSnapshot(restored);
   startOver();
   renderPresets();
   renderFilterTags();
@@ -8182,6 +8218,8 @@ function enterProfile(id) {
 // A change to the active profile's sources or visibility shows at once in every tab, keeping the tabs' unsaved changes.
 function refreshProfileViews() {
   renderFilterSources();
+  // The applied filter keeps its conditions on the tags the profile hides, so one it shows again comes back.
+  if (appliedValue) followAppliedFilter(appliedValue);
   readApplied();
   renderPresets();
   renderFilterTags();
@@ -9128,9 +9166,11 @@ function readApplied() {
   DATE_FILTERS.forEach(({ key, label }) => {
     if (ranges[key]) parts.push(`${label} ${dateRangeText(ranges[key])}`);
   });
-  // The tab holds no conditions on tags the profile hides, so the tag counts leave them out.
-  const include = [...filterTagState].filter(([, mode]) => mode === "inc").map(([key]) => key);
-  const exclude = [...filterTagState].filter(([, mode]) => mode === "exc").map(([key]) => key);
+  // The applied filter as the profile shows it, without its conditions on the tags it hides, which the tag counts and the
+  // grid leave out, as the server does.
+  const shownTags = appliedValue ? visibleFilter(appliedValue) : null;
+  const include = shownTags ? shownTags.include : [...filterTagState].filter(([, mode]) => mode === "inc").map(([key]) => key);
+  const exclude = shownTags ? shownTags.exclude : [...filterTagState].filter(([, mode]) => mode === "exc").map(([key]) => key);
   if (include.length) parts.push(`${include.length} tag${include.length === 1 ? "" : "s"}`);
   if (exclude.length) parts.push(`${exclude.length} tag${exclude.length === 1 ? "" : "s"} excluded`);
   Object.assign(applied, {
@@ -10827,13 +10867,13 @@ initSettings();
 store.set("profiles.active", activeProfileId);
 renderProfileButton();
 renderMockProfiles();
-restoreFilterState();
+const restoredAtLoad = restoreFilterState();
 startOver();
 readApplied();
 renderPresets();
 renderFilterTags();
 renderFilterSources();
-takeSnapshot();
+takeSnapshot(restoredAtLoad);
 renderSortControls();
 applyCollapse();
 renderTags();

@@ -6,7 +6,17 @@ import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import { profileSources, type Profile } from "../profiles/profileModel";
-import { moveEntry } from "../reorder/reorder";
+import { askWhichProfiles } from "../profiles/profiles";
+import {
+  moveInFullOrder,
+  projectFilter,
+  sameShowIn,
+  shownWithHeld,
+  showsPreset,
+  startingShowIn,
+  visibilityRequest,
+  type ShowInChoice
+} from "../profiles/profileVisibility";
 import type { AppApi } from "../state/appApi";
 import type { ApiPreset, AppStore } from "../state/appStore";
 import type { DeviceStore } from "../state/deviceStore";
@@ -30,6 +40,7 @@ import {
   FILTER_ACTION_FIELDS,
   FILTER_FIELD_SECTION,
   DEFAULT_FILTER_ALREADY_REASON,
+  HIDDEN_PRESET_FILTER_REASON,
   editPresetNameProblem,
   filterAsFieldsRead,
   filterFieldProblems,
@@ -65,6 +76,7 @@ import {
   presetAnchorForFilter,
   presetHeading,
   presetListsEqual,
+  sameFilterSeen,
   serializeFilterStateForApi,
   withoutAndLocalModes,
   type FilterState,
@@ -85,7 +97,10 @@ interface FilterDialogState {
   general: GeneralDraft;
   sources: FilterSource[];
   tagModel: FilterTagModel | null;
-  /** The tab's presets, by id. One added since the last Apply has a temporary id until Apply creates it. */
+  /**
+   * The tab's presets, by id, those the active profile hides included, which the name checks and the reorder count. One
+   * added since the last Apply has a temporary id until Apply creates it.
+   */
   presets: PresetRow[];
   /**
    * The saved preset list the tab's list compares with, and Apply works out its writes from: the server's list as last
@@ -110,8 +125,18 @@ interface FilterDialogState {
   /** The tag categories expanded in the Tags section, which this device remembers; every other one is collapsed. */
   expanded: ReadonlySet<string>;
   newPresetName: string;
-  /** Edit Preset: the preset it edits, by id, and the name typed in it, or null while it is closed. */
-  presetEdit: { id: string; name: string } | null;
+  /**
+   * Edit Preset: the preset it edits, by id, the name typed in it, and its Show in as the dialog shows it, or null while
+   * it is closed.
+   */
+  presetEdit: { id: string; name: string; showIn: ShowInChoice } | null;
+  /**
+   * The creation question's answer for each preset Add Preset added since the last Apply, by its temporary id: the
+   * profile "Only this profile" named, or null for "All profiles".
+   */
+  onlyProfiles: Readonly<Record<string, string | null>>;
+  /** The Show in choices Edit Preset's Save holds until Apply, by preset id. */
+  showIn: Readonly<Record<string, ShowInChoice>>;
 }
 
 /**
@@ -135,9 +160,20 @@ export interface FilterDialogView extends FilterDialogState {
    * duration and date range as its fields read, differs from that preset's.
    */
   heading: string;
-  /** The preset list differs from the saved one, so Apply saves it. */
+  /**
+   * The presets the active profile shows, in the tab's order: the saved ones it shows, and those whose held Show in
+   * includes it. Choose Preset and Manage Presets list them, and the heading names one of them.
+   */
+  shownPresets: PresetRow[];
+  /**
+   * The preset list, as the active profile sees each filter, or a held Show in differs from the saved one, so Apply
+   * saves it.
+   */
   presetsChanged: boolean;
-  /** The applied filter, which the unsaved-changes dots compare the working filter against. */
+  /**
+   * The applied filter as the active profile applies it, which the unsaved-changes dots compare the working filter
+   * against.
+   */
   applied: FilterState;
   /**
    * The tab holds unsaved changes: a working filter, as its General fields read, that differs from the applied filter,
@@ -162,10 +198,10 @@ export interface FilterDialogView extends FilterDialogState {
    */
   filterPreset: string | null;
   /**
-   * Why Update from filter, in a preset row's menu, can't save the working filter into the preset, or null: Update
-   * preset's reasons with a preset chosen, a General field's that would hold it included.
+   * Why Update from filter, in each preset row's menu, can't save the working filter into that preset, by the preset's
+   * id: Update preset's reasons with that preset chosen, a General field's that would hold it included, or null.
    */
-  updateFromFilterReason: string | null;
+  updateFromFilterReasons: Readonly<Record<string, string | null>>;
   /** Each field's problem, or null while its value is valid. */
   problems: Record<FilterField, FieldProblem | null>;
   /** Whether each field shows its problem. */
@@ -274,24 +310,31 @@ export interface FilterDialog {
   updatePreset(): void;
   /**
    * Update from filter, in a preset row's menu: saves the working filter into the preset with this id, as Update does
-   * for the chosen preset, until Apply saves the list. Nothing while `updateFromFilterReason` says why it can't.
+   * for the chosen preset, until Apply saves the list. Nothing while `updateFromFilterReasons` says why it can't.
    */
   updateFromFilter(id: string): void;
   typeNewPresetName(text: string): void;
   /**
-   * Adds the working filter as the last preset, with the typed name, until Apply saves the list. Disabled while the
-   * name is empty or taken, and held like Apply.
+   * Asks which profiles show the new preset, once a second profile exists, then adds the working filter as the last
+   * preset, with the typed name and the answer, until Apply creates it. Disabled while the name is empty or taken, and
+   * held like Apply. Cancelling the question adds nothing and keeps the typed name.
    */
-  addPreset(): void;
-  /** Moves the preset at `from` to `to`, until Apply saves the list. */
+  addPreset(): Promise<void>;
+  /**
+   * Moves the preset at `from` to `to`, both counted among the presets the profile shows, until Apply saves the list.
+   * Only that preset moves: it goes right before the shown preset it was dropped in front of, or right after the last
+   * shown one, and every other preset, those the profile hides included, keeps its order.
+   */
   movePreset(from: number, to: number): void;
-  /** Opens Edit Preset on the preset with this id, with its name. */
+  /** Opens Edit Preset on the preset with this id, with its name and its Show in, as held or as saved. */
   editPreset(id: string): void;
   /** Takes the name typed in Edit Preset. */
   typePresetName(text: string): void;
+  /** Takes Edit Preset's Show in as its checkboxes change. */
+  choosePresetShowIn(choice: ShowInChoice): void;
   /**
-   * Renames the preset to the typed name, until Apply saves the list, and closes Edit Preset. Does nothing while the
-   * name is empty or another preset's. An unchanged name just closes it.
+   * Renames the preset to the typed name and holds its Show in, until Apply saves them, and closes Edit Preset. Does
+   * nothing while the name is empty or another preset's. A Show in put back as it was saved holds nothing.
    */
   savePresetEdit(): void;
   /** Closes Edit Preset without a change. */
@@ -320,12 +363,12 @@ export interface FilterDialogOptions {
   panel: Pick<PanelHost, "closeIfOverlay" | "showTab">;
   /** This device's memory, for the tag categories expanded. */
   device: DeviceStore;
-  /** The in-app dialogs, for the confirmations and the notices of what failed. */
-  dialogs: Pick<Dialogs, "confirm" | "notice">;
+  /** The in-app dialogs, for the confirmations, the creation question, and the notices of what failed. */
+  dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
   /** The one-off messages: Apply and Update preset say what they did. */
   notifications: Pick<Notifications, "notify">;
   /** The tag catalog the tabs share, which takes each catalog the dialog loads. */
-  tagCatalog?: Pick<TagCatalog, "take">;
+  tagCatalog: Pick<TagCatalog, "load">;
   /** The source list, which the tab lists the profile's sources from. */
   sources: SourceList;
 }
@@ -348,59 +391,120 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   /** The load the tab started as it showed, until it ends, which Filter by this tag waits for. */
   let opening: Promise<boolean> | null = null;
 
+  /** The profiles as the server last listed them, or none before they have loaded. */
+  function profileList(): Profile[] {
+    return store.profiles.peek() ?? [];
+  }
+
+  /**
+   * A preset's Show in as the server has it, or for a preset added since the last Apply, as the creation question's
+   * answer gives it.
+   */
+  function savedShowIn(state: FilterDialogState, id: string): ShowInChoice {
+    const saved = state.savedPresets.some((row) => row.id === id) ? { id } : null;
+    return startingShowIn("preset", saved, state.onlyProfiles[id] ?? null, profileList(), store.newProfiles.peek());
+  }
+
+  /** The Show in choices Apply saves: each one held for a preset the tab still has that differs from its saved one. */
+  function showInChanges(state: FilterDialogState): { id: string; choice: ShowInChoice }[] {
+    return state.presets.flatMap((row) => {
+      const choice = state.showIn[row.id];
+      return choice && !sameShowIn(choice, savedShowIn(state, row.id)) ? [{ id: row.id, choice }] : [];
+    });
+  }
+
+  /**
+   * Whether the active profile shows the preset with this id: as its held Show in says, until Apply saves it, and
+   * otherwise unless the profile hides it. A preset added since the last Apply shows, as both creation answers show it
+   * in the active profile.
+   */
+  function presetShown(state: FilterDialogState, id: string): boolean {
+    return shownWithHeld(state.showIn[id], store.activeProfile.peek(), showsPreset(store.profileHidden.peek(), id));
+  }
+
   /**
    * Works out the heading, the unsaved changes, whether the filter is the default one, and the fields' and actions'
    * problems. The heading's preset follows the working filter: None for the default filter, a saved preset with the
    * same filter, or else the last preset. The heading stars it while the filter, as its General fields read, differs
    * from its filter, as while a duration's text isn't valid, a custom range has a problem, or no enabled source is
-   * checked. The chosen preset stays where it was put, or None once the list no longer has it. Presets go by id.
+   * checked. The chosen preset stays where it was put, or None once the list no longer has it. Presets go by id. In a
+   * profile, the heading and Choose Preset name only the presets it shows, and filters compare as it sees them, without
+   * the conditions on the tags and sources it hides.
    */
   function settled(state: FilterDialogState): FilterDialogView {
-    const problems = filterFieldProblems(state.general, state.sources, state.newPresetName, state.presets);
+    const seen = store.filterView.peek();
+    const shown = (id: string) => presetShown(state, id);
+    const shownPresets = state.presets.filter((row) => shown(row.id));
+    const problems = filterFieldProblems(state.general, state.sources, state.newPresetName, state.presets, shown);
     const edit = state.presetEdit;
-    const presetEditProblem = edit ? editPresetNameProblem(edit.name, state.presets, edit.id) : null;
-    const applied = store.appliedFilter.peek();
-    const presetsChanged = !presetListsEqual(state.presets, state.savedPresets);
+    const presetEditProblem = edit ? editPresetNameProblem(edit.name, state.presets, edit.id, shown) : null;
+    const applied = store.shownApplied.peek();
+    const seenRows = (rows: readonly PresetRow[]) => rows.map((row) => ({ ...row, filterState: seen(row.filterState) }));
+    const presetsChanged = !presetListsEqual(seenRows(state.presets), seenRows(state.savedPresets)) || showInChanges(state).length > 0;
     // A duration still being typed isn't in the working filter yet, so it counts as its field reads. Text that isn't
     // valid, a custom range with a problem, or no enabled source checked differs from every filter.
     const typed = filterAsFieldsRead(state.working, state.general, state.sources);
     // The preset follows the working filter, so text passed through while typing, such as an emptied field, doesn't
     // change it; only the heading's star follows the text.
-    const headingPreset = dialogPresetBase(state.working, state.presets, state.headingPreset, state.defaultFilter);
-    const chosen = state.presets.find((row) => row.id === state.chosenPreset);
-    const defaultFilter = !!typed && filterStatesEqualForPresetMatch(typed, state.defaultFilter);
+    const headingPreset = dialogPresetBase(state.working, shownPresets, state.headingPreset, state.defaultFilter, seen);
+    const chosen = shownPresets.find((row) => row.id === state.chosenPreset);
+    const defaultFilter = !!typed && sameFilterSeen(typed, state.defaultFilter, seen);
     const defaultChanged = !filterStatesEqualForPresetMatch(state.defaultFilter, state.savedDefaultFilter);
     // No preset may hold the profile's default filter, the built-in one, which the server refuses, or another preset's,
-    // so Add Preset and Update check every preset, the chosen one too, since updating a preset with the filter it has
-    // changes nothing.
-    const holder = typed ? state.presets.find((row) => filterStatesEqualForPresetMatch(row.filterState, typed)) : undefined;
-    const filterReason = defaultFilter || (!!typed && isDefaultFilter(typed)) ? DEFAULT_FILTER_PRESET_REASON : holder ? sharedFilterReason(holder.name) : null;
+    // so Add Preset and Update check every preset the profile shows, the chosen one too, since updating a preset with
+    // the filter it has changes nothing.
+    const holder = typed ? shownPresets.find((row) => sameFilterSeen(row.filterState, typed, seen)) : undefined;
+    const filterReason =
+      defaultFilter || (!!typed && isDefaultFilter(seen(typed))) ? DEFAULT_FILTER_PRESET_REASON : holder ? sharedFilterReason(holder.name) : null;
+    // The server also refuses a preset whose filter, as it would store it, a preset the profile hides has, which the tab
+    // doesn't name. It stores the tab's filter as posted for Add Preset, an Update into a preset not saved yet, and an
+    // Update into a saved preset that holds no condition on what the profile hides, in a profile that hides no source,
+    // so those check the hidden presets' filters. Any other Update keeps the preset's conditions on what the profile
+    // hides, which only the server works out, so it is left to the server's refusal. Update on None writes the profile's
+    // default filter, which the server never compares with presets: its own check keeps None apart from the presets the
+    // tab lists, which a hidden one isn't.
+    const hiddenPresets = state.presets.filter((row) => !shown(row.id));
+    const hiddenReason =
+      typed && hiddenPresets.some((row) => filterStatesEqualForPresetMatch(row.filterState, typed)) ? HIDDEN_PRESET_FILTER_REASON : null;
+    const hidesSource = profileHidesSource();
+    const updateBlock = (id: string) => {
+      const saved = state.savedPresets.find((row) => row.id === id);
+      const storedAsPosted =
+        !saved ||
+        (!hidesSource && filterStatesEqualForPresetMatch(projectFilter(saved.filterState, store.profileHidden.peek()), saved.filterState));
+      return blockOf("updatePreset", problems, filterReason ?? (storedAsPosted ? hiddenReason : null));
+    };
+    const updateFromFilterReasonOf = (block: FilterActionBlock) => block.reason ?? (block.heldBy ? filterHeldReason("updatePreset", block.heldBy) : null);
     // Presets that would take each other's names, or filters, in a loop can't be saved in any order, which the walk that
     // orders Apply's writes finds, whatever the loop's size.
-    const plan = presetsChanged ? planPresetWrites(state.savedPresets, state.presets) : null;
+    const plan = presetsChanged ? planPresetWrites(state.savedPresets, state.presets, seen) : null;
     const loop = plan?.loop ? presetLoopReason(plan.loop, state.presets) : null;
-    const update = blockOf("updatePreset", problems, filterReason);
     return {
       ...state,
       headingPreset,
       chosenPreset: chosen?.id ?? null,
-      heading: presetHeading(presetAnchorForFilter(typed, state.presets, headingPreset, state.defaultFilter)),
+      heading: presetHeading(presetAnchorForFilter(typed, shownPresets, headingPreset, state.defaultFilter, seen)),
+      shownPresets,
       presetsChanged,
       applied,
-      unsaved: !typed || filterDialogHasUnsavedChanges(typed, applied, presetsChanged || defaultChanged),
+      unsaved: !typed || filterDialogHasUnsavedChanges(seen(typed), seen(applied), presetsChanged || defaultChanged),
       filterIsDefault: defaultFilter,
-      loadDisabled: !!typed && filterStatesEqualForPresetMatch(typed, chosen?.filterState ?? state.defaultFilter),
+      loadDisabled: !!typed && sameFilterSeen(typed, chosen?.filterState ?? state.defaultFilter, seen),
       filterPreset: holder?.id ?? null,
-      updateFromFilterReason: update.reason ?? (update.heldBy ? filterHeldReason("updatePreset", update.heldBy) : null),
+      updateFromFilterReasons: Object.fromEntries(state.presets.map((row) => [row.id, updateFromFilterReasonOf(updateBlock(row.id))])),
       problems,
       flagged: Object.fromEntries(Object.entries(problems).map(([field, problem]) => [field, isFlagged(problem)])) as Record<FilterField, boolean>,
       actions: {
         apply: loop ? { disabled: false, heldBy: null, reason: loop.text, blocked: { logText: loop.logText } } : blockOf("apply", problems, null),
-        addPreset: blockOf("addPreset", problems, filterReason),
+        addPreset: blockOf("addPreset", problems, filterReason ?? hiddenReason),
         // Update writes into the default filter on None, which no preset may hold either.
         updatePreset: chosen
-          ? update
-          : blockOf("updatePreset", problems, defaultFilter ? DEFAULT_FILTER_ALREADY_REASON : holder ? sharedFilterReason(holder.name) : null)
+          ? updateBlock(chosen.id)
+          : blockOf(
+              "updatePreset",
+              problems,
+              defaultFilter ? DEFAULT_FILTER_ALREADY_REASON : holder ? sharedFilterReason(holder.name) : null
+            )
       },
       presetEditProblem,
       presetEditFlagged: isFlagged(presetEditProblem)
@@ -459,14 +563,20 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   async function loadRemote(): Promise<{ sources: FilterSource[]; tagModel: FilterTagModel | null; presets: PresetRow[] }> {
     // The store takes every source, which the Library tab's Filters line counts as the tab lists them, the profile's.
     const sourceList = await options.sources.load();
-    const tagModel = (await api.postJson("/api/tag-editor/model", { itemIds: [] })) as FilterTagModel | null;
-    options.tagCatalog?.take(tagModel);
+    // The shared catalog's load, which another one already on its way serves too.
+    const tagModel = (await options.tagCatalog.load()) as FilterTagModel | null;
     await connection.loadPresets();
     return {
       sources: profileSourcesOf(sourceList),
       tagModel,
       presets: presetRowsFromApi(store.presets.peek())
     };
+  }
+
+  /** Whether the active profile hides a source the server lists, whose condition an Update in it keeps. */
+  function profileHidesSource(): boolean {
+    const shownSources = store.profileSourceIds.peek();
+    return shownSources !== null && (store.sources.peek() ?? []).some((source) => !shownSources.has(source.id.toLowerCase()));
   }
 
   /** The sources the tab lists: the active profile's, from every source the server lists. */
@@ -490,10 +600,13 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     });
   }
 
-  /** Starts the dialog over from the applied filter, the preset dropdown's preset, and the profile's default filter. */
+  /**
+   * Starts the dialog over from the applied filter, as the active profile applies it, the preset dropdown's preset, and
+   * the profile's default filter.
+   */
   function workingFromHeader(): Pick<FilterDialogState, "working" | "headingPreset" | "defaultFilter" | "savedDefaultFilter"> {
     return {
-      working: cloneFilterState(store.appliedFilter.peek()),
+      working: cloneFilterState(store.shownApplied.peek()),
       headingPreset: store.activePresetId.peek(),
       defaultFilter: store.defaultFilter.peek(),
       savedDefaultFilter: store.defaultFilter.peek()
@@ -520,9 +633,10 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   /**
    * A loaded preset list, taken by the merge: the tab keeps its preset changes, and takes the server's version of every
    * other preset, and the loaded list becomes the saved one. With no preset changes, the tab's list is the loaded one.
+   * A filter counts as changed as the active profile sees it.
    */
   function presetsTaking(current: FilterDialogState, loaded: PresetRow[]): Pick<FilterDialogState, "presets" | "savedPresets"> {
-    return { presets: mergePresetLists(current.presets, current.savedPresets, loaded), savedPresets: loaded };
+    return { presets: mergePresetLists(current.presets, current.savedPresets, loaded, store.filterView.peek()), savedPresets: loaded };
   }
 
   /** Loads the presets again and takes them by the merge, unless they don't load. */
@@ -553,12 +667,16 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
           clientId
         } satisfies Schemas["UpdatePresetFilterRequest"]);
       }
-      case "create":
+      case "create": {
+        // "Only this profile" names the profile; "All profiles" sends none.
+        const onlyProfileId = view.peek()!.onlyProfiles[write.id] ?? null;
         return api.post("/api/presets/create", {
           name: write.name,
           filterState: serializeFilterStateForApi(write.filterState),
+          ...(onlyProfileId === null ? {} : { onlyProfileId }),
           clientId
         } satisfies Schemas["CreatePresetRequest"]);
+      }
       case "reorder":
         // After the creates, so each new preset has the id the server gave it.
         return api.post("/api/presets/reorder", {
@@ -568,8 +686,11 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     }
   }
 
-  /** The saved list takes a write that landed, and a new preset takes the id the server gave it, wherever the tab has it. */
-  async function takeLanded(write: PresetWrite, response: Response): Promise<void> {
+  /**
+   * The saved list takes a write that landed, and a new preset takes the id the server gave it, wherever the tab has
+   * it, which it answers.
+   */
+  async function takeLanded(write: PresetWrite, response: Response): Promise<string | undefined> {
     const current = view.peek()!;
     const saved = current.savedPresets;
     switch (write.kind) {
@@ -591,43 +712,87 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
         const id = String(((await readJson(response)) as ApiPreset).id);
         const after = view.peek()!;
         const renamed = (ref: string | null) => (ref === write.id ? id : ref);
+        // Saved, it no longer needs its creation answer, and a held Show in moves to its new id.
+        const { [write.id]: _answer, ...onlyProfiles } = after.onlyProfiles;
+        const { [write.id]: heldShowIn, ...showIn } = after.showIn;
         update({
           presets: after.presets.map((row) => (row.id === write.id ? { ...row, id } : row)),
           savedPresets: [...after.savedPresets, { id, name: write.name, filterState: cloneFilterState(write.filterState) }],
           headingPreset: renamed(after.headingPreset),
           chosenPreset: renamed(after.chosenPreset),
-          presetEdit: after.presetEdit?.id === write.id ? { ...after.presetEdit, id } : after.presetEdit
+          presetEdit: after.presetEdit?.id === write.id ? { ...after.presetEdit, id } : after.presetEdit,
+          onlyProfiles,
+          showIn: heldShowIn ? { ...showIn, [id]: heldShowIn } : showIn
         });
+        return id;
       }
     }
   }
 
   /**
-   * Sends the tab's preset changes, one write at a time in order, and says whether every one landed. Each that lands is
-   * saved, so only what didn't land stays unsaved. At the first write the server refuses, it says so, with the
-   * server's reason when it gives one, and takes the server's list by the merge. A write that couldn't reach the server keeps the tab's
-   * list as the writes left it, and a 401 shows only the pairing prompt. While it runs, Apply and the loads for server
-   * events do nothing.
+   * Sends one of Apply's writes and lets `take` take it once it lands, saying whether it did. A refusal says so, with
+   * the server's reason when it gives one, and takes the server's list by the merge. A write that couldn't reach the
+   * server keeps the tab's list as the writes left it, and a 401 shows only the pairing prompt.
+   */
+  async function sendAndTake(send: () => Promise<Response>, take: (response: Response) => Promise<unknown>): Promise<boolean> {
+    try {
+      const response = await send();
+      if (!response.ok) {
+        noticeRequestFailure(dialogs, "Saving presets failed", await refusalError(response));
+        await reloadPresets();
+        return false;
+      }
+      await take(response);
+      return true;
+    } catch (saveError) {
+      noticeRequestFailure(dialogs, "Saving presets failed", saveError);
+      return false;
+    }
+  }
+
+  /**
+   * Sends the tab's preset changes, one write at a time in order, then each held Show in, a new preset's under the id
+   * the server gave it, and says whether every one landed. Each that lands is saved, so only what didn't land stays
+   * unsaved. It stops at the first write the server refuses or that couldn't reach it. While it runs, Apply and the
+   * loads for server events do nothing.
    */
   async function savePresets(): Promise<boolean> {
     const current = view.peek()!;
-    const plan = planPresetWrites(current.savedPresets, current.presets);
+    const plan = planPresetWrites(current.savedPresets, current.presets, store.filterView.peek());
     if (!plan.writes) {
       return false;
     }
+    // Worked out before the creates, which a new preset's Show in is compared against its creation answer for.
+    const showIn = showInChanges(current);
+    const createdIds = new Map<string, string>();
     savingPresets = true;
     try {
       for (const write of plan.writes) {
-        try {
-          const response = await sendWrite(write);
-          if (!response.ok) {
-            noticeRequestFailure(dialogs, "Saving presets failed", await refusalError(response));
-            await reloadPresets();
-            return false;
+        const took = await sendAndTake(
+          () => sendWrite(write),
+          async (response) => {
+            const id = await takeLanded(write, response);
+            if (write.kind === "create" && id !== undefined) {
+              createdIds.set(write.id, id);
+            }
           }
-          await takeLanded(write, response);
-        } catch (saveError) {
-          noticeRequestFailure(dialogs, "Saving presets failed", saveError);
+        );
+        if (!took) {
+          return false;
+        }
+      }
+      for (const change of showIn) {
+        const id = createdIds.get(change.id) ?? change.id;
+        const took = await sendAndTake(
+          () => api.post("/api/profiles/visibility", visibilityRequest("preset", id, change.choice, store.identity.clientId)),
+          async () => {
+            // The row follows the profile list again, which `profilesChanged` brings over the event stream, in no set
+            // order with this answer, so it can show as it was until that arrives.
+            const { [id]: _saved, ...held } = view.peek()!.showIn;
+            update({ showIn: held });
+          }
+        );
+        if (!took) {
           return false;
         }
       }
@@ -695,7 +860,9 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       savedPresets: remote.presets,
       expanded: readExpanded(),
       newPresetName: "",
-      presetEdit: null
+      presetEdit: null,
+      onlyProfiles: {},
+      showIn: {}
     });
     startChoiceOver();
     if (tab.peek() === null) {
@@ -704,7 +871,10 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     return true;
   }
 
-  /** Puts back the applied filter and the saved presets, with the sources and tags already loaded. */
+  /**
+   * Puts back the applied filter, as the active profile applies it, and the saved presets, with no Show in held, with
+   * the sources and tags already loaded.
+   */
   function restart(): void {
     const current = view.peek();
     if (!current) {
@@ -718,7 +888,9 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       presets,
       savedPresets: presets,
       newPresetName: "",
-      presetEdit: null
+      presetEdit: null,
+      onlyProfiles: {},
+      showIn: {}
     });
     startChoiceOver();
   }
@@ -800,17 +972,17 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     }
   });
 
-  // The applied preset's new filter from another device: the working filter takes it while it was the applied filter,
-  // as its General fields read, and otherwise stays as the user left it. The tab doesn't start over, so its
-  // preset changes, a typed new preset name, and an open Edit Preset stay. The view's applied filter is the one before,
-  // until this update settles it again.
+  // The applied preset's new filter from another device: the working filter takes it, as the active profile applies it,
+  // while it was the applied filter, as its General fields read, and otherwise stays as the user left it. The tab
+  // doesn't start over, so its preset changes, a typed new preset name, and an open Edit Preset stay. The view's
+  // applied filter is the one before, until this update settles it again.
   function followApplied(): void {
     const current = view.peek();
     const typed = current ? filterAsFieldsRead(current.working, current.general, current.sources) : null;
-    if (!current || !typed || !filterStatesEqualForPresetMatch(typed, current.applied)) {
+    if (!current || !typed || !sameFilterSeen(typed, current.applied, store.filterView.peek())) {
       return;
     }
-    const working = cloneFilterState(store.appliedFilter.peek());
+    const working = cloneFilterState(store.shownApplied.peek());
     update({ working, general: generalDraftFromFilter(working, current.sources) });
   }
 
@@ -826,9 +998,12 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     update({ general, working: filterWithGeneralDraft(current.working, general, current.sources) });
   }
 
-  /** Loads a preset's filter into the tab, or the profile's default filter for None, keeping the preset list. */
+  /**
+   * Loads a preset's filter into the tab, or the profile's default filter for None, without the conditions on the tags
+   * the active profile hides, keeping the preset list.
+   */
   function loadInto(current: FilterDialogView, row: PresetRow | undefined): void {
-    const working = cloneFilterState(row ? row.filterState : current.defaultFilter);
+    const working = cloneFilterState(projectFilter(row ? row.filterState : current.defaultFilter, store.profileHidden.peek()));
     update({ working, headingPreset: row?.id ?? null, general: generalDraftFromFilter(working, current.sources) });
   }
 
@@ -854,14 +1029,16 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   }
 
   /**
-   * Deletes the preset with this id, with `change`, until Apply saves the list. The heading's preset goes to None, and
-   * the chosen one does once the list no longer has it.
+   * Deletes the preset with this id, with `change`, until Apply saves the list, dropping any Show in held for it. The
+   * heading's preset goes to None, and the chosen one does once the list no longer has it.
    */
   function removePreset(current: FilterDialogView, id: string, change: Partial<FilterDialogState> = {}): void {
+    const { [id]: _held, ...showIn } = current.showIn;
     update({
       ...change,
       presets: current.presets.filter((preset) => preset.id !== id),
-      headingPreset: current.headingPreset === id ? null : current.headingPreset
+      headingPreset: current.headingPreset === id ? null : current.headingPreset,
+      showIn
     });
   }
 
@@ -923,7 +1100,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       const working = readGeneral(current);
       // One batch, so the device's memory takes the applied filter and its preset once.
       batch(() => {
-        store.activePresetId.value = dialogPresetBase(working, current.presets, current.headingPreset, current.defaultFilter);
+        store.activePresetId.value = dialogPresetBase(working, current.shownPresets, current.headingPreset, current.defaultFilter, store.filterView.peek());
         store.appliedFilter.value = cloneFilterState(working);
       });
       // The profile's new default filter, after the filter it names None, so the device on None doesn't follow it too.
@@ -953,14 +1130,16 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       if (!current) {
         return;
       }
-      const working = cloneFilterState(current.savedDefaultFilter);
+      const working = cloneFilterState(projectFilter(current.savedDefaultFilter, store.profileHidden.peek()));
       // It is a change while the applied filter isn't the profile's default, which Apply then applies.
       update({
         working,
         general: generalDraftFromFilter(working, current.sources),
         headingPreset: null,
         presets: current.savedPresets,
-        defaultFilter: current.savedDefaultFilter
+        defaultFilter: current.savedDefaultFilter,
+        onlyProfiles: {},
+        showIn: {}
       });
     },
 
@@ -1062,7 +1241,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
 
     includesTag(name) {
       const current = view.peek();
-      const shown = current?.unsaved ? current.working : store.appliedFilter.peek();
+      const shown = current?.unsaved ? current.working : store.shownApplied.peek();
       return containsIgnoringCase(shown.selectedTags, name);
     },
 
@@ -1078,7 +1257,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       }
       const included = containsIgnoringCase(current.working.selectedTags, name);
       const working = included ? current.working : toggleFilterTag(current.working, name, "include");
-      const holder = filterTagCategories(current.tagModel, working, current.expanded).find((category) =>
+      const holder = filterTagCategories(current.tagModel, working, current.expanded, working, store.profileHidden.peek()).find((category) =>
         category.chips.some((chip) => chip.included && namesEqualIgnoringCase(chip.name, name))
       );
       setExpanded(holder ? new Set(current.expanded).add(holder.collapseKey) : current.expanded, { working });
@@ -1140,7 +1319,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     updateFromFilter(id) {
       const current = view.peek();
       const index = current ? current.presets.findIndex((row) => row.id === id) : -1;
-      if (current && index >= 0 && !current.updateFromFilterReason) {
+      if (current && index >= 0 && !current.updateFromFilterReasons[id]) {
         updateInto(current, index);
       }
     },
@@ -1149,35 +1328,55 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       update({ newPresetName: text });
     },
 
-    addPreset() {
+    async addPreset() {
       const current = view.peek();
       if (!current || blocked("addPreset")) {
         return;
       }
       const name = current.newPresetName.trim();
       const working = readGeneral(current);
+      const answer = await askWhichProfiles(store, dialogs, "preset", name);
+      const after = view.peek();
+      if (!answer || !after) {
+        return;
+      }
+      // A temporary id, which no server id can be, until Apply creates the preset.
+      const id = `unsaved-${++unsavedPresets}`;
       update({
-        working,
-        // A temporary id, which no server id can be, until Apply creates the preset.
-        presets: [...current.presets, { id: `unsaved-${++unsavedPresets}`, name, filterState: cloneFilterState(working) }],
-        newPresetName: ""
+        working: readGeneral(after),
+        presets: [...after.presets, { id, name, filterState: cloneFilterState(working) }],
+        newPresetName: "",
+        onlyProfiles: { ...after.onlyProfiles, [id]: answer.onlyProfileId }
       });
       tab.value = "presets";
     },
 
     movePreset(from, to) {
       const current = view.peek();
-      const count = current?.presets.length ?? 0;
-      if (!current || from === to || from < 0 || from >= count || to < 0 || to >= count) {
+      if (!current) {
         return;
       }
-      update({ presets: moveEntry(current.presets, from, to) });
+      const ids = current.presets.map((row) => row.id);
+      const order = moveInFullOrder(ids, current.shownPresets.map((row) => row.id), from, to);
+      if (order.every((id, index) => id === ids[index])) {
+        return;
+      }
+      const byId = new Map(current.presets.map((row) => [row.id, row]));
+      update({ presets: order.map((id) => byId.get(id)!) });
     },
 
     editPreset(id) {
-      const row = view.peek()?.presets.find((preset) => preset.id === id);
-      if (row) {
-        update({ presetEdit: { id, name: row.name } });
+      const current = view.peek();
+      const row = current?.presets.find((preset) => preset.id === id);
+      if (current && row) {
+        update({ presetEdit: { id, name: row.name, showIn: current.showIn[id] ?? savedShowIn(current, id) } });
+      }
+    },
+
+    choosePresetShowIn(choice) {
+      const edit = view.peek()?.presetEdit;
+      if (edit) {
+        update({ presetEdit: { ...edit, showIn: choice } });
       }
     },
 
@@ -1196,12 +1395,14 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
         return;
       }
       const name = edit.name.trim();
-      if (name === row.name) {
-        update({ presetEdit: null });
-        return;
-      }
+      // A Show in put back as it was saved holds nothing.
+      const { [row.id]: _held, ...showIn } = current.showIn;
       // The heading's preset and the chosen one go by id, so they keep naming the renamed preset.
-      update({ presets: current.presets.map((preset) => (preset === row ? { ...row, name } : preset)), presetEdit: null });
+      update({
+        presets: name === row.name ? current.presets : current.presets.map((preset) => (preset === row ? { ...row, name } : preset)),
+        showIn: sameShowIn(edit.showIn, savedShowIn(current, row.id)) ? showIn : { ...showIn, [row.id]: edit.showIn },
+        presetEdit: null
+      });
     },
 
     cancelPresetEdit() {
@@ -1239,12 +1440,30 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   store.on("headerFilterChanged", restart);
   store.on("appliedFilterFollowed", followApplied);
   // Another profile starts the tab over on its sources and its remembered filter, dropping its unsaved changes, which
-  // the switch's "Discard changes?" asked about. New sources for the active profile keep its changes.
+  // the switch's "Discard changes?" asked about. A change to what the active profile shows, its sources or the tags it
+  // hides, lists its sources again, keeping the tab's changes.
   store.on("profileSwitched", () => {
     takeProfileSources();
     restart();
   });
-  store.on("profileSourcesChanged", takeProfileSources);
+  store.on("profileViewChanged", takeProfileSources);
+  // The tags, categories, and presets the active profile hides changed, as another device's Show in or Edit Profile
+  // changes them: the tab shows and compares by what it hides now, keeping its changes. A working filter that is still
+  // the applied filter, as the profile showed it, takes the applied filter as the profile shows it now, so a tag shown
+  // again brings back the applied filter's condition on it rather than reading as a change.
+  store.profileHidden.subscribe(() => {
+    const current = view.peek();
+    if (!current) {
+      return;
+    }
+    const typed = filterAsFieldsRead(current.working, current.general, current.sources);
+    if (typed && filterStatesEqualForPresetMatch(typed, current.applied)) {
+      const working = cloneFilterState(store.shownApplied.peek());
+      update({ working, general: generalDraftFromFilter(working, current.sources) });
+    } else {
+      update({});
+    }
+  });
   // Another device's change to the active profile's default filter becomes the saved one, and the tab's too while it
   // hasn't changed it.
   store.defaultFilter.subscribe((next) => {

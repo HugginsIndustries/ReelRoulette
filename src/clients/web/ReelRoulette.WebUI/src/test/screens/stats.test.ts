@@ -8,6 +8,7 @@ import {
   currentStyle,
   FakeServer,
   json,
+  MAIN_PROFILE,
   menuItemIn,
   menuLabels,
   mountPage,
@@ -18,6 +19,7 @@ import {
   PAST_RIGHT_X,
   popupsShown,
   pressStars,
+  profileList,
   randomAnswer,
   ratingAnswer,
   ratingRequests,
@@ -34,6 +36,7 @@ import {
   status,
   stubStarLayout,
   tapStars,
+  TRAVEL_PROFILE,
   useStylesheet,
   xFor,
   type FetchCall,
@@ -482,6 +485,24 @@ describe("Stats tab", () => {
     });
     await waitFor(() => expect(tagChips()).toEqual(["Bob", "Beach", "Calm", "Loose"]));
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
+  });
+
+  it("leaves out of the file's tags those the active profile hides, itself or by their category, following a change to them", async () => {
+    const travel = { ...TRAVEL_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["cat-mood"] };
+    const { page } = await mountStats({
+      items: [itemRow(VIDEO, { tags: ["Loose", "Bob", "Beach", "Calm"] })],
+      setup: (server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, travel])))
+    });
+    await openStatsTab();
+    await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
+
+    fireEvent.click(document.getElementById("profile-btn")!);
+    await settle();
+    fireEvent.click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Travel"))!);
+    await waitFor(() => expect(tagChips()).toEqual(["Bob", "Loose"]));
+
+    emit(page, "profilesChanged", { ...profileList([MAIN_PROFILE, { ...travel, hiddenCategoryIds: [] }]), clientId: "another-client" });
+    await waitFor(() => expect(tagChips()).toEqual(["Calm", "Bob", "Loose"]));
   });
 
   it("loads the tag catalog itself when no tab has loaded it", async () => {

@@ -1,5 +1,5 @@
 import { namesEqualIgnoringCase } from "./filterDialogModel";
-import { filterStatesEqualForPresetMatch, type FilterState, type PresetRow } from "./filterStateModel";
+import { sameFilterSeen, type FilterState, type FilterView, type PresetRow } from "./filterStateModel";
 
 /** One preset write Apply sends, by id. A new preset's id is its temporary one until the server gives it its own. */
 export type PresetWrite =
@@ -74,10 +74,12 @@ export function presetsReordered(saved: readonly PresetRow[], tab: readonly Pres
  * The writes that make the server's list, `saved` as the tab last took it, the tab's: deletes, then renames, then filter
  * updates, then new presets, in the tab's order, then one reorder while the order still differs. A rename goes after the
  * rename that gives up its name, ignoring case, and an update after the update that gives up its filter, as the server
- * refuses a name or filter another preset has. Presets that would take each other's names, or filters, in a loop can't
- * be sent in any order: the walk that orders them finds the loop, whatever its size, names first.
+ * refuses a name or filter another preset has. Filters compare as `view` sees them, so in a profile a preset whose
+ * filter differs only in the conditions the profile hides isn't updated. Presets that would take each other's names, or
+ * filters, in a loop can't be sent in any order: the walk that orders them finds the loop, whatever its size, names
+ * first.
  */
-export function planPresetWrites(saved: readonly PresetRow[], tab: readonly PresetRow[]): PresetWritePlan {
+export function planPresetWrites(saved: readonly PresetRow[], tab: readonly PresetRow[], view?: FilterView): PresetWritePlan {
   const tabById = new Map(tab.map((row) => [row.id, row]));
   const savedById = new Map(saved.map((row) => [row.id, row]));
   const kept = tab.filter((row) => savedById.has(row.id));
@@ -90,9 +92,9 @@ export function planPresetWrites(saved: readonly PresetRow[], tab: readonly Pres
   if ("loop" in renameOrder) {
     return { writes: null, loop: { kind: "names", ids: inTabOrder(renameOrder.loop) } };
   }
-  const updates = kept.filter((row) => !filterStatesEqualForPresetMatch(row.filterState, savedById.get(row.id)!.filterState));
+  const updates = kept.filter((row) => !sameFilterSeen(row.filterState, savedById.get(row.id)!.filterState, view));
   const updateOrder = orderAfterFreers(updates, (other, update) =>
-    filterStatesEqualForPresetMatch(savedById.get(other.id)!.filterState, update.filterState)
+    sameFilterSeen(savedById.get(other.id)!.filterState, update.filterState, view)
   );
   if ("loop" in updateOrder) {
     return { writes: null, loop: { kind: "filters", ids: inTabOrder(updateOrder.loop) } };
@@ -114,15 +116,17 @@ export function planPresetWrites(saved: readonly PresetRow[], tab: readonly Pres
 
 /**
  * The tab's list once it takes `server`, a freshly loaded list, while it holds `tab` against `saved`, the list it last
- * took. Each preset the tab kept takes the server's name and filter, except a name or filter the tab changed. The tab's
- * deletes and new presets stay, and a preset another device deleted leaves, with any change the tab made to it. The
- * order is the server's, with the tab's new presets at the end, unless the tab reordered, which keeps the tab's order,
- * with the server's new presets at the end. With no changes in the tab, it is the server's list.
+ * took. Each preset the tab kept takes the server's name and filter, except a name or filter the tab changed, a filter
+ * counting as changed as `view` sees it. The tab's deletes and new presets stay, and a preset another device deleted
+ * leaves, with any change the tab made to it. The order is the server's, with the tab's new presets at the end, unless
+ * the tab reordered, which keeps the tab's order, with the server's new presets at the end. With no changes in the
+ * tab, it is the server's list.
  */
 export function mergePresetLists(
   tab: readonly PresetRow[],
   saved: readonly PresetRow[],
-  server: readonly PresetRow[]
+  server: readonly PresetRow[],
+  view?: FilterView
 ): PresetRow[] {
   const savedById = new Map(saved.map((row) => [row.id, row]));
   const tabById = new Map(tab.map((row) => [row.id, row]));
@@ -136,7 +140,7 @@ export function mergePresetLists(
     return {
       id: row.id,
       name: mine.name !== was.name ? mine.name : row.name,
-      filterState: filterStatesEqualForPresetMatch(mine.filterState, was.filterState) ? row.filterState : mine.filterState
+      filterState: sameFilterSeen(mine.filterState, was.filterState, view) ? row.filterState : mine.filterState
     };
   };
   const added = tab.filter((row) => !savedById.has(row.id));

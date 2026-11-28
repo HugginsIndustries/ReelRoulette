@@ -104,7 +104,8 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
             )
           : null,
         rating: item ? ratings.shown(playing.itemId, item.rating) : null,
-        tags: item ? orderTags(item.tags, tagCatalog.catalog.value) : []
+        // The item's read isn't scoped to the profile, so the tags it hides are left out here.
+        tags: item ? orderTags(item.tags, tagCatalog.catalog.value, store.profileHidden.value) : []
       };
     }
     let library: StatsLibraryView = { kind: "none" };
@@ -195,10 +196,11 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
   connection.on("itemRatingChanged", requestFor);
   connection.on("bulkItemRatingChanged", requestForAny);
   connection.on("itemsRemoved", request);
-  // The library totals count only enabled sources, and of those only the active profile's.
+  // The library totals count only enabled sources, and of those only the active profile's, so a change to what the
+  // profile shows loads them again; the file's tags follow what it hides without a load.
   connection.on("sourceStateChanged", request);
   store.on("profileSwitched", request);
-  store.on("profileSourcesChanged", request);
+  store.on("profileViewChanged", request);
   connection.on("itemTagsChanged", request);
   connection.on("tagCatalogChanged", request);
   connection.on("refreshCompleted", request);

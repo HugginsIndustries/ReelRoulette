@@ -24,9 +24,9 @@ export interface PresetWrite {
 }
 
 /**
- * The server's presets, kept by id as the server keeps them, answering `GET /api/presets` and the per-preset routes
- * with the server's refusals and their texts, so tabs on two devices can share one. A new preset's id is
- * `preset-{n}`, counting on from the presets it starts with.
+ * The server's presets, kept by id as the server keeps them, answering `GET /api/presets`, the per-preset routes, and
+ * `POST /api/profiles/visibility` for a preset, with the server's refusals and their texts, so tabs on two devices can
+ * share one. A new preset's id is `preset-{n}`, counting on from the presets it starts with.
  */
 export interface FakePresets {
   /** The presets as the server holds them, in order. A test may replace it, as another device's change does. */
@@ -34,8 +34,10 @@ export interface FakePresets {
   /** The writes it answered, in order, taken or refused. */
   readonly writes: PresetWrite[];
   /**
-   * The writes it answered, each as `create Mine`, `rename preset-1 Cats`, `update preset-1`, `delete preset-1`, or
-   * `reorder preset-2,preset-1`, with its status after it when refused, as `create Mine (409)`.
+   * The writes it answered, each as `create Mine`, `create Mine only kids` for a preset created "Only this profile",
+   * `rename preset-1 Cats`, `update preset-1`, `delete preset-1`, `reorder preset-2,preset-1`, or
+   * `visibility preset-1 kids,travel later` for its Show in, the profiles besides the default that show it, or `none`,
+   * and `later` while profiles added later do, with its status after it when refused, as `create Mine (409)`.
    */
   summaries(): string[];
   /**
@@ -48,6 +50,8 @@ export interface FakePresets {
   /** Answers a preset route, or returns null for any other route. A write that can't reach the server throws. */
   answer(method: string, path: string, body: any): Response | null;
 }
+
+const VISIBILITY_ROUTE = "/api/profiles/visibility";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -92,6 +96,9 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
   }
 
   function write(path: string, body: any): Response {
+    if (path === VISIBILITY_ROUTE) {
+      return fake.list.some((preset) => preset.id === body?.id) ? new Response(null, { status: 200 }) : refused(404, PRESET_GONE);
+    }
     if (path === "/api/presets/create") {
       const refusal = nameRefusal(body?.name, null) ?? filterRefusal(body?.filterState, null);
       if (refusal) {
@@ -133,11 +140,16 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
   }
 
   function summary(write: PresetWrite): string {
+    if (write.path === VISIBILITY_ROUTE) {
+      const profiles: string[] = write.body?.profileIds ?? [];
+      const text = `visibility ${write.body?.id} ${profiles.length > 0 ? profiles.join(",") : "none"}${write.body?.showsInNewProfiles ? " later" : ""}`;
+      return write.status >= 400 ? `${text} (${write.status})` : text;
+    }
     const route = /^\/api\/presets\/(?:([^/]+)\/)?([a-z]+)$/.exec(write.path);
     const [id, action] = [decodeURIComponent(route?.[1] ?? ""), route?.[2] ?? write.path];
     const text =
       action === "create"
-        ? `create ${write.body?.name}`
+        ? `create ${write.body?.name}${write.body?.onlyProfileId === undefined ? "" : ` only ${write.body.onlyProfileId}`}`
         : action === "reorder"
           ? `reorder ${(write.body?.presetIds ?? []).join(",")}`
           : action === "rename"
@@ -158,7 +170,8 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
       if (path === "/api/presets" && method === "GET") {
         return json(fake.list);
       }
-      if (method !== "POST" || !path.startsWith("/api/presets/")) {
+      const presetVisibility = path === VISIBILITY_ROUTE && body?.kind === "preset";
+      if (method !== "POST" || !(path.startsWith("/api/presets/") || presetVisibility)) {
         return null;
       }
       const failure = fake.writes.length >= fake.writesBeforeFailure ? fake.writeFailure : null;

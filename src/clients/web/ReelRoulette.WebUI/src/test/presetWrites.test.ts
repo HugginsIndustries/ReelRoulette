@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDefaultFilterState, type FilterState, type PresetRow } from "../filter/filterStateModel";
+import { createDefaultFilterState, type FilterState, type FilterView, type PresetRow } from "../filter/filterStateModel";
 import { mergePresetLists, planPresetWrites, presetsReordered, type PresetWrite } from "../filter/presetWrites";
 
 function filter(change: Partial<FilterState>): FilterState {
@@ -117,6 +117,28 @@ describe("planPresetWrites", () => {
   });
 });
 
+describe("planPresetWrites in a profile", () => {
+  /** A profile that hides the tag Beach, as it compares filters. */
+  const withoutBeach: FilterView = (state) => ({ ...state, selectedTags: state.selectedTags.filter((tag) => tag !== "Beach") });
+  const BEACH_ALPS = filter({ selectedTags: ["Alps", "Beach"] });
+  const ALPS = filter({ selectedTags: ["Alps"] });
+
+  it("sends no update for a filter that differs only in the conditions the profile hides, and one that differs otherwise", () => {
+    const saved = [row("a", "Trips", BEACH_ALPS), row("b", "Dogs", UNPLAYED)];
+    expect(planPresetWrites(saved, [row("a", "Trips", ALPS), saved[1]!], withoutBeach)).toEqual({ writes: [], loop: null });
+    expect(lines(planPresetWrites(saved, [row("a", "Trips", ALPS), saved[1]!]).writes)).toEqual(["update a"]);
+    expect(lines(planPresetWrites(saved, [row("a", "Trips", KNOWN), saved[1]!], withoutBeach).writes)).toEqual(["update a"]);
+  });
+
+  it("finds a swap of filters as the profile sees them", () => {
+    const saved = [row("a", "Trips", BEACH_ALPS), row("b", "Dogs", UNPLAYED)];
+    const swapped = [row("a", "Trips", UNPLAYED), row("b", "Dogs", ALPS)];
+    expect(planPresetWrites(saved, swapped, withoutBeach)).toEqual({ writes: null, loop: { kind: "filters", ids: ["a", "b"] } });
+    // Compared as they are, Dogs takes no filter Trips gives up, so it goes first.
+    expect(lines(planPresetWrites(saved, swapped).writes)).toEqual(["update b", "update a"]);
+  });
+});
+
 describe("presetsReordered", () => {
   it("counts a move, a moved new preset too, but not a delete or a new preset at the end", () => {
     expect(presetsReordered(SAVED, [SAVED[1]!, SAVED[0]!, SAVED[2]!])).toBe(true);
@@ -142,6 +164,15 @@ describe("mergePresetLists", () => {
       row("d", "Mice", filter({ audioFilter: 2 })),
       row("new", "Fish", filter({ audioFilter: 1 }))
     ]);
+  });
+
+  it("takes the server's filter for a preset whose filter the tab changed only in the conditions the profile hides", () => {
+    const withoutBeach: FilterView = (state) => ({ ...state, selectedTags: state.selectedTags.filter((tag) => tag !== "Beach") });
+    const saved = [row("a", "Trips", filter({ selectedTags: ["Alps", "Beach"] }))];
+    const tab = [row("a", "Trips", filter({ selectedTags: ["Alps"] }))];
+    const server = [row("a", "Trips", PHOTOS)];
+    expect(mergePresetLists(tab, saved, server, withoutBeach)).toEqual(server);
+    expect(mergePresetLists(tab, saved, server)).toEqual(tab);
   });
 
   it("drops a preset another device deleted, with the tab's change to it", () => {

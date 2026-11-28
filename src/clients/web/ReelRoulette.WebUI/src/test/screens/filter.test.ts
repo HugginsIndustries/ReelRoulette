@@ -2,6 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
+import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "../fakePresetServer";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
@@ -11,7 +12,9 @@ import {
   COMPATIBLE_VERSION,
   contextMenuShown,
   DEFAULT_VIEWPORT,
+  dialogWith,
   FakeServer,
+  findDialog,
   fingerPress,
   json,
   menuItemIn,
@@ -23,8 +26,10 @@ import {
   pointerDown,
   pointerMove,
   pointerUp,
+  KIDS_PROFILE,
   MAIN_PROFILE,
   popupsShown,
+  profileList,
   randomAnswer,
   ratingRequests,
   resetPage,
@@ -40,6 +45,7 @@ import {
   stubReducedMotion,
   stubScroller,
   tapStars,
+  TRAVEL_PROFILE,
   unauthorizedLogLine,
   useStylesheet,
   xFor,
@@ -3463,5 +3469,298 @@ describe("the profile's default filter", () => {
     fireEvent.change(byId("filter-dialog-preset-select"), { target: { value: FAVORITES_PRESET.id } });
     await settle();
     expect(update().getAttribute("aria-label")).toBe("Update preset");
+  });
+});
+
+describe("in a profile", () => {
+  /** Kids, showing every source, those added later included, and hiding nothing until a test says. */
+  const KIDS: Profile = { ...KIDS_PROFILE, followsAllSources: true, sourceIds: [] };
+
+  /**
+   * Mounts the page on `active`, the device's active profile, with `profiles` listed, the default profile first, and
+   * waits until the page is on it.
+   */
+  async function mountInProfile(active: Profile, presetList: FakePresets["list"], profiles: Profile[] = [MAIN_PROFILE, active]): Promise<FilterPage> {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: active.id, name: active.name }));
+    const mounted = await mountFilter(presetList, (server) => server.on("GET", "/api/profiles", () => json(profileList(profiles))));
+    await waitFor(() => expect(byId("profile-btn")?.title).toBe(`Profile: ${active.name}`));
+    return mounted;
+  }
+
+  it("shares the tag catalog's load under way as the tab opens in a profile hiding a category, asking once", async () => {
+    const answers: Array<(response: Response) => void> = [];
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: KIDS.id, name: KIDS.name }));
+    const { server } = await mountFilter([], (fake) => {
+      fake.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...KIDS, hiddenCategoryIds: ["moods"] }])));
+      fake.on("POST", "/api/tag-editor/model", () => new Promise<Response>((resolve) => answers.push(resolve)));
+    });
+    await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
+    void openDialog();
+    await settle();
+    answers.forEach((answer) => answer(json(TAG_MODEL)));
+    await settle();
+    expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
+  });
+
+  /** Chooses the profile named `name` in the header's profile picker. */
+  async function chooseProfile(name: string): Promise<void> {
+    await click(byId("profile-btn"));
+    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
+  }
+
+  /** The creation question for the new preset `name`. */
+  function creationQuestion(name: string): HTMLDialogElement {
+    return dialogWith(`Which profiles show the new preset "${name}"?`);
+  }
+
+  /** Edit Preset's Show in checkbox for a profile, or "Profiles added later", by its label, after the profile's circle. */
+  function showInBox(edit: HTMLElement, label: string): HTMLInputElement {
+    return within(edit).getByRole("checkbox", { name: new RegExp(`${label}$`) }) as HTMLInputElement;
+  }
+
+  /** What Edit Preset's Show in has checked: each profile by name, then "later" while profiles added later show it. */
+  function showInChecked(edit: HTMLElement): string[] {
+    return ["Kids", "Travel", "Profiles added later"].filter((label) => showInBox(edit, label).checked).map((label) => (label === "Profiles added later" ? "later" : label));
+  }
+
+  it("leaves out the tags, categories, and presets it hides, a filter's conditions on hidden tags staying out of Uncategorized, while the default profile shows everything", async () => {
+    // Kids hides the tag Beach, the category People, which hides Alice and Bob, and the preset Recent.
+    const kids = { ...KIDS, hiddenTags: ["Beach"], hiddenCategoryIds: ["cat-people"], hiddenPresetIds: [RECENT_PRESET.id] };
+    await mountInProfile(kids, [FAVORITES_PRESET, RICH_PRESET, RECENT_PRESET]);
+    await pickPreset(RICH_PRESET.id);
+    await openDialog();
+    await showTab("Tags");
+    expect(categoryTitles()).toEqual(["Places", "Mood", "Uncategorized"]);
+    expect(chipNames("Places")).toEqual(["alps"]);
+    // Rich includes Beach and excludes Bob, which the catalog has, so only Ghost is a tag it doesn't have.
+    expect(chipNames("Uncategorized")).toEqual(["Ghost"]);
+    expect(chipState("Ghost")).toBe("include");
+    await showTab("Presets");
+    expect(presetRows()).toEqual(["Favorites", "Rich"]);
+    expect([...presetSelectInDialog().options].map((option) => option.textContent)).toEqual(["None", "Favorites", "Rich"]);
+    expect(heading()).toBe("Preset: Rich");
+    expect(applyShowsChanges()).toBe(false);
+
+    await chooseProfile("Main");
+    await waitFor(() => expect(byId("profile-btn").title).toBe("Profile: Main"));
+    await showTab("Tags");
+    expect(categoryTitles()).toEqual(["Places", "Mood", "People"]);
+    expect(chipNames("Places")).toEqual(["alps", "Beach"]);
+    expect(chipNames("People")).toEqual(["Alice", "Bob"]);
+    await showTab("Presets");
+    expect(presetRows()).toEqual(["Favorites", "Rich", "Recent"]);
+  });
+
+  it("says when every tag is hidden", async () => {
+    await mountInProfile({ ...KIDS, hiddenCategoryIds: ["cat-places", "cat-people", "cat-mood"] }, []);
+    await openDialog();
+    await showTab("Tags");
+    expect(within(byId("filter-panel-tags")).getByText("No tags yet. Add them in the Tags tab.")).toBeTruthy();
+  });
+
+  it("loads a preset without its conditions on hidden tags, naming it unmodified with its hidden sources too, and Apply applies it so", async () => {
+    // Kids shows only Movies and hides Beach, so the preset's Photos and Beach don't count.
+    const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTags: ["Beach"] };
+    const sunny = { id: "preset-sunny", name: "Sunny", filterState: { selectedTags: ["alps", "Beach"], includedSourceIds: ["source-1", "source-2"] } };
+    const { server } = await mountInProfile(kids, [FAVORITES_PRESET, sunny]);
+    await openDialog();
+    await showTab("Presets");
+    await loadInDialog("Sunny");
+    expect(heading()).toBe("Preset: Sunny");
+    expect(loadButton().disabled).toBe(true);
+    await showTab("Tags");
+    expect(chipNames("Places")).toEqual(["alps"]);
+    expect(chipState("alps")).toBe("include");
+
+    const applied = await applyAndWait(server);
+    expect(applied.selectedTags).toEqual(["alps"]);
+    expect(selectedPresetLabel()).toBe("Sunny");
+    expect(heading()).toBe("Preset: Sunny");
+    expect(applyShowsChanges()).toBe(false);
+  });
+
+  it("flags a new or edited preset's name a preset it hides has, saying so, apart from a name a shown one has", async () => {
+    await mountInProfile({ ...KIDS, hiddenPresetIds: [RECENT_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET]);
+    await openDialog();
+    await click(box("Only videos with known duration"));
+    await showTab("Presets");
+    const name = byId<HTMLInputElement>("filter-new-preset-name");
+
+    await addPreset("recent");
+    expect(flagged(name)).toBe(true);
+    expect(tooltipOf(name)?.textContent).toBe("Use a name no other preset has. A preset this profile hides has it.");
+    expect(dialogButton("Add preset").disabled).toBe(true);
+    await addPreset("favorites");
+    expect(tooltipOf(name)?.textContent).toBe("Use a name no other preset has.");
+
+    await editPreset("Beach days");
+    const editName = byId<HTMLInputElement>("filter-preset-edit-name");
+    fireEvent.input(editName, { target: { value: "Recent" } });
+    await settle();
+    expect(flagged(editName)).toBe(true);
+    expect(tooltipOf(editName)?.textContent).toBe("Use a name no other preset has. A preset this profile hides has it.");
+    expect(byId<HTMLButtonElement>("filter-preset-edit-save-btn").disabled).toBe(true);
+    fireEvent.input(editName, { target: { value: "Favorites" } });
+    await settle();
+    expect(tooltipOf(editName)?.textContent).toBe("Use a name no other preset has.");
+  });
+
+  describe("a preset it hides holding the filter", () => {
+    const HIDDEN_REASON = "A preset this profile hides already has this filter.";
+
+    /** The button is disabled, with `reason` as its tooltip, or available, with `title` as its tooltip. */
+    function expectState(button: HTMLButtonElement, disabled: boolean, title: string): void {
+      expect([button.disabled, button.title], title).toEqual([disabled, title]);
+    }
+
+    it("disables Add Preset and Update, without naming it, while the filter is its, but not Update on None, nor for a filter no preset has", async () => {
+      await mountInProfile({ ...KIDS, hiddenPresetIds: [RECENT_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET]);
+      await openDialog();
+      await showTab("Presets");
+      fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
+      await chooseInDialog("Beach days");
+
+      // Recent's filter.
+      await click(box("Only never played"));
+      expectState(dialogButton("Add preset"), true, HIDDEN_REASON);
+      expectState(dialogButton("Update preset"), true, HIDDEN_REASON);
+      // Update on None writes the profile's default filter, which the server never compares with presets.
+      await chooseInDialog("");
+      expectState(dialogButton("Update default filter"), false, "Update default filter");
+
+      await click(box("Only videos with known duration"));
+      expectState(dialogButton("Add preset"), false, "Add preset");
+      expectState(dialogButton("Update default filter"), false, "Update default filter");
+      await chooseInDialog("Beach days");
+      expectState(dialogButton("Update preset"), false, "Update preset");
+    });
+
+    it("leaves Update to the server's check when the chosen preset holds a condition on what the profile hides", async () => {
+      // Kids hides Beach, so Beach days loads with no tag, and the server keeps its condition on Beach in an Update.
+      await mountInProfile({ ...KIDS, hiddenTags: ["Beach"], hiddenPresetIds: [RECENT_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET]);
+      await openDialog();
+      await showTab("Presets");
+      fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
+      await loadInDialog("Beach days");
+
+      await click(box("Only never played"));
+      expectState(dialogButton("Add preset"), true, HIDDEN_REASON);
+      expectState(dialogButton("Update preset"), false, "Update preset");
+
+      // A row's Update from filter goes by that row: Favorites holds no condition on what Kids hides, so it would store
+      // Recent's filter, while Beach days holds one on Beach, which only the server merges.
+      const favorites = menuItemIn(await openPresetMenu("Favorites"), "Update from filter");
+      expect([favorites.disabled, favorites.title]).toEqual([true, HIDDEN_REASON]);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await settle();
+      expect(menuItemIn(await openPresetMenu("Beach days"), "Update from filter").disabled).toBe(false);
+    });
+  });
+
+  it("Add Preset asks no question with one profile, and creates the preset in every profile", async () => {
+    const { presets } = await mountFilter([]);
+    await openDialog();
+    await click(box("Only never played"));
+    await showTab("Presets");
+    await addPreset("Mine");
+    expect(findDialog('Which profiles show the new preset "Mine"?')).toBeNull();
+    expect(presetRows()).toEqual(["Mine"]);
+    await apply();
+    await waitFor(() => expect(presets.summaries()).toEqual(["create Mine"]));
+    expect(presets.writes[0]!.body).not.toHaveProperty("onlyProfileId");
+  });
+
+  it("Add Preset asks which profiles show it once a second profile exists, each answer creating it as it says, and Escape cancels, keeping the name", async () => {
+    const { presets } = await mountInProfile(KIDS, []);
+    await openDialog();
+    await click(box("Only never played"));
+    await showTab("Presets");
+    const name = byId<HTMLInputElement>("filter-new-preset-name");
+
+    await addPreset("Mine");
+    const question = creationQuestion("Mine");
+    expect(new Set(Array.from(question.querySelectorAll("button")).map((button) => button.textContent))).toEqual(new Set(["Only this profile", "All profiles"]));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await settle();
+    expect(findDialog('Which profiles show the new preset "Mine"?')).toBeNull();
+    expect(presetRows()).toEqual([]);
+    expect(name.value).toBe("Mine");
+    expect(applyShowsChanges()).toBe(true);
+
+    await click(dialogButton("Add preset"));
+    await press(buttonIn(creationQuestion("Mine"), "Only this profile"));
+    expect(presetRows()).toEqual(["Mine"]);
+    expect(name.value).toBe("");
+
+    await showTab("General");
+    await click(box("Only videos with known duration"));
+    await showTab("Presets");
+    await addPreset("Ours");
+    await press(buttonIn(creationQuestion("Ours"), "All profiles"));
+    expect(presetRows()).toEqual(["Mine", "Ours"]);
+
+    await apply();
+    await waitFor(() => expect(presets.summaries()).toEqual(["create Mine only kids", "create Ours"]));
+    expect(presets.writes[1]!.body).not.toHaveProperty("onlyProfileId");
+  });
+
+  it("Edit Preset's Show in alone is a change, which Apply saves and Discard changes drops, and a new preset's changed Show in is saved under the id the server gave it", async () => {
+    const { page, presets } = await mountInProfile(MAIN_PROFILE, [FAVORITES_PRESET, BEACH_PRESET], [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
+    await openDialog();
+    await showTab("Presets");
+
+    let edit = await editPreset("Beach days");
+    expect(showInChecked(edit)).toEqual(["Kids", "Travel", "later"]);
+    expect(within(edit).getByText("Main shows every preset.")).toBeTruthy();
+    await click(showInBox(edit, "Kids"));
+    await press(byId("filter-preset-edit-save-btn"));
+    expect(appDialogs()).toEqual([]);
+    expect(applyShowsChanges()).toBe(true);
+    expect(presetRows()).toEqual(["Favorites", "Beach days"]);
+
+    await click(discardButton());
+    expect(applyShowsChanges()).toBe(false);
+    edit = await editPreset("Beach days");
+    expect(showInChecked(edit)).toEqual(["Kids", "Travel", "later"]);
+
+    await click(showInBox(edit, "Kids"));
+    await press(byId("filter-preset-edit-save-btn"));
+    await apply();
+    await waitFor(() => expect(presets.summaries()).toEqual(["visibility preset-beach travel later"]));
+    expect(presets.writes[0]!.body).toEqual({ kind: "preset", id: BEACH_PRESET.id, showsInNewProfiles: true, profileIds: ["travel"], clientId: page.clientId() });
+    expect(applyShowsChanges()).toBe(false);
+
+    // On the default profile, "Only this profile" keeps the new preset out of every other profile.
+    await showTab("General");
+    await click(box("Only never played"));
+    await showTab("Presets");
+    await addPreset("Mine");
+    await press(buttonIn(creationQuestion("Mine"), "Only this profile"));
+    edit = await editPreset("Mine");
+    expect(showInChecked(edit)).toEqual([]);
+    await click(showInBox(edit, "Travel"));
+    await press(byId("filter-preset-edit-save-btn"));
+    await apply();
+    await waitFor(() => expect(presets.summaries().slice(1)).toEqual(["create Mine only default", "visibility preset-3 travel"]));
+    expect(applyShowsChanges()).toBe(false);
+  });
+
+  it("a drag moves only the dragged preset, those it hides keeping their places, two drags in turn, and Apply sends every preset in the new order", async () => {
+    // Kids hides Beach days, so it shows Favorites, Recent, and Rich.
+    const { presets } = await mountInProfile({ ...KIDS, hiddenPresetIds: [BEACH_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET, RICH_PRESET]);
+    await openDialog();
+    await showTab("Presets");
+    expect(presetRows()).toEqual(["Favorites", "Recent", "Rich"]);
+
+    // Rich goes right before Favorites, ahead of Beach days, then Recent right before Rich, so Beach days ends up last;
+    // moving the shown presets among the places they held would leave it second.
+    await dragPreset("Rich", -2);
+    expect(presetRows()).toEqual(["Rich", "Favorites", "Recent"]);
+    await dragPreset("Recent", -2);
+    expect(presetRows()).toEqual(["Recent", "Rich", "Favorites"]);
+    expect(applyShowsChanges()).toBe(true);
+
+    await apply();
+    await waitFor(() => expect(presets.summaries()).toEqual([`reorder ${[RECENT_PRESET, RICH_PRESET, FAVORITES_PRESET, BEACH_PRESET].map((preset) => preset.id).join(",")}`]));
   });
 });

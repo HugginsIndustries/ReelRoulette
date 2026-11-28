@@ -1,14 +1,17 @@
 import type { NotifyRequest } from "../notifications/notifications";
+import { showsPreset, type ProfileHidden } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
-import { filterStateForHeaderPresetSelection, filterStatesEqualForPresetMatch, findPresetById } from "./filterStateModel";
+import { filterStateForHeaderPresetSelection, findPresetById, sameFilterSeen, type FilterView } from "./filterStateModel";
 
 /**
  * What a burst of `presetCatalogChanged` events recorded for one preset: the preset as the page held it when its first
- * event arrived, or null when the page didn't have it, and whether any of its events came from another device.
+ * event arrived, or null when the page didn't have it, whether any of its events came from another device, and whether
+ * the active profile hid it when any of them arrived.
  */
 export interface PresetEventRecord {
   before: ApiPreset | null;
   anotherDevice: boolean;
+  hidden: boolean;
 }
 
 /**
@@ -25,19 +28,27 @@ export const PRESET_POPUP_KEY = "presets";
 /** The active preset's own popup's key, so it shows beside the ordinary one. */
 export const YOUR_PRESET_POPUP_KEY = "your-preset";
 
-function sameFilter(a: ApiPreset, b: ApiPreset): boolean {
-  return filterStatesEqualForPresetMatch(filterStateForHeaderPresetSelection(a), filterStateForHeaderPresetSelection(b));
+function sameFilter(a: ApiPreset, b: ApiPreset, view?: FilterView): boolean {
+  return sameFilterSeen(filterStateForHeaderPresetSelection(a), filterStateForHeaderPresetSelection(b), view);
 }
 
 /**
  * The changes another device made to the presets `recorded` names, by comparing each with the reloaded list, in the
  * order the events arrived. A filter change wins over a rename, by the new name. A preset added and deleted within one
- * burst, one this device alone changed, and one whose name and filter are as they were, as after a reorder, give none.
+ * burst, one this device alone changed, and one whose name and filter are as they were, as after a reorder, give none,
+ * and so does one the active profile hid when an event about it arrived or hides now, `hidden`, so either order of the
+ * preset's event and the profile list that hides it leaves it out. Filters compare as the profile sees them, `view`, so
+ * a change only to the conditions on what it hides is none.
  */
-export function presetChanges(recorded: ReadonlyMap<string, PresetEventRecord>, reloaded: readonly ApiPreset[]): PresetChange[] {
+export function presetChanges(
+  recorded: ReadonlyMap<string, PresetEventRecord>,
+  reloaded: readonly ApiPreset[],
+  hidden: ProfileHidden | null,
+  view?: FilterView
+): PresetChange[] {
   const changes: PresetChange[] = [];
   for (const [id, record] of recorded) {
-    if (!record.anotherDevice) {
+    if (!record.anotherDevice || record.hidden || !showsPreset(hidden, id)) {
       continue;
     }
     const before = record.before;
@@ -47,7 +58,7 @@ export function presetChanges(recorded: ReadonlyMap<string, PresetEventRecord>, 
     } else if (before && !after) {
       changes.push({ kind: "deleted", id, name: before.name });
     } else if (before && after) {
-      if (!sameFilter(before, after)) {
+      if (!sameFilter(before, after, view)) {
         changes.push({ kind: "updated", id, name: after.name });
       } else if (before.name !== after.name) {
         changes.push({ kind: "renamed", id, name: before.name, to: after.name });

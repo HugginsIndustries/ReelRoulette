@@ -1,4 +1,4 @@
-import { signal, type ReadonlySignal } from "@preact/signals";
+import { effect, signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import type { AppApi } from "../state/appApi";
 import type { ServerConnection } from "../state/serverConnection";
 import type { CatalogTag, TagCategory } from "./tagEditorModel";
@@ -21,11 +21,23 @@ export interface TagCatalog {
   take(model: unknown): void;
   /** Loads the catalog when none has loaded since the page started or the last resync. */
   ensureLoaded(): Promise<void>;
+  /**
+   * Loads the catalog afresh, as a tab that shows it does, sharing a load already on its way, takes it, and answers it as
+   * the server gave it.
+   */
+  load(): Promise<unknown>;
 }
 
 export interface TagCatalogOptions {
   api: Pick<AppApi, "postJson">;
   connection: Pick<ServerConnection, "on">;
+  /** Where the catalog is kept: the store's, so what the active profile hides can place tags in their categories. */
+  catalog?: Signal<TagCatalogSnapshot | null>;
+  /**
+   * Whether something needs the catalog now, without a tab asking for it: the active profile hides a category, whose
+   * tags only the catalog places. While it does, the catalog loads whenever none has loaded, as after a resync drops it.
+   */
+  needed?: ReadonlySignal<boolean>;
 }
 
 function parseCatalog(raw: unknown): TagCatalogSnapshot | null {
@@ -50,8 +62,8 @@ function parseCatalog(raw: unknown): TagCatalogSnapshot | null {
 
 export function createTagCatalog(options: TagCatalogOptions): TagCatalog {
   const { api, connection } = options;
-  const catalog = signal<TagCatalogSnapshot | null>(null);
-  let loading: Promise<void> | null = null;
+  const catalog = options.catalog ?? signal<TagCatalogSnapshot | null>(null);
+  let loading: Promise<unknown> | null = null;
 
   function take(model: unknown): void {
     const parsed = parseCatalog(model);
@@ -65,20 +77,29 @@ export function createTagCatalog(options: TagCatalogOptions): TagCatalog {
     catalog.value = null;
   });
 
-  return {
-    catalog,
-    take,
-    ensureLoaded() {
-      if (catalog.peek()) {
-        return Promise.resolve();
-      }
-      loading ??= api
-        .postJson("/api/tag-editor/model", { itemIds: [] })
-        .then(take)
-        .finally(() => {
-          loading = null;
-        });
-      return loading;
+  function load(): Promise<unknown> {
+    loading ??= api
+      .postJson("/api/tag-editor/model", { itemIds: [] })
+      .then((model) => {
+        take(model);
+        return model;
+      })
+      .finally(() => {
+        loading = null;
+      });
+    return loading;
+  }
+
+  function ensureLoaded(): Promise<void> {
+    return catalog.peek() ? Promise.resolve() : load().then(() => undefined);
+  }
+
+  // A load that fails leaves the catalog to the next tab that loads it, or the next change that needs it.
+  effect(() => {
+    if (options.needed?.value && !catalog.value) {
+      ensureLoaded().catch(() => undefined);
     }
-  };
+  });
+
+  return { catalog, take, ensureLoaded, load };
 }

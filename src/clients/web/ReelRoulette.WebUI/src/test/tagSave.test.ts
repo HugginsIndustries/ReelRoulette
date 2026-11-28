@@ -118,6 +118,44 @@ describe("planTagEditorSave", () => {
   });
 });
 
+describe("planTagEditorSave in profiles", () => {
+  it("gives a category or tag its creation answer only when one was chosen, and sends Show in after the deletes, before the item tags", () => {
+    const visibility = { kind: "tag" as const, id: "Night", showsInNewProfiles: false, profileIds: ["kids"], clientId: "client-1" };
+    const steps = planTagEditorSave({
+      baselineCategories: [people],
+      displayCategories: [people, { ...places, onlyProfileId: "kids" }, { ...years, onlyProfileId: null }],
+      deleteCategoryIds: [],
+      upsertTags: [
+        { name: "Night", categoryId: "places", onlyProfileId: "kids" },
+        { name: "Day", categoryId: "places", onlyProfileId: null }
+      ],
+      renameTags: [],
+      deleteTags: [{ name: "Dusk" }],
+      visibility: [visibility],
+      itemIds: ["item-1"],
+      addTags: ["Night"],
+      removeTags: [],
+      autoTagAssignments: []
+    });
+    expect(steps).toEqual([
+      { kind: "upsert-category", id: "places", name: "Places", sortOrder: 1, onlyProfileId: "kids" },
+      { kind: "upsert-category", id: "years", name: "Years", sortOrder: 2 },
+      { kind: "upsert-tag", name: "Night", categoryId: "places", onlyProfileId: "kids" },
+      { kind: "upsert-tag", name: "Day", categoryId: "places" },
+      { kind: "delete-tag", name: "Dusk" },
+      { kind: "set-visibility", request: visibility },
+      { kind: "apply-item-tags", itemIds: ["item-1"], addTags: ["Night"], removeTags: [] }
+    ]);
+    expect(steps.filter((step) => "onlyProfileId" in step)).toHaveLength(2);
+  });
+
+  it("leaves a Show in step out of the tiles, which it doesn't change", () => {
+    const items = [item("a", ["Day"])];
+    applyTagSaveLocally(items, [{ kind: "set-visibility", request: { kind: "tag", id: "Day", showsInNewProfiles: true, profileIds: [], clientId: "c" } }]);
+    expect(items[0]!.tags).toEqual(["Day"]);
+  });
+});
+
 describe("tag save apply", () => {
   it("closes over an immediate tile update and ignores the save's own echo", () => {
     const items = [item("a", ["Day"])];

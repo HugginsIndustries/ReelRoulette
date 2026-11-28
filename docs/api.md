@@ -137,6 +137,7 @@ Reconnect/resync behavior:
   - The WebUI tells another device's changes from its own by `clientId`, a missing one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
   - When another device changes the filter of the preset the page has applied unchanged, or a resync finds it changed, the page applies the new filter.
 - WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceStateChanged`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. `sourceStateChanged` is published only when a source is enabled or disabled.
+- WebUI profiles: `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Stats tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
 - WebUI Stats tab and loudness baseline: `sourceStateChanged` loads the Stats tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
 - `playbackRecorded` includes `itemId`, `playCount`, `lastPlayedUtc`, and `previousLastPlayedUtc`.

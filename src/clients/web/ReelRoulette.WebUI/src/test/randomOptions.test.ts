@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hiddenInProfile } from "../profiles/profileVisibility";
 import {
   byCategoryProblem,
   chosenCategories,
@@ -9,6 +10,7 @@ import {
   spreadCategories,
   type RandomOptions
 } from "../random/randomOptions";
+import { KIDS_PROFILE } from "./profileFixtures";
 
 const CATALOG = {
   categories: [
@@ -25,7 +27,7 @@ const CATALOG = {
   ]
 };
 
-const CATEGORIES = spreadCategories(CATALOG)!;
+const CATEGORIES = spreadCategories(CATALOG, null)!;
 
 function options(change: Partial<RandomOptions>): RandomOptions {
   return { ...DEFAULT_RANDOM_OPTIONS, ...change };
@@ -76,7 +78,12 @@ describe("spreadCategories", () => {
       { id: "animals", name: "Animals" },
       { id: "places", name: "Places" }
     ]);
-    expect(spreadCategories(null)).toBeNull();
+    expect(spreadCategories(null, null)).toBeNull();
+  });
+
+  it("leaves out the categories the active profile hides, and those whose every tag it hides", () => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["people"], hiddenTags: ["cat"] }, CATALOG.tags);
+    expect(spreadCategories(CATALOG, hidden)).toEqual([{ id: "places", name: "Places" }]);
   });
 
   it("chooses categories by id, in the list's order, leaving out one the list no longer has", () => {

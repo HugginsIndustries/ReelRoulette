@@ -7,6 +7,7 @@ import { ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
 import { DragHandle, useReorder, type Reorder } from "./Reorder";
+import { ShowIn } from "./ShowIn";
 import { TagCategory, tagsInUse } from "./TagCategory";
 
 /**
@@ -17,7 +18,7 @@ import { TagCategory, tagsInUse } from "./TagCategory";
 export function TagEditor() {
   const { tagEditor } = useApp();
   const view = tagEditor.view.value;
-  // Every category but Uncategorized, which stays last, moves by its drag handle.
+  // Every category shown but Uncategorized, which stays last, moves by its drag handle, the drop counted among them.
   const movable = (view?.categories ?? []).filter((category) => !category.uncategorized);
   const reorder = useReorder({
     keys: movable.map((category) => category.id),
@@ -63,14 +64,14 @@ export function TagEditor() {
                     if (event.key === "Enter") {
                       event.preventDefault();
                       if (view && !view.addTagDisabled) {
-                        tagEditor.addTag();
+                        void tagEditor.addTag();
                       }
                     }
                   }}
                 />
               )}
             </ValidatedField>
-            <button id="tag-editor-add-tag-btn" class="icon-btn" type="button" title="Add tag" aria-label="Add tag" disabled={!view || view.addTagDisabled} onClick={() => tagEditor.addTag()}><Icon name="add" /></button>
+            <button id="tag-editor-add-tag-btn" class="icon-btn" type="button" title="Add tag" aria-label="Add tag" disabled={!view || view.addTagDisabled} onClick={() => void tagEditor.addTag()}><Icon name="add" /></button>
             <button id="tag-editor-discard-btn" class="icon-btn" type="button" title="Discard changes" aria-label="Discard changes" disabled={!view?.savePending} onClick={() => tagEditor.discardChanges()}><Icon name="undo" /></button>
             <button id="tag-editor-apply-btn" class={saveClass} type="button" title="Save" aria-label="Save" disabled={view ? !view.savePending : undefined} onClick={() => tagEditor.save()}><Icon name="save" /><span class="unsaved-dot" hidden={!view?.savePending}></span></button>
           </div>
@@ -163,28 +164,32 @@ function EditTagDialog({ view }: { view: TagEditorView }) {
     >
       <label for="tag-edit-category">Category</label>
       <select id="tag-edit-category" value={edit.categoryId} onChange={(event) => tagEditor.chooseEditCategory(event.currentTarget.value)}>
-        <CategoryOptions options={view.categoryOptions} />
+        <CategoryOptions options={view.editCategoryOptions} />
       </select>
+      <ShowIn kind="tag" choice={edit.showIn} onChange={(choice) => tagEditor.chooseEditShowIn(choice)} />
     </NameDialog>
   );
 }
 
 function EditCategoryDialog({ view }: { view: TagEditorView }) {
   const { tagEditor } = useApp();
+  const edit = view.categoryEdit!;
   return (
     <NameDialog
       title="Edit Category"
       label="Category Name"
       fieldId="tag-category-edit-name"
       saveId="tag-category-edit-save-btn"
-      value={view.categoryEdit!.name}
+      value={edit.name}
       problem={view.categoryEditProblem}
       flagged={view.categoryEditFlagged}
       onInput={(text) => tagEditor.typeCategoryName(text)}
       onSave={() => tagEditor.saveCategoryEdit()}
       onCancel={() => tagEditor.cancelCategoryEdit()}
       onDelete={() => void tagEditor.deleteEditedCategory()}
-    />
+    >
+      <ShowIn kind="category" choice={edit.showIn} onChange={(choice) => tagEditor.chooseCategoryShowIn(choice)} />
+    </NameDialog>
   );
 }
 
@@ -200,7 +205,7 @@ function NewCategoryDialog({ view }: { view: TagEditorView }) {
       problem={view.newCategoryProblem}
       flagged={view.newCategoryFlagged}
       onInput={(text) => tagEditor.typeNewCategoryName(text)}
-      onSave={() => tagEditor.saveNewCategory()}
+      onSave={() => void tagEditor.saveNewCategory()}
       onCancel={() => tagEditor.cancelNewCategory()}
     />
   );

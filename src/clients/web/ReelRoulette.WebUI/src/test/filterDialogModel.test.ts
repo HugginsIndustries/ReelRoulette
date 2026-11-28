@@ -12,6 +12,8 @@ import {
   FILTER_ACTION_BESIDE,
   FILTER_ACTION_FIELDS,
   FLAG_MODES_PROBLEM,
+  HIDDEN_PRESET_NAME_PROBLEM,
+  PRESET_NAME_PROBLEM,
   RATING_FILTERS_PROBLEM,
   SOURCES_PROBLEM,
   editPresetNameProblem,
@@ -30,6 +32,7 @@ import {
   type GeneralDraft
 } from "../filter/filterDialogModel";
 import { TAG_MATCH_MODE, createDefaultFilterState, type FilterState, type FlagFilterMode } from "../filter/filterStateModel";
+import type { ProfileHidden } from "../profiles/profileVisibility";
 import { EMPTY_FIELD, isFlagged } from "../validation/fieldValidation";
 
 const SOURCES: FilterSource[] = [
@@ -404,6 +407,13 @@ describe("filterFieldProblems", () => {
     expect(filterFieldProblems(draft(), SOURCES, "Favorites 2", PRESETS).newPresetName).toBeNull();
   });
 
+  it("flags a name only a preset the profile hides has, saying so, and a name a shown one has as before", () => {
+    const shown = (id: string) => id !== PRESETS[0]!.id;
+    expect(filterFieldProblems(draft(), SOURCES, " favorites", PRESETS, shown).newPresetName).toEqual({ message: HIDDEN_PRESET_NAME_PROBLEM });
+    expect(filterFieldProblems(draft(), SOURCES, "Favorites", PRESETS, () => true).newPresetName).toEqual({ message: PRESET_NAME_PROBLEM });
+    expect(HIDDEN_PRESET_NAME_PROBLEM).toBe("Use a name no other preset has. A preset this profile hides has it.");
+  });
+
   it.each(FLAG_MODE_PAIRS)("flags only Favorites only with Blacklisted only: Favorites %s with Blacklisted %s", (favorites, blacklisted) => {
     const shown = generalDraftFromFilter(filter({ favoritesMode: favorites, blacklistedMode: blacklisted }), SOURCES);
     const expected = favorites === "only" && blacklisted === "only" ? { message: FLAG_MODES_PROBLEM } : null;
@@ -452,6 +462,13 @@ describe("editPresetNameProblem", () => {
     expect(editPresetNameProblem(" BEACH DAYS ", PRESETS, "beach")).toBeNull();
     expect(editPresetNameProblem("Sunny days", PRESETS, "beach")).toBeNull();
     expect(editPresetNameProblem("Beach days", PRESETS, "fav")).toEqual({ message: "Use a name no other preset has." });
+  });
+
+  it("flags a name only a preset the profile hides has, saying so", () => {
+    const shown = (id: string) => id !== "fav";
+    expect(editPresetNameProblem("FAVORITES", PRESETS, "beach", shown)).toEqual({ message: HIDDEN_PRESET_NAME_PROBLEM });
+    expect(editPresetNameProblem("Beach days", PRESETS, "fav", shown)).toEqual({ message: PRESET_NAME_PROBLEM });
+    expect(editPresetNameProblem("Favorites", PRESETS, "fav", shown)).toBeNull();
   });
 });
 
@@ -575,6 +592,21 @@ describe("filterTagCategories", () => {
       "Uncategorized"
     ]);
     expect(filterTagCategories(null, filter(), new Set())).toEqual([]);
+  });
+
+  it("leaves out the categories and tags a profile hides, and a filter's hidden tags aren't ones the catalog doesn't have", () => {
+    // The profile hides Beach itself, and mood, so Calm with it.
+    const hidden: ProfileHidden = { ownTags: new Set(["beach"]), tags: new Set(["beach", "calm"]), categories: new Set(["mood"]), presets: new Set() };
+    const working = filter({ selectedTags: ["Beach", "Ghost"], excludedTags: ["calm", "Bob"] });
+    const blocks = filterTagCategories(model, working, new Set(), working, hidden);
+    expect(blocks.map((block) => [block.name, block.chips.map((chip) => chip.name)])).toEqual([
+      ["People", ["alice", "Bob"]],
+      ["Uncategorized", ["Ghost"]]
+    ]);
+    // Places has only Beach, so it is left out, as a category without tags is.
+    const onlyHidden = filterTagCategories(model, filter({ selectedTags: ["Beach"] }), new Set(), filter(), hidden);
+    expect(onlyHidden.map((block) => block.name)).toEqual(["People"]);
+    expect(filterTagCategories(model, filter(), new Set(), filter(), { ...hidden, categories: new Set(["people", "places", "mood"]) })).toEqual([]);
   });
 });
 

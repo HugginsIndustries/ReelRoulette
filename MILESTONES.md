@@ -141,7 +141,7 @@ Last milestone completed: M12n6
 
 ### M12n7 - Profile Tag and Preset Visibility
 
-- **Status**: 🚧 In Progress
+- **Status**: ✅ Complete
 - **Goal**: Each profile shows only the tags, categories, and presets chosen for it, and in a profile a filter or preset leaves out its conditions on the tags the profile hides.
 - **Depends on**: Library Profiles, Per-Preset Preset Writes, whose preset ids and per-preset routes a preset's visibility and update use, and Random Pick Options, whose tag spread and category list it limits to the profile's tags.
 - **Design**: `docs/mockups/reelroulette/`.
@@ -164,7 +164,8 @@ Last milestone completed: M12n6
 - Presets are account-wide: Update changes the preset everywhere it shows.
 - Editing an item's tags leaves its hidden tags untouched.
 - Auto Tag, the Stats tab, and random picks' tag spread see only the profile's visible tags.
-- Reordering categories or presets in a profile moves them only among the places the visible ones held, and hidden ones keep their places.
+- Reordering categories or presets in a profile moves only the dragged item. In the full order, it goes right before the visible item it was dropped in front of, or right after the last visible item when dropped at the end, and every other item, hidden ones included, keeps its order. An Apply that saves several drags applies them to the full order in turn.
+  - In a full order A, B, C, D where the profile hides B, the profile shows A, C, D: dragging D to the top gives D, A, B, C, and dragging A to the end gives B, C, D, A.
 
 #### Slices
 
@@ -172,7 +173,7 @@ Last milestone completed: M12n6
 | --- | --- | --- |
 | Server | ✅ Complete | Visibility in a new catalog schema step, kept through tag, category, preset, and profile writes, hidden tags left out of the library query, its counts, random picks, and Auto Tag's scan, and a preset update that keeps its conditions on what the profile hides. |
 | Contract | ✅ Complete | The creation choice, the visibility writes, each profile's visibility in the profile list, and `profileId` on the preset update, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
-| WebUI | ⏳ Planned | Add and Edit Profile's Tags and Presets tabs, the creation question, Show in, hiding in every tab, the modified marker, and reordering in a profile. |
+| WebUI | ✅ Complete | Add and Edit Profile's Tags and Presets tabs, the creation question, Show in, hiding in every tab, the modified marker, and reordering in a profile. |
 
 #### Server slice
 
@@ -320,10 +321,54 @@ Last milestone completed: M12n6
 - The "modified" marker ignores hidden tags and sources, in WebUI preset matching tests.
 - A name a hidden tag, category, or preset has is flagged, in Tags and Filter screen tests.
 - Another device's change to a preset the profile hides doesn't pop up, in WebUI tests of the popups.
-- A reorder in a profile keeps hidden categories and presets in their places, in WebUI tests of reordering.
+- A reorder in a profile moves only the dragged category or preset, as the Decisions describe, and every other one, hidden ones included, keeps its order, in WebUI tests of reordering.
 - Saving an item's tags in a profile leaves its hidden tags on it, in Tags screen tests.
 - The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes, and a spot check on the user's phone.
+
+**Evidence**
+
+- The reorder Decision changed on 2026-11-28, as the user decided: only the dragged item moves. The mockup's `makeSortable` hands its commit the dragged row's key, and `mergeOrder` moves only that one, each drag on its own, rebuilt with `build_pages.py`.
+- `src/profiles/profileVisibility.ts` holds what a profile hides: tag folds, a hidden category's tags placed by each fold's first catalog entry as the server places them, category ids ignoring case, and preset ids. It also holds `projectFilter`, `filterAsSeen`, which also cuts sources to the profile's own for comparisons, `moveInFullOrder`, and Show in's choices. `profileVisibility.test.ts` reads `shared/fixtures/profile-filter-projection.json`.
+- The store keeps `newProfiles`, the tag catalog's signal, which `createTagCatalog` now takes, `profileHidden`, `shownPresets`, `presetsListed`, `shownApplied`, and `filterView`.
+- `profileSourcesChanged` became `profileViewChanged`, sent for a change to the active profile's sources or to the tags and categories it hides. So such a change starts the library over, loads the Stats tab and the cycle again, and clears Auto Tag's scan. A change to the presets it hides only rebuilds the dropdown.
+- The applied filter is never rewritten for visibility. The Filters line, the Filter tab's working copy, Load, and Clear all use it projected, and the Filter tab's Apply applies the projected working filter. The server projects every query and pick.
+- So a tag shown again brings back an applied preset's condition on it, which the advisor approved as the better behavior. While the Filter tab holds no changes of its own, a change to what the profile hides makes its working filter the applied filter as the profile now shows it, so the returning condition doesn't read as a change.
+- The mockup's applied filter was the Filter tab's fields, which always hold it projected, so a tag shown again didn't bring its condition back. Its `appliedValue` now keeps a picked preset's or a remembered filter's conditions on hidden tags. Its Filters line and grid read that filter projected, and its working filter follows it after a Show in or an Edit Profile change, as the app's does.
+- The preset anchor helpers in `filterStateModel.ts` take an optional view, so the dropdown, its **None\***, the heading's star, Load, and the remembered filter's unchanged flag compare filters as the profile sees them. `planPresetWrites` and `mergePresetLists` compare that way too. `filterStatesEqualForPresetMatch` and its fixture are unchanged.
+- `dialogs.choose` and `ChoiceDialog` give a dialog with two answers. `askWhichProfiles` in `profiles.ts` is a function of its own, since the Tags and Filter tabs are created before the profiles service. `src/ui/ShowIn.tsx` is Show in.
+- Tags tab: the display stays whole, so each category's `sortOrder` indexes the full order. Rows and the category lists leave out what the profile hides, or what a held Show in leaves out. `moveCategoryInOrder` takes the shown ids.
+- New tags and categories hold their creation answer, sent as `onlyProfileId` only on a create. Edit Tag's and Edit Category's Show in are held in `tagShowIn` and `categoryShowIn` and sent as `set-visibility` steps after the deletes, naming the tag by its final name.
+- Rows follow a Show in that a save has sent until the save lands, so a row it hides doesn't show again before `profilesChanged` arrives.
+- Filter tab: `filterTagCategories` takes what the profile hides and builds its catalog names from the whole catalog. The tab keeps every preset for the name checks and the reorder write, and lists those the profile shows, or those a held Show in shows.
+- Add Preset's creation answer is held by temporary id. Edit Preset's held Show in goes as visibility writes after the reorder, a new preset's under the id the server gave it.
+- Add Profile and Edit Profile have Tags and Presets tabs. Opening one loads the tag catalog when none has loaded, and Save sends the hidden lists only for what has loaded.
+- The Stats tab's chips (`orderTags`), By category and the Random line (`spreadCategories`, through `shownCatalog`), and the Filters line (`shownApplied`) leave out what the profile hides.
+- Preset popups leave out a preset hidden when its event came, which `PresetEventRecord.hidden` keeps, or when the popups show.
+- Deviations found while building, none of them visible in the mockup:
+  - "No presets" shows only once presets have loaded, and the Tags page lists nothing while the catalog loads.
+  - Hidden tag names the catalog no longer has drop out of a profile's list on Save.
+  - A held Show in is compared with the saved choice at Save, so one another device already made is not sent.
+- Every guarded behavior broken on its own, each restored from a copy under `artifacts/scratch/`, failed its tests (measured): 10 breaks of the foundation, 25 of the Tags tab, Show in's two-profile rule among them, 28 of the Filter tab, its working filter's follow among them, and 14 of the profile dialog and the other tabs.
+- One test has no break: saving an item's tags in a profile leaves its hidden tags on it. Save only ever sends adds and removes, so there was nothing to break, and the test locks that in.
+- The parallel implementers left the **None\*** dropdown test unbroken. This session broke the store's preset filter, and that test failed.
+- `npm run verify` passes, 105 test files and 2813 tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
+- `CONTEXT.md` gains a Profile visibility section. `docs/domain-inventory.md`, `docs/api.md`, and `CHANGELOG.md`'s Profiles bullet describe the slice.
+- The review found that a hidden category's tags counted as shown until the tag catalog loaded, so the Filters line counted them and a preset applied without them showed as modified, remembered so. The catalog now loads whenever the active profile hides a category and none has loaded (`createTagCatalog`'s `needed`), and the store builds the dropdown again whenever `profileHidden` changes.
+- The review found that `presetsReloaded` replaced an applied filter that differed from the reloaded preset only in what the profile hides, as after a rename or a resync; it now compares as the profile sees them.
+- The review found that the check for a preset that already has the filter skipped the presets the profile hides, which the server compares. Add Preset, Update, and a row's Update from filter now compare the tab's filter with each hidden preset's, and say "A preset this profile hides already has this filter." Update on None doesn't: the server never compares a profile's default filter with presets, and the tab's own check keeps None apart only from the presets it lists.
+- The check runs only where the server stores the tab's filter as posted, as the advisor decided. An Update into a saved preset that holds a condition on what the profile hides, or made in a profile that hides a source, keeps those conditions, which only the server works out, so the server's refusal still names the hidden preset there, an improbable collision. A WebUI copy of the server's merge, locked to a shared fixture, was built and dropped for that reason.
+- Update from filter's reason became per row (`updateFromFilterReasons`), since whether the check runs depends on the row.
+- The mockup's `presetHolder` checks the hidden presets the same way, and its Update on None now writes the tab's filter as the app does, rather than keeping the default filter's hidden conditions, which the server doesn't keep for a profile's own default filter.
+- The review found that the Tags tab didn't redraw when the first profile list came after its tags; it subscribes to `profileHidden`, as the Filter tab does.
+- `shownWithHeld`, `startingShowIn`, and `placedTags` in `profileVisibility.ts`, `tagsByCategory` in `tagEditorModel.ts`, and `src/tags/uncategorized.ts` replace the copies the review found.
+- The reorder screen tests' drags now end differently under the old rule, and both fail with it (measured).
+- The second review found that `presetsReloaded` left an applied preset's old hidden conditions in place when another device changed only those, so a tag shown again later brought the old condition back, starred. The applied filter now always takes the reloaded preset's filter, and only a change the profile sees follows, starting the library over. Preset popups compare filters as the profile sees them, so a change only to hidden conditions pops up nothing.
+- The Filter tab's tag model load goes through the catalog's new `load`, which shares a load already on its way, as `sourceList.ts` does for sources. The Tags tab keeps its own, since it asks with the items it edits.
+- `tagsByCategory` matches a tag's category id ignoring case and reads no id as Uncategorized, as the profile dialog's grouping did, and `isUncategorizedCategoryId` moved into `src/tags/uncategorized.ts`, which every user of the constant now imports.
+- The Library screen tests check the catalog's `needed` wiring through the app's services: a profile hiding a category loads it with nothing else asking, and one hiding none asks for nothing; the first fails with the wiring always false (measured).
+- Each second-review fix broken on its own failed its tests (measured): Update on None checking hidden presets, the applied filter set only on a follow, popups comparing raw filters, the Filter tab loading on its own, category ids compared exactly, and the catalog's wiring.
+- Each review fix broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): the catalog's load while needed, the dropdown's rebuild, the follow's comparison, the Tags tab's redraw, the menu's per-row reason, and the hidden-preset check left out, run on every Update, or run on no Update into a saved preset.
 
 #### Release checks
 

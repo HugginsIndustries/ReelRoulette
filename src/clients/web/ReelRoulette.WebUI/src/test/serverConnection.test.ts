@@ -12,6 +12,7 @@ import { webUiBuildOfHtml, type WebUiBuild } from "../state/webUiBuild";
 import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import type { RefreshKeptSource } from "../types/serverContracts";
 import { refreshStatus } from "./refreshStatus";
+import { MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 import { PAIRING_TOKEN_WRONG } from "./serverReasons";
 
 const COMPATIBLE_VERSION = {
@@ -1277,6 +1278,32 @@ describe("preset events", () => {
     expect(t.devicePopups().map((popup) => popup.text)).toEqual(['Preset "Cats" renamed to "Kittens" on another device']);
   });
 
+  it("leaves out another device's change to a preset the active profile hides, as its event arrives or as the popups show", async () => {
+    const t = await started([CATS, DOGS]);
+    t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: [CATS.id] }]);
+    t.store.enterProfile(TRAVEL_PROFILE.id);
+
+    // Hidden as its delete's event arrives, and no longer listed by the profile list that follows it.
+    t.server.presets = [DOGS];
+    t.changed(CATS.id);
+    t.store.takeProfiles([MAIN_PROFILE, TRAVEL_PROFILE]);
+    await t.gather();
+    expect(t.devicePopups()).toEqual([]);
+
+    // Hidden by the profile list that follows its event.
+    t.server.presets = [{ ...DOGS, name: "Puppies" }];
+    t.changed(DOGS.id);
+    t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: [DOGS.id] }]);
+    await t.gather();
+    expect(t.devicePopups()).toEqual([]);
+
+    // A preset the profile shows pops up.
+    t.server.presets = [{ ...DOGS, name: "Puppies" }, BIRDS];
+    t.changed(BIRDS.id);
+    await t.gather();
+    expect(t.devicePopups().map((popup) => popup.text)).toEqual(['Preset "Birds" added on another device']);
+  });
+
   it("collapses a burst's changes into one popup", async () => {
     const t = await started();
     t.server.presets = [{ ...CATS, name: "Kittens" }, BIRDS];
@@ -1287,6 +1314,19 @@ describe("preset events", () => {
     expect(t.devicePopups()).toEqual([
       { kind: "devices", text: "3 presets changed on another device", key: "presets", logText: "3 presets changed on another device" }
     ]);
+  });
+
+  it("takes another device's change to only what the active profile hides in the applied preset without following or popping up", async () => {
+    const t = await started();
+    t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["Kittens"] }]);
+    t.store.enterProfile(TRAVEL_PROFILE.id);
+    t.store.pickHeaderPreset(CATS.id);
+    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Cats"], excludedTags: ["Kittens"] } }, DOGS];
+    t.changed(CATS.id);
+    await t.gather();
+    expect(t.store.appliedFilter.peek().excludedTags).toEqual(["Kittens"]);
+    expect(t.steps).toEqual(["presetsReloaded"]);
+    expect(t.devicePopups()).toEqual([]);
   });
 
   it("follows another device's new filter for the preset this device applied unchanged, and not once it shows as modified", async () => {

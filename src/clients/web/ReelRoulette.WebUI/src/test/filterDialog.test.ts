@@ -1,26 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ConfirmRequest } from "../dialogs/dialogs";
+import type { ChoiceRequest, ConfirmRequest } from "../dialogs/dialogs";
 import { createFilterDialog } from "../filter/filterDialog";
 import {
   DEFAULT_FILTER_PRESET_REASON,
   DURATION_PROBLEM,
   FLAG_MODES_PROBLEM,
   DEFAULT_FILTER_ALREADY_REASON,
+  HIDDEN_PRESET_FILTER_REASON,
+  HIDDEN_PRESET_NAME_PROBLEM,
+  PRESET_NAME_PROBLEM,
   RATING_FILTERS_PROBLEM
 } from "../filter/filterDialogModel";
 import type { FilterDialog } from "../filter/filterDialog";
 import { createDefaultFilterState, serializeFilterStateForApi, TAG_MATCH_MODE } from "../filter/filterStateModel";
 import type { NotifyRequest } from "../notifications/notifications";
+import type { Profile } from "../profiles/profileModel";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type ApiPreset } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { createSourceList } from "../state/sourceList";
+import { createTagCatalog } from "../tags/tagCatalog";
 import { memoryStorage } from "./memoryStorage";
-import { KIDS_PROFILE, MAIN_PROFILE } from "./profileFixtures";
+import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "./fakePresetServer";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
-import { PRESETS_CHANGED, REMOTE_CONNECTIONS_OFF } from "./serverReasons";
+import { PRESET_GONE, PRESETS_CHANGED, REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 
 const FAVORITES: ApiPreset = { id: "preset-favorites", name: "Favorites", filterState: { favoritesMode: "only" } };
 const LONG: ApiPreset = { id: "preset-long", name: "Long", filterState: { minDuration: "00:10:00" } };
@@ -46,6 +51,11 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     sources: [{ id: "source-1", displayName: "Movies" }, { id: "source-2", displayName: "Photos" }] as Array<{ id: string; displayName: string }>,
     sourcesStatus: 200,
     /** The tag model's status, the reason a failed one gives, and its content type, for a proxy's page in place of JSON. */
+    /** The tag catalog `POST /api/tag-editor/model` answers. */
+    tagModel: {
+      categories: [{ id: "places", name: "Places", sortOrder: 0 }],
+      tags: [{ name: "Beach", categoryId: "places" }]
+    } as { categories: Array<{ id: string; name: string; sortOrder: number }>; tags: Array<{ name: string; categoryId: string }> },
     modelStatus: 200,
     modelReason: null as string | null,
     modelType: "application/json",
@@ -77,8 +87,7 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
       return json(server.sources, server.sourcesStatus);
     }
     if (path === "/api/tag-editor/model") {
-      const model = { categories: [{ id: "places", name: "Places", sortOrder: 0 }], tags: [{ name: "Beach", categoryId: "places" }] };
-      const answer = server.modelStatus >= 400 && server.modelReason ? { error: server.modelReason } : model;
+      const answer = server.modelStatus >= 400 && server.modelReason ? { error: server.modelReason } : server.tagModel;
       const body = server.modelType === "application/json" ? JSON.stringify(answer) : "<html>Bad gateway</html>";
       return new Response(body, { status: server.modelStatus, headers: { "Content-Type": server.modelType } });
     }
@@ -183,6 +192,8 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
   const remembered = new Map<string, string>();
   const device = createDeviceStore(memoryStorage(remembered));
   const confirm = vi.fn(async (_request: ConfirmRequest) => true);
+  /** The creation question, which answers "All profiles" unless a test says otherwise; its calls are the questions asked. */
+  const choose = vi.fn(async (_request: ChoiceRequest): Promise<string | null> => "All profiles");
   /** The messages shown in the in-app notice, in order, and the line each sent to the log. */
   const notices: string[] = [];
   const noticeLogs: string[] = [];
@@ -199,7 +210,20 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
       void dialog.open();
     })
   };
-  const dialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs: { confirm, notice }, notifications, sources: createSourceList({ store, api }) });
+  // The shared tag catalog, which places the tags in the categories a profile hides.
+  const tagCatalog = createTagCatalog({ api, connection, catalog: store.tagCatalog });
+  const dialog = createFilterDialog({
+    store,
+    api,
+    connection,
+    library,
+    panel,
+    device,
+    dialogs: { confirm, notice, choose },
+    notifications,
+    tagCatalog,
+    sources: createSourceList({ store, api })
+  });
   const view = () => dialog.view.value!;
   /** The fields the dialog moved to, each with the section it showed as it did, as the fields' components move. */
   const moves: string[] = [];
@@ -219,6 +243,7 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     library,
     remembered,
     confirm,
+    choose,
     panel,
     deviceWrites,
     serverReady,
@@ -629,7 +654,7 @@ describe("General tab", () => {
     expect(view().actions).toEqual({ apply: heldBy("flagModes"), addPreset: heldBy("flagModes"), updatePreset: heldBy("flagModes") });
 
     dialog.showTab("presets");
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(dialog.tab.value).toBe("general");
     dialog.showTab("presets");
     dialog.updatePreset();
@@ -727,7 +752,7 @@ describe("Presets tab", () => {
 
     dialog.changeGeneral({ maxText: "10:00" });
     dialog.typeNewPresetName("  Mine ");
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Recent", "Favorites", "Mine"]);
     expect(view().newPresetName).toBe("");
     expect(dialog.tab.value).toBe("presets");
@@ -757,7 +782,7 @@ describe("Presets tab", () => {
     expect(view().actions.addPreset).toEqual(DISABLED);
 
     dialog.showTab("presets");
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(dialog.tab.value).toBe("presets");
     expect(moves).toEqual([]);
     expect(view().presets).toHaveLength(1);
@@ -773,7 +798,7 @@ describe("Presets tab", () => {
       addPreset: DISABLED,
       updatePreset: heldBy("minDuration")
     });
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(dialog.tab.value).toBe("presets");
     expect(moves).toEqual([]);
     expect(view().presets).toHaveLength(1);
@@ -781,7 +806,7 @@ describe("Presets tab", () => {
 
     dialog.typeNewPresetName("Mine");
     expect(view().actions.addPreset).toEqual(FREE);
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Mine"]);
     expect(view().newPresetName).toBe("");
     expect(view().flagged.newPresetName).toBe(false);
@@ -798,14 +823,14 @@ describe("Presets tab", () => {
     expect(view().problems.newPresetName).toEqual({ message: "Use a name no other preset has." });
     expect(view().flagged.newPresetName).toBe(true);
     expect(view().actions.addPreset).toEqual(DISABLED);
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent"]);
     expect(dialog.tab.value).toBe("presets");
     expect(moves).toEqual([]);
 
     dialog.typeDuration("max", "1:75");
     expect(view().actions.addPreset).toEqual(DISABLED);
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(dialog.tab.value).toBe("presets");
     expect(moves).toEqual([]);
     expect(view().presetsChanged).toBe(false);
@@ -822,7 +847,7 @@ describe("Presets tab", () => {
     expect(view().actions).toEqual({ apply: heldBy("maxDuration"), addPreset: heldBy("maxDuration"), updatePreset: heldBy("maxDuration") });
 
     dialog.showTab("presets");
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(dialog.tab.value).toBe("general");
     expect(moves).toEqual(["maxDuration on general"]);
     dialog.showTab("presets");
@@ -838,7 +863,7 @@ describe("Presets tab", () => {
     expect(view().presets[1]!.filterState.maxDurationSeconds).toBe(120);
     // Recent now has this filter, so Mine takes one of its own.
     dialog.typeDuration("max", "3:00");
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent", "Mine"]);
   });
 
@@ -902,11 +927,11 @@ describe("Edit Preset", () => {
     expect(view().presetEdit).toBeNull();
 
     dialog.editPreset(presetIdAt(dialog, 1));
-    expect(view().presetEdit).toEqual({ id: RECENT.id, name: "Recent" });
+    expect(view().presetEdit).toMatchObject({ id: RECENT.id, name: "Recent" });
     expect(view().presetEditProblem).toBeNull();
     expect(view().presetEditFlagged).toBe(false);
     dialog.typePresetName("Fresh");
-    expect(view().presetEdit).toEqual({ id: RECENT.id, name: "Fresh" });
+    expect(view().presetEdit).toMatchObject({ id: RECENT.id, name: "Fresh" });
     dialog.cancelPresetEdit();
     expect(view().presetEdit).toBeNull();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent"]);
@@ -933,13 +958,13 @@ describe("Edit Preset", () => {
     expect(view().presetEditProblem).toEqual({ message: "Use a name no other preset has." });
     expect(view().presetEditFlagged).toBe(true);
     dialog.savePresetEdit();
-    expect(view().presetEdit).toEqual({ id: RECENT.id, name: "favorites " });
+    expect(view().presetEdit).toMatchObject({ id: RECENT.id, name: "favorites " });
 
     dialog.typePresetName("   ");
     expect(view().presetEditProblem).toBe(EMPTY_FIELD);
     expect(view().presetEditFlagged).toBe(false);
     dialog.savePresetEdit();
-    expect(view().presetEdit).toEqual({ id: RECENT.id, name: "   " });
+    expect(view().presetEdit).toMatchObject({ id: RECENT.id, name: "   " });
 
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent"]);
     expect(view().presetsChanged).toBe(false);
@@ -998,7 +1023,7 @@ describe("Edit Preset", () => {
     confirm.mockResolvedValueOnce(false);
     await dialog.deleteEditedPreset();
     expect(confirm).toHaveBeenCalledWith({ message: 'Delete preset "Recent"?', confirmLabel: "Delete", danger: true });
-    expect(view().presetEdit).toEqual({ id: RECENT.id, name: "Other" });
+    expect(view().presetEdit).toMatchObject({ id: RECENT.id, name: "Other" });
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent"]);
     expect(view().presetsChanged).toBe(false);
 
@@ -1022,11 +1047,11 @@ describe("two devices", () => {
 
     first.dialog.changeGeneral({ onlyNeverPlayed: true });
     first.dialog.typeNewPresetName("Unplayed");
-    first.dialog.addPreset();
+    await first.dialog.addPreset();
     await first.dialog.apply();
     second.dialog.changeGeneral({ onlyKnownDuration: true });
     second.dialog.typeNewPresetName("Known duration");
-    second.dialog.addPreset();
+    await second.dialog.addPreset();
     await second.dialog.apply();
 
     expect(shared.list.map((preset) => preset.name)).toEqual(["Favorites", "Unplayed", "Known duration"]);
@@ -1063,10 +1088,10 @@ describe("per-preset writes", () => {
   }
 
   /** Adds a preset with that filter, as Add Preset does. */
-  function add(dialog: FilterDialog, name: string, change: Parameters<FilterDialog["changeGeneral"]>[0]): void {
+  async function add(dialog: FilterDialog, name: string, change: Parameters<FilterDialog["changeGeneral"]>[0]): Promise<void> {
     filterTo(dialog, change);
     dialog.typeNewPresetName(name);
-    dialog.addPreset();
+    await dialog.addPreset();
   }
 
   it("sends one write for each change, in order, and the server's list becomes the tab's", async () => {
@@ -1075,7 +1100,7 @@ describe("per-preset writes", () => {
     await dialog.deleteEditedPreset();
     rename(dialog, RECENT.id, "Fresh");
     update(dialog, FAVORITES.id, { onlyKnownDuration: true });
-    add(dialog, "Mine", { onlyKnownLoudness: true });
+    await add(dialog, "Mine", { onlyKnownLoudness: true });
     dialog.movePreset(2, 0);
 
     await dialog.apply();
@@ -1102,19 +1127,19 @@ describe("per-preset writes", () => {
     const deleted = await opened();
     deleted.dialog.editPreset(RECENT.id);
     await deleted.dialog.deleteEditedPreset();
-    add(deleted.dialog, "Recent", { onlyKnownDuration: true });
+    await add(deleted.dialog, "Recent", { onlyKnownDuration: true });
     await deleted.dialog.apply();
     expect(deleted.server.fakePresets.summaries()).toEqual(["delete preset-recent", "create Recent"]);
 
     const renamedAway = await opened();
     rename(renamedAway.dialog, RECENT.id, "Fresh");
-    add(renamedAway.dialog, "Recent", { onlyKnownDuration: true });
+    await add(renamedAway.dialog, "Recent", { onlyKnownDuration: true });
     await renamedAway.dialog.apply();
     expect(renamedAway.server.fakePresets.summaries()).toEqual(["rename preset-recent Fresh", "create Recent"]);
 
     const moved = await opened();
     update(moved.dialog, FAVORITES.id, { onlyKnownDuration: true });
-    add(moved.dialog, "Mine", { favoritesOn: true });
+    await add(moved.dialog, "Mine", { favoritesOn: true });
     await moved.dialog.apply();
     expect(moved.server.fakePresets.summaries()).toEqual(["update preset-favorites", "create Mine"]);
 
@@ -1221,7 +1246,7 @@ describe("per-preset writes", () => {
 
   it("keeps the id the server gave a new preset when a later write is refused, so the reload doesn't add it twice", async () => {
     const { dialog, view, server, notices } = await opened();
-    add(dialog, "Mine", { onlyKnownDuration: true });
+    await add(dialog, "Mine", { onlyKnownDuration: true });
     dialog.movePreset(3, 0);
     server.presets = [...server.presets, { id: "preset-other", name: "Other", filterState: { onlyKnownLoudness: true } }];
 
@@ -1241,7 +1266,7 @@ describe("per-preset writes", () => {
     const { dialog, view, server, notices, serverEvents } = await opened();
     dialog.editPreset(LONG.id);
     await dialog.deleteEditedPreset();
-    add(dialog, "Mine", { onlyKnownDuration: true });
+    await add(dialog, "Mine", { onlyKnownDuration: true });
     const sourceLoads = () => server.requests.filter((request) => request.path === "/api/sources").length;
     const loadsBefore = sourceLoads();
 
@@ -1286,7 +1311,7 @@ describe("applying", () => {
     await dialog.open();
     dialog.changeGeneral({ favoritesOn: true, onlyNeverPlayed: true });
     dialog.typeNewPresetName("Unplayed favorites");
-    dialog.addPreset();
+    await dialog.addPreset();
     steps.length = 0;
 
     await dialog.apply();
@@ -1324,7 +1349,7 @@ describe("applying", () => {
     await dialog.open();
     dialog.changeGeneral({ onlyNeverPlayed: true });
     dialog.typeNewPresetName("Unplayed");
-    dialog.addPreset();
+    await dialog.addPreset();
 
     await dialog.apply();
 
@@ -1342,7 +1367,7 @@ describe("applying", () => {
     await dialog.open();
     dialog.changeGeneral({ onlyNeverPlayed: true });
     dialog.typeNewPresetName("Unplayed");
-    dialog.addPreset();
+    await dialog.addPreset();
     server.fakePresets.writeFailure = "unreachable";
 
     await dialog.apply();
@@ -1413,7 +1438,7 @@ describe("applying", () => {
     store.pickHeaderPreset("preset-favorites");
     await dialog.open();
     dialog.typeNewPresetName("Extra");
-    dialog.addPreset();
+    await dialog.addPreset();
 
     dialog.clearAll();
 
@@ -1581,7 +1606,7 @@ describe("unsaved state", () => {
 
     dialog.changeGeneral({ maxText: "10:00" });
     dialog.typeNewPresetName("Draft");
-    dialog.addPreset();
+    await dialog.addPreset();
     expect(view()).toMatchObject({ presetsChanged: true, unsaved: true });
     dialog.editPreset(presetIdAt(dialog, 2));
     await dialog.deleteEditedPreset();
@@ -1677,7 +1702,7 @@ describe("presets need a filter of their own", () => {
     const noDefault = unavailable(DEFAULT_FILTER_PRESET_REASON);
     // On None, Update writes into the default filter, which the filter is already.
     expect(view().actions).toMatchObject({ addPreset: noDefault, updatePreset: unavailable(DEFAULT_FILTER_ALREADY_REASON) });
-    dialog.addPreset();
+    await dialog.addPreset();
     dialog.updatePreset();
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Recent"]);
     expect(notices).toEqual([]);
@@ -1699,7 +1724,7 @@ describe("presets need a filter of their own", () => {
     dialog.loadPreset();
     const favoritesHasIt = unavailable('Preset "Favorites" already has this filter.');
     expect(view().actions).toMatchObject({ addPreset: favoritesHasIt, updatePreset: favoritesHasIt });
-    dialog.addPreset();
+    await dialog.addPreset();
     dialog.updatePreset();
     expect(view().presetsChanged).toBe(false);
     expect(notices).toEqual([]);
@@ -1719,7 +1744,7 @@ describe("Only files this browser can play", () => {
     expect(view().working.onlyBrowserPlayable).toBe(true);
     expect(view().unsaved).toBe(true);
     dialog.typeNewPresetName("Playable");
-    dialog.addPreset();
+    await dialog.addPreset();
     await dialog.apply();
 
     expect(server.fakePresets.summaries()).toEqual(["create Playable"]);
@@ -1919,7 +1944,7 @@ describe("preset events", () => {
     expect(view().headingPreset).toBe(FAVORITES.id);
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Long", "Fresh"]);
     expect(view().newPresetName).toBe("Typed");
-    expect(view().presetEdit).toEqual({ id: LONG.id, name: "Lo" });
+    expect(view().presetEdit).toMatchObject({ id: LONG.id, name: "Lo" });
     expect(view().unsaved).toBe(true);
     expect(view().presetsChanged).toBe(true);
   });
@@ -2060,6 +2085,37 @@ describe("server events", () => {
 });
 
 describe("presets in a profile", () => {
+  /** Kids, showing every source, those added later included, and hiding nothing until a test says. */
+  const KIDS: Profile = { ...KIDS_PROFILE, followsAllSources: true, sourceIds: [] };
+  const NOTHING_HIDDEN = { hiddenTags: [], hiddenCategoryIds: [], hiddenPresetIds: [] };
+  /** Places has Alps and Beach, and Mood has Calm. */
+  const TAG_MODEL = {
+    categories: [
+      { id: "places", name: "Places", sortOrder: 0 },
+      { id: "mood", name: "Mood", sortOrder: 1 }
+    ],
+    tags: [
+      { name: "Alps", categoryId: "places" },
+      { name: "Beach", categoryId: "places" },
+      { name: "Calm", categoryId: "mood" }
+    ]
+  };
+  /** A preset with conditions on Alps, Beach, and Calm, and Mood matched with ANY. */
+  const SUNNY: ApiPreset = {
+    id: "preset-sunny",
+    name: "Sunny",
+    filterState: { selectedTags: ["Alps", "Beach"], excludedTags: ["Calm"], categoryLocalMatchModes: { mood: 1 } }
+  };
+
+  /** A device on `active`, with `profiles` listed, the default profile first, and the tag model above. */
+  function inProfile(active: Profile, presets: ApiPreset[], profiles: Profile[] = [MAIN_PROFILE, active]) {
+    const device = setup(presets);
+    device.server.tagModel = TAG_MODEL;
+    device.store.takeProfiles(profiles, NOTHING_HIDDEN);
+    device.store.enterProfile(active.id);
+    return device;
+  }
+
   it("names the active profile on a preset's update, so the server keeps its conditions on what the profile hides", async () => {
     const { dialog, store, server } = setup([FAVORITES, RECENT]);
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
@@ -2073,6 +2129,273 @@ describe("presets in a profile", () => {
 
     const updates = server.requests.filter((request) => request.path === "/api/presets/preset-recent/update");
     expect(updates.map((request) => request.body.profileId)).toEqual([KIDS_PROFILE.id]);
+  });
+
+  it("follows the applied preset when the profile shows a hidden tag again, while the tab has no changes of its own", async () => {
+    const hiding = { ...KIDS, hiddenTags: ["Beach"] };
+    const { dialog, view, store } = inProfile(hiding, [FAVORITES, SUNNY]);
+    store.pickHeaderPreset(SUNNY.id);
+    await dialog.open();
+    expect(view().working.selectedTags).toEqual(["Alps"]);
+
+    store.takeProfiles([MAIN_PROFILE, KIDS], NOTHING_HIDDEN);
+    expect(view().working.selectedTags).toEqual(["Alps", "Beach"]);
+    expect(view().unsaved).toBe(false);
+    expect(view().heading).toBe("Preset: Sunny");
+
+    // A change of the tab's own stays as the user left it.
+    store.takeProfiles([MAIN_PROFILE, hiding], NOTHING_HIDDEN);
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    store.takeProfiles([MAIN_PROFILE, KIDS], NOTHING_HIDDEN);
+    expect(view().working.selectedTags).toEqual(["Alps"]);
+    expect(view().working.onlyKnownLoudness).toBe(true);
+  });
+
+  it("starts from the applied filter, loads a preset, and clears all without the conditions on hidden tags, naming the preset unmodified", async () => {
+    // Kids hides Beach and Mood, so Calm too.
+    const { dialog, view, store } = inProfile({ ...KIDS, hiddenTags: ["Beach"], hiddenCategoryIds: ["mood"] }, [FAVORITES, SUNNY]);
+    store.pickHeaderPreset(SUNNY.id);
+    await dialog.open();
+    expect(view().working).toMatchObject({ selectedTags: ["Alps"], excludedTags: [], categoryLocalMatchModes: null });
+    expect(view().heading).toBe("Preset: Sunny");
+    expect(view().unsaved).toBe(false);
+
+    dialog.choosePreset("");
+    dialog.loadPreset();
+    expect(view().heading).toBe("Preset: None");
+    dialog.choosePreset(SUNNY.id);
+    dialog.loadPreset();
+    expect(view().working).toMatchObject({ selectedTags: ["Alps"], excludedTags: [], categoryLocalMatchModes: null });
+    expect([view().heading, view().loadDisabled, view().unsaved]).toEqual(["Preset: Sunny", true, false]);
+
+    store.takeProfiles([MAIN_PROFILE, { ...KIDS, hiddenTags: ["Beach"], hiddenCategoryIds: ["mood"], defaultFilter: { selectedTags: ["Beach", "Alps"] } }]);
+    dialog.clearAll();
+    expect(view().working.selectedTags).toEqual(["Alps"]);
+    expect(view().heading).toBe("Preset: None");
+  });
+
+  it("compares filters without the conditions on the tags and sources the profile hides, for the heading, Load, the dots, and the presets that hold a filter", async () => {
+    // Kids shows only the first source and hides Beach, so the preset's second source and Beach don't count.
+    const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTags: ["Beach"] };
+    const sourced: ApiPreset = { id: "preset-sourced", name: "Sourced", filterState: { selectedTags: ["Alps", "Beach"], includedSourceIds: ["source-1", "source-2"] } };
+    // The same filter as the profile sees it.
+    const alpsHere: ApiPreset = { id: "preset-alps", name: "Alps here", filterState: { selectedTags: ["Alps"], includedSourceIds: ["source-1"] } };
+    const { dialog, view, store } = inProfile(kids, [FAVORITES, sourced, alpsHere]);
+    store.pickHeaderPreset(sourced.id);
+    await dialog.open();
+    expect(view().sources.map((source) => source.id)).toEqual(["source-1"]);
+    expect([view().heading, view().unsaved, view().filterPreset]).toEqual(["Preset: Sourced", false, sourced.id]);
+    expect(view().actions.addPreset.reason).toBe('Preset "Sourced" already has this filter.');
+    dialog.choosePreset(sourced.id);
+    expect(view().loadDisabled).toBe(true);
+
+    dialog.changeGeneral({ onlyNeverPlayed: true });
+    expect([view().heading, view().unsaved, view().filterPreset]).toEqual(["Preset: Sourced*", true, null]);
+    dialog.changeGeneral({ onlyNeverPlayed: false });
+    expect([view().heading, view().unsaved]).toEqual(["Preset: Sourced", false]);
+    dialog.loadIntoFilter(alpsHere.id);
+    expect(view().working.includedSourceIds).toEqual(["source-1"]);
+    expect(view().unsaved).toBe(false);
+  });
+
+  it("sends a preset's update only when its filter differs as the profile sees it", async () => {
+    const { dialog, view, store, server } = inProfile({ ...KIDS, hiddenTags: ["Beach"] }, [FAVORITES, SUNNY]);
+    store.pickHeaderPreset(SUNNY.id);
+    await dialog.open();
+    dialog.choosePreset(SUNNY.id);
+    // Update writes the filter without Beach into Sunny, then back without it once more, which the profile sees as Sunny's.
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.updatePreset();
+    dialog.changeGeneral({ onlyKnownLoudness: false });
+    dialog.updatePreset();
+    expect(view().presets.find((row) => row.id === SUNNY.id)!.filterState.selectedTags).toEqual(["Alps"]);
+    expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
+    // Another change saves the list, without that update.
+    dialog.editPreset(FAVORITES.id);
+    dialog.typePresetName("Faves");
+    dialog.savePresetEdit();
+    await dialog.apply();
+    expect(server.fakePresets.summaries()).toEqual([`rename ${FAVORITES.id} Faves`]);
+
+    dialog.choosePreset(SUNNY.id);
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.updatePreset();
+    await dialog.apply();
+    expect(server.fakePresets.summaries().slice(1)).toEqual([`update ${SUNNY.id}`]);
+  });
+
+  it("lists only the presets the profile shows, keeping the others for the reorder, and shows another device's change to what it hides, keeping the tab's changes", async () => {
+    const kids = { ...KIDS, hiddenPresetIds: [RECENT.id] };
+    const { dialog, view, store, server } = inProfile(kids, [FAVORITES, RECENT, LONG]);
+    await dialog.open();
+    expect(view().shownPresets.map((row) => row.name)).toEqual(["Favorites", "Long"]);
+    expect(view().presets.map((row) => row.name)).toEqual(["Favorites", "Recent", "Long"]);
+
+    // Recent has this filter, but the profile hides it, so the tab names no preset for it, and Add Preset doesn't name it.
+    dialog.changeGeneral({ onlyNeverPlayed: true });
+    expect([view().filterPreset, view().actions.addPreset.reason]).toEqual([null, HIDDEN_PRESET_FILTER_REASON]);
+    store.takeProfiles([MAIN_PROFILE, { ...kids, hiddenPresetIds: [FAVORITES.id] }]);
+    expect(view().shownPresets.map((row) => row.name)).toEqual(["Recent", "Long"]);
+    expect([view().unsaved, view().working.onlyNeverPlayed]).toEqual([true, true]);
+    expect(view().filterPreset).toBe(RECENT.id);
+
+    // Long to the top goes before Recent, Favorites keeping its place.
+    dialog.movePreset(1, 0);
+    expect(view().presets.map((row) => row.name)).toEqual(["Favorites", "Long", "Recent"]);
+    dialog.discardChanges();
+    dialog.movePreset(0, 1);
+    expect(view().presets.map((row) => row.name)).toEqual(["Favorites", "Long", "Recent"]);
+    await dialog.apply();
+    expect(server.fakePresets.summaries()).toEqual([`reorder ${FAVORITES.id},${LONG.id},${RECENT.id}`]);
+  });
+
+  it("tells for each preset whether Update from filter can save into it, checking a hidden preset's filter only where the server stores the tab's", async () => {
+    // Kids hides Beach and Recent. Favorites has no condition on Beach, so updating it would store Recent's filter, while
+    // Sunny has one, which the server keeps, so it is left to the server.
+    const { dialog, view } = inProfile({ ...KIDS, hiddenTags: ["Beach"], hiddenPresetIds: [RECENT.id] }, [FAVORITES, SUNNY, RECENT]);
+    await dialog.open();
+    dialog.changeGeneral({ onlyNeverPlayed: true });
+    expect(view().updateFromFilterReasons[FAVORITES.id]).toBe(HIDDEN_PRESET_FILTER_REASON);
+    expect(view().updateFromFilterReasons[SUNNY.id]).toBeNull();
+
+    dialog.updateFromFilter(FAVORITES.id);
+    expect(view().presets.find((row) => row.id === FAVORITES.id)!.filterState.onlyNeverPlayed).toBe(false);
+    dialog.updateFromFilter(SUNNY.id);
+    expect(view().presets.find((row) => row.id === SUNNY.id)!.filterState.onlyNeverPlayed).toBe(true);
+  });
+
+  it("checks a new or edited preset's name against every preset, saying when only a preset the profile hides has it", async () => {
+    const { dialog, view } = inProfile({ ...KIDS, hiddenPresetIds: [RECENT.id] }, [FAVORITES, RECENT, LONG]);
+    await dialog.open();
+    dialog.typeNewPresetName("recent");
+    expect(view().problems.newPresetName).toEqual({ message: HIDDEN_PRESET_NAME_PROBLEM });
+    dialog.typeNewPresetName("LONG");
+    expect(view().problems.newPresetName).toEqual({ message: PRESET_NAME_PROBLEM });
+    dialog.editPreset(LONG.id);
+    dialog.typePresetName("Recent ");
+    expect(view().presetEditProblem).toEqual({ message: HIDDEN_PRESET_NAME_PROBLEM });
+    dialog.typePresetName("favorites");
+    expect(view().presetEditProblem).toEqual({ message: PRESET_NAME_PROBLEM });
+  });
+
+  it("asks which profiles show a new preset once a second profile exists, creating it as the answer says, and a cancel keeps the name", async () => {
+    const lone = setup([FAVORITES]);
+    lone.store.takeProfiles([MAIN_PROFILE]);
+    await lone.dialog.open();
+    lone.dialog.changeGeneral({ onlyNeverPlayed: true });
+    lone.dialog.typeNewPresetName("Mine");
+    await lone.dialog.addPreset();
+    expect(lone.choose).not.toHaveBeenCalled();
+    expect(lone.view().presets.map((row) => row.name)).toEqual(["Favorites", "Mine"]);
+
+    const { dialog, view, choose, server } = inProfile(KIDS, [FAVORITES]);
+    await dialog.open();
+    dialog.changeGeneral({ onlyNeverPlayed: true });
+    dialog.typeNewPresetName(" Mine ");
+    choose.mockResolvedValueOnce(null);
+    await dialog.addPreset();
+    expect(choose.mock.calls.map(([request]) => request)).toEqual([
+      { message: 'Which profiles show the new preset "Mine"?', choices: ["Only this profile", "All profiles"] }
+    ]);
+    expect(view().presets.map((row) => row.name)).toEqual(["Favorites"]);
+    expect(view().newPresetName).toBe(" Mine ");
+
+    choose.mockResolvedValueOnce("Only this profile");
+    await dialog.addPreset();
+    dialog.changeGeneral({ onlyKnownDuration: true });
+    dialog.typeNewPresetName("Ours");
+    await dialog.addPreset();
+    expect(view().presets.map((row) => row.name)).toEqual(["Favorites", "Mine", "Ours"]);
+    expect(view().shownPresets.map((row) => row.name)).toEqual(["Favorites", "Mine", "Ours"]);
+    await dialog.apply();
+    expect(server.fakePresets.summaries()).toEqual(["create Mine only kids", "create Ours"]);
+  });
+
+  it("holds Edit Preset's Show in until Apply saves it, a choice put back holding nothing, and Discard changes and Clear all drop it", async () => {
+    const { dialog, view, server } = inProfile(MAIN_PROFILE, [FAVORITES, RECENT], [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
+    await dialog.open();
+    dialog.editPreset(RECENT.id);
+    const everywhere = { showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] };
+    expect(view().presetEdit!.showIn).toEqual(everywhere);
+    dialog.choosePresetShowIn({ showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] });
+    dialog.savePresetEdit();
+    expect([view().presetsChanged, view().unsaved]).toEqual([true, true]);
+    dialog.editPreset(RECENT.id);
+    expect(view().presetEdit!.showIn).toEqual({ showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] });
+    // Put back as it was saved, in another order.
+    dialog.choosePresetShowIn({ showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id, KIDS.id] });
+    dialog.savePresetEdit();
+    expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
+
+    for (const drop of [() => dialog.discardChanges(), () => dialog.clearAll()]) {
+      dialog.editPreset(RECENT.id);
+      dialog.choosePresetShowIn({ showsInNewProfiles: false, profileIds: [] });
+      dialog.savePresetEdit();
+      expect(view().presetsChanged).toBe(true);
+      drop();
+      expect(view().presetsChanged).toBe(false);
+      dialog.editPreset(RECENT.id);
+      expect(view().presetEdit!.showIn).toEqual(everywhere);
+      dialog.cancelPresetEdit();
+    }
+
+    dialog.editPreset(RECENT.id);
+    dialog.choosePresetShowIn({ showsInNewProfiles: false, profileIds: [KIDS.id] });
+    dialog.savePresetEdit();
+    await dialog.apply();
+    expect(server.fakePresets.summaries()).toEqual([`visibility ${RECENT.id} kids`]);
+    expect(server.fakePresets.writes[0]!.body).toEqual({ kind: "preset", id: RECENT.id, showsInNewProfiles: false, profileIds: [KIDS.id], clientId: "client-1" });
+    expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
+  });
+
+  it("hides a preset whose held Show in leaves the active profile out until Apply, and a new preset's Show in starts from its creation answer", async () => {
+    const { dialog, view, choose, server } = inProfile(KIDS, [FAVORITES, RECENT], [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
+    await dialog.open();
+    dialog.editPreset(RECENT.id);
+    dialog.choosePresetShowIn({ showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] });
+    dialog.savePresetEdit();
+    expect(view().shownPresets.map((row) => row.name)).toEqual(["Favorites"]);
+    dialog.discardChanges();
+    expect(view().shownPresets.map((row) => row.name)).toEqual(["Favorites", "Recent"]);
+
+    dialog.changeGeneral({ onlyKnownLoudness: true });
+    dialog.typeNewPresetName("Mine");
+    choose.mockResolvedValueOnce("Only this profile");
+    await dialog.addPreset();
+    dialog.changeGeneral({ onlyKnownDuration: true });
+    dialog.typeNewPresetName("Ours");
+    choose.mockResolvedValueOnce("Only this profile");
+    await dialog.addPreset();
+    const [mine, ours] = view().presets.slice(2).map((row) => row.id);
+    dialog.editPreset(mine!);
+    expect(view().presetEdit!.showIn).toEqual({ showsInNewProfiles: false, profileIds: [KIDS.id] });
+    dialog.choosePresetShowIn({ showsInNewProfiles: false, profileIds: [KIDS.id, TRAVEL_PROFILE.id] });
+    dialog.savePresetEdit();
+    // Ours keeps its creation answer's Show in, which its create saves.
+    dialog.editPreset(ours!);
+    dialog.savePresetEdit();
+    await dialog.apply();
+    expect(server.fakePresets.summaries()).toEqual(["create Mine only kids", "create Ours only kids", "visibility preset-3 kids,travel"]);
+    expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
+  });
+
+  it("stops Apply at a refused Show in, saying why, keeping it and applying nothing", async () => {
+    const { dialog, view, store, server, notices } = inProfile(MAIN_PROFILE, [FAVORITES, RECENT], [MAIN_PROFILE, KIDS]);
+    await dialog.open();
+    dialog.changeGeneral({ onlyNeverPlayed: true });
+    dialog.editPreset(RECENT.id);
+    dialog.choosePresetShowIn({ showsInNewProfiles: false, profileIds: [] });
+    dialog.savePresetEdit();
+    server.fakePresets.writeFailure = { status: 404, error: PRESET_GONE };
+    await dialog.apply();
+    expect(notices).toEqual([`Saving presets failed: ${PRESET_GONE}`]);
+    expect(store.appliedFilter.value.onlyNeverPlayed).toBe(false);
+    expect([view().presetsChanged, view().unsaved]).toEqual([true, true]);
+
+    server.fakePresets.writeFailure = null;
+    await dialog.apply();
+    expect(server.fakePresets.summaries()).toEqual([`visibility ${RECENT.id} none (404)`, `visibility ${RECENT.id} none`]);
+    expect(store.appliedFilter.value.onlyNeverPlayed).toBe(true);
   });
 });
 

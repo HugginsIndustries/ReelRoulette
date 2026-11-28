@@ -227,6 +227,30 @@ function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind:
   );
 }
 
+/**
+ * A question with two answers, one button each, the first focused. Escape or a press outside answers neither, which
+ * cancels what asked it.
+ */
+function ChoiceDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: "choice" }>; answer: (chosen: string | false) => void }) {
+  const messageId = useId();
+  const first = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog role="alertdialog" labelledBy={messageId} onCancel={() => answer(false)} initialFocus={first}>
+      <div class="dialog-body">
+        <p id={messageId} class="dialog-message">{dialog.message}</p>
+        <div class="dialog-actions">
+          <span class="dialog-spacer" />
+          {dialog.choices.map((choice, index) => (
+            <button key={choice} ref={index === 0 ? first : undefined} type="button" onClick={() => answer(choice)}>
+              {choice}
+            </button>
+          ))}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 /** Something the user must see, with one OK, and after it the notice's action when it offers one. OK starts focused. */
 function NoticeDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: "notice" }>; answer: (confirmed: boolean) => void }) {
   const messageId = useId();
@@ -277,8 +301,8 @@ function ControlTokenDialog() {
 }
 
 /**
- * The control-token prompt, and the confirmations and notices the dialog service shows, each above the ones before
- * it.
+ * The control-token prompt, and the confirmations, choices, and notices the dialog service shows, each above the ones
+ * before it.
  */
 export function DialogHost() {
   const { dialogs } = useApp();
@@ -288,6 +312,8 @@ export function DialogHost() {
       {dialogs.open.value.map((dialog) =>
         dialog.kind === "confirm" ? (
           <ConfirmDialog key={dialog.id} dialog={dialog} answer={(confirmed) => dialogs.answer(dialog.id, confirmed)} />
+        ) : dialog.kind === "choice" ? (
+          <ChoiceDialog key={dialog.id} dialog={dialog} answer={(chosen) => dialogs.answer(dialog.id, chosen)} />
         ) : (
           <NoticeDialog key={dialog.id} dialog={dialog} answer={(confirmed) => dialogs.answer(dialog.id, confirmed)} />
         )

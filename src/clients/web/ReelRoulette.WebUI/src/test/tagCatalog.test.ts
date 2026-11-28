@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import { describe, expect, it, vi } from "vitest";
 import { createTagCatalog } from "../tags/tagCatalog";
 
@@ -8,19 +9,40 @@ const CATALOG = {
   itemCount: 0
 };
 
-/** A catalog with a fake model route and a fake connection whose events the test sends. */
-function setup() {
+/** A catalog with a fake model route and a fake connection whose events the test sends, needed while `needed` is. */
+function setup(needed = signal(false)) {
   const handlers = new Map<string, (payload: any) => void>();
   const postJson = vi.fn(async () => CATALOG);
   const catalog = createTagCatalog({
     api: { postJson },
-    connection: { on: (event: string, handler: (payload: any) => void) => void handlers.set(event, handler) } as any
+    connection: { on: (event: string, handler: (payload: any) => void) => void handlers.set(event, handler) } as any,
+    needed
   });
   const send = (event: string, payload: unknown = {}) => handlers.get(event)!(payload);
   return { catalog, postJson, send };
 }
 
 describe("tag catalog", () => {
+  it("loads while something needs it and none has loaded, again after a resync drops it, and not while nothing needs it", async () => {
+    const needed = signal(false);
+    const { catalog, postJson, send } = setup(needed);
+    expect(postJson).not.toHaveBeenCalled();
+
+    needed.value = true;
+    await vi.waitFor(() => expect(catalog.catalog.value).not.toBeNull());
+    expect(postJson).toHaveBeenCalledTimes(1);
+
+    send("resyncRequired");
+    await vi.waitFor(() => expect(catalog.catalog.value).not.toBeNull());
+    expect(postJson).toHaveBeenCalledTimes(2);
+
+    needed.value = false;
+    send("resyncRequired");
+    await Promise.resolve();
+    expect(postJson).toHaveBeenCalledTimes(2);
+    expect(catalog.catalog.value).toBeNull();
+  });
+
   it("loads once, and not again while it has one", async () => {
     const { catalog, postJson } = setup();
 

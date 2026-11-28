@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { createDefaultFilterState, filterStateFromApiObject, filterStatesEqualForPresetMatch, type ApiFilterState } from "../filter/filterStateModel";
+import type { Profile } from "../profiles/profileModel";
+import {
+  creationShowIn,
+  filterAsSeen,
+  hiddenInProfile,
+  moveInFullOrder,
+  projectFilter,
+  sameShowIn,
+  showInChoiceOf,
+  showInIncludes,
+  showsCategory,
+  showsPreset,
+  showsTag,
+  showsTagIn,
+  visibilityRequest
+} from "../profiles/profileVisibility";
+import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
+
+interface ProjectionCase {
+  name: string;
+  tags: { name: string; categoryId: string }[];
+  hiddenTags: string[];
+  hiddenCategoryIds: string[];
+  filter: ApiFilterState;
+  expected: ApiFilterState;
+}
+
+// Core reads the same fixture.
+const cases: ProjectionCase[] = JSON.parse(
+  readFileSync(new URL("../../../../../../shared/fixtures/profile-filter-projection.json", import.meta.url), "utf8")
+);
+
+describe("projectFilter fixture", () => {
+  it.each(cases)("$name", ({ tags, hiddenTags, hiddenCategoryIds, filter, expected }) => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags, hiddenCategoryIds }, tags);
+    const projected = projectFilter(filterStateFromApiObject(filter), hidden);
+    const wanted = filterStateFromApiObject(expected);
+    expect(projected.selectedTags).toEqual(wanted.selectedTags);
+    expect(projected.excludedTags).toEqual(wanted.excludedTags);
+    expect(projected.categoryLocalMatchModes).toEqual(wanted.categoryLocalMatchModes);
+    expect(projected.includedSourceIds).toEqual(wanted.includedSourceIds);
+    expect(filterStatesEqualForPresetMatch(projected, wanted)).toBe(true);
+  });
+});
+
+describe("what a profile hides", () => {
+  const catalog = [
+    { name: "Ann", categoryId: "people" },
+    { name: "Paris", categoryId: "places" },
+    { name: "Loose", categoryId: "" }
+  ];
+
+  it("hides nothing in the default profile or a profile that hides nothing", () => {
+    expect(hiddenInProfile({ ...MAIN_PROFILE, hiddenTags: ["Ann"] }, catalog)).toBeNull();
+    expect(hiddenInProfile(TRAVEL_PROFILE, catalog)).toBeNull();
+    expect(hiddenInProfile(null, catalog)).toBeNull();
+    expect(showsTag(null, "Ann")).toBe(true);
+  });
+
+  it("hides a hidden category's tags with it, an uncategorized tag with Uncategorized, and compares ignoring case", () => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags: ["ANN"], hiddenCategoryIds: ["Places", "uncategorized"], hiddenPresetIds: ["p1"] }, catalog);
+    expect(showsTag(hidden, "ann")).toBe(false);
+    expect(showsTag(hidden, "Paris")).toBe(false);
+    expect(showsTag(hidden, "Loose")).toBe(false);
+    expect(showsCategory(hidden, "places")).toBe(false);
+    expect(showsCategory(hidden, "people")).toBe(true);
+    expect(showsPreset(hidden, "p1")).toBe(false);
+    expect(showsPreset(hidden, "p2")).toBe(true);
+  });
+
+  it("places a tag by its own category where a list gives it one", () => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["places"] }, catalog);
+    expect(showsTagIn(hidden, "Paris", "people")).toBe(true);
+    expect(showsTagIn(hidden, "Ann", "places")).toBe(false);
+  });
+});
+
+describe("filterAsSeen", () => {
+  const filter = (sources: string[]) => ({ ...createDefaultFilterState(), includedSourceIds: sources });
+  const shown = new Set(["videos", "photos"]);
+
+  it("reads a list naming every source the profile shows as every source", () => {
+    expect(filterAsSeen(filter(["Videos", "photos", "archive"]), null, shown).includedSourceIds).toEqual([]);
+  });
+
+  it("keeps the sources the profile shows from a list naming some of them", () => {
+    expect(filterAsSeen(filter(["videos", "archive"]), null, shown).includedSourceIds).toEqual(["videos"]);
+  });
+
+  it("tells a list naming none of the profile's sources from every source", () => {
+    const none = filterAsSeen(filter(["archive"]), null, shown);
+    expect(filterStatesEqualForPresetMatch(none, filter([]))).toBe(false);
+  });
+
+  it("leaves the sources as they are in a profile that shows every source", () => {
+    expect(filterAsSeen(filter(["archive"]), null, null).includedSourceIds).toEqual(["archive"]);
+  });
+});
+
+describe("moveInFullOrder", () => {
+  // A, B, C, D in full, where the profile hides B, so it shows A, C, D.
+  const full = ["A", "B", "C", "D"];
+  const visible = ["A", "C", "D"];
+
+  it("puts the dragged one right before the shown one it was dropped in front of", () => {
+    expect(moveInFullOrder(full, visible, 2, 0)).toEqual(["D", "A", "B", "C"]);
+  });
+
+  it("puts one dropped at the end right after the last shown one", () => {
+    expect(moveInFullOrder(full, visible, 0, 2)).toEqual(["B", "C", "D", "A"]);
+  });
+
+  it("applies several drags in turn", () => {
+    const first = moveInFullOrder(full, visible, 2, 0);
+    expect(moveInFullOrder(first, ["D", "A", "C"], 2, 1)).toEqual(["D", "C", "A", "B"]);
+  });
+
+  it("changes nothing for a drop where it started", () => {
+    expect(moveInFullOrder(full, visible, 1, 1)).toEqual(full);
+  });
+});
+
+describe("Show in", () => {
+  const profiles: Profile[] = [MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTags: ["beach"] }, TRAVEL_PROFILE];
+
+  it("starts from the profiles that don't hide it and whether profiles added later would", () => {
+    expect(showInChoiceOf("tag", "Beach", profiles, { hiddenTags: ["BEACH"], hiddenCategoryIds: [], hiddenPresetIds: [] })).toEqual({
+      showsInNewProfiles: false,
+      profileIds: ["travel"]
+    });
+    expect(showInChoiceOf("preset", "p1", profiles, null)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
+  });
+
+  it("gives a creation answer's choice: one profile without those added later, or every profile", () => {
+    expect(creationShowIn("kids", profiles)).toEqual({ showsInNewProfiles: false, profileIds: ["kids"] });
+    expect(creationShowIn(MAIN_PROFILE.id, profiles)).toEqual({ showsInNewProfiles: false, profileIds: [] });
+    expect(creationShowIn(null, profiles)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
+  });
+
+  it("shows a choice in the profiles it names and always in the default profile", () => {
+    const choice = { showsInNewProfiles: false, profileIds: ["travel"] };
+    expect(showInIncludes(choice, KIDS_PROFILE)).toBe(false);
+    expect(showInIncludes(choice, TRAVEL_PROFILE)).toBe(true);
+    expect(showInIncludes(choice, MAIN_PROFILE)).toBe(true);
+  });
+
+  it("compares choices with their profiles in any order and writes the request", () => {
+    expect(sameShowIn({ showsInNewProfiles: true, profileIds: ["a", "b"] }, { showsInNewProfiles: true, profileIds: ["b", "a"] })).toBe(true);
+    expect(sameShowIn({ showsInNewProfiles: true, profileIds: ["a"] }, { showsInNewProfiles: false, profileIds: ["a"] })).toBe(false);
+    expect(visibilityRequest("category", "people", { showsInNewProfiles: false, profileIds: ["kids"] }, "client-1")).toEqual({
+      kind: "category",
+      id: "people",
+      showsInNewProfiles: false,
+      profileIds: ["kids"],
+      clientId: "client-1"
+    });
+  });
+});

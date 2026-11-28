@@ -26,6 +26,19 @@ describe("dialogs", () => {
     expect(dialogs.open.value).toEqual([]);
   });
 
+  it("settles a choice with the answer chosen, or null when it closes without one", async () => {
+    const { dialogs } = setup();
+    const chosen = dialogs.choose({ message: 'Which profiles show the new tag "Beach"?', choices: ["Only this profile", "All profiles"] });
+    const cancelled = dialogs.choose({ message: 'Which profiles show the new preset "Night"?', choices: ["Only this profile", "All profiles"] });
+    expect(dialogs.open.value.map((dialog) => dialog.kind)).toEqual(["choice", "choice"]);
+
+    dialogs.answer(2, false);
+    await expect(cancelled).resolves.toBeNull();
+    dialogs.answer(1, "All profiles");
+    await expect(chosen).resolves.toBe("All profiles");
+    expect(dialogs.open.value).toEqual([]);
+  });
+
   it("ignores an answer to a dialog that is no longer open", async () => {
     const { dialogs } = setup();
     const settled = vi.fn();

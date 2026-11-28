@@ -8,6 +8,8 @@ import type { Library } from "../library/library";
 import { createAutoTagScanRequest, libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
+import { askWhichProfiles } from "../profiles/profiles";
+import { sameShowIn, type ShowInChoice } from "../profiles/profileVisibility";
 import {
   createTagSaveSession,
   handleIncomingItemTags,
@@ -45,11 +47,11 @@ import {
 } from "./autoTagModel";
 import type { TagCatalog } from "./tagCatalog";
 import {
-  UNCATEGORIZED_CATEGORY_ID,
   addCategoryToOrder,
   autoTagAppliedFromResponse,
   categoryNameProblem,
   categoryOptions,
+  categoryShowInBase,
   createPendingTagEdits,
   editTagNameProblem,
   hasPendingTagEdits,
@@ -63,7 +65,9 @@ import {
   savedTagModel,
   tagCategoryRows,
   tagEditorDisplay,
+  tagRowsShown,
   tagSaveRequest,
+  tagShowInBase,
   toggleTagSelection,
   type CatalogTag,
   type PendingTagEdits,
@@ -73,6 +77,7 @@ import {
   type TagEditorModel,
   type TagSelection
 } from "./tagEditorModel";
+import { UNCATEGORIZED_CATEGORY_ID } from "./uncategorized";
 
 const EXPANDED_CATEGORIES_KEY = "tags.expandedCategories";
 const SCAN_FULL_LIBRARY_KEY = "tags.scanFullLibrary";
@@ -87,19 +92,24 @@ export type TagEditTarget = { kind: "playing" } | { kind: "item" } | { kind: "se
 
 const PLAYING: TagEditTarget = { kind: "playing" };
 
-/** The Edit Tag dialog: the tag as it was, and the name and category typed and chosen. */
+/** The Edit Tag dialog: the tag as it was, and the name, category, and Show in typed and chosen. */
 export interface TagEditDraft {
   oldName: string;
   oldCategoryId: string;
   name: string;
   categoryId: string;
+  showIn: ShowInChoice;
 }
 
-/** The Edit Category dialog: the category and the name typed. */
+/** The Edit Category dialog: the category, and the name and Show in typed and chosen. */
 export interface CategoryEditDraft {
   categoryId: string;
   name: string;
+  showIn: ShowInChoice;
 }
+
+/** Show in choices held for Save, or sent by a save that hasn't landed yet. */
+type HeldShowIn = Pick<PendingTagEdits, "tagShowIn" | "categoryShowIn">;
 
 interface AutoTagState {
   scanFull: boolean;
@@ -127,6 +137,8 @@ interface TagEditorState {
   orderChanged: boolean;
   selections: ReadonlyMap<string, TagSelection>;
   pending: PendingTagEdits;
+  /** The Show in choices saves on their way sent, which the rows follow until the saves land, or null. */
+  sentShowIn: HeldShowIn | null;
   /** The categories expanded, which this device remembers; every other category is collapsed. */
   expanded: ReadonlySet<string>;
   /** The new tag's name and category, kept while the editor is closed. */
@@ -144,10 +156,12 @@ interface TagEditorState {
 
 /** What the editor shows. Each change replaces it. */
 export interface TagEditorView extends TagEditorState {
-  /** The categories and their tags, or null before a tag model loads. */
+  /** The categories the active profile shows, each with the tags it shows, or null before a tag model loads. */
   categories: TagCategoryRow[] | null;
-  /** The categories a tag can go in, for the new tag and the Edit Tag dialog. */
+  /** The categories shown, which a new tag can go in. */
   categoryOptions: TagCategory[];
+  /** The categories the Edit Tag dialog offers: the tag's own and the ones shown. */
+  editCategoryOptions: TagCategory[];
   /** Shown in place of the categories after a change made before any tag model loaded. */
   noModel: boolean;
   /** Save is enabled and marked while there is something to save. */
@@ -228,19 +242,30 @@ export interface TagEditor {
   save(): void;
 
   toggleCategory(categoryId: string): void;
-  /** Moves a category to `to` among the categories that can move, until Save. */
+  /**
+   * Moves a category to `to` among the categories shown that can move, until Save. Only it moves: the categories the
+   * profile hides keep their order.
+   */
   moveCategory(categoryId: string, to: number): void;
   /** Opens the New Category dialog. */
   addCategory(): void;
   typeNewCategoryName(text: string): void;
-  /** Adds the category last, before Uncategorized. Does nothing while the name is empty or taken. */
-  saveNewCategory(): void;
+  /**
+   * Closes the dialog, then asks which profiles show the new category, once a second profile exists, and adds it last,
+   * before Uncategorized, holding the answer for Save. Does nothing while the name is empty or taken; the question's
+   * Escape adds nothing.
+   */
+  saveNewCategory(): Promise<void>;
   cancelNewCategory(): void;
 
   /** Opens the Edit Category dialog. Not for Uncategorized. */
   editCategory(categoryId: string): void;
   typeCategoryName(text: string): void;
-  /** Renames the category, or just closes when the name is unchanged. Does nothing while the name is empty or taken. */
+  chooseCategoryShowIn(choice: ShowInChoice): void;
+  /**
+   * Renames the category and holds its Show in until Save, or just closes when neither changed. Does nothing while the
+   * name is empty or taken.
+   */
   saveCategoryEdit(): void;
   cancelCategoryEdit(): void;
   /** Asks first, then deletes the category, its tags becoming Uncategorized, and closes the dialog. */
@@ -257,16 +282,18 @@ export interface TagEditor {
    */
   newTagIn(categoryId: string): void;
   /**
-   * Creates the tag in the chosen category, until Save, expanding the category so its chip shows. It doesn't put the tag
-   * on the playing item; the chip's add does. Does nothing while the name is empty or another tag's.
+   * Asks which profiles show the new tag, once a second profile exists, then creates it in the chosen category, until
+   * Save, expanding the category so its chip shows. It doesn't put the tag on the playing item; the chip's add does.
+   * Does nothing while the name is empty or another tag's; the question's Escape keeps the name in its field.
    */
-  addTag(): void;
+  addTag(): Promise<void>;
 
   /** Opens the Edit Tag dialog. */
   editTag(tagName: string): void;
   typeEditName(text: string): void;
   chooseEditCategory(categoryId: string): void;
-  /** Does nothing while the name is empty. */
+  chooseEditShowIn(choice: ShowInChoice): void;
+  /** Holds the rename, the move, and the Show in until Save. Does nothing while the name is empty. */
   saveEdit(): void;
   cancelEdit(): void;
   /** Asks first about the tag as it was when the dialog opened, then deletes it and closes the dialog. */
@@ -307,8 +334,8 @@ export interface TagEditorOptions {
   filter: Pick<FilterDialog, "reviseTags">;
   /** This device's memory, for the categories expanded and Scan full library. */
   device: DeviceStore;
-  /** The in-app dialogs, for the confirmations and the notices of what failed. */
-  dialogs: Pick<Dialogs, "confirm" | "notice">;
+  /** The in-app dialogs, for the confirmations, the creation question, and the notices of what failed. */
+  dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
   /** The one-off messages: a save that landed says so. */
   notifications: Pick<Notifications, "notify">;
   /** Ids for new categories. */
@@ -342,6 +369,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     orderChanged: false,
     selections: new Map(),
     pending: createPendingTagEdits(),
+    sentShowIn: null,
     expanded: new Set(options.device.read(EXPANDED_CATEGORIES_KEY, [] as string[], isIdList)),
     newTagName: "",
     newTagCategoryId: "",
@@ -364,19 +392,39 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return current.orderChanged || current.selections.size > 0 || hasPendingTagEdits(current.pending);
   }
 
+  /** The Show in choices the rows follow: those held for Save, over those saves on their way sent. */
+  function rowShowIn(current: TagEditorState): HeldShowIn {
+    const sent = current.sentShowIn;
+    return sent
+      ? {
+          tagShowIn: new Map([...sent.tagShowIn, ...current.pending.tagShowIn]),
+          categoryShowIn: new Map([...sent.categoryShowIn, ...current.pending.categoryShowIn])
+        }
+      : current.pending;
+  }
+
   /**
    * Works out what the editor shows, and keeps the category order and the new tag's category as shown: the order
-   * with categories dropped and added, and the first category when the chosen one is gone.
+   * with categories dropped and added, and the first category shown when the chosen one is gone. The order and the
+   * plan cover every category; only what renders leaves out the categories and tags the active profile hides.
    */
   function settle(next: TagEditorState): void {
     let categories: TagCategoryRow[] | null = null;
+    let allCategories: TagCategory[] = [];
     let options: TagCategory[] = [];
+    let editOptions: TagCategory[] = [];
     let tags: CatalogTag[] = [];
+    const shown = tagRowsShown(store.profileHidden.peek(), store.activeProfile.peek(), rowShowIn(next));
     if (next.model) {
       const display = tagEditorDisplay(next.model, next.pending, next.order);
       tags = display.tags;
-      categories = tagCategoryRows(display, next.expanded, next.selections, next.model);
-      options = categoryOptions(display.categories);
+      allCategories = display.categories;
+      categories = tagCategoryRows(display, next.expanded, next.selections, next.model, { shown, held: next.pending });
+      const offered = categoryOptions(display.categories);
+      options = offered.filter((option) => shown.category(option.id));
+      const ownCategoryId = next.edit?.oldCategoryId;
+      editOptions = offered.filter((option) => option.id === ownCategoryId || shown.category(option.id));
+      // With no category shown, a new tag goes to Uncategorized.
       const newTagCategoryId = options.some((option) => option.id === next.newTagCategoryId)
         ? next.newTagCategoryId
         : (options[0]?.id ?? "");
@@ -385,11 +433,12 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
     state = next;
     const editNameProblem = next.edit ? editTagNameProblem(next.edit.name) : null;
+    // New names are checked against the whole catalog, the categories and tags the profile hides included.
     const categoryEditProblem = next.categoryEdit
-      ? categoryNameProblem(next.categoryEdit.name, categories ?? [], next.categoryEdit.categoryId)
+      ? categoryNameProblem(next.categoryEdit.name, allCategories, next.categoryEdit.categoryId, shown.category)
       : null;
-    const newCategoryProblem = next.newCategory ? categoryNameProblem(next.newCategory.name, categories ?? [], null) : null;
-    const newTagProblem = newTagNameProblem(next.newTagName, tags);
+    const newCategoryProblem = next.newCategory ? categoryNameProblem(next.newCategory.name, allCategories, null, shown.category) : null;
+    const newTagProblem = newTagNameProblem(next.newTagName, tags, shown.tag);
     const playingId = store.current.peek()?.itemId || "";
     const editsSeveral = next.target.kind === "selection";
     const editingFor = editsSeveral
@@ -401,6 +450,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       ...next,
       categories,
       categoryOptions: options,
+      editCategoryOptions: editOptions,
       noModel: !next.model && hasChanges(next),
       savePending: hasChanges(next),
       results: autoTagResults(next.autoTag.rows, next.autoTag.viewAll, next.autoTag.hasRun),
@@ -512,6 +562,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       return;
     }
     const load = ++loads;
+    // It asks with the items it edits, for how many of them hold each tag, so it can't share the catalog's own load,
+    // which asks with none; the catalog takes the categories and tags it answers all the same.
     const loaded = (await api.postJson("/api/tag-editor/model", { itemIds: state.itemIds.slice() })) as TagEditorModel | null;
     const model = loaded || { categories: [], tags: [], tagCounts: [], itemCount: 0 };
     options.tagCatalog?.take(loaded);
@@ -558,6 +610,11 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
    */
   function saveLanded(sent: TagEditTarget): void {
     savesInFlight -= 1;
+    // The rows follow the profile list again. `profilesChanged`, which brings the Show in choices the saves sent, comes
+    // over the event stream, in no set order with the saves' answers, so a row can show as it was until it arrives.
+    if (savesInFlight === 0 && state.sentShowIn) {
+      update({ sentShowIn: null });
+    }
     settleTarget(state.target === sent);
     if (isOpen.peek()) {
       reload("Tag load failed");
@@ -859,18 +916,21 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return dialogs.confirm({ message, confirmLabel: "Delete", danger: true });
   }
 
-  /** Deletes a tag, with any change held for it, as part of `change`. */
+  /** Deletes a tag, with any change held for it, its Show in included, as part of `change`. */
   function deleteTag(tagName: string, change: Partial<TagEditorState>): void {
     const key = normalizeTagKey(tagName);
     const upsertTags = new Map(state.pending.upsertTags);
     upsertTags.delete(key);
     const renameTags = new Map(state.pending.renameTags);
     renameTags.delete(key);
+    const tagShowIn = new Map(state.pending.tagShowIn);
+    tagShowIn.delete(key);
     const selections = new Map(state.selections);
     selections.delete(key);
+    const deleteTags = new Map(state.pending.deleteTags).set(key, { name: tagName });
     update({
       ...change,
-      pending: { ...state.pending, deleteTags: new Map(state.pending.deleteTags).set(key, { name: tagName }), upsertTags, renameTags },
+      pending: { ...state.pending, deleteTags, upsertTags, renameTags, tagShowIn },
       selections
     });
     // A deleted tag's add or remove may have been the last one holding the item.
@@ -878,19 +938,26 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Deletes a category, its tags becoming Uncategorized, as part of `change`. Uncategorized expands when tags move into
-   * it, so the change is visible.
+   * Deletes a category, its tags becoming Uncategorized, and drops its held Show in, as part of `change`. Uncategorized
+   * expands when tags move into it, so the change is visible.
    */
   function deleteCategory(categoryId: string, change: Partial<TagEditorState>): void {
     const upsertCategories = new Map(state.pending.upsertCategories);
     upsertCategories.delete(categoryId);
+    const categoryShowIn = new Map(state.pending.categoryShowIn);
+    categoryShowIn.delete(categoryId);
+    const deleteCategoryIds = new Set(state.pending.deleteCategoryIds).add(categoryId);
     const hadTags = (findCategory(categoryId)?.chips.length ?? 0) > 0;
     update({
       ...change,
       ...(hadTags ? { expanded: withExpanded([UNCATEGORIZED_CATEGORY_ID], true) } : {}),
-      pending: { ...state.pending, deleteCategoryIds: new Set(state.pending.deleteCategoryIds).add(categoryId), upsertCategories },
+      pending: { ...state.pending, deleteCategoryIds, upsertCategories, categoryShowIn },
       order: state.order.filter((id) => id !== categoryId)
     });
+  }
+
+  function profileList() {
+    return store.profiles.peek() ?? [];
   }
 
   const editor: TagEditor = {
@@ -963,7 +1030,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         pending: state.pending,
         order: state.order,
         selections: state.selections,
-        itemIds: state.itemIds.slice()
+        itemIds: state.itemIds.slice(),
+        profiles: profileList(),
+        newProfiles: store.newProfiles.peek(),
+        clientId: store.identity.clientId
       });
       if (steps.length === 0) {
         // The changes cancel out, so they are dropped, and their dots go, as an undo of the last one would.
@@ -981,7 +1051,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       const model = savedTagModel(state.model, state.pending, state.order, state.selections);
       const sent = state.target;
       loads += 1;
-      update({ model, order: initialCategoryOrder(model), ...cleared() });
+      // Rows a held Show in hides stay hidden until the save lands, when the profile list has the choice.
+      update({ model, order: initialCategoryOrder(model), sentShowIn: rowShowIn(state), ...cleared() });
       savesInFlight += 1;
       void saveInBackground(handle, steps, sent.kind === "selection").then((saved) => {
         // A refused save shows the tags as they were, unless they have loaded since, in case they can't load again.
@@ -997,7 +1068,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     },
 
     moveCategory(categoryId, to) {
-      const order = moveCategoryInOrder(state.order, categoryId, to);
+      const shown = (view.peek()?.categories ?? []).map((category) => category.id);
+      const order = moveCategoryInOrder(state.order, shown, categoryId, to);
       if (order) {
         update({ order, orderChanged: true });
       }
@@ -1013,14 +1085,24 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
     },
 
-    saveNewCategory() {
+    async saveNewCategory() {
       if (!state.newCategory || view.peek()?.newCategoryProblem) {
         return;
       }
-      const id = newId();
       const name = state.newCategory.name.trim();
-      const upsertCategories = new Map(state.pending.upsertCategories).set(id, { id, name, sortOrder: state.order.length });
-      update({ pending: { ...state.pending, upsertCategories }, order: addCategoryToOrder(state.order, id), newCategory: null });
+      update({ newCategory: null });
+      const answer = await askWhichProfiles(store, dialogs, "category", name);
+      if (!answer) {
+        return;
+      }
+      const id = newId();
+      const upsertCategories = new Map(state.pending.upsertCategories).set(id, {
+        id,
+        name,
+        sortOrder: state.order.length,
+        onlyProfileId: answer.onlyProfileId
+      });
+      update({ pending: { ...state.pending, upsertCategories }, order: addCategoryToOrder(state.order, id) });
     },
 
     cancelNewCategory() {
@@ -1032,12 +1114,21 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       if (!category || category.uncategorized) {
         return;
       }
-      update({ categoryEdit: { categoryId, name: category.name.trim() } });
+      const showIn =
+        state.pending.categoryShowIn.get(categoryId) ??
+        categoryShowInBase(state.model, state.pending, categoryId, profileList(), store.newProfiles.peek());
+      update({ categoryEdit: { categoryId, name: category.name.trim(), showIn } });
     },
 
     typeCategoryName(text) {
       if (state.categoryEdit) {
         update({ categoryEdit: { ...state.categoryEdit, name: text } });
+      }
+    },
+
+    chooseCategoryShowIn(choice) {
+      if (state.categoryEdit) {
+        update({ categoryEdit: { ...state.categoryEdit, showIn: choice } });
       }
     },
 
@@ -1047,14 +1138,27 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         return;
       }
       const category = findCategory(edit.categoryId);
-      const name = edit.name.trim();
-      if (!category || name === category.name.trim()) {
+      if (!category) {
         update({ categoryEdit: null });
         return;
       }
-      const sortOrder = Math.max(0, state.order.indexOf(edit.categoryId));
-      const upsertCategories = new Map(state.pending.upsertCategories).set(edit.categoryId, { id: edit.categoryId, name, sortOrder });
-      update({ pending: { ...state.pending, upsertCategories }, categoryEdit: null });
+      // A Show in put back as it was saved holds nothing.
+      const base = categoryShowInBase(state.model, state.pending, edit.categoryId, profileList(), store.newProfiles.peek());
+      const categoryShowIn = new Map(state.pending.categoryShowIn);
+      if (sameShowIn(edit.showIn, base)) {
+        categoryShowIn.delete(edit.categoryId);
+      } else {
+        categoryShowIn.set(edit.categoryId, edit.showIn);
+      }
+      const name = edit.name.trim();
+      let upsertCategories = state.pending.upsertCategories;
+      if (name !== category.name.trim()) {
+        const sortOrder = Math.max(0, state.order.indexOf(edit.categoryId));
+        // A new category keeps its creation question's answer.
+        const held = upsertCategories.get(edit.categoryId);
+        upsertCategories = new Map(upsertCategories).set(edit.categoryId, { ...held, id: edit.categoryId, name, sortOrder });
+      }
+      update({ pending: { ...state.pending, upsertCategories, categoryShowIn }, categoryEdit: null });
     },
 
     cancelCategoryEdit() {
@@ -1098,39 +1202,37 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       reveal.reveal("newTag");
     },
 
-    addTag() {
+    async addTag() {
       const current = view.peek();
       if (!current || current.addTagDisabled) {
         return;
       }
       const name = state.newTagName.trim();
-      const key = normalizeTagKey(name);
       const categoryId = state.newTagCategoryId || UNCATEGORIZED_CATEGORY_ID;
+      const answer = await askWhichProfiles(store, dialogs, "tag", name);
+      // Another device may have given a tag the name while the question asked.
+      if (!answer || newTagNameProblem(name, state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags : [])) {
+        return;
+      }
+      const key = normalizeTagKey(name);
       const deleteTags = new Map(state.pending.deleteTags);
       deleteTags.delete(key);
-      const upsertTags = new Map(state.pending.upsertTags).set(key, { name, categoryId });
+      const upsertTags = new Map(state.pending.upsertTags).set(key, { name, categoryId, onlyProfileId: answer.onlyProfileId });
       const expanded = state.expanded.has(categoryId) ? state.expanded : withExpanded([categoryId], true);
       update({ pending: { ...state.pending, deleteTags, upsertTags }, expanded, newTagName: "" });
     },
 
     editTag(tagName) {
-      const current = view.peek();
       const tag = state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags.find((candidate) => candidate.name === tagName) : null;
-      if (!current || !tag) {
+      if (!view.peek() || !tag) {
         return;
       }
-      const categoryId = String(tag.categoryId || "");
-      update({
-        edit: {
-          oldName: tag.name,
-          oldCategoryId: String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID),
-          name: tag.name,
-          categoryId: current.categoryOptions.some((option) => option.id === categoryId)
-            ? categoryId
-            : (current.categoryOptions[0]?.id ?? "")
-        },
-        editing: true
-      });
+      const categoryId = String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID);
+      const showIn =
+        state.pending.tagShowIn.get(normalizeTagKey(tag.name))?.choice ??
+        tagShowInBase(state.model, state.pending, tag.name, profileList(), store.newProfiles.peek());
+      // The dialog offers the tag's own category and the ones shown.
+      update({ edit: { oldName: tag.name, oldCategoryId: categoryId, name: tag.name, categoryId, showIn }, editing: true });
     },
 
     typeEditName(text) {
@@ -1145,6 +1247,12 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
     },
 
+    chooseEditShowIn(choice) {
+      if (state.edit && state.editing) {
+        update({ edit: { ...state.edit, showIn: choice } });
+      }
+    },
+
     saveEdit() {
       const edit = state.edit;
       if (!edit || !state.editing) {
@@ -1155,14 +1263,21 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
       const name = edit.name.trim();
       const categoryId = edit.categoryId || UNCATEGORIZED_CATEGORY_ID;
+      const key = normalizeTagKey(edit.oldName);
+      // The Show in is held under the tag's new name, and a choice put back as it was saved holds nothing.
+      const base = tagShowInBase(state.model, state.pending, edit.oldName, profileList(), store.newProfiles.peek());
+      const tagShowIn = new Map(state.pending.tagShowIn);
+      tagShowIn.delete(key);
+      if (!sameShowIn(edit.showIn, base)) {
+        tagShowIn.set(normalizeTagKey(name), { name, choice: edit.showIn });
+      }
       // A change of capitals alone is a rename too; the held change is still found by the folded name.
       const nameChanged = name !== edit.oldName.trim();
       const categoryChanged = categoryId !== edit.oldCategoryId;
       if (!nameChanged && !categoryChanged) {
-        update({ editing: false });
+        update({ pending: { ...state.pending, tagShowIn }, editing: false });
         return;
       }
-      const key = normalizeTagKey(edit.oldName);
       const deleteTags = new Map(state.pending.deleteTags);
       deleteTags.delete(key);
       const renameTags = new Map(state.pending.renameTags).set(key, {
@@ -1172,7 +1287,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       });
       // The category a tag moves into expands, so the change is visible.
       const expanded = categoryChanged && !state.expanded.has(categoryId) ? withExpanded([categoryId], true) : state.expanded;
-      update({ pending: { ...state.pending, deleteTags, renameTags }, expanded, editing: false });
+      update({ pending: { ...state.pending, deleteTags, renameTags, tagShowIn }, expanded, editing: false });
     },
 
     cancelEdit() {
@@ -1313,12 +1428,22 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   };
 
   // A profile switch drops the tab's unsaved changes, which its "Discard changes?" asked about, and Auto Tag's kept scan,
-  // which covered the old profile's sources, as new sources for the active profile drop the scan too.
+  // which covered the old profile's sources.
   store.on("profileSwitched", () => {
     editor.discardChanges();
     clearScan();
   });
-  store.on("profileSourcesChanged", clearScan);
+  // A change to what the active profile shows, its sources or the tags and categories it hides, as another device's
+  // Show in or Edit Profile makes it, drops the kept scan too.
+  store.on("profileViewChanged", clearScan);
+  // The rows show what the active profile shows, whenever what it hides changes: the first profile list, which can
+  // come after the tags, another device's change, or the tag catalog placing a hidden category's tags. The tab keeps
+  // its unsaved changes.
+  store.profileHidden.subscribe(() => {
+    if (view.peek()) {
+      update({});
+    }
+  });
 
   return editor;
 }

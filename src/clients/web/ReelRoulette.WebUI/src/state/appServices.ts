@@ -195,9 +195,20 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     paused: player.paused,
     openFromControls: computed(() => notifications.listOpen.value || playerRating.popoverOpen.value)
   });
-  // The tag catalog the Filter and Tags tabs load, which the Stats tab orders a file's tags by, and whose categories
-  // By category lists and the Library tab's Random line names.
-  const tagCatalog = createTagCatalog({ api, connection });
+  // The tag catalog the Filter and Tags tabs load, which the Stats tab orders a file's tags by, whose categories By
+  // category lists and the Library tab's Random line names, and which Add Profile and Edit Profile list. The store keeps
+  // it, so what the active profile hides can place tags in their categories.
+  const tagCatalog = createTagCatalog({
+    api,
+    connection,
+    catalog: store.tagCatalog,
+    // Only the catalog places a hidden category's tags, so it loads whenever the active profile hides a category.
+    needed: computed(() => {
+      const profile = store.activeProfile.value;
+      const hidesCategory = !!profile && !profile.isDefault && profile.hiddenCategoryIds.length > 0;
+      return hidesCategory && !store.heldBack.value && !store.pairingRequired.value;
+    })
+  });
   const contextMenu = createContextMenu();
   // The sources every screen that lists them loads through, sharing a load under way.
   const sources = createSourceList({ store, api });
@@ -236,7 +247,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     filter: filterDialog.view.value?.unsaved ?? false,
     tags: tagEditor.view.value?.savePending ?? false
   }));
-  const profiles = createProfiles({ store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources });
+  const profiles = createProfiles({ store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources, tagCatalog });
   const statsTab = createStatsTab({
     store,
     api,

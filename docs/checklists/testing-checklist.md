@@ -148,6 +148,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On the iPad, the Android phone, and a desktop browser, the scrub bar and the volume slider grow under a finger or the mouse and show the value above it.
 - [ ] On two devices on two profiles, each one's library, random picks, and Stats tab show only its profile's sources, and an Other devices popup for an item in a source one profile hides doesn't show there.
 - [ ] On the iPad and an Android phone, the picker opens, switches profiles, and adds and edits a profile.
+- [ ] In a profile that hides a tag and a preset, neither shows in any tab, a preset updated there keeps its condition on the hidden tag in the default profile, and a tag created "Only this profile" doesn't show in another profile.
 
 ## Release Flow
 

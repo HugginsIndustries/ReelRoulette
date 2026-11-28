@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
+import { hiddenInProfile } from "../profiles/profileVisibility";
 import { adjustmentText, fileRows, loudnessText, orderTags, timeAgo, truePeakText } from "../stats/statsModel";
+import { KIDS_PROFILE } from "./profileFixtures";
 
 const NOW = Date.parse("2026-10-13T20:00:00Z");
 const MINUTE = 60_000;
@@ -128,7 +130,11 @@ describe("stats model", () => {
       ]
     };
 
-    expect(orderTags(["Loose", "Bob", "calm", "Gone", "alice", "Beach"], catalog)).toEqual(["Beach", "calm", "alice", "Bob", "Gone", "Loose"]);
-    expect(orderTags(["Loose", "Bob", "alice"], null)).toEqual(["alice", "Bob", "Loose"]);
+    expect(orderTags(["Loose", "Bob", "calm", "Gone", "alice", "Beach"], catalog, null)).toEqual(["Beach", "calm", "alice", "Bob", "Gone", "Loose"]);
+    expect(orderTags(["Loose", "Bob", "alice"], null, null)).toEqual(["alice", "Bob", "Loose"]);
+
+    // A profile's hidden tags are left out, those of a category it hides too, ignoring case.
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["people"] }, catalog.tags);
+    expect(orderTags(["Loose", "Bob", "calm", "alice", "Beach"], catalog, hidden)).toEqual(["calm", "Loose"]);
   });
 });

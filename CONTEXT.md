@@ -367,7 +367,7 @@ ReelRoulette is a thin-client, API-first system:
   - It closes on its Close, the button, Escape, a press outside it, the panel opening as the overlay, fullscreen, and a phone turning on its side, where the header hides.
   - A row's menu, from a right-click or a long press on the name, and the dialogs it opens keep it open, so its list shows their changes.
   - A row's menu holds Edit…, which opens Edit Profile, and Delete…, which asks `Delete profile "{name}"?`, disabled on the default profile with "The default profile can't be deleted".
-- Add Profile and Edit Profile are one in-app dialog whose General and Sources pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`).
+- Add Profile and Edit Profile are one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`); Tags and Presets are as Profile visibility below describes.
   - General holds the name, flagged with "Use a name no other profile has." when another profile has it, ignoring case, and the color button, the profile's circle with its hex value, which opens the color picker (`src/ui/ColorPicker.tsx`).
   - Sources holds "All sources", with "Sources added later show too.", or "Only these sources", whose checkboxes list every source, one turned off on the server too, and are flagged with "Check at least one source." while none is checked.
   - A page holding a flagged field shows the red badge on its tab, and any problem disables Save.
@@ -391,6 +391,37 @@ ReelRoulette is a thin-client, API-first system:
 - Each profile's default filter, the built-in one until it has its own, is what **None**, Load on None, and Clear all load, and the Filter tab's Update writes into while Choose Preset is on None, which Apply saves after the preset writes with `POST /api/profiles/{id}/update`, saying "Saving the default filter failed: {the server's reason}" and applying nothing on a refusal.
   - Another device's change to it becomes the Filter tab's saved copy, and the tab's own while the tab hasn't changed it, and a device on None follows it, starting the library over.
 - A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, goes to the default profile, drops the Filter and Tags tabs' unsaved changes without asking, pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and relays `profile=fallback-deleted`.
+
+#### Profile visibility (`src/profiles/profileVisibility.ts`, `src/ui/ShowIn.tsx`)
+
+- Each tag, category, and preset shows in every profile or only in some, as the profile list says: each profile lists what it hides by each one's own visibility, and `newProfiles` what a profile added later would hide. A tag hides with its category, and the default profile shows everything.
+- Add Profile's and Edit Profile's Tags page reads "A category's tags show only while the category does." over every category, Uncategorized last, each a checkbox over its tags' checkboxes, which are disabled while it is unchecked and keep their checks, and its Presets page has a checkbox for each preset, or "No presets".
+  - Edit Profile starts from what the profile hides, and Add Profile from what a profile added later would hide, so the "All profiles" ones start checked.
+  - Opening the dialog loads the tag catalog when none has loaded, saying "Loading the tags failed: {the server's reason}" when it fails, and the Tags page lists no tags until it has, nor the Presets page "No presets" until the presets have loaded.
+  - Save sends what the profile hides only for the tags and presets that have loaded, so a list that couldn't load keeps what the profile hides.
+- The creation question: once a second profile exists, Add tag, a category's New tag in this category, New Category, once its dialog closes, and Add Preset ask `Which profiles show the new {tag|category|preset} "{name}"?` with "Only this profile" and "All profiles".
+  - "Only this profile" creates it with the active profile's `onlyProfileId`, the default profile's included, which keeps it out of the others, and "All profiles" shows it in every profile, those added later included.
+  - Escape or a press outside cancels the creation.
+- Show in, in Edit Tag, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset}.`
+  - It starts from the profile list, or for one not saved yet from its creation answer.
+  - A change is held with the dialog's other changes until the Tags tab's Save or the Filter tab's Apply, which send it as `POST /api/profiles/visibility` after the creates, and Discard changes drops it.
+  - A held Show in that leaves the active profile out hides the row until then, and after Save until the server's answer lands.
+- In a profile, the tags, categories, and presets it hides don't show:
+  - in the Tags tab, an item's hidden tags included, and its category lists;
+  - in the Filter tab's tags and presets, where conditions on hidden tags stay out of its block of tags the catalog doesn't have;
+  - in the Library tab's preset dropdown, where a remembered preset the profile hides shows **None\*** with its filter kept, as a deleted one does, and in the Filters line's tag counts;
+  - in the Stats tab's tag chips, By category's list, and the Library tab's Random line, and Auto Tag's scan matches only the tags it shows, on the server.
+- The tag catalog loads whenever the active profile hides a category and none has loaded, as after a page load or a resync, since only it places that category's tags, and the preset dropdown is built again whenever what the profile hides changes.
+- The applied filter keeps its conditions on hidden tags, which the server leaves out by the rule `shared/fixtures/profile-filter-projection.json` locks: the Filters line counts, and the Filter tab shows and starts from, the filter without them, so the Filter tab's Apply applies it without them.
+  - A tag shown again brings back an applied preset's condition on it, and while the Filter tab holds no changes of its own, a change to what the profile hides makes its working filter the applied filter as the profile now shows it.
+- The preset matches compare filters without their conditions on hidden tags and with their sources cut to the profile's own, a list naming all of them reading as every source, so the "modified" marker ignores what the profile hides: the dropdown's and the Filter tab's heading's star, Load, Add Preset's and Update's checks, and which presets Apply updates.
+- Add Preset, Update, and a preset row's Update from filter are disabled with "A preset this profile hides already has this filter." while a preset the profile hides has the tab's filter, wherever the server stores the tab's filter as it is: all but an Update into a saved preset that holds a condition on what the profile hides, or made in a profile that hides a source, which the server's own refusal covers.
+  - Update on None writes the profile's default filter, which the server never compares with presets, so a hidden preset doesn't hold it back.
+- A new tag, category, or preset name is checked against the whole catalog, and a name only a hidden one has is flagged with "Use a name no other tag has. A tag this profile hides has it.", "Use a name no other category has. A category this profile hides has it.", or "Use a name no other preset has. A preset this profile hides has it."
+- Reordering categories or presets in a profile moves only the dragged one, right before the shown one it was dropped in front of, or right after the last shown one when dropped at the end, every other one, hidden ones included, keeping its order, and several drags apply in turn.
+- Other devices popups leave out a change to a preset the profile hides, when its event came or when the popups show, and a change only to its conditions on what the profile hides.
+- The applied preset's change on another device always reaches the applied filter, so its conditions on what the profile hides stay the preset's own, but only a change the profile sees starts the library over and pops up.
+- A change to the tags or categories the active profile hides, here or on another device, starts the library over, loads the Stats tab and the cycle again, and clears Auto Tag's scan, as a change to its sources does, and the tabs redraw, keeping their unsaved changes.
 
 #### Side panel
 
@@ -815,14 +846,15 @@ ReelRoulette is a thin-client, API-first system:
   - A button whose change is held stays, so a press undoes it.
 - Categories have a drag handle at their start.
   - Uncategorized's handle is dimmed and disabled.
-- Tags and categories have no edit button: Edit Tag (name, category, and Delete) and Edit Category (name and Delete) open from Edit… in their menus.
+- Tags and categories have no edit button: Edit Tag (name, category, Show in, and Delete) and Edit Category (name, Show in, and Delete) open from Edit… in their menus.
   - They, and New Category, from the add category button, are in-app dialogs.
   - Delete asks first in one stacked above, with the tag or category as it was when the dialog opened.
-  - New Category and Edit Category flag a name another category shows, or Uncategorized's even while its row is hidden, ignoring case.
+  - New Category and Edit Category flag a name another category has, or Uncategorized's even while its row is hidden, ignoring case.
   - The New tag name flags another tag's name, which disables Add tag.
+  - A name only a category or tag the active profile hides has is flagged with its own message, as Profile visibility describes.
   - Edit Tag can take another tag's name, which the server merges.
   - Saving an unchanged name closes the dialog without a change.
-- Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, expanding the category, without putting it on the playing item.
+- Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, after the creation question once a second profile exists, expanding the category, without putting it on the playing item.
 - Tag categories, here and in the Filter tab's Tags section, expand and collapse when their header's name or padding is tapped or clicked, with no arrows, while the drag handle and the Filter tab's match mode select keep their own actions.
   - They start collapsed, new ones included, and each tab remembers per device which are expanded (`tags.expandedCategories` and `filter.expandedTagCategories` in the per-device store).
   - A category expands when a tag is added to it or moved into it, and Uncategorized when a deleted category's tags move into it.
@@ -905,7 +937,7 @@ ReelRoulette is a thin-client, API-first system:
   - With no tags it says "No tags yet. Add them in the Tags tab."
 - Presets:
   - The preset list, by id, which Apply saves one write per changed preset, and preset rows with a drag handle and no edit button.
-  - Edit Preset, with the name and Delete, asking first, opens from Edit… in a preset row's menu, as Context menus below describes.
+  - Edit Preset, with the name, Show in, and Delete, asking first, opens from Edit… in a preset row's menu, as Context menus below describes.
   - A name another preset has, ignoring case, is flagged.
   - Choose Preset only chooses the preset that its Load (`sync`) and Update (`save`) icon buttons act on:
     - It starts on the preset the heading names, its base while starred, each time the Presets section comes into view.
@@ -914,7 +946,7 @@ ReelRoulette is a thin-client, API-first system:
   - Update writes the tab's filter into the chosen preset.
     - On None it reads "Update default filter", as its name and tooltip, and writes the tab's filter into the tab's copy of the active profile's default filter, popping up "Updated the default filter locally — Apply to save.".
     - On None it is disabled with "This is the default filter already." while the filter is that one, and with `Preset "{name}" already has this filter.` while a preset has it.
-  - Add Preset, an `add` icon button, adds the preset last.
+  - Add Preset, an `add` icon button, adds the preset last, after the creation question once a second profile exists.
   - Add Preset and Update are disabled while the filter, as its General fields read, is the tab's default filter or the built-in one, which the server refuses as a preset, with "Choose a filter to save as a preset." as their tooltip, or a preset's, the chosen one's included, with `Preset "{name}" already has this filter.` naming the first such preset.
   - A held Add Preset or Update shows a red dot where Apply's dot sits, in place of the badge.
   - A preset that holds the active profile's default filter anyway, which a tag delete, the retired desktop's Add Preset, or an earlier release's WebUI can leave, shows as None.
@@ -990,6 +1022,7 @@ ReelRoulette is a thin-client, API-first system:
   - A drag starts once the pointer has moved a few pixels, the dragged row follows it within the list, the rows it passes slide out of its way, the list scrolls near its edges, and a dragged category hides its tags until it is dropped.
   - A drop leaves the list where it was scrolled to.
   - Uncategorized stays last, and a new order stays pending until Save or Apply.
+  - In a profile, only the dragged one moves, and the ones it hides keep their order, as Profile visibility describes.
 
 #### Context menus (`src/ui/menuOpener.ts`, started by the app's root)
 
@@ -1052,11 +1085,12 @@ ReelRoulette is a thin-client, API-first system:
 
 #### In-app dialogs
 
-- Confirmations, name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
+- Confirmations, choices, name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
 - Each opens above any already open.
 - Escape or a click outside closes only the top one.
 - Enter in a dialog's name field saves it.
 - A confirmation opens with Cancel focused, and its confirming button names the action, such as a red Delete or Discard.
+- A choice asks a question with two answers, one button each, the first focused, such as the creation question's "Only this profile" and "All profiles", and Escape or a click outside answers neither.
 - A notice shows a message with one OK, and may offer one action after it, such as **Turn off Enhanced audio**, with OK focused.
   - Its text is relayed to `last.log` as a popup's is, and the list behind the bell keeps it.
 - A failed pairing, or one the server's compatibility check blocks, shows in a notice.

@@ -2,8 +2,10 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { compareTagNames } from "../library/tagNameOrder";
 import type { NormalizationAdjustment } from "../playback/loudnessNormalization";
 import { formatPlaybackTime } from "../playback/nowPlaying";
+import { showsTag, type ProfileHidden } from "../profiles/profileVisibility";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
-import { bySortOrderThenName, isUncategorizedCategoryId, normalizeTagKey } from "../tags/tagEditorModel";
+import { bySortOrderThenName, normalizeTagKey } from "../tags/tagEditorModel";
+import { isUncategorizedCategoryId } from "../tags/uncategorized";
 import { exactTimeText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 
@@ -173,10 +175,11 @@ export function libraryCards(stats: LibraryStats): StatsCard[] {
 }
 
 /**
- * A file's tags in the order the Tags tab shows them: by category, in the categories' saved order, then by name, with
- * tags that have no category, or aren't in the catalog, last. Without a catalog, by name.
+ * A file's tags the active profile shows, leaving out those it hides, `hidden`, in the order the Tags tab shows them: by
+ * category, in the categories' saved order, then by name, with tags that have no category, or aren't in the catalog,
+ * last. Without a catalog, by name.
  */
-export function orderTags(tags: readonly string[], catalog: TagCatalogSnapshot | null): string[] {
+export function orderTags(tags: readonly string[], catalog: TagCatalogSnapshot | null, hidden: ProfileHidden | null): string[] {
   const categoryRank = new Map<string, number>();
   [...(catalog?.categories ?? [])]
     .filter((category) => !isUncategorizedCategoryId(category.id))
@@ -187,5 +190,5 @@ export function orderTags(tags: readonly string[], catalog: TagCatalogSnapshot |
     tagRank.set(normalizeTagKey(tag.name), categoryRank.get(tag.categoryId) ?? Number.MAX_SAFE_INTEGER);
   }
   const rank = (name: string) => tagRank.get(normalizeTagKey(name)) ?? Number.MAX_SAFE_INTEGER;
-  return [...tags].sort((a, b) => rank(a) - rank(b) || compareTagNames(a, b));
+  return tags.filter((tag) => showsTag(hidden, tag)).sort((a, b) => rank(a) - rank(b) || compareTagNames(a, b));
 }

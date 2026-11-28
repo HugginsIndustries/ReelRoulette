@@ -7,6 +7,7 @@ import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/p
 import { createSseClient, type EventSourceLike, type SseClient } from "../events/sseClient";
 import type { Notifications } from "../notifications/notifications";
 import type { ProfilesChangedPayload } from "../profiles/profileModel";
+import { showsPreset } from "../profiles/profileVisibility";
 import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { components } from "../types/openapi.generated";
 import type {
@@ -322,18 +323,20 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   /**
    * Records a preset event for the next reload, which it asks for. The preset is kept as the page holds it now, since
    * another load, such as the Filter tab's, can land before the reload and hide the change. A preset named by several
-   * events in a burst keeps its first record, and counts as another device's when any of them came from one. An event
-   * without a client id counts as another device's.
+   * events in a burst keeps its first record, counts as another device's when any of them came from one, and as hidden
+   * when the active profile hid it as any of them arrived. An event without a client id counts as another device's.
    */
   function recordPresetEvent(payload: Partial<components["schemas"]["PresetCatalogChangedPayload"]>): void {
     const id = typeof payload.presetId === "string" ? payload.presetId : null;
     if (id !== null) {
       const anotherDevice = !payload.clientId || payload.clientId !== store.identity.clientId;
+      const hidden = !showsPreset(store.profileHidden.peek(), id);
       const recorded = presetEvents.get(id);
       if (recorded) {
         recorded.anotherDevice ||= anotherDevice;
+        recorded.hidden ||= hidden;
       } else {
-        presetEvents.set(id, { before: findPresetById(store.presets.peek(), id) ?? null, anotherDevice });
+        presetEvents.set(id, { before: findPresetById(store.presets.peek(), id) ?? null, anotherDevice, hidden });
       }
     }
     // A reorder names no preset, and needs the reload all the same.
@@ -355,7 +358,11 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     const activeId = store.activePresetId.peek();
     if (resync && activeId !== null) {
       const recorded = records.get(activeId);
-      records.set(activeId, { before: recorded ? recorded.before : findPresetById(store.presets.peek(), activeId) ?? null, anotherDevice: true });
+      records.set(activeId, {
+        before: recorded ? recorded.before : findPresetById(store.presets.peek(), activeId) ?? null,
+        anotherDevice: true,
+        hidden: recorded?.hidden ?? false
+      });
     }
     const active = activeId === null ? undefined : records.get(activeId);
     let followed = false;
@@ -365,7 +372,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     if (!loaded) {
       return;
     }
-    for (const popup of presetPopups(presetChanges(records, store.presets.peek()), activeId, followed, resync)) {
+    const changes = presetChanges(records, store.presets.peek(), store.profileHidden.peek(), store.filterView.peek());
+    for (const popup of presetPopups(changes, activeId, followed, resync)) {
       notifications.notify(popup);
     }
     emit("presetsReloaded");

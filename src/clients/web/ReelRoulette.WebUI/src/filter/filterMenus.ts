@@ -57,7 +57,7 @@ export function createFilterMenus({ filterDialog, store }: FilterMenusOptions): 
                 label: "Update from filter",
                 icon: "save",
                 onPick: () => filterDialog.updateFromFilter(id),
-                disabledReason: view.updateFromFilterReason
+                disabledReason: view.updateFromFilterReasons[id] ?? null
               }
             ],
         [

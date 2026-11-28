@@ -3,6 +3,9 @@ import { SOURCE_OFF_REASON, SOURCES_PROBLEM, sourceLabel, type FilterSource } fr
 import { HEX_COLOR_PROBLEM, randomProfileColor } from "../profiles/profileColors";
 import { profileNameProblem, type Profile } from "../profiles/profileModel";
 import type { ProfileDialogTarget } from "../profiles/profiles";
+import { categoryFold, placedTags, tagFold, type NewProfiles } from "../profiles/profileVisibility";
+import type { TagCatalogSnapshot } from "../tags/tagCatalog";
+import { categoryOptions, tagsByCategory, type TagCategory } from "../tags/tagEditorModel";
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { ColorPicker } from "./ColorPicker";
@@ -11,7 +14,7 @@ import { HeldButton, useFieldValidation, ValidatedField } from "./FieldValidatio
 import { ProfileCircle } from "./ProfileCircle";
 import { TextTabs } from "./TextTabs";
 
-type ProfileTab = "general" | "sources";
+type ProfileTab = "general" | "sources" | "tags" | "presets";
 type ProfileField = "name" | "color" | "sources";
 
 /** The fields Save needs, in order: any problem in one disables it, since each is a field of the dialog Save is in. */
@@ -32,13 +35,42 @@ function startingChecks(own: Profile | null): ReadonlySet<string> | "all" {
   return !own || own.isDefault || own.followsAllSources ? "all" : new Set(own.sourceIds.map((id) => id.toLowerCase()));
 }
 
+/** What the Tags and Presets tabs leave unchecked: tags by `tagFold`, categories by `categoryFold`, presets by id. */
+interface Unchecked {
+  tags: ReadonlySet<string>;
+  categories: ReadonlySet<string>;
+  presets: ReadonlySet<string>;
+}
+
 /**
- * Add Profile and Edit Profile: one in-app dialog whose General and Sources pages are text tabs of the shared tab rule.
- * General holds the name, under the field validation pattern, flagged when another profile has it, and the color, from
- * the color picker its color button opens, which starts Add Profile on a random color clearly different from the other
- * profiles'. Sources holds all of them, following newly added ones, or a chosen list, of every source, those turned off
- * on the server too. A page holding a flagged field shows the tab's badge, and any problem disables Save. Edit Profile
- * has a red Delete that asks first. The default profile's has only the General fields, and no Delete.
+ * The Tags and Presets checks as they start: the profile's own lists for Edit Profile, and for Add Profile what a
+ * profile added later would hide, so only the "All profiles" ones start checked.
+ */
+function startingUnchecked(lists: NewProfiles | null): Unchecked {
+  return {
+    tags: new Set((lists?.hiddenTags ?? []).map(tagFold)),
+    categories: new Set((lists?.hiddenCategoryIds ?? []).map(categoryFold)),
+    presets: new Set(lists?.hiddenPresetIds ?? [])
+  };
+}
+
+/**
+ * Every category the catalog has, Uncategorized included, in the catalog's order, which puts Uncategorized last, each
+ * with its tags' names in name order. A tag listed twice goes by its first entry, as what a profile hides places it.
+ */
+function tagCategories(catalog: TagCatalogSnapshot): { category: TagCategory; names: string[] }[] {
+  return tagsByCategory(categoryOptions(catalog.categories), placedTags(catalog.tags));
+}
+
+/**
+ * Add Profile and Edit Profile: one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs of the
+ * shared tab rule. General holds the name, under the field validation pattern, flagged when another profile has it, and
+ * the color, from the color picker its color button opens, which starts Add Profile on a random color clearly different
+ * from the other profiles'. Sources holds all of them, following newly added ones, or a chosen list, of every source,
+ * those turned off on the server too. Tags checks every category and its tags, a category's tags disabled while it is
+ * unchecked and keeping their checks, and Presets each saved preset; what they leave unchecked the profile hides. A page
+ * holding a flagged field shows the tab's badge, and any problem disables Save. Edit Profile has a red Delete that asks
+ * first. The default profile's has only the General fields, and no Delete.
  */
 function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
   const { store, profiles } = useApp();
@@ -54,8 +86,13 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
   const [colorFlagged, setColorFlagged] = useState(false);
   const [followsAll, setFollowsAll] = useState(!own || own.isDefault || own.followsAllSources);
   const [checks, setChecks] = useState(() => startingChecks(own));
+  const [unchecked, setUnchecked] = useState(() => startingUnchecked(own ?? store.newProfiles.peek()));
   const [tab, setTab] = useState<ProfileTab>("general");
   const sources = store.sources.value ?? [];
+  const catalog = store.tagCatalog.value;
+  const categories = catalog ? tagCategories(catalog) : [];
+  const presets = store.presets.value;
+  const presetsListed = store.presetsListed.value;
   const checked = (source: FilterSource) => checks === "all" || checks.has(source.id.toLowerCase());
   const chosen = sources.filter(checked);
 
@@ -82,11 +119,37 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
     setChecks(next);
   }
 
+  /** Checks the tag, category, or preset `key` of `kind` when `on`, or unchecks it. */
+  function setShown(kind: keyof Unchecked, key: string, on: boolean): void {
+    setUnchecked((current) => {
+      const next = new Set(current[kind]);
+      if (on) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return { ...current, [kind]: next };
+    });
+  }
+
   function save(): void {
     if (saveDisabled) {
       return;
     }
-    void profiles.save(target, { name: name.trim(), color, followsAllSources: followsAll, sourceIds: chosen.map((source) => source.id) });
+    // A list that hasn't loaded is left out, keeping what the profile hides of that kind.
+    void profiles.save(target, {
+      name: name.trim(),
+      color,
+      followsAllSources: followsAll,
+      sourceIds: chosen.map((source) => source.id),
+      hidden: catalog
+        ? {
+            tags: categories.flatMap(({ names }) => names.filter((tag) => unchecked.tags.has(tagFold(tag)))),
+            categoryIds: categories.filter(({ category }) => unchecked.categories.has(categoryFold(category.id))).map(({ category }) => category.id)
+          }
+        : null,
+      hiddenPresetIds: presetsListed ? presets.filter((preset) => unchecked.presets.has(preset.id)).map((preset) => preset.id) : null
+    });
   }
 
   return (
@@ -105,7 +168,9 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
             label="Profile sections"
             tabs={[
               { tab: "general", label: "General", problem: isFlagged(problems.name) || colorFlagged },
-              { tab: "sources", label: "Sources", problem: isFlagged(problems.sources) }
+              { tab: "sources", label: "Sources", problem: isFlagged(problems.sources) },
+              { tab: "tags", label: "Tags", problem: false },
+              { tab: "presets", label: "Presets", problem: false }
             ]}
             active={tab}
             onShow={showTab}
@@ -175,6 +240,55 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
                   <SourceChecks sources={sources} checked={checked} problem={problems.sources} onToggle={toggleSource} />
                 </div>
               </fieldset>
+            </div>
+          ) : null}
+          {tabs ? (
+            <div class="profile-page" hidden={tab !== "tags"}>
+              <p class="filter-hint">A category's tags show only while the category does.</p>
+              {categories.map(({ category, names }) => {
+                const shown = !unchecked.categories.has(categoryFold(category.id));
+                return (
+                  <div key={category.id} class="profile-tag-category">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={shown}
+                        onChange={(event) => setShown("categories", categoryFold(category.id), event.currentTarget.checked)}
+                      />{" "}
+                      {category.name}
+                    </label>
+                    <fieldset class="profile-tag-grid" disabled={!shown}>
+                      {names.map((tag) => (
+                        <label key={tag}>
+                          <input
+                            type="checkbox"
+                            checked={!unchecked.tags.has(tagFold(tag))}
+                            onChange={(event) => setShown("tags", tagFold(tag), event.currentTarget.checked)}
+                          />{" "}
+                          {tag}
+                        </label>
+                      ))}
+                    </fieldset>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {tabs ? (
+            <div class="profile-page" hidden={tab !== "presets"}>
+              <div class="profile-check-list">
+                {presets.map((preset) => (
+                  <label key={preset.id}>
+                    <input
+                      type="checkbox"
+                      checked={!unchecked.presets.has(preset.id)}
+                      onChange={(event) => setShown("presets", preset.id, event.currentTarget.checked)}
+                    />{" "}
+                    {preset.name}
+                  </label>
+                ))}
+                {presetsListed && presets.length === 0 ? <span class="filter-hint">No presets</span> : null}
+              </div>
             </div>
           ) : null}
         </div>

@@ -3,8 +3,11 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { oklab } from "../../profiles/profileColors";
 import type { Profile } from "../../profiles/profileModel";
+import type { NewProfiles } from "../../profiles/profileVisibility";
+import { NOTHING_HIDDEN } from "../profileFixtures";
 import {
   buttonIn,
+  closeNotices,
   contextMenuShown,
   dialogWith,
   FakeServer,
@@ -26,6 +29,7 @@ import {
   selectedPresetLabel,
   setViewport,
   settle,
+  status,
   stubCoarsePointer,
   TRAVEL_PROFILE,
   type FetchCall,
@@ -50,18 +54,25 @@ const VIDEO_ITEM = {
   isBlacklisted: false
 };
 
-/** The profiles as the fake server keeps them, which its profile routes change as the server's do. */
+/**
+ * The profiles as the fake server keeps them, which its profile routes change as the server's do, and what a profile
+ * added later would hide.
+ */
 interface FakeProfiles {
   list: Profile[];
+  newProfiles: NewProfiles;
 }
 
-/** Serves the profiles and their routes, and the sources, as the server does, keeping the profiles in `list`. */
-function serveProfiles(server: FakeServer, initial: Profile[]): FakeProfiles {
-  const profiles: FakeProfiles = { list: initial.map((profile) => ({ ...profile })) };
+/**
+ * Serves the profiles and their routes, and the sources, as the server does, keeping the profiles in `list`. A new
+ * profile hides what `newProfiles` lists, unless its create names what it hides.
+ */
+function serveProfiles(server: FakeServer, initial: Profile[], newProfiles: NewProfiles = NOTHING_HIDDEN): FakeProfiles {
+  const profiles: FakeProfiles = { list: initial.map((profile) => ({ ...profile })), newProfiles };
   let next = 1;
   const taken = (name: string, ownId: string | null) =>
     profiles.list.some((profile) => profile.id !== ownId && profile.name.toLowerCase() === name.trim().toLowerCase());
-  server.on("GET", "/api/profiles", () => json(profileList(profiles.list)));
+  server.on("GET", "/api/profiles", () => json(profileList(profiles.list, profiles.newProfiles)));
   server.on("GET", "/api/sources", () => json(SOURCES));
   server.on("POST", "/api/profiles/create", (call) => {
     if (taken(call.body.name, null)) {
@@ -76,9 +87,9 @@ function serveProfiles(server: FakeServer, initial: Profile[]): FakeProfiles {
       followsAllSources: follows,
       sourceIds: follows ? [] : call.body.sourceIds,
       defaultFilter: profiles.list[0]!.defaultFilter,
-      hiddenTags: [],
-      hiddenCategoryIds: [],
-      hiddenPresetIds: []
+      hiddenTags: call.body.hiddenTags ?? profiles.newProfiles.hiddenTags,
+      hiddenCategoryIds: call.body.hiddenCategoryIds ?? profiles.newProfiles.hiddenCategoryIds,
+      hiddenPresetIds: call.body.hiddenPresetIds ?? profiles.newProfiles.hiddenPresetIds
     };
     profiles.list.push(profile);
     return json(profile);
@@ -107,7 +118,10 @@ function serveProfiles(server: FakeServer, initial: Profile[]): FakeProfiles {
       color: call.body.color?.toLowerCase() ?? own.color,
       followsAllSources: follows,
       sourceIds: follows ? [] : (call.body.sourceIds ?? own.sourceIds),
-      defaultFilter: call.body.defaultFilter ?? own.defaultFilter
+      defaultFilter: call.body.defaultFilter ?? own.defaultFilter,
+      hiddenTags: call.body.hiddenTags ?? own.hiddenTags,
+      hiddenCategoryIds: call.body.hiddenCategoryIds ?? own.hiddenCategoryIds,
+      hiddenPresetIds: call.body.hiddenPresetIds ?? own.hiddenPresetIds
     };
     profiles.list[index] = updated;
     return json(updated);
@@ -121,12 +135,19 @@ interface ProfilesPage {
   profiles: FakeProfiles;
 }
 
-/** Mounts the page against `initial` profiles and the sources above, and waits for the profile button. */
-async function mountProfiles(initial: Profile[] = [MAIN_PROFILE, KIDS_PROFILE, TRAVEL_PROFILE], setup: (server: FakeServer) => void = () => {}): Promise<ProfilesPage> {
+/**
+ * Mounts the page against `initial` profiles, what a profile added later would hide, and the sources above, and waits
+ * for the profile button.
+ */
+async function mountProfiles(
+  initial: Profile[] = [MAIN_PROFILE, KIDS_PROFILE, TRAVEL_PROFILE],
+  setup: (server: FakeServer) => void = () => {},
+  newProfiles?: NewProfiles
+): Promise<ProfilesPage> {
   const server = new FakeServer();
   server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
   server.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
-  const profiles = serveProfiles(server, initial);
+  const profiles = serveProfiles(server, initial, newProfiles);
   setup(server);
   const page = mountPage({ server });
   await pageReady(server);
@@ -221,7 +242,7 @@ function saveButton(): HTMLButtonElement {
   return buttonIn(profileDialog(), "Save");
 }
 
-function dialogTab(name: "General" | "Sources"): HTMLButtonElement {
+function dialogTab(name: "General" | "Sources" | "Tags" | "Presets"): HTMLButtonElement {
   return within(profileDialog()).getByRole("tab", { name }) as HTMLButtonElement;
 }
 
@@ -586,6 +607,170 @@ describe("Add Profile and Edit Profile", () => {
   });
 });
 
+/** The tag catalog the Tags tab lists: Places, People, and Weather, without tags, in their saved order, then Uncategorized. */
+const TAG_CATALOG = {
+  categories: [
+    { id: "people", name: "People", sortOrder: 1 },
+    { id: "uncategorized", name: "Uncategorized", sortOrder: 2147483647 },
+    { id: "weather", name: "Weather", sortOrder: 2 },
+    { id: "places", name: "Places", sortOrder: 0 }
+  ],
+  tags: [
+    { name: "Mountains", categoryId: "places" },
+    { name: "Beach", categoryId: "places" },
+    { name: "Bob", categoryId: "people" },
+    { name: "Alice", categoryId: "people" },
+    { name: "Loose", categoryId: "uncategorized" }
+  ],
+  tagCounts: [],
+  itemCount: 0
+};
+
+const PRESETS = [
+  { id: "preset-dogs", name: "Dogs", filterState: { selectedTags: ["Dogs"] } },
+  { id: "preset-cats", name: "Cats", filterState: { selectedTags: ["Cats"] } }
+];
+
+/** Serves the tag catalog and the presets above. */
+function serveTagsAndPresets(server: FakeServer): void {
+  server.on("POST", "/api/tag-editor/model", () => json(TAG_CATALOG));
+  server.on("GET", "/api/presets", () => json(PRESETS));
+}
+
+function tagsPage(): HTMLElement {
+  return within(profileDialog()).getByText("A category's tags show only while the category does.").closest(".profile-page") as HTMLElement;
+}
+
+/** The Tags tab's categories, in its order. */
+function tagCategoryNames(): string[] {
+  return Array.from(tagsPage().querySelectorAll(".profile-tag-category > label")).map((label) => label.textContent?.trim() ?? "");
+}
+
+/** The Tags tab's checkbox for the category or tag `name`. */
+function tagCheck(name: string): HTMLInputElement {
+  return within(tagsPage()).getByLabelText(name) as HTMLInputElement;
+}
+
+/** Whether the tags of the category `name` are disabled. */
+function tagsDisabled(name: string): boolean {
+  return tagCheck(name).closest(".profile-tag-category")!.querySelector("fieldset")!.disabled;
+}
+
+/** Whether each of the Tags tab's categories and tags `names` is checked. */
+function tagChecks(names: string[]): Record<string, boolean> {
+  return Object.fromEntries(names.map((name) => [name, tagCheck(name).checked]));
+}
+
+function presetCheck(name: string): HTMLInputElement {
+  return within(profileDialog().querySelector(".profile-check-list") as HTMLElement).getByLabelText(name) as HTMLInputElement;
+}
+
+describe("Add Profile and Edit Profile's Tags and Presets", () => {
+  it("check what the profile shows, a tag it hides in another case unchecked, and save what is left unchecked as what it hides", async () => {
+    const kids = { ...KIDS_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["people"], hiddenPresetIds: ["preset-cats"] };
+    const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
+    await openPicker();
+    await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+    await click(dialogTab("Tags"));
+    await waitFor(() => expect(tagCategoryNames()).toEqual(["Places", "People", "Weather", "Uncategorized"]));
+    expect(tagChecks(["People", "Alice", "Bob", "Places", "Beach", "Mountains", "Uncategorized", "Loose"])).toEqual({
+      People: false,
+      Alice: true,
+      Bob: true,
+      Places: true,
+      Beach: false,
+      Mountains: true,
+      Uncategorized: true,
+      Loose: true
+    });
+    expect([tagsDisabled("People"), tagsDisabled("Places")]).toEqual([true, false]);
+
+    // A category's tags keep their checks while it is off.
+    await click(tagCheck("People"));
+    expect(tagsDisabled("People")).toBe(false);
+    await click(tagCheck("Alice"));
+    await click(tagCheck("People"));
+    expect(tagsDisabled("People")).toBe(true);
+    expect(tagChecks(["Alice", "Bob"])).toEqual({ Alice: false, Bob: true });
+    await click(tagCheck("People"));
+    expect(tagChecks(["People", "Alice", "Bob"])).toEqual({ People: true, Alice: false, Bob: true });
+
+    await click(tagCheck("Beach"));
+    await click(tagCheck("Mountains"));
+    await click(tagCheck("Uncategorized"));
+    await click(dialogTab("Presets"));
+    expect([presetCheck("Dogs").checked, presetCheck("Cats").checked]).toEqual([true, false]);
+    await click(presetCheck("Dogs"));
+    await click(presetCheck("Cats"));
+    await click(saveButton());
+
+    await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+    const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
+    expect([...body.hiddenTags].sort()).toEqual(["Alice", "Mountains"]);
+    expect(body.hiddenCategoryIds).toEqual(["uncategorized"]);
+    expect(body.hiddenPresetIds).toEqual(["preset-dogs"]);
+  });
+
+  it("start Add Profile with only the \"All profiles\" ones checked, leaving what a profile added later would hide unchecked", async () => {
+    const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], serveTagsAndPresets, {
+      hiddenTags: ["bob"],
+      hiddenCategoryIds: ["Places"],
+      hiddenPresetIds: ["preset-cats"]
+    });
+    await openPicker();
+    await click(within(picker()).getByRole("button", { name: "Add Profile" }));
+    await typeName("Clips");
+    await click(dialogTab("Tags"));
+    await waitFor(() => expect(tagCategoryNames()).toEqual(["Places", "People", "Weather", "Uncategorized"]));
+    expect(tagChecks(["People", "Alice", "Bob", "Places", "Beach", "Mountains", "Uncategorized", "Loose"])).toEqual({
+      People: true,
+      Alice: true,
+      Bob: false,
+      Places: false,
+      Beach: true,
+      Mountains: true,
+      Uncategorized: true,
+      Loose: true
+    });
+    await click(dialogTab("Presets"));
+    expect([presetCheck("Dogs").checked, presetCheck("Cats").checked]).toEqual([true, false]);
+    await click(saveButton());
+
+    await waitFor(() => expect(findDialog("Add Profile")).toBeNull());
+    expect(server.requests("POST", "/api/profiles/create")[0]!.body).toMatchObject({
+      hiddenTags: ["Bob"],
+      hiddenCategoryIds: ["places"],
+      hiddenPresetIds: ["preset-cats"]
+    });
+  });
+
+  it("say \"No presets\" while there are none", async () => {
+    await mountProfiles();
+    await openPicker();
+    await click(within(picker()).getByRole("button", { name: "Add Profile" }));
+    await click(dialogTab("Presets"));
+    expect(within(profileDialog()).getByText("No presets")).toBeTruthy();
+  });
+
+  it("leave out of Save the tags while they couldn't load, saying so, and the presets while they haven't loaded", async () => {
+    const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE, TRAVEL_PROFILE], (fake) => {
+      fake.on("POST", "/api/tag-editor/model", () => json({ error: "The server couldn't read the library." }, 500));
+      fake.on("GET", "/api/presets", () => status(500));
+    });
+    await openPicker();
+    await click(within(profileRow("Travel")).getByRole("button", { name: "Edit Travel" }));
+    await waitFor(() => expect(openNotices()).toContain("Loading the tags failed: The server couldn't read the library."));
+    await closeNotices();
+    await click(dialogTab("Tags"));
+    expect(tagCategoryNames()).toEqual([]);
+    await click(saveButton());
+
+    await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+    const body = server.requests("POST", "/api/profiles/travel/update")[0]!.body;
+    expect(Object.keys(body).filter((key) => key.startsWith("hidden"))).toEqual([]);
+  });
+});
+
 describe("switching", () => {
   it("sends the active profile's id with the library query, random picks, the cycle, the stats, and Auto Tag's scan", async () => {
     const { server } = await mountProfiles();
@@ -682,7 +867,7 @@ describe("a profile deleted elsewhere", () => {
     await waitFor(() => expect(document.getElementById("filter-fav")).not.toBeNull());
     await click(document.getElementById("filter-fav")!);
 
-    page.stream().emit("profilesChanged", 5, { profiles: [MAIN_PROFILE, TRAVEL_PROFILE], clientId: "another-client" });
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, TRAVEL_PROFILE]), clientId: "another-client" });
     await settle();
     expect(profileButton()!.title).toBe("Profile: Main");
     expect(popupsShown()).toEqual(['Your profile "Kids" was deleted on another device. This device now shows "Main".']);
@@ -705,7 +890,7 @@ describe("a profile deleted elsewhere", () => {
     await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
     await click(buttonIn(profileDialog(), "Delete"));
     await click(buttonIn(dialogWith('Delete profile "Kids"?'), "Delete"));
-    page.stream().emit("profilesChanged", 5, { profiles: [MAIN_PROFILE, TRAVEL_PROFILE], clientId: page.clientId() });
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, TRAVEL_PROFILE]), clientId: page.clientId() });
     await settle();
     expect(profileButton()!.title).toBe("Profile: Main");
     expect(popupsShown()).toEqual(['Profile "Kids" deleted.']);
@@ -715,7 +900,7 @@ describe("a profile deleted elsewhere", () => {
     const { page } = await mountProfiles();
     await openPicker();
     await click(within(profileRow("Travel")).getByRole("button", { name: "Edit Travel" }));
-    page.stream().emit("profilesChanged", 5, { profiles: [MAIN_PROFILE, KIDS_PROFILE], clientId: "another-client" });
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, KIDS_PROFILE]), clientId: "another-client" });
     await settle();
     expect(document.querySelector("dialog.profile-dialog")).toBeNull();
     expect(pickerNames()).toEqual(["Main", "Kids"]);
@@ -771,7 +956,7 @@ describe("a profile deleted elsewhere", () => {
     await openPanelTab("Library");
     const queries = server.requests("POST", "/api/library/query").length;
     page.stream().emit("profilesChanged", 5, {
-      profiles: [MAIN_PROFILE, { ...KIDS_PROFILE, name: "Children", sourceIds: ["videos", "photos"] }, TRAVEL_PROFILE],
+      ...profileList([MAIN_PROFILE, { ...KIDS_PROFILE, name: "Children", sourceIds: ["videos", "photos"] }, TRAVEL_PROFILE]),
       clientId: "another-client"
     });
     await settle();

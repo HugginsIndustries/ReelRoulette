@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { hiddenInProfile } from "../profiles/profileVisibility";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
+import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 import {
+  tagsByCategory,
   addCategoryToOrder,
   autoTagAppliedFromResponse,
   categoryNameProblem,
   categoryOptions,
+  categoryShowInBase,
   chipState,
   createPendingTagEdits,
   hasPendingTagEdits,
@@ -17,7 +21,9 @@ import {
   savedTagModel,
   tagCategoryRows,
   tagEditorDisplay,
+  tagRowsShown,
   tagSaveRequest,
+  tagShowInBase,
   toggleTagSelection,
   type PendingTagEdits,
   type TagEditorModel
@@ -54,6 +60,15 @@ const THREE: TagEditorModel = {
 };
 
 const ORDER = ["places", "mood", "people", "uncategorized"];
+
+/** A plan's profile list with only the default profile, so no Show in choice is held. */
+const NO_PROFILES = { profiles: [], newProfiles: null, clientId: "client-1" };
+
+/** Kids hides Mood, and Bob and Loose by their own visibility; Travel hides nothing. */
+const KIDS = { ...KIDS_PROFILE, hiddenCategoryIds: ["mood"], hiddenTags: ["Bob", "Loose"] };
+const PROFILES = [MAIN_PROFILE, KIDS, TRAVEL_PROFILE];
+const NEW_PROFILES = { hiddenTags: ["Bob"], hiddenCategoryIds: [], hiddenPresetIds: [] };
+const NOTHING_HELD = { tagShowIn: new Map(), categoryShowIn: new Map() };
 
 function pending(change: Partial<PendingTagEdits>): PendingTagEdits {
   return { ...createPendingTagEdits(), ...change };
@@ -181,15 +196,29 @@ describe("category order and options", () => {
   });
 
   it("moves a category to a place among those that can move, keeping Uncategorized last, and refuses other moves", () => {
-    expect(moveCategoryInOrder(ORDER, "people", 1)).toEqual(["places", "people", "mood", "uncategorized"]);
-    expect(moveCategoryInOrder(ORDER, "people", 0)).toEqual(["people", "places", "mood", "uncategorized"]);
-    expect(moveCategoryInOrder(ORDER, "places", 2)).toEqual(["mood", "people", "places", "uncategorized"]);
-    expect(moveCategoryInOrder(["places", "mood"], "places", 1)).toEqual(["mood", "places"]);
-    expect(moveCategoryInOrder(ORDER, "places", 0)).toBeNull();
-    expect(moveCategoryInOrder(ORDER, "places", -1)).toBeNull();
-    expect(moveCategoryInOrder(ORDER, "people", 3)).toBeNull();
-    expect(moveCategoryInOrder(ORDER, "uncategorized", 0)).toBeNull();
-    expect(moveCategoryInOrder(ORDER, "food", 0)).toBeNull();
+    expect(moveCategoryInOrder(ORDER, ORDER, "people", 1)).toEqual(["places", "people", "mood", "uncategorized"]);
+    expect(moveCategoryInOrder(ORDER, ORDER, "people", 0)).toEqual(["people", "places", "mood", "uncategorized"]);
+    expect(moveCategoryInOrder(ORDER, ORDER, "places", 2)).toEqual(["mood", "people", "places", "uncategorized"]);
+    expect(moveCategoryInOrder(["places", "mood"], ["places", "mood"], "places", 1)).toEqual(["mood", "places"]);
+    expect(moveCategoryInOrder(ORDER, ORDER, "places", 0)).toBeNull();
+    expect(moveCategoryInOrder(ORDER, ORDER, "places", -1)).toBeNull();
+    expect(moveCategoryInOrder(ORDER, ORDER, "people", 3)).toBeNull();
+    expect(moveCategoryInOrder(ORDER, ORDER, "uncategorized", 0)).toBeNull();
+    expect(moveCategoryInOrder(ORDER, ORDER, "food", 0)).toBeNull();
+  });
+
+  it("moves only the dragged category among those shown, the hidden ones keeping their order", () => {
+    const full = ["a", "b", "c", "d", "uncategorized"];
+    const shown = ["a", "c", "d"];
+    expect(moveCategoryInOrder(full, shown, "d", 0)).toEqual(["d", "a", "b", "c", "uncategorized"]);
+    expect(moveCategoryInOrder(full, shown, "a", 2)).toEqual(["b", "c", "d", "a", "uncategorized"]);
+    expect(moveCategoryInOrder(full, shown, "c", 0)).toEqual(["c", "a", "b", "d", "uncategorized"]);
+    // A second drag applies to the order the first one left.
+    const once = moveCategoryInOrder(full, shown, "d", 0)!;
+    expect(moveCategoryInOrder(once, ["d", "a", "c"], "a", 2)).toEqual(["d", "b", "c", "a", "uncategorized"]);
+    // A hidden category can't be dragged, nor a shown one to a place past the shown ones.
+    expect(moveCategoryInOrder(full, shown, "b", 0)).toBeNull();
+    expect(moveCategoryInOrder(full, shown, "a", 3)).toBeNull();
   });
 
   it("adds a category before Uncategorized, or last", () => {
@@ -369,6 +398,106 @@ describe("rows and chips", () => {
   });
 });
 
+describe("rows in a profile", () => {
+  const shownIn = (held: Parameters<typeof tagRowsShown>[2] = NOTHING_HELD) => tagRowsShown(hiddenInProfile(KIDS, MODEL.tags), KIDS, held);
+
+  it("leave out the categories and tags the profile hides, count only the shown tags, and drop Uncategorized once none of its tags shows", () => {
+    const rows = tagCategoryRows(tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER), new Set(), new Map(), MODEL, { shown: shownIn() });
+    expect(rows.map((row) => [row.name, row.chips.map((chip) => chip.name), row.inUse])).toEqual([
+      ["Places", ["alps", "Beach"], 1],
+      ["People", [], 0]
+    ]);
+  });
+
+  it("follow a Show in held for Save over what the profile hides, a category's hiding its tags", () => {
+    const held = {
+      tagShowIn: new Map([
+        ["bob", { name: "Bob", choice: { showsInNewProfiles: false, profileIds: [KIDS.id] } }],
+        ["alps", { name: "alps", choice: { showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] } }]
+      ]),
+      categoryShowIn: new Map([
+        ["mood", { showsInNewProfiles: false, profileIds: [KIDS.id] }],
+        ["people", { showsInNewProfiles: true, profileIds: [] }]
+      ])
+    };
+    const shown = shownIn(held);
+    expect(shown.category("mood")).toBe(true);
+    expect(shown.tag("Calm", "mood")).toBe(true);
+    expect(shown.tag("alps", "places")).toBe(false);
+    // Bob's own Show in shows it, but its category's hides it.
+    expect(shown.tag("Bob", "people")).toBe(false);
+    expect(shown.category("people")).toBe(false);
+    // The default profile shows everything, whatever is held.
+    const everywhere = tagRowsShown(null, MAIN_PROFILE, held);
+    expect([everywhere.category("people"), everywhere.tag("alps", "places")]).toEqual([true, true]);
+  });
+
+  it("mark a category whose Show in, or one of whose tags' Show in, is held, even with that tag hidden", () => {
+    const held = {
+      tagShowIn: new Map([["beach", { name: "Beach", choice: { showsInNewProfiles: true, profileIds: [] } }]]),
+      categoryShowIn: new Map([["people", { showsInNewProfiles: true, profileIds: [KIDS.id] }]])
+    };
+    const rows = tagCategoryRows(tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER), new Set(), new Map(), MODEL, {
+      shown: shownIn(held),
+      held
+    });
+    expect(rows.map((row) => [row.name, row.chips.map((chip) => chip.name), row.unsaved])).toEqual([
+      ["Places", ["alps"], true],
+      ["People", [], true]
+    ]);
+  });
+});
+
+describe("Show in", () => {
+  it("starts a saved tag or category from the profile list, following a held rename back to the saved name", () => {
+    const edits = pending({ renameTags: new Map([["bob", { oldName: "Bob", newName: "Robert", newCategoryId: null }]]) });
+    expect(tagShowInBase(MODEL, edits, "Robert", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] });
+    expect(tagShowInBase(MODEL, edits, "Beach", PROFILES, NEW_PROFILES)).toEqual({
+      showsInNewProfiles: true,
+      profileIds: [KIDS.id, TRAVEL_PROFILE.id]
+    });
+    expect(categoryShowInBase(MODEL, edits, "mood", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] });
+  });
+
+  it("starts a tag or category Save hasn't created yet from its creation answer", () => {
+    const edits = pending({
+      upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "places", onlyProfileId: KIDS.id }]]),
+      renameTags: new Map([["sunset", { oldName: "Sunset", newName: "Dusk", newCategoryId: null }]]),
+      upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3, onlyProfileId: null }]])
+    });
+    expect(tagShowInBase(MODEL, edits, "Dusk", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: false, profileIds: [KIDS.id] });
+    expect(categoryShowInBase(MODEL, edits, "food", PROFILES, NEW_PROFILES)).toEqual({
+      showsInNewProfiles: true,
+      profileIds: [KIDS.id, TRAVEL_PROFILE.id]
+    });
+  });
+
+  it("counts a held Show in as an unsaved change", () => {
+    expect(hasPendingTagEdits(pending({ categoryShowIn: new Map([["mood", { showsInNewProfiles: true, profileIds: [] }]]) }))).toBe(true);
+    expect(
+      hasPendingTagEdits(pending({ tagShowIn: new Map([["bob", { name: "Bob", choice: { showsInNewProfiles: true, profileIds: [] } }]]) }))
+    ).toBe(true);
+  });
+
+  it("moves a held Show in to a tag renamed elsewhere, and drops it for a deleted tag, under the name a held rename gave it too", () => {
+    const choice = { showsInNewProfiles: false, profileIds: [] };
+    const held = pending({
+      renameTags: new Map([["calm", { oldName: "Calm", newName: "Quiet", newCategoryId: null }]]),
+      tagShowIn: new Map([
+        ["bob", { name: "Bob", choice }],
+        ["quiet", { name: "Quiet", choice }]
+      ])
+    });
+    const renamed = retargetHeldTag(new Map(), held, { kind: "rename-tag", oldName: "Bob", newName: "Robert", newCategoryId: null });
+    expect([...renamed.pending.tagShowIn]).toEqual([
+      ["quiet", { name: "Quiet", choice }],
+      ["robert", { name: "Robert", choice }]
+    ]);
+    expect([...retargetHeldTag(new Map(), held, { kind: "delete-tag", name: "Calm" }).pending.tagShowIn.keys()]).toEqual(["bob"]);
+    expect([...retargetHeldTag(new Map(), held, { kind: "delete-tag", name: "bob" }).pending.tagShowIn.keys()]).toEqual(["quiet"]);
+  });
+});
+
 describe("name problems", () => {
   const CATEGORIES = [
     { id: "places", name: "Places" },
@@ -403,6 +532,24 @@ describe("name problems", () => {
     expect(newTagNameProblem(" ALPS ", tags)).toEqual({ message: "Use a name no other tag has." });
     expect(newTagNameProblem("loose", tags)).toEqual({ message: "Use a name no other tag has." });
     expect(newTagNameProblem("Sunset", tags)).toBeNull();
+  });
+
+  it("a name only a hidden tag or category has says the profile hides it", () => {
+    const tags = tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER).tags;
+    const shown = tagRowsShown(hiddenInProfile(KIDS, MODEL.tags), KIDS, NOTHING_HELD);
+    expect(newTagNameProblem("calm", tags, shown.tag)).toEqual({ message: "Use a name no other tag has. A tag this profile hides has it." });
+    expect(newTagNameProblem(" BOB ", tags, shown.tag)).toEqual({ message: "Use a name no other tag has. A tag this profile hides has it." });
+    expect(newTagNameProblem("beach", tags, shown.tag)).toEqual({ message: "Use a name no other tag has." });
+    expect(newTagNameProblem("Sunset", tags, shown.tag)).toBeNull();
+    const categories = tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER).categories;
+    expect(categoryNameProblem("MOOD", categories, null, shown.category)).toEqual({
+      message: "Use a name no other category has. A category this profile hides has it."
+    });
+    expect(categoryNameProblem("people", categories, "places", shown.category)).toEqual({ message: "Use a name no other category has." });
+    const noUncategorized = tagRowsShown(hiddenInProfile({ ...KIDS, hiddenCategoryIds: ["uncategorized"] }, MODEL.tags), KIDS, NOTHING_HELD);
+    expect(categoryNameProblem("Uncategorized", categories, null, noUncategorized.category)).toEqual({
+      message: "Use a name no other category has. A category this profile hides has it."
+    });
   });
 
   it("a new tag may take the name of a tag waiting to be deleted, and not a renamed tag's new name", () => {
@@ -483,13 +630,95 @@ describe("saving", () => {
         ["calm", { action: "add" as const, name: "Calm" }],
         ["beach", { action: "remove" as const, name: "Beach" }]
       ]),
-      itemIds: ["item-1"]
+      itemIds: ["item-1"],
+      ...NO_PROFILES
     });
     expect(steps).toEqual([
       { kind: "upsert-category", id: "people", name: "People", sortOrder: 1 },
       { kind: "delete-category", categoryId: "mood" },
       { kind: "delete-tag", name: "Bob" },
       { kind: "apply-item-tags", itemIds: ["item-1"], addTags: ["Calm"], removeTags: ["Beach"] }
+    ]);
+  });
+
+  it("gives a new tag or category its creation answer, and one the saved catalog has none", () => {
+    const steps = planTagEdits({
+      model: MODEL,
+      pending: pending({
+        upsertCategories: new Map([
+          ["food", { id: "food", name: "Food", sortOrder: 3, onlyProfileId: KIDS.id }],
+          ["mood", { id: "mood", name: "Feel", sortOrder: 1, onlyProfileId: KIDS.id }]
+        ]),
+        upsertTags: new Map([
+          ["sunset", { name: "Sunset", categoryId: "food", onlyProfileId: KIDS.id }],
+          ["beach", { name: "Beach", categoryId: "food", onlyProfileId: KIDS.id }],
+          ["dusk", { name: "Dusk", categoryId: "food", onlyProfileId: null }]
+        ]),
+        deleteTags: new Map([["beach", { name: "Beach" }]])
+      }),
+      order: ["places", "mood", "people", "food", "uncategorized"],
+      selections: new Map(),
+      itemIds: [],
+      ...NO_PROFILES
+    });
+    expect(steps).toEqual([
+      { kind: "upsert-category", id: "mood", name: "Feel", sortOrder: 1 },
+      { kind: "upsert-category", id: "food", name: "Food", sortOrder: 3, onlyProfileId: KIDS.id },
+      { kind: "upsert-tag", name: "Sunset", categoryId: "food", onlyProfileId: KIDS.id },
+      { kind: "upsert-tag", name: "Beach", categoryId: "food" },
+      { kind: "upsert-tag", name: "Dusk", categoryId: "food" },
+      { kind: "delete-tag", name: "Beach" }
+    ]);
+    expect(steps.filter((step) => "onlyProfileId" in step)).toHaveLength(2);
+  });
+
+  it("sends a held Show in after the catalog's changes and before the item tags, naming a tag by its final name", () => {
+    const toKids = { showsInNewProfiles: false, profileIds: [KIDS.id] };
+    const steps = planTagEdits({
+      model: MODEL,
+      pending: pending({
+        renameTags: new Map([["beach", { oldName: "Beach", newName: "Shore", newCategoryId: null }]]),
+        deleteTags: new Map([["calm", { name: "Calm" }]]),
+        tagShowIn: new Map([["shore", { name: "shore", choice: toKids }]]),
+        categoryShowIn: new Map([["people", toKids]])
+      }),
+      order: ORDER,
+      selections: new Map([["bob", { action: "remove" as const, name: "Bob" }]]),
+      itemIds: ["item-1"],
+      profiles: PROFILES,
+      newProfiles: NEW_PROFILES,
+      clientId: "client-1"
+    });
+    expect(steps.map((step) => step.kind)).toEqual(["rename-tag", "delete-tag", "set-visibility", "set-visibility", "apply-item-tags"]);
+    expect(steps.filter((step) => step.kind === "set-visibility").map((step) => step.request)).toEqual([
+      { kind: "category", id: "people", showsInNewProfiles: false, profileIds: [KIDS.id], clientId: "client-1" },
+      { kind: "tag", id: "Shore", showsInNewProfiles: false, profileIds: [KIDS.id], clientId: "client-1" }
+    ]);
+  });
+
+  it("sends a new tag's or category's held Show in only when it differs from its creation answer's", () => {
+    const plan = (choice: { showsInNewProfiles: boolean; profileIds: string[] }) =>
+      planTagEdits({
+        model: MODEL,
+        pending: pending({
+          upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3, onlyProfileId: KIDS.id }]]),
+          upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "food", onlyProfileId: KIDS.id }]]),
+          tagShowIn: new Map([["sunset", { name: "Sunset", choice }]]),
+          categoryShowIn: new Map([["food", choice]])
+        }),
+        order: ["places", "mood", "people", "food", "uncategorized"],
+        selections: new Map(),
+        itemIds: [],
+        profiles: PROFILES,
+        newProfiles: NEW_PROFILES,
+        clientId: "client-1"
+      }).map((step) => step.kind);
+    expect(plan({ showsInNewProfiles: false, profileIds: [KIDS.id] })).toEqual(["upsert-category", "upsert-tag"]);
+    expect(plan({ showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] })).toEqual([
+      "upsert-category",
+      "upsert-tag",
+      "set-visibility",
+      "set-visibility"
     ]);
   });
 
@@ -508,6 +737,24 @@ describe("saving", () => {
     });
     expect(tagSaveRequest({ kind: "delete-category", categoryId: "c" }).body).toEqual({ categoryId: "c", newCategoryId: null });
     expect(tagSaveRequest({ kind: "upsert-tag", name: "T", categoryId: "" }).body).toEqual({ name: "T", categoryId: "" });
+    expect(tagSaveRequest({ kind: "upsert-tag", name: "T", categoryId: "c", onlyProfileId: "kids" }).body).toEqual({
+      name: "T",
+      categoryId: "c",
+      onlyProfileId: "kids"
+    });
+    expect(tagSaveRequest({ kind: "upsert-category", id: "c", name: "C", sortOrder: 2, onlyProfileId: "kids" }).body).toEqual({
+      id: "c",
+      name: "C",
+      sortOrder: 2,
+      onlyProfileId: "kids"
+    });
+    const request = { kind: "category" as const, id: "c", showsInNewProfiles: true, profileIds: [], clientId: "client-1" };
+    expect(tagSaveRequest({ kind: "set-visibility", request })).toEqual({
+      path: "/api/profiles/visibility",
+      body: request,
+      label: "Category visibility update"
+    });
+    expect(tagSaveRequest({ kind: "set-visibility", request: { ...request, kind: "tag" } }).label).toBe("Tag visibility update");
     expect(tagSaveRequest({ kind: "rename-tag", oldName: "A", newName: "B", newCategoryId: null })).toMatchObject({
       path: "/api/tag-editor/rename-tag",
       label: "Tag rename"
@@ -523,5 +770,25 @@ describe("saving", () => {
     expect(autoTagAppliedFromResponse({ applied: [{ tagName: "S", changedItemIds: ["i"] }] })).toEqual([{ tagName: "S", changedItemIds: ["i"] }]);
     expect(autoTagAppliedFromResponse({ Applied: [{ TagName: "S", ChangedItemIds: ["i"] }] })).toEqual([{ tagName: "S", changedItemIds: ["i"] }]);
     expect(autoTagAppliedFromResponse(null)).toEqual([]);
+  });
+});
+
+describe("tagsByCategory", () => {
+  it("lists every category with its tags by name, matching a tag's category id ignoring case and no id as Uncategorized", () => {
+    const categories = [
+      { id: "places", name: "Places", sortOrder: 0 },
+      { id: "empty", name: "Empty", sortOrder: 1 },
+      { id: "uncategorized", name: "Uncategorized", sortOrder: Number.MAX_SAFE_INTEGER }
+    ];
+    const tags = [
+      { name: "Paris", categoryId: "PLACES" },
+      { name: "Alps", categoryId: "places" },
+      { name: "Loose", categoryId: "" }
+    ];
+    expect(tagsByCategory(categories, tags).map(({ category, names }) => [category.id, names])).toEqual([
+      ["places", ["Alps", "Paris"]],
+      ["empty", []],
+      ["uncategorized", ["Loose"]]
+    ]);
   });
 });

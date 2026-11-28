@@ -275,12 +275,13 @@ export function createLibrary(options: LibraryOptions): Library {
   const gridZoom = signal<GridZoomFigures | null>(null);
   /** Ends the zoom figures' stay after a zoom settles. */
   let gridZoomTimer: ReturnType<typeof setTimeout> | null = null;
-  // The sources it counts out of are the active profile's, as the Filter tab lists them.
+  // The sources it counts out of are the active profile's, as the Filter tab lists them, and the tags it counts those it
+  // shows.
   const filterSummary = computed(() => {
     const sources = store.sources.value;
-    return filterSummaryParts(store.appliedFilter.value, sources && profileSources(sources, store.profileSourceIds.value));
+    return filterSummaryParts(store.shownApplied.value, sources && profileSources(sources, store.profileSourceIds.value));
   });
-  const randomLine = computed(() => randomLineText(store.randomOptions.value, spreadCategories(tagCatalog.catalog.value)));
+  const randomLine = computed(() => randomLineText(store.randomOptions.value, spreadCategories(tagCatalog.catalog.value, store.profileHidden.value)));
   const summary = signal<string | null>(null);
   /** How many items the search and the filter match, while the window is ready. */
   const matchCount = signal<number | null>(null);
@@ -912,8 +913,9 @@ export function createLibrary(options: LibraryOptions): Library {
     grid?.setSelection(selection.has);
   });
 
-  // A preset picked in the dropdown, a filter applied from elsewhere, another profile, or new sources for the active
-  // one start the library over. Another profile ends a selection, as another filter does.
+  // A preset picked in the dropdown, a filter applied from elsewhere, another profile, or a change to what the active one
+  // shows, its sources or the tags and categories it hides, start the library over. Another profile ends a selection, as
+  // another filter does.
   const appliedFilterChanged = () => {
     void commitQuery();
     if (serverReady && !store.heldBack.peek()) {
@@ -926,7 +928,7 @@ export function createLibrary(options: LibraryOptions): Library {
     selection.clear();
     appliedFilterChanged();
   });
-  store.on("profileSourcesChanged", appliedFilterChanged);
+  store.on("profileViewChanged", appliedFilterChanged);
   connection.on("serverReady", () => {
     serverReady = true;
     void session.ensureLoaded(store.appliedFilter.peek(), controls.peek());

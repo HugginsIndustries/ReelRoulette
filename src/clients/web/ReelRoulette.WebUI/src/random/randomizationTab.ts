@@ -120,7 +120,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
       cycleView = { kind: "cards", cards: cycleCards(cycle), shuffleOff: !randomOptions.shuffle };
     }
 
-    const listed = spreadCategories(tagCatalog.catalog.value);
+    const listed = spreadCategories(tagCatalog.catalog.value, store.profileHidden.value);
     const categories: CategoryListView = listed
       ? { kind: "list", categories: listed.map((category) => ({ ...category, chosen: randomOptions.spreadCategoryIds.includes(category.id) })) }
       : catalogFailure.value !== null
@@ -206,9 +206,10 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
   // catalog, has new numbers and tags for a tab that shows.
   connection.on("serverReady", reload);
   connection.on("resyncRequired", reload);
-  // The cycle counts the active profile's eligible files, so another profile, or new sources for it, has new numbers.
+  // The cycle counts the active profile's eligible files, so another profile, or a change to what it shows, its sources
+  // or the tags and categories it hides, has new numbers.
   store.on("profileSwitched", () => void loadCycle());
-  store.on("profileSourcesChanged", () => void loadCycle());
+  store.on("profileViewChanged", () => void loadCycle());
   connection.on("stopped", () => {
     stopped = true;
   });

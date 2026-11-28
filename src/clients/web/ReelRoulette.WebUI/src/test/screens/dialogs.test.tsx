@@ -283,6 +283,24 @@ describe("the dialog component", () => {
     expect(openDialogs()).toEqual([]);
   });
 
+  it("a choice offers its two answers, each answering with itself, and Escape answers neither", async () => {
+    const { dialogs } = renderWithDialogs();
+    const question = { message: 'Which profiles show the new tag "Beach"?', choices: ["Only this profile", "All profiles"] as const };
+    const first = dialogs.choose(question);
+    await settle();
+    const choice = top();
+    expect(document.getElementById(choice.getAttribute("aria-labelledby")!)?.textContent).toBe(question.message);
+    expect(new Set(Array.from(choice.querySelectorAll("button")).map((button) => button.textContent))).toEqual(new Set(question.choices));
+    await press(buttonIn(choice, "Only this profile"));
+    await expect(first).resolves.toBe("Only this profile");
+
+    const second = dialogs.choose(question);
+    await settle();
+    await escape();
+    await expect(second).resolves.toBeNull();
+    expect(openDialogs()).toEqual([]);
+  });
+
   it("a confirmation the browser cancels or closes, as Android's back gesture does, answers Cancel", async () => {
     const { dialogs } = renderWithDialogs();
     const cancelled = dialogs.confirm({ message: "Discard changes?", confirmLabel: "Discard", danger: true });

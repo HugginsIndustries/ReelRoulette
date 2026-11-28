@@ -41,6 +41,7 @@ import {
   KIDS_PROFILE,
   MAIN_PROFILE,
   profileList,
+  TRAVEL_PROFILE,
   rememberedFilter,
   useStylesheet,
   type MountedPage
@@ -141,6 +142,7 @@ const SAVE_PATHS = [
   "/api/tag-editor/upsert-tag",
   "/api/tag-editor/rename-tag",
   "/api/tag-editor/delete-tag",
+  "/api/profiles/visibility",
   "/api/tag-editor/apply-item-tags",
   "/api/autotag/apply"
 ];
@@ -2396,6 +2398,426 @@ describe("a profile's own default filter", () => {
     await settle();
     await waitFor(() => expect(libraryQueries(server).at(-1).filterState.selectedTags).toEqual([]));
     expect(selectedPresetLabel()).toBe("None");
+  });
+});
+
+describe("profiles", () => {
+  /** Kids, showing every source, hides Mood, and Bob and Loose by their own visibility. */
+  const KIDS: Profile = {
+    ...KIDS_PROFILE,
+    followsAllSources: true,
+    sourceIds: [],
+    hiddenCategoryIds: ["cat-mood"],
+    hiddenTags: ["Bob", "Loose"]
+  };
+
+  /** Mounts the page on `active`, the device's active profile, with `profiles` as the list, and opens the Tags tab. */
+  async function mountIn(
+    active: Profile,
+    profiles: Profile[] = [MAIN_PROFILE, KIDS],
+    setup?: (server: FakeServer, tags: FakeTags) => void
+  ): Promise<TagPage> {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: active.id, name: active.name }));
+    const mounted = await mountTags({
+      setup: (server, tags) => {
+        server.on("GET", "/api/profiles", () => json(profileList(profiles)));
+        setup?.(server, tags);
+      }
+    });
+    await openEditor();
+    return mounted;
+  }
+
+  const count = (title: string) => category(title).querySelector<HTMLElement>(".category-count")!;
+  const dot = (title: string) => category(title).querySelector<HTMLElement>(".category-dot")!;
+
+  /** The creation question on top, or null while it isn't asked. */
+  function findQuestion(): HTMLDialogElement | null {
+    const top = appDialogs().at(-1);
+    return top && top.getAttribute("role") === "alertdialog" && within(top).queryByRole("button", { name: "All profiles" }) ? top : null;
+  }
+
+  function question(): HTMLDialogElement {
+    const found = findQuestion();
+    if (!found) {
+      throw new Error("The creation question isn't asked.");
+    }
+    return found;
+  }
+
+  function questionMessage(): string {
+    return document.getElementById(question().getAttribute("aria-labelledby")!)?.textContent ?? "";
+  }
+
+  async function answerQuestion(label: "Only this profile" | "All profiles"): Promise<void> {
+    await press(dialogButton(question(), label));
+  }
+
+  async function escapeQuestion(): Promise<void> {
+    fireEvent.keyDown(question(), { key: "Escape" });
+    await settle();
+  }
+
+  /** A Show in checkbox in the dialog: a profile's, by its name, or "Profiles added later". */
+  function showIn(dialog: HTMLElement, name: string): HTMLInputElement {
+    return within(dialog).getByRole("checkbox", { name: new RegExp(`${name}$`) }) as HTMLInputElement;
+  }
+
+  async function toggleShowIn(dialog: HTMLElement, name: string): Promise<void> {
+    await click(showIn(dialog, name));
+  }
+
+  /** The Show in boxes checked in the dialog, by name. */
+  function showInChecked(dialog: HTMLElement): Record<string, boolean> {
+    return Object.fromEntries(["Kids", "Travel", "Profiles added later"].map((name) => [name, showIn(dialog, name).checked]));
+  }
+
+  it("leave out what the profile hides once the profile list comes, after the tags have shown", async () => {
+    let answer: (response: Response) => void = () => {};
+    await mountIn(KIDS, [MAIN_PROFILE, KIDS], (server) => {
+      server.on("GET", "/api/profiles", () => new Promise<Response>((resolve) => (answer = resolve)));
+    });
+    expect(categoryTitles()).toContain("Mood");
+
+    answer(json(profileList([MAIN_PROFILE, KIDS])));
+    await waitFor(() => expect(categoryTitles()).toEqual(["Places", "People"]));
+  });
+
+  it("leave out the categories and tags the profile hides, an item's hidden tags included, and count only the shown ones", async () => {
+    await mountIn(KIDS);
+    expect(categoryTitles()).toEqual(["Places", "People"]);
+    expect(chipNames("Places")).toEqual(["alps", "Beach"]);
+    expect(chipNames("People")).toEqual(["Alice"]);
+    // The playing item has Beach and Bob, which Kids hides.
+    expect([count("Places").hidden, count("Places").textContent]).toEqual([false, "1"]);
+    expect(count("People").hidden).toBe(true);
+  });
+
+  it("show every category and tag in the default profile, whatever another profile hides", async () => {
+    await mountIn(MAIN_PROFILE);
+    expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+    expect(chipNames("People")).toEqual(["Alice", "Bob"]);
+    expect(chipNames("Uncategorized")).toEqual(["Loose"]);
+    expect(optionLabels(footerCategory())).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+  });
+
+  it("follow another device's change to what the profile hides, keeping the unsaved changes", async () => {
+    const { page } = await mountIn(KIDS);
+    await click(chipButton("Alice", "Add"));
+
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, { ...KIDS, hiddenCategoryIds: [], hiddenTags: [] }]), clientId: "another-client" });
+    await settle();
+    expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+    expect(chipNames("People")).toEqual(["Alice", "Bob"]);
+    expect(chipState("Alice").pending).toBe("add");
+    expect(savePending()).toBe(true);
+  });
+
+  it("the new tag's and Edit Tag's category lists leave out the categories the profile hides", async () => {
+    await mountIn(KIDS);
+    expect(optionLabels(footerCategory())).toEqual(["Places", "People", "Uncategorized"]);
+    await editTag("Beach");
+    expect(optionLabels(modalCategory())).toEqual(["Places", "People", "Uncategorized"]);
+  });
+
+  it("a new name a hidden tag or category has is flagged, saying the profile hides it", async () => {
+    await mountIn(KIDS);
+    await typeInto(newTagField(), "calm");
+    expect(fieldProblem(newTagField())).toBe("Use a name no other tag has. A tag this profile hides has it.");
+    expect(addTagButton().disabled).toBe(true);
+    await typeInto(newTagField(), "BOB");
+    expect(fieldProblem(newTagField())).toBe("Use a name no other tag has. A tag this profile hides has it.");
+    await typeInto(newTagField(), "alice");
+    expect(fieldProblem(newTagField())).toBe("Use a name no other tag has.");
+
+    await newCategory();
+    await typeInto(nameField("New Category"), "mood");
+    expect(fieldProblem(nameField("New Category"))).toBe("Use a name no other category has. A category this profile hides has it.");
+    await typeInto(nameField("New Category"), "people");
+    expect(fieldProblem(nameField("New Category"))).toBe("Use a name no other category has.");
+    await press(dialogButton(nameDialog("New Category"), "Cancel"));
+
+    await editCategory("Places");
+    await typeInto(nameField("Edit Category"), "Mood");
+    expect(fieldProblem(nameField("Edit Category"))).toBe("Use a name no other category has. A category this profile hides has it.");
+  });
+
+  it("Add tag asks nothing while the default profile is the only one", async () => {
+    const { tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE]);
+    await addTag("Sunset", "cat-people");
+    expect(findQuestion()).toBeNull();
+    expect(chipNames("People")).toEqual(["Alice", "Bob", "Sunset"]);
+    await newCategory();
+    await typeInto(nameField("New Category"), "Food");
+    await press(dialogButton(nameDialog("New Category"), "Save"));
+    expect(appDialogs()).toEqual([]);
+    expect(categoryTitles()).toContain("Food");
+    await save();
+    expect(tags.saves().map((call) => call.body.onlyProfileId)).toEqual([undefined, undefined]);
+  });
+
+  it("Add tag asks which profiles show the new tag, and Save creates it as the answer says", async () => {
+    const { tags } = await mountIn(KIDS);
+    await addTag("Sunset", "cat-people");
+    expect(questionMessage()).toBe('Which profiles show the new tag "Sunset"?');
+    expect(chipNames("People")).toEqual(["Alice"]);
+    await answerQuestion("Only this profile");
+    expect(findQuestion()).toBeNull();
+    expect(chipNames("People")).toEqual(["Alice", "Sunset"]);
+    expect(newTagField().value).toBe("");
+
+    await typeInto(newTagField(), "Dusk");
+    await pressEnter(newTagField());
+    expect(questionMessage()).toBe('Which profiles show the new tag "Dusk"?');
+    await answerQuestion("All profiles");
+    expect(chipNames("People")).toEqual(["Alice", "Dusk", "Sunset"]);
+
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: KIDS.id } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } }
+    ]);
+  });
+
+  it("the creation question's Escape adds nothing and keeps the name in its field", async () => {
+    const { tags } = await mountIn(KIDS);
+    await addTag("Sunset", "cat-people");
+    await escapeQuestion();
+    expect(findQuestion()).toBeNull();
+    expect(chipNames("People")).toEqual(["Alice"]);
+    expect(newTagField().value).toBe("Sunset");
+    expect(savePending()).toBe(false);
+
+    await newCategory();
+    await typeInto(nameField("New Category"), "Food");
+    await press(dialogButton(nameDialog("New Category"), "Save"));
+    await escapeQuestion();
+    expect(appDialogs()).toEqual([]);
+    expect(categoryTitles()).toEqual(["Places", "People"]);
+    expect(savePending()).toBe(false);
+    expect(tags.saves()).toEqual([]);
+  });
+
+  it("Only this profile in the default profile creates the tag for the default profile alone", async () => {
+    const { tags } = await mountIn(MAIN_PROFILE);
+    await addTag("Sunset", "cat-people");
+    await answerQuestion("Only this profile");
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: MAIN_PROFILE.id } }
+    ]);
+  });
+
+  it("a category's New tag in this category asks too, for its category", async () => {
+    const { tags } = await mountIn(KIDS);
+    await openCategoryMenu("People");
+    await pick("New tag in this category");
+    await typeInto(newTagField(), "Sunset");
+    await click(addTagButton());
+    expect(questionMessage()).toBe('Which profiles show the new tag "Sunset"?');
+    await answerQuestion("Only this profile");
+    expect(chipNames("People")).toEqual(["Alice", "Sunset"]);
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: KIDS.id } }
+    ]);
+  });
+
+  it("New Category asks once its dialog closes, and Save creates it as the answer says", async () => {
+    const { tags } = await mountIn(KIDS);
+    await newCategory();
+    await typeInto(nameField("New Category"), "Food");
+    await press(dialogButton(nameDialog("New Category"), "Save"));
+    expect(findNameDialog("New Category")).toBeNull();
+    expect(questionMessage()).toBe('Which profiles show the new category "Food"?');
+    await answerQuestion("Only this profile");
+    expect(categoryTitles()).toEqual(["Places", "People", "Food"]);
+
+    await save();
+    // Its place counts Mood, which Kids hides.
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-category", body: { id: expect.any(String), name: "Food", sortOrder: 3, onlyProfileId: KIDS.id } }
+    ]);
+  });
+
+  it("Edit Tag and Edit Category show Show in only once a second profile exists, as the creation question asks", async () => {
+    await mountIn(MAIN_PROFILE, [MAIN_PROFILE]);
+    await editTag("Beach");
+    expect(within(modal()).queryByText("Show in")).toBeNull();
+    expect(within(modal()).queryByLabelText("Profiles added later")).toBeNull();
+    await click(modalButton("Cancel"));
+    await editCategory("Places");
+    expect(within(nameDialog("Edit Category")).queryByText("Show in")).toBeNull();
+  });
+
+  it("Edit Tag's Show in holds the tag's profiles, enabling Save alone, which sends them", async () => {
+    const { page, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
+    await editTag("Beach");
+    expect(showInChecked(modal())).toEqual({ Kids: true, Travel: true, "Profiles added later": true });
+    expect(within(modal()).getByText("Main shows every tag.")).toBeTruthy();
+    await toggleShowIn(modal(), "Travel");
+    await click(modalButton("Save"));
+    expect(modalOpen()).toBe(false);
+    expect(savePending()).toBe(true);
+    expect(dot("Places").hidden).toBe(false);
+
+    // It opens again on the choice it holds.
+    await editTag("Beach");
+    expect(showInChecked(modal())).toEqual({ Kids: true, Travel: false, "Profiles added later": true });
+    await click(modalButton("Cancel"));
+
+    await save();
+    expect(tags.saves()).toEqual([
+      {
+        path: "/api/profiles/visibility",
+        body: { kind: "tag", id: "Beach", showsInNewProfiles: true, profileIds: [KIDS.id], clientId: page.clientId() }
+      }
+    ]);
+  });
+
+  it("a Show in put back as it was saved holds nothing, and Discard changes drops a held one", async () => {
+    await mountIn(MAIN_PROFILE, [MAIN_PROFILE, { ...KIDS, hiddenTags: ["Beach"] }, TRAVEL_PROFILE]);
+    await editTag("Beach");
+    expect(showInChecked(modal())).toEqual({ Kids: false, Travel: true, "Profiles added later": true });
+    await toggleShowIn(modal(), "Kids");
+    await click(modalButton("Save"));
+    expect(savePending()).toBe(true);
+
+    await editTag("Beach");
+    await toggleShowIn(modal(), "Kids");
+    await click(modalButton("Save"));
+    expect(savePending()).toBe(false);
+
+    await editTag("Beach");
+    await toggleShowIn(modal(), "Profiles added later");
+    await click(modalButton("Save"));
+    expect(savePending()).toBe(true);
+    await click(discardButton());
+    expect(savePending()).toBe(false);
+    await editTag("Beach");
+    expect(showInChecked(modal())).toEqual({ Kids: false, Travel: true, "Profiles added later": true });
+  });
+
+  it("a tag whose held Show in leaves the active profile out stops showing until Discard changes", async () => {
+    await mountIn(KIDS);
+    await editTag("Alice");
+    await toggleShowIn(modal(), "Kids");
+    await click(modalButton("Save"));
+    expect(chipNames("People")).toEqual([]);
+    expect(savePending()).toBe(true);
+    await click(discardButton());
+    expect(chipNames("People")).toEqual(["Alice"]);
+  });
+
+  it("a renamed tag's Show in names it by its new name, after the rename", async () => {
+    const { page, tags } = await mountIn(MAIN_PROFILE);
+    await editTag("Beach");
+    await typeInto(modalName(), "Shore");
+    await toggleShowIn(modal(), "Kids");
+    await click(modalButton("Save"));
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } },
+      { path: "/api/profiles/visibility", body: { kind: "tag", id: "Shore", showsInNewProfiles: true, profileIds: [], clientId: page.clientId() } }
+    ]);
+  });
+
+  it("a new tag starts Show in from its creation answer, and a changed one sends the create, then its Show in", async () => {
+    const { page, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
+    await addTag("Sunset", "cat-people");
+    await answerQuestion("Only this profile");
+    await addTag("Dusk", "cat-people");
+    await answerQuestion("All profiles");
+
+    await editTag("Dusk");
+    expect(showInChecked(modal())).toEqual({ Kids: true, Travel: true, "Profiles added later": true });
+    await click(modalButton("Save"));
+    await editTag("Sunset");
+    expect(showInChecked(modal())).toEqual({ Kids: false, Travel: false, "Profiles added later": false });
+    await toggleShowIn(modal(), "Travel");
+    await click(modalButton("Save"));
+
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: MAIN_PROFILE.id } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } },
+      {
+        path: "/api/profiles/visibility",
+        body: { kind: "tag", id: "Sunset", showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id], clientId: page.clientId() }
+      }
+    ]);
+  });
+
+  it("Edit Category's Show in holds the category's profiles until Save, which sends them", async () => {
+    const { page, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
+    await editCategory("Places");
+    const dialog = nameDialog("Edit Category");
+    expect(showInChecked(dialog)).toEqual({ Kids: true, Travel: true, "Profiles added later": true });
+    expect(within(dialog).getByText("Main shows every category.")).toBeTruthy();
+    await toggleShowIn(dialog, "Kids");
+    await press(dialogButton(dialog, "Save"));
+    expect(savePending()).toBe(true);
+
+    await save();
+    expect(tags.saves()).toEqual([
+      {
+        path: "/api/profiles/visibility",
+        body: { kind: "category", id: "cat-places", showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id], clientId: page.clientId() }
+      }
+    ]);
+  });
+
+  it("a Show in the server refuses says which failed, with its reason", async () => {
+    const { server, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS], (_server, fake) => {
+      fake.failures.set("/api/profiles/visibility", 409);
+      fake.failureReason = "No profile has that id.";
+    });
+    await editTag("Beach");
+    await toggleShowIn(modal(), "Kids");
+    await click(modalButton("Save"));
+    await save();
+    await expectNotice(server, "Tag visibility update failed: No profile has that id.", "Tag visibility update failed (HTTP 409).");
+
+    await editCategory("Places");
+    await toggleShowIn(nameDialog("Edit Category"), "Kids");
+    await press(dialogButton(nameDialog("Edit Category"), "Save"));
+    await save();
+    await expectNotice(server, "Category visibility update failed: No profile has that id.", "Category visibility update failed (HTTP 409).");
+    expect(tags.saves()).toHaveLength(2);
+  });
+
+  it("a drag moves only the dragged category, the hidden ones keeping their order, and two drags apply in turn", async () => {
+    const { tags } = await mountIn(KIDS, [MAIN_PROFILE, KIDS], (_server, fake) => {
+      fake.model.categories.push({ id: "cat-food", name: "Food", sortOrder: 3 });
+    });
+    expect(categoryTitles()).toEqual(["Places", "People", "Food"]);
+    await dragCategory("Food", -2);
+    expect(categoryTitles()).toEqual(["Food", "Places", "People"]);
+    await dragCategory("People", -2);
+    expect(categoryTitles()).toEqual(["People", "Food", "Places"]);
+
+    await save();
+    // In the full order Places, Mood, People, Food, where Kids hides Mood, Food goes right before Places, then People right
+    // before Food, so Mood, which keeps its order among the rest, ends up last: People, Food, Places, Mood. Moving the
+    // shown categories among the places they held would keep Mood second.
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-category", body: { id: "cat-people", name: "People", sortOrder: 0 } },
+      { path: "/api/tag-editor/upsert-category", body: { id: "cat-food", name: "Food", sortOrder: 1 } },
+      { path: "/api/tag-editor/upsert-category", body: { id: "cat-places", name: "Places", sortOrder: 2 } },
+      { path: "/api/tag-editor/upsert-category", body: { id: "cat-mood", name: "Mood", sortOrder: 3 } }
+    ]);
+  });
+
+  it("saving the item's tags leaves the tags the profile hides on it", async () => {
+    const { tags } = await mountIn(KIDS);
+    await click(chipButton("Alice", "Add"));
+    await click(chipButton("Beach", "Remove"));
+    await save();
+    await expectSaved();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTags: ["Alice"], removeTags: ["Beach"] } }
+    ]);
+    expect(tags.model.items[0]!.tags).toEqual(["Bob", "Alice"]);
   });
 });
 

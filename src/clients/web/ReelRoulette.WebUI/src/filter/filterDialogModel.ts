@@ -1,4 +1,5 @@
 import { compareTagNames } from "../library/tagNameOrder";
+import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { categoriesWithTags } from "../tags/tagEditorModel";
 import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
 import {
@@ -417,6 +418,14 @@ export const DATE_YEARS_PROBLEM = `Choose a date from ${EARLIEST_DAY.slice(0, 4)
 /** A preset name another preset has, ignoring case. */
 export const PRESET_NAME_PROBLEM = "Use a name no other preset has.";
 
+/** A preset name only a preset the active profile hides has, which the tab doesn't list. */
+export const HIDDEN_PRESET_NAME_PROBLEM = "Use a name no other preset has. A preset this profile hides has it.";
+
+/** Whether the active profile shows a preset, by id. */
+export type PresetShown = (id: string) => boolean;
+
+const everyPresetShown: PresetShown = () => true;
+
 /**
  * Why Add Preset and Update are disabled while the filter is the profile's default one or the built-in one, which no
  * preset may hold.
@@ -427,6 +436,12 @@ export const DEFAULT_FILTER_PRESET_REASON = "Choose a filter to save as a preset
 export function sharedFilterReason(name: string): string {
   return `Preset "${name}" already has this filter.`;
 }
+
+/**
+ * Why Add Preset and Update are disabled in a profile while a preset it hides has the filter as the server would
+ * store it, which it refuses, without naming the hidden preset.
+ */
+export const HIDDEN_PRESET_FILTER_REASON = "A preset this profile hides already has this filter.";
 
 /** Why Update on None, which writes into the profile's default filter, is disabled while the filter is that one. */
 export const DEFAULT_FILTER_ALREADY_REASON = "This is the default filter already.";
@@ -477,14 +492,28 @@ function dateRangeProblems(range: DateRangeDraft): { from: FieldProblem | null; 
 }
 
 /**
+ * The problem of a name another preset than the one with `ownId` has, ignoring case, or null. Every preset counts, those
+ * the active profile hides included, and a name only a hidden one has says so, since the tab doesn't list it.
+ */
+function takenPresetNameProblem(name: string, presets: readonly PresetRow[], ownId: string | null, shown: PresetShown): FieldProblem | null {
+  const taken = presets.filter((row) => row.id !== ownId && namesEqualIgnoringCase(row.name, name));
+  if (taken.length === 0) {
+    return null;
+  }
+  return { message: taken.some((row) => shown(row.id)) ? PRESET_NAME_PROBLEM : HIDDEN_PRESET_NAME_PROBLEM };
+}
+
+/**
  * Each field's problem, or null while its value is valid. An empty duration is valid: it means no limit. An empty date
- * of a custom range is flagged. The sources, which the draft's checkboxes follow, say which sources count.
+ * of a custom range is flagged. The sources, which the draft's checkboxes follow, say which sources count. The new
+ * preset name is checked against every preset, `shown` saying which ones the active profile shows.
  */
 export function filterFieldProblems(
   draft: GeneralDraft,
   sources: readonly FilterSource[],
   newPresetName: string,
-  presets: readonly PresetRow[]
+  presets: readonly PresetRow[],
+  shown: PresetShown = everyPresetShown
 ): Record<FilterField, FieldProblem | null> {
   const name = newPresetName.trim();
   const bothOnly =
@@ -501,25 +530,18 @@ export function filterFieldProblems(
     addedTo: added.to,
     createdFrom: created.from,
     createdTo: created.to,
-    newPresetName: !name
-      ? EMPTY_FIELD
-      : presets.some((row) => namesEqualIgnoringCase(row.name, name))
-        ? { message: PRESET_NAME_PROBLEM }
-        : null
+    newPresetName: !name ? EMPTY_FIELD : takenPresetNameProblem(name, presets, null, shown)
   };
 }
 
 /**
  * The problem of the name typed in Edit Preset for the preset with `id`, or null while it is valid: empty, or another
- * preset's name, ignoring case. The preset's own name is valid, in any case.
+ * preset's name, ignoring case, a preset the active profile hides included, as `shown` says. The preset's own name is
+ * valid, in any case.
  */
-export function editPresetNameProblem(text: string, presets: readonly PresetRow[], id: string): FieldProblem | null {
+export function editPresetNameProblem(text: string, presets: readonly PresetRow[], id: string, shown: PresetShown = everyPresetShown): FieldProblem | null {
   const name = text.trim();
-  if (!name) {
-    return EMPTY_FIELD;
-  }
-  const taken = presets.some((row) => row.id !== id && namesEqualIgnoringCase(row.name, name));
-  return taken ? { message: PRESET_NAME_PROBLEM } : null;
+  return name ? takenPresetNameProblem(name, presets, id, shown) : EMPTY_FIELD;
 }
 
 /** Names in quotes, as `"A" and "B"` or `"A", "B", and "C"`. */
@@ -578,13 +600,16 @@ export function toggleFilterTag(filter: FilterState, tag: string, action: TagChi
 
 /**
  * The Tags tab's categories by sort order and then name, each with its tags by name; categories without tags
- * are left out. Filter tags the catalog does not have come last, in an Uncategorized row.
+ * are left out. Filter tags the catalog does not have come last, in an Uncategorized row. In a profile, the categories
+ * and tags it hides, `hidden`, are left out, and a filter's tag the catalog has but the profile hides isn't one the
+ * catalog doesn't have.
  */
 export function filterTagCategories(
   model: FilterTagModel | null,
   filter: FilterState,
   expanded: ReadonlySet<string>,
-  applied: FilterState = filter
+  applied: FilterState = filter,
+  hidden: ProfileHidden | null = null
 ): FilterTagCategory[] {
   const chip = (name: string): FilterTagChip => ({
     name,
@@ -604,12 +629,13 @@ export function filterTagCategories(
     };
   };
 
+  const catalog = { categories: model?.categories || [], tags: model?.tags || [] };
+  const catalogNames = new Set(
+    categoriesWithTags(catalog.categories, catalog.tags).flatMap(({ names }) => names.map((name) => String(name).toLowerCase()))
+  );
+  const shown = shownCatalog(catalog, hidden);
   const blocks: FilterTagCategory[] = [];
-  const catalogNames = new Set<string>();
-  for (const { category, names } of categoriesWithTags(model?.categories || [], model?.tags || [])) {
-    for (const name of names) {
-      catalogNames.add(String(name).toLowerCase());
-    }
+  for (const { category, names } of categoriesWithTags(shown.categories, shown.tags)) {
     const collapseKey = String(category.id ?? "");
     blocks.push({
       id: category.id,
