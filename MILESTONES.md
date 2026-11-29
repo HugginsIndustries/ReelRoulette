@@ -268,6 +268,7 @@ Last milestone completed: M12n7
 - After the spot check, the header no longer changes while admin shows, the tabs' own line below 560 px and the 104 px top-popup offset are gone, and popups at an overlay's top sit under its bar, clear of the safe area.
 - After the spot check, the code that served only admin's bell and jump links is gone: the bell's bar variant and its list inside admin, light dismiss's option for a popover inside a dialog, and `.btn-pill`.
 - After the spot check, `npm run verify` passed, 109 files and 2,889 tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
+- The user's spot check on main at `234494f1` passed: admin opened from the header as an overlay over the player, with the Admin and Activity tabs and Close, closed with Close and Escape, a popup shown inside admin was in the player's bell list once admin closed, and a Control setting saved.
 
 #### Layout slice
 
@@ -312,6 +313,7 @@ Last milestone completed: M12n7
 - On the finished branch, `npm run verify` passed, 109 files and 2,890 tests, `dotnet test ReelRoulette.sln` passed, 829 Core and 19 ServerApp tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
 - The mockup already showed Edit Layout as approved; its Testing suite starts taller, 23 steps to the app's 17, since its scenarios carry Testing Suite Overhaul's placeholder lines.
 - The release checks are in the testing checklist's Release Specific section, and `CONTEXT.md` and `CHANGELOG.md` describe Edit Layout.
+- The user's spot check on main at `234494f1` passed: Edit Layout's hint and Reset Layout showed under admin's bar, and a card moved to another column.
 
 #### Release checks
 
