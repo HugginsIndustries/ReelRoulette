@@ -13,7 +13,7 @@
   --icon-foreground: #ffffff;
   --icon-hover-opacity: 0.75;
   --icon-pressed-opacity: 0.55;
-  --icon-disabled-opacity: 0.45;
+  --disabled-opacity: 0.45;
   --page-bg: #1a1a1a;
   --page-fg: #e0e0e0;
   --panel-border: #444444;
@@ -138,7 +138,7 @@ body {
 }
 .icon-btn:hover:not(:disabled) { opacity: var(--icon-hover-opacity); }
 .icon-btn:active:not(:disabled) { opacity: var(--icon-pressed-opacity); }
-.icon-btn:disabled { opacity: var(--icon-disabled-opacity); cursor: default; }
+.icon-btn:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .icon-btn.active { color: var(--huggins-orange); }
 a.icon-btn { text-decoration: none; }
 /* An icon button with a smaller icon, such as a profile row's Edit, and a smaller one, such as a popup's Dismiss or a
@@ -168,21 +168,24 @@ a.icon-btn { text-decoration: none; }
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) { background: var(--control-bg-hover); }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .btn.has-pending { color: var(--huggins-orange); }
 .ctl { padding: 0 10px; min-width: 0; }
+.ctl:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 /* A text button's icon, beside its label. */
 .btn .material-symbol-icon:not(.btn-problem) { font-size: 20px; }
-/* A smaller text button, such as those in the notifications and profile lists' head and foot. */
-.btn-small { min-height: 36px; padding: 4px 10px; font-size: 0.9rem; }
+/* A smaller text button and dropdown, such as the notifications and profile lists' buttons and the Filter tab's
+   only-or-excluded and match mode dropdowns. */
+.btn-small, .ctl-small { min-height: 36px; font-size: 1rem; }
+.btn-small { padding: 4px 10px; }
+.ctl-small { padding: 0 8px; }
 /* A shorter field and button, such as the pairing prompt's. */
 .btn-compact, .ctl-compact { min-height: 38px; }
 /* A field and button the height of the Library tab's Filters and Random lines, such as its search, Sort, and preset
    dropdown: a height every browser keeps, rather than a minimum, which Safari ignores on a dropdown. Their text stays
    16 px, since Safari on iOS zooms the page into a field with smaller text when it is focused, and only their padding
-   shrinks. They dim to half while disabled. */
+   shrinks. */
 .btn-line, .ctl-line { height: var(--library-line-height); min-height: 0; padding-top: 0; padding-bottom: 0; }
-.btn-line:disabled, .ctl-line:disabled { opacity: 0.5; cursor: not-allowed; }
 /* A dropdown kept wide enough for its longest choice, such as the popups' Position. */
 .ctl-wide { min-width: 12rem; }
 input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
@@ -365,8 +368,6 @@ input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
 /* A filter's row: Favorites' or Blacklisted's checkbox and only-or-excluded dropdown, or Min Rating's label and stars. */
 .mode-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .mode-row > label { display: flex; align-items: center; gap: 8px; min-width: 7.5rem; }
-.mode-select { min-height: 36px; padding: 0 8px; }
-.mode-select:disabled { opacity: 0.5; }
 /* Min Rating: its label, then the stars beside it, wrapping under the label on a screen too narrow for both. */
 .min-rating-row { flex-wrap: wrap; }
 .min-rating-row .rating { margin-left: 0; }
@@ -686,7 +687,7 @@ html.hide-mock .mock-small:not(.mock-keep) { display: none !important; }
 .menu-item .material-symbol-icon { font-size: 20px; }
 @media (hover: hover) { .menu-item:hover:not(:disabled) { background: rgba(127, 127, 127, 0.16); } }
 /* An item that applies but can't act now is disabled, with its reason as its tooltip. */
-.menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.menu-item:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .menu-danger { color: var(--error); }
 .menu-rule { border: 0; border-top: 1px solid var(--surface-border); margin: 4px 0; }
 /* A context menu opens at the pointer, placed by script inside the window, over the panel, the popups, and the

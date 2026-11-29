@@ -12,7 +12,7 @@
   --icon-foreground: #ffffff;
   --icon-hover-opacity: 0.75;
   --icon-pressed-opacity: 0.55;
-  --icon-disabled-opacity: 0.45;
+  --disabled-opacity: 0.45;
   --page-bg: #1a1a1a;
   --page-fg: #e0e0e0;
   --panel-border: #444444;
@@ -303,7 +303,7 @@ input, progress, meter { accent-color: var(--huggins-orange); }
 }
 /* An action that a field which may sit empty, while it is empty, or a problem in a field right next to it, disables. */
 .held-action:disabled {
-  opacity: 0.45;
+  opacity: var(--disabled-opacity);
   cursor: not-allowed;
 }
 
@@ -404,7 +404,7 @@ html.theme-light .app-dialog {
   }
 }
 .menu-item:disabled {
-  opacity: 0.45;
+  opacity: var(--disabled-opacity);
   cursor: not-allowed;
 }
 .menu-danger {
@@ -456,7 +456,7 @@ html.theme-light .app-dialog {
 }
 .icon-btn:hover:not(:disabled) { opacity: var(--icon-hover-opacity); }
 .icon-btn:active:not(:disabled) { opacity: var(--icon-pressed-opacity); }
-.icon-btn:disabled { opacity: var(--icon-disabled-opacity); cursor: default; }
+.icon-btn:disabled { opacity: var(--disabled-opacity); cursor: default; }
 /* An icon button with a smaller icon, such as a profile row's Edit, and a smaller one, such as a popup's Dismiss or a
    category's Select all and Select none in the profile dialog. */
 .icon-btn-medium .material-symbol-icon { font-size: 24px; }
@@ -486,22 +486,25 @@ html.theme-light .app-dialog {
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) { background: var(--control-bg-hover); }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .btn.has-pending { color: var(--huggins-orange); }
 .btn-danger { color: var(--error); }
 .ctl { padding: 0 10px; min-width: 0; }
+.ctl:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 /* A text button's icon, beside its label. */
 .btn .material-symbol-icon:not(.btn-problem) { font-size: 20px; }
-/* A smaller text button, such as those in the notifications and profile lists' head and foot. */
-.btn-small { min-height: 36px; padding: 4px 10px; font-size: 0.9rem; }
+/* A smaller text button and dropdown, such as the notifications and profile lists' buttons and the Filter tab's
+   only-or-excluded and match mode dropdowns. */
+.btn-small, .ctl-small { min-height: 36px; font-size: 1rem; }
+.btn-small { padding: 4px 10px; }
+.ctl-small { padding: 0 8px; }
 /* A shorter field and button, such as the pairing prompt's. */
 .btn-compact, .ctl-compact { min-height: 38px; }
 /* A field and button the height of the Library tab's Filters and Random lines, such as its search, Sort, and preset
    dropdown: a height every browser keeps, rather than a minimum, which Safari ignores on a dropdown. Their text stays
    16 px, since Safari on iOS zooms the page into a field with smaller text when it is focused, and only their padding
-   shrinks. They dim to half while disabled. */
+   shrinks. */
 .btn-line, .ctl-line { height: var(--library-line-height); min-height: 0; padding-top: 0; padding-bottom: 0; }
-.btn-line:disabled, .ctl-line:disabled { opacity: 0.5; cursor: not-allowed; }
 /* A dropdown kept wide enough for its longest choice, such as the popups' Position. */
 .ctl-wide { min-width: 12rem; }
 input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
@@ -525,7 +528,7 @@ input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
 
 .icon-glyph-button:disabled,
 .icon-glyph-toggle:disabled {
-  opacity: var(--icon-disabled-opacity);
+  opacity: var(--disabled-opacity);
 }
 
 .icon-glyph-toggle.active {
@@ -722,7 +725,7 @@ body {
 .app-dialog.profile-dialog.has-tabs { height: min(620px, calc(100dvh - 32px)); overflow: hidden; }
 .profile-dialog.has-tabs .dialog-body { height: 100%; }
 .profile-dialog .profile-tabstrip { display: flex; gap: 0; flex: 0 0 auto; margin-bottom: 6px; overflow-x: auto; scrollbar-width: none; }
-.profile-dialog .text-tab { flex: 0 0 auto; padding: 0 10px; }
+.profile-dialog .text-tab { flex: 0 0 auto; }
 .profile-pages { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -14px; padding: 2px 14px 6px; }
 .profile-page { display: flex; flex-direction: column; gap: 8px; }
 .profile-page[hidden] { display: none; }
@@ -751,14 +754,14 @@ body {
 .profile-sources { border: 0; margin: 0; padding: 0; min-width: 0; }
 .profile-sources .setting-sub { margin: 0 0 0 26px; gap: 0; }
 .profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
-.profile-sources:disabled label { opacity: 0.55; }
+.profile-sources:disabled label { opacity: var(--disabled-opacity); }
 /* Tags: each category, its tags greyed while it is off, and Presets: one checkbox each. */
 /* A category's name, then its own Select all and Select none for its tags, a check and an X. */
 .profile-tag-head { display: flex; align-items: center; gap: 4px; }
 .profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
 .profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
-.profile-tag-grid:disabled { opacity: 0.45; }
+.profile-tag-grid:disabled { opacity: var(--disabled-opacity); }
 .profile-check-list { display: flex; flex-direction: column; }
 /* Select all and Select none, above the Tags and Presets pages' boxes. */
 .profile-check-all { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -945,7 +948,7 @@ html.theme-light .ambient canvas {
   --track-h: 6px;
   --knob: 16px;
 }
-.slider-wrap:has(> .player-slider:disabled) { opacity: var(--icon-disabled-opacity); }
+.slider-wrap:has(> .player-slider:disabled) { opacity: var(--disabled-opacity); }
 /* The track: orange up to the value, light gray on to a pointer ahead of it, and dark gray after, as parts of its length
    (--fill and --preview, from 0 to 1, set on the slider's wrapper). */
 .slider-track {
@@ -1579,8 +1582,11 @@ html.theme-light .autotag-overlay { background: rgba(248, 249, 252, 0.98); }
 /* A choice's own field, under it, which shows only while it is chosen, such as Manual's target. */
 .setting-sub { display: grid; gap: 4px; margin: 0 0 6px 26px; }
 .setting-sub[hidden] { display: none; }
-.setting-fields:disabled, .choice-row label:has(input:disabled) { opacity: 0.55; }
-.setting-fields:disabled .choice-row label:has(input:disabled) { opacity: 1; }
+/* A disabled group dims as one, so a disabled control or label in it doesn't dim again. */
+.setting-fields:disabled, .choice-row label:has(input:disabled) { opacity: var(--disabled-opacity); }
+.setting-fields:disabled .choice-row label:has(input:disabled),
+.setting-fields:disabled .btn:disabled,
+.setting-fields:disabled .ctl:disabled { opacity: 1; }
 #settings-popup-position { justify-self: start; }
 /* The Randomization tab's cycle card, under its heading, and Remember plays for, as wide as Popup position. */
 .cycle-body { padding-top: 4px; }
@@ -1709,8 +1715,6 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
    Rating's label and stars. */
 .mode-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .mode-row > label { display: flex; align-items: center; gap: 8px; min-width: 7.5rem; }
-.mode-select { min-height: 36px; padding: 0 8px; }
-.mode-select:disabled { opacity: 0.5; }
 /* Min Rating: its label, then the stars beside it, wrapping under the label on a screen too narrow for both. */
 .min-rating-row { flex-wrap: wrap; }
 .min-rating-row .rating { margin-left: 0; }
@@ -1731,7 +1735,6 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 /* iOS centers a date field's text; the app's fields start theirs at the left. */
 .date-field::-webkit-date-and-time-value { text-align: left; }
 .new-preset-field { flex: 1 1 180px; }
-.filter-local-mode { min-height: 36px; font-size: 0.85rem; }
 /* Its icon buttons, as the Tags tab's: Apply turns orange and shows the unsaved-changes dot while there are changes.
    Its gap is the Tags tab footer's, so Discard changes and Apply sit where its Discard changes and Save do. */
 .filter-dialog-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: 0 0 auto; }
@@ -1762,7 +1765,7 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 }
 .drag-handle .material-symbol-icon { font-size: 26px; }
 .drag-handle:hover:not(:disabled) { color: var(--icon); }
-.drag-handle:disabled { opacity: 0.3; cursor: not-allowed; color: var(--muted-fg); }
+.drag-handle:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; color: var(--muted-fg); }
 .is-dragging .drag-handle { cursor: grabbing; color: var(--huggins-orange); }
 .tag-category.is-dragging,
 .filter-preset-row.is-dragging {
@@ -2135,7 +2138,7 @@ body.sorting * {
   pointer-events: none;
 }
 .library-preset-field:has(> .ctl:disabled) .library-preset-label {
-  opacity: 0.5;
+  opacity: var(--disabled-opacity);
 }
 .library-controls.is-collapsed,
 .library-line.is-collapsed {
@@ -2330,15 +2333,6 @@ html.theme-light .panel {
 .panel-tabs-spacer {
   flex: 1;
 }
-.panel-close {
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--icon);
-  cursor: pointer;
-}
 .panel-page {
   flex: 1;
   min-height: 0;
@@ -2423,8 +2417,7 @@ body.short-screen .fullscreen-stage:not(.covers-player):not(.fullscreen-pseudo):
 body.short-screen .panel-tabs {
   padding: 2px 6px;
 }
-body.short-screen .panel-tab,
-body.short-screen .panel-close {
+body.short-screen .panel-tab {
   width: 40px;
   height: 40px;
   min-width: 40px;

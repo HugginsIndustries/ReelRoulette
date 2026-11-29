@@ -117,7 +117,7 @@ function PanelTabs() {
         })}
       </div>
       <span class="panel-tabs-spacer"></span>
-      <button type="button" id="panel-close-btn" class="icon-glyph-base icon-glyph-button panel-close" aria-label="Close panel" title="Close" onClick={() => void panel.close()}>
+      <button type="button" id="panel-close-btn" class="icon-btn" aria-label="Close panel" title="Close" onClick={() => void panel.close()}>
         <span class="material-symbol-icon">close</span>
       </button>
     </div>

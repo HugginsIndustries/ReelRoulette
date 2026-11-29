@@ -936,7 +936,7 @@ ReelRoulette is a thin-client, API-first system:
     - A filter keeps the choice, never resolved dates, and the WebUI reads a stored range as the server does, locked to `shared/fixtures/filter-date-ranges.json`.
 - Tags:
   - Global AND/OR across categories.
-  - Per-category AND/OR in a select named "Match mode for {category}", where ALL (AND) stores no entry, as a category without one matches all its tags, and a filter read from the server or the device drops its AND entries.
+  - Per-category AND/OR in a select named "Match mode for {category}", reading "AND" and "OR" as Combine categories using does, where AND stores no entry, as a category without one matches all its tags, and a filter read from the server or the device drops its AND entries.
   - Include/exclude tri-state chips from `POST /api/tag-editor/model`.
   - With no tags it says "No tags yet. Add them in the Tags tab."
 - Presets:

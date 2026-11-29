@@ -1597,7 +1597,8 @@ describe("controls", () => {
     });
     await openLibrary();
     expect([presetSelect().disabled, selectedPresetLabel()]).toEqual([true, "Error loading presets"]);
-    expect(currentStyle(presetSelect().parentElement!.querySelector(".library-preset-label")!).opacity).toBe("0.5");
+    const label = presetSelect().parentElement!.querySelector(".library-preset-label")!;
+    expect([currentStyle(presetSelect()).opacity, currentStyle(label).opacity]).toEqual(["0.45", "0.45"]);
   });
 
   it("give the preset dropdown, search, and Sort 16 px text, so iOS doesn't zoom in when one takes focus", async () => {

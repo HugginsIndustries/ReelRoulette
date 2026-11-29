@@ -357,7 +357,7 @@ function FlagFilterRow({
   const select = (
     <select
       {...validation}
-      class="ctl mode-select"
+      class="ctl ctl-small"
       id={`${flag.id}-mode`}
       aria-label={`${flag.label} filter`}
       value={draft[flag.choice]}
@@ -553,9 +553,9 @@ function TagCategory({ category }: { category: FilterTagCategory }) {
       unsaved={category.unsaved}
       onToggle={() => filterDialog.toggleCategory(category.collapseKey)}
       controls={
-        <select class="ctl filter-local-mode" data-cat-id={categoryId} aria-label={`Match mode for ${category.name}`} title="Match mode" value={String(category.localMode)} onChange={(event) => filterDialog.setLocalMatch(categoryId, Number.parseInt(event.currentTarget.value, 10) === TAG_MATCH_MODE.Or ? TAG_MATCH_MODE.Or : TAG_MATCH_MODE.And)}>
-          <option value={String(TAG_MATCH_MODE.And)}>ALL (AND)</option>
-          <option value={String(TAG_MATCH_MODE.Or)}>ANY (OR)</option>
+        <select class="ctl ctl-small" data-cat-id={categoryId} aria-label={`Match mode for ${category.name}`} title="Match mode" value={String(category.localMode)} onChange={(event) => filterDialog.setLocalMatch(categoryId, Number.parseInt(event.currentTarget.value, 10) === TAG_MATCH_MODE.Or ? TAG_MATCH_MODE.Or : TAG_MATCH_MODE.And)}>
+          <option value={String(TAG_MATCH_MODE.And)}>AND</option>
+          <option value={String(TAG_MATCH_MODE.Or)}>OR</option>
         </select>
       }
     >

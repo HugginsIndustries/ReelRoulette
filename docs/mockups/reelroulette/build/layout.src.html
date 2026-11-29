@@ -103,7 +103,7 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 .app-dialog.profile-dialog.has-tabs { height: min(620px, calc(100dvh - 32px)); overflow: hidden; }
 .profile-dialog.has-tabs .dialog-body { height: 100%; }
 .profile-dialog .filter-tabstrip { gap: 0; flex: 0 0 auto; margin-bottom: 6px; overflow-x: auto; scrollbar-width: none; }
-.profile-dialog .text-tab { padding: 0 10px; flex: 0 0 auto; }
+.profile-dialog .text-tab { flex: 0 0 auto; }
 .profile-pages { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -14px; padding: 2px 14px 6px; }
 .profile-page { display: flex; flex-direction: column; gap: 8px; }
 .profile-page .filter-hint { margin: 0; }
@@ -173,13 +173,13 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 .profile-sources { border: 0; margin: 0; padding: 0; min-width: 0; }
 .profile-sources .setting-sub { margin: 0 0 0 26px; gap: 0; }
 .profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
-.profile-sources:disabled label { opacity: 0.55; }
+.profile-sources:disabled label { opacity: var(--disabled-opacity); }
 /* A category's name, then its own Select all and Select none for its tags, a check and an X. */
 .profile-tag-head { display: flex; align-items: center; gap: 4px; }
 .profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
 .profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
-.profile-tag-grid:disabled { opacity: 0.45; }
+.profile-tag-grid:disabled { opacity: var(--disabled-opacity); }
 .profile-check-list { display: flex; flex-direction: column; }
 /* Select all and Select none, above the Tags and Presets pages' boxes. */
 .profile-check-all { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -332,7 +332,7 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
   pointer-events: auto;
 }
 .overlay-btn:hover:not(:disabled) { opacity: var(--icon-hover-opacity); }
-.overlay-btn:disabled { opacity: var(--icon-disabled-opacity); cursor: default; }
+.overlay-btn:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .overlay-btn.active { color: var(--huggins-orange); }
 .overlay-corner-btn { position: absolute; top: 12px; z-index: 20; filter: drop-shadow(var(--control-drop-shadow)); }
 /* The bell sits at the top left, so it can be reached in fullscreen and on a phone on its side, and it hides with the
@@ -377,7 +377,7 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
 .slider-wrap { position: relative; --track-h: var(--slider-track); --knob: var(--slider-knob); }
 @media (hover: hover) { .slider-wrap:hover:has(> .player-slider:not(:disabled)) { --track-h: 6px; --knob: 16px; } }
 .slider-wrap:has(> .player-slider:not(:disabled):active), .slider-wrap.is-touched:has(> .player-slider:not(:disabled)) { --track-h: 6px; --knob: 16px; }
-.slider-wrap:has(> .player-slider:disabled) { opacity: var(--icon-disabled-opacity); }
+.slider-wrap:has(> .player-slider:disabled) { opacity: var(--disabled-opacity); }
 /* The track: orange up to the value, light gray on to a pointer ahead of it, and dark gray after, as parts of its length
    (--fill and --preview, from 0 to 1, set on the slider's wrapper). */
 .slider-track {
@@ -542,7 +542,7 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
   white-space: nowrap;
   pointer-events: none;
 }
-.preset-field:has(> .ctl:disabled) .preset-label { opacity: 0.5; }
+.preset-field:has(> .ctl:disabled) .preset-label { opacity: var(--disabled-opacity); }
 /* The grid's text isn't selectable, so Shift+click selects tiles and not the text across them. The tiles sit on the
    tab itself, with no border, corners, or background of the grid's own. */
 .lib-grid {
@@ -614,7 +614,6 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
 .filter-preset-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-preset-field { flex: 1 1 180px; }
 /* A category's match mode, with no label of its own: its accessible name and its tooltip say what it is. */
-.filter-local-mode { min-height: 36px; font-size: 0.85rem; }
 
 /* Tags tab. */
 .tags-body { border: 1px solid var(--surface-border); border-radius: 8px; padding: 10px; }
@@ -804,8 +803,11 @@ html.theme-light .lib-tile.is-placeholder { --placeholder: #dde1e8; }
 .setting-fields .setting-label { margin: 4px 0 0; font-weight: 400; font-size: 0.88rem; }
 .setting-fields .setting-sub { margin-left: 26px; }
 .setting-fields .btn { justify-self: start; margin-top: 6px; }
-.setting-fields:disabled, .choice-row label:has(input:disabled) { opacity: 0.55; }
-.setting-fields:disabled .choice-row label:has(input:disabled) { opacity: 1; }
+/* A disabled group dims as one, so a disabled control or label in it doesn't dim again. */
+.setting-fields:disabled, .choice-row label:has(input:disabled) { opacity: var(--disabled-opacity); }
+.setting-fields:disabled .choice-row label:has(input:disabled),
+.setting-fields:disabled .btn:disabled,
+.setting-fields:disabled .ctl:disabled { opacity: 1; }
 #set-popup-position { justify-self: start; }
 .choice-row { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .choice-row label, .choice-stack label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
@@ -829,7 +831,6 @@ kbd {
   border-radius: 4px;
   background: var(--control-bg);
 }
-.is-off { opacity: 0.5; }
 
 /* Randomization tab: the Settings tab's sections, with the Shuffle cycle card styled like the Stats tab's. */
 .cycle-body { padding-top: 4px; }
@@ -851,7 +852,7 @@ kbd {
 body.short-screen #app { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 body.short-screen .top-bar { display: none; }
 body.short-screen .panel-tabs { padding: 2px 6px; }
-body.short-screen .panel-tab, body.short-screen #panel-close { width: 40px; height: 40px; min-width: 40px; min-height: 40px; }
+body.short-screen .panel-tab { width: 40px; height: 40px; min-width: 40px; min-height: 40px; }
 body.short-screen .panel-tab[aria-selected="true"]::after { bottom: -3px; }
 body.short-screen .panel-page { padding: 6px 10px; gap: 6px; }
 body.short-screen .panel-page-head { min-height: 36px; }
@@ -1042,7 +1043,7 @@ body.short-screen.pairing .top-bar { display: flex; padding: 6px 0; margin: 0; }
    runs without a library, nothing loads, so its sections show nothing, as in the app. */
 body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data-subpanel] { display: none; }
 
-.drag-handle:disabled { opacity: 0.3; cursor: not-allowed; color: var(--muted-fg); }
+.drag-handle:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; color: var(--muted-fg); }
 
 /* Today's startup error page, when the runtime configuration doesn't load. */
 .startup-error { position: fixed; inset: 0; z-index: 6000; background: var(--page-bg); color: var(--page-fg); overflow: auto; padding: 24px; }
@@ -1254,8 +1255,8 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
             <div class="filter-section">
               <h3>Basic Filters</h3>
               <div class="filter-stack">
-                <div class="mode-row"><label><input type="checkbox" id="filter-fav"> Favorites</label><select class="ctl mode-select" id="filter-fav-mode" aria-label="Favorites filter"><option value="only">only</option><option value="excluded">excluded</option></select></div>
-                <div class="mode-row"><label><input type="checkbox" id="filter-bl" checked> Blacklisted</label><span class="vfield vfield-after"><select class="ctl mode-select" id="filter-bl-mode" aria-label="Blacklisted filter"><option value="only">only</option><option value="excluded" selected>excluded</option></select><span class="vfield-icon material-symbol-icon">error</span></span></div>
+                <div class="mode-row"><label><input type="checkbox" id="filter-fav"> Favorites</label><select class="ctl ctl-small" id="filter-fav-mode" aria-label="Favorites filter"><option value="only">only</option><option value="excluded">excluded</option></select></div>
+                <div class="mode-row"><label><input type="checkbox" id="filter-bl" checked> Blacklisted</label><span class="vfield vfield-after"><select class="ctl ctl-small" id="filter-bl-mode" aria-label="Blacklisted filter"><option value="only">only</option><option value="excluded" selected>excluded</option></select><span class="vfield-icon material-symbol-icon">error</span></span></div>
                 <label><input type="checkbox"> Only never played</label>
                 <label><input type="checkbox"> Only videos with known duration</label>
                 <label><input type="checkbox"> Only videos with known loudness</label>
@@ -4393,7 +4394,7 @@ function checkPresetName(value, own) {
 }
 // A filter as the app compares it, read from the tab's fields: a duration as its field's text reads it, one that is not
 // valid reading as "invalid", a date range as its choice, or a custom range's From and To as their fields hold them, and
-// only the categories matched with ANY (OR), since one without an entry matches ALL.
+// only the categories matched with OR, since one without an entry matches AND.
 const DEFAULT_FILTER = { fav: null, bl: "excluded", basic: [false, false, false, false], unrated: false, minRating: null, media: "all", audio: "all", sources: null, min: null, max: null, addedRange: null, createdRange: null, include: [], exclude: [], global: "AND", local: {} };
 const sameFilter = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Each preset's filter, none of them the default one, which no preset may hold.
@@ -4484,7 +4485,7 @@ let snapshot = null;
 let presetSnapshot = presets.slice();
 let tagSnapshot = new Map();
 let localSnapshot = new Map();
-// Tag filters: each tag included or excluded, by key; and the categories matched with ANY (OR).
+// Tag filters: each tag included or excluded, by key; and the categories matched with OR.
 const filterTagState = new Map();
 let filterLocalModes = new Map();
 // The preset the tab works from, by id, which the heading names and Apply makes the dropdown's. It starts over from the
@@ -4741,7 +4742,7 @@ function applyFilterValue(stored) {
 }
 
 // The built-in default filter: every source, Blacklisted excluded, and nothing else, with no tags and every category
-// matched with ALL (AND), which each profile's starts as. Clear all has nothing to clear while the tab's filter is the
+// matched with AND, which each profile's starts as. Clear all has nothing to clear while the tab's filter is the
 // profile's default one, which no preset may hold.
 const filterIsDefault = () => sameShown(filterValue(), tabDefault);
 
@@ -5305,12 +5306,12 @@ function renderFilterTags() {
     return;
   }
   categories.forEach((category) => {
-    // ALL (AND) leaves no entry, as a category without one matches all its tags.
+    // AND leaves no entry, as a category without one matches all its tags.
     const local = document.createElement("select");
-    local.className = "ctl filter-local-mode";
+    local.className = "ctl ctl-small";
     local.setAttribute("aria-label", `Match mode for ${category.name}`);
     local.title = "Match mode";
-    local.innerHTML = '<option value="AND">ALL (AND)</option><option value="OR">ANY (OR)</option>';
+    local.innerHTML = '<option value="AND">AND</option><option value="OR">OR</option>';
     local.value = filterLocalModes.get(category.id) || "AND";
     local.addEventListener("change", () => {
       if (local.value === "OR") filterLocalModes.set(category.id, "OR");

@@ -1951,6 +1951,7 @@ describe("Tags tab", () => {
     const { server } = await mountFilter();
     await openDialog();
     await showTab("Tags");
+    expect(Array.from(matchMode("People").options).map((option) => option.textContent)).toEqual(["AND", "OR"]);
 
     fireEvent.change(byId("filter-global-match"), { target: { value: "or" } });
     await settle();
