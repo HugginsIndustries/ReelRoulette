@@ -595,7 +595,7 @@ Reconnect/resync behavior:
   - Adding or removing a source cancels a running run and starts a `manual` run once the canceled one has stopped, on the same task, so the canceled run's end never writes over the new run's status; `last.log` gets "Library refresh run={runId} canceled: a source was added. A new run starts once it stops." (or removed).
   - A canceled run keeps what it already wrote, and ends as shutdown's cancel does.
   - A run notices a cancel between files and stages, so it can lag by a source's folder walk or one file's hash.
-- `POST /api/refresh/start` rejects overlap with `409` and "A refresh is already running."
+- `POST /api/refresh/start` takes no body, and rejects overlap with `409` and "A refresh is already running."
 - `GET /api/refresh/status` + SSE events provide projection state.
 - The refresh status (`RefreshStatusSnapshot`) sends every field on every status:
   - `isRunning`, `runId`, `trigger` (`manual` or `auto`), `startedUtc`, `completedUtc`, `failed`, and `keptSources`.

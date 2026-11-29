@@ -2440,13 +2440,8 @@ paths:
   /api/refresh/start:
     post:
       summary: Start unified refresh run
+      description: Takes no body. A manual run starts unless one is running.
       operationId: postRefreshStart
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RefreshStartRequest"
       responses:
         "200":
           description: Refresh run accepted
@@ -5052,12 +5047,6 @@ components:
         newCategoryId:
           type: string
           nullable: true
-
-    RefreshStartRequest:
-      type: object
-      properties:
-        trigger:
-          type: string
 
     RefreshStartResponse:
       type: object

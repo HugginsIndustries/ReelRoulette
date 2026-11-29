@@ -1309,7 +1309,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start unified refresh run */
+        /**
+         * Start unified refresh run
+         * @description Takes no body. A manual run starts unless one is running.
+         */
         post: operations["postRefreshStart"];
         delete?: never;
         options?: never;
@@ -2690,9 +2693,6 @@ export interface components {
         DeleteCategoryRequest: {
             categoryId: string;
             newCategoryId?: string | null;
-        };
-        RefreshStartRequest: {
-            trigger?: string;
         };
         RefreshStartResponse: {
             accepted: boolean;
@@ -6143,11 +6143,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["RefreshStartRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Refresh run accepted */
             200: {

@@ -358,7 +358,9 @@ public static class ServerHostComposition
 
         app.MapPost("/api/tag-editor/delete-category", DeleteCategory);
 
-        app.MapPost("/api/refresh/start", (RefreshStartRequest? request, RefreshPipelineService refresh) =>
+        // It takes no body: a body parameter makes routing pass over a POST without a JSON Content-Type, such as the
+        // WebUI's, for the WebUI fallback's 404.
+        app.MapPost("/api/refresh/start", (RefreshPipelineService refresh) =>
         {
             var response = refresh.TryStartManual();
             if (!response.Accepted)

@@ -570,11 +570,6 @@ public sealed class DeleteCategoryRequest
     public string? NewCategoryId { get; set; }
 }
 
-public sealed class RefreshStartRequest
-{
-    public string Trigger { get; set; } = "manual";
-}
-
 public sealed class RefreshStartResponse
 {
     public bool Accepted { get; set; }
