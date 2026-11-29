@@ -258,6 +258,7 @@ Last milestone completed: M12q
 - The mockup's hint names profiles, and its Export Library is disabled with "Running without a library." in the no-library situation. `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `dotnet test ReelRoulette.sln` (960 tests) and `npm run verify` (2,986 tests) pass.
 - `CONTEXT.md`, `docs/api.md`, `shared/api/openapi.yaml`, and `CHANGELOG.md` describe the export.
+- The user's spot check on main at `98e75080` passed: Export Library in Admin downloaded `library-2026-11-29.db`.
 
 #### Import slice
 
@@ -354,6 +355,7 @@ Last milestone completed: M12q
 - After the second review's fixes, `dotnet test ReelRoulette.sln` (987 tests), `npm run verify` (3,007 tests), and `check.mjs` pass. The smoke script didn't need another run: no route it uses changed.
 - `docs/dev-setup.md` describes the import's own upload limit in place of the removed form limit, what export, import, and restore do, that import and restore work without a library, and admin's Restore ahead of restoring by hand.
 - `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml`, and `CHANGELOG.md` describe the import.
+- The user's first spot check on main at `7bd7c902` asked for the remap dialog change above, which `98e75080` made. The spot check at `98e75080` passed: importing the exported file with every field left empty replaced the library.
 
 #### Backup restore slice
 
@@ -401,6 +403,7 @@ Last milestone completed: M12q
 - The mockup catches up, following existing patterns with no review stop: a backup row's menu holds Restore…, and Restore… is disabled with "A refresh is running.", "An import is running.", or "A restore is running.". `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `dotnet test ReelRoulette.sln` (978 tests, with the backup-in-flight test), `npm run verify` (3,001 tests), and `./tools/scripts/verify-linux-packaged-server-smoke.sh` pass.
 - `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml`, and `CHANGELOG.md` describe the restore.
+- The user's spot check on main at `98e75080` passed: the backup taken before the import headed the Backups card's restore list, labeled "(before import)", and restoring it worked.
 
 #### Release checks
 
