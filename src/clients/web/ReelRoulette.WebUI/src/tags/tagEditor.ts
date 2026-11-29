@@ -916,7 +916,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return dialogs.confirm({ message, confirmLabel: "Delete", danger: true });
   }
 
-  /** Deletes a tag, with any change held for it, its Show in included, as part of `change`. */
+  /**
+   * Deletes a tag, with any change held for it, its Show in included, as part of `change`, or only drops it while Save
+   * hasn't created it.
+   */
   function deleteTag(tagName: string, change: Partial<TagEditorState>): void {
     const key = normalizeTagKey(tagName);
     const upsertTags = new Map(state.pending.upsertTags);
@@ -927,7 +930,9 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     tagShowIn.delete(key);
     const selections = new Map(state.selections);
     selections.delete(key);
-    const deleteTags = new Map(state.pending.deleteTags).set(key, { name: tagName });
+    // A tag Save hasn't created yet is only dropped: the server has no tag to delete.
+    const created = state.pending.upsertTags.has(key) && !(state.model?.tags ?? []).some((tag) => normalizeTagKey(tag.name) === key);
+    const deleteTags = created ? state.pending.deleteTags : new Map(state.pending.deleteTags).set(key, { name: tagName });
     update({
       ...change,
       pending: { ...state.pending, deleteTags, upsertTags, renameTags, tagShowIn },
@@ -938,15 +943,17 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Deletes a category, its tags becoming Uncategorized, and drops its held Show in, as part of `change`. Uncategorized
-   * expands when tags move into it, so the change is visible.
+   * Deletes a category, its tags becoming Uncategorized, and drops its held Show in, as part of `change`, or only drops
+   * it while Save hasn't created it. Uncategorized expands when tags move into it, so the change is visible.
    */
   function deleteCategory(categoryId: string, change: Partial<TagEditorState>): void {
     const upsertCategories = new Map(state.pending.upsertCategories);
     upsertCategories.delete(categoryId);
     const categoryShowIn = new Map(state.pending.categoryShowIn);
     categoryShowIn.delete(categoryId);
-    const deleteCategoryIds = new Set(state.pending.deleteCategoryIds).add(categoryId);
+    // A category Save hasn't created yet is only dropped: the server has no category to delete.
+    const saved = (state.model?.categories ?? []).some((category) => category.id === categoryId);
+    const deleteCategoryIds = saved ? new Set(state.pending.deleteCategoryIds).add(categoryId) : state.pending.deleteCategoryIds;
     const hadTags = (findCategory(categoryId)?.chips.length ?? 0) > 0;
     update({
       ...change,

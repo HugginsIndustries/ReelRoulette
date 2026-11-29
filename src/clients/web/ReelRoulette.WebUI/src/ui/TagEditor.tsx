@@ -37,6 +37,8 @@ export function TagEditor() {
           {view?.editingFor ? <>Editing tags for <b>{view.editingFor}</b></> : null}
         </p>
         <div id="tag-editor-body" class="tag-editor-body themed-scrollbar">
+          {/* With no tag to show, as in an empty library or a profile that hides every tag, it says so over any categories. */}
+          {view?.categories && !view.categories.some((category) => category.chips.length > 0) ? <p class="filter-hint">No tags yet.</p> : null}
           {view?.categories ? view.categories.map((category) => <Category key={category.id} category={category} reorder={reorder} several={view.editsSeveral} />) : view?.noModel ? "No tag model available." : null}
         </div>
         <div class="tag-editor-footer">

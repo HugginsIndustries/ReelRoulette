@@ -2472,6 +2472,25 @@ describe("profiles", () => {
     return Object.fromEntries(["Kids", "Travel", "Profiles added later"].map((name) => [name, showIn(dialog, name).checked]));
   }
 
+  it("say \"No tags yet.\" in a profile that hides every tag, over the categories it shows, and not while a tag shows", async () => {
+    const hidesEvery = { ...KIDS, hiddenTags: ["Beach", "alps", "Bob", "Alice", "Loose"] };
+    const { page } = await mountIn(hidesEvery, [MAIN_PROFILE, hidesEvery]);
+    expect(within(editor()).getByText("No tags yet.")).toBeTruthy();
+    expect(categoryTitles()).toEqual(["Places", "People"]);
+
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, KIDS]), clientId: "another-client" });
+    await waitFor(() => expect(within(editor()).queryByText("No tags yet.")).toBeNull());
+  });
+
+  it("say \"No tags yet.\" in an empty library, with no Uncategorized row", async () => {
+    await mountIn(MAIN_PROFILE, [MAIN_PROFILE], (_server, fake) => {
+      fake.model.tags = [];
+      fake.model.categories = [];
+    });
+    expect(within(editor()).getByText("No tags yet.")).toBeTruthy();
+    expect(categoryTitles()).toEqual([]);
+  });
+
   it("leave out what the profile hides once the profile list comes, after the tags have shown", async () => {
     let answer: (response: Response) => void = () => {};
     await mountIn(KIDS, [MAIN_PROFILE, KIDS], (server) => {
@@ -2637,6 +2656,40 @@ describe("profiles", () => {
     // Its place counts Mood, which Kids hides.
     expect(tags.saves()).toEqual([
       { path: "/api/tag-editor/upsert-category", body: { id: expect.any(String), name: "Food", sortOrder: 3, onlyProfileId: KIDS.id } }
+    ]);
+  });
+
+  it.each([
+    ["the default profile", MAIN_PROFILE],
+    ["another profile", KIDS]
+  ])("saves a new category and two new tags in it, each only in this profile, in %s, deleting nothing for a category or tag deleted before Save", async (_where, active) => {
+    const { tags } = await mountIn(active, [MAIN_PROFILE, KIDS]);
+    const createCategory = async (name: string) => {
+      await newCategory();
+      await typeInto(nameField("New Category"), name);
+      await press(dialogButton(nameDialog("New Category"), "Save"));
+      await answerQuestion("Only this profile");
+    };
+    // A category made by mistake, deleted again before Save.
+    await createCategory("Snacks");
+    await openCategoryMenu("Snacks");
+    await pick("Delete…");
+    await answer("Delete");
+    await createCategory("Food");
+    const food = Array.from(footerCategory().options).find((option) => option.textContent === "Food")!.value;
+    for (const name of ["Pizza", "Pasta", "Pastry"]) {
+      await addTag(name, food);
+      await answerQuestion("Only this profile");
+    }
+    // A tag made by mistake, deleted again before Save.
+    await openTagMenu("Pastry");
+    await pick("Delete…");
+    await answer("Delete");
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-category", body: { id: food, name: "Food", sortOrder: 3, onlyProfileId: active.id } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Pizza", categoryId: food, onlyProfileId: active.id } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Pasta", categoryId: food, onlyProfileId: active.id } }
     ]);
   });
 

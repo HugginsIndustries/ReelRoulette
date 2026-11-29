@@ -711,6 +711,47 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
     expect(body.hiddenPresetIds).toEqual(["preset-dogs"]);
   });
 
+  it("check or uncheck every category, tag, and preset with Select all and Select none, each disabled while it would change nothing", async () => {
+    const kids = { ...KIDS_PROFILE, hiddenTags: ["Beach"] };
+    const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
+    await openPicker();
+    await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+    await click(dialogTab("Tags"));
+    await waitFor(() => expect(tagCategoryNames()).toEqual(["Places", "People", "Weather", "Uncategorized"]));
+    const pageButton = (page: HTMLElement, name: string) => within(page).getByRole("button", { name }) as HTMLButtonElement;
+    expect([pageButton(tagsPage(), "Select all").disabled, pageButton(tagsPage(), "Select none").disabled]).toEqual([false, false]);
+
+    await click(pageButton(tagsPage(), "Select none"));
+    expect(Object.values(tagChecks(["Places", "Beach", "People", "Alice", "Uncategorized", "Loose"]))).toEqual([false, false, false, false, false, false]);
+    expect([pageButton(tagsPage(), "Select all").disabled, pageButton(tagsPage(), "Select none").disabled]).toEqual([false, true]);
+    await click(pageButton(tagsPage(), "Select all"));
+    expect(Object.values(tagChecks(["Places", "Beach", "People", "Alice", "Uncategorized", "Loose"]))).toEqual([true, true, true, true, true, true]);
+    expect([pageButton(tagsPage(), "Select all").disabled, pageButton(tagsPage(), "Select none").disabled]).toEqual([true, false]);
+
+    await click(dialogTab("Presets"));
+    const presetsPage = presetCheck("Dogs").closest(".profile-page") as HTMLElement;
+    await click(pageButton(presetsPage, "Select none"));
+    expect([presetCheck("Dogs").checked, presetCheck("Cats").checked]).toEqual([false, false]);
+    expect(pageButton(presetsPage, "Select none").disabled).toBe(true);
+    await click(saveButton());
+
+    await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+    const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
+    expect([body.hiddenTags, body.hiddenCategoryIds, [...body.hiddenPresetIds].sort()]).toEqual([[], [], ["preset-cats", "preset-dogs"]]);
+  });
+
+  it("say \"No tags yet.\" on the Tags tab while the catalog has no tags", async () => {
+    await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], (server) => {
+      server.on("POST", "/api/tag-editor/model", () => json({ categories: [{ id: "uncategorized", name: "Uncategorized", sortOrder: 2147483647 }], tags: [], tagCounts: [], itemCount: 0 }));
+      server.on("GET", "/api/presets", () => json(PRESETS));
+    });
+    await openPicker();
+    await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+    await click(dialogTab("Tags"));
+    await waitFor(() => expect(within(profileDialog()).getByText("No tags yet.")).toBeTruthy());
+    expect(within(profileDialog()).queryByRole("button", { name: "Select all" })).toBeNull();
+  });
+
   it("start Add Profile with only the \"All profiles\" ones checked, leaving what a profile added later would hide unchecked", async () => {
     const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], serveTagsAndPresets, {
       hiddenTags: ["bob"],

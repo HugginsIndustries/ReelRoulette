@@ -395,7 +395,8 @@ ReelRoulette is a thin-client, API-first system:
 #### Profile visibility (`src/profiles/profileVisibility.ts`, `src/ui/ShowIn.tsx`)
 
 - Each tag, category, and preset shows in every profile or only in some, as the profile list says: each profile lists what it hides by each one's own visibility, and `newProfiles` what a profile added later would hide. A tag hides with its category, and the default profile shows everything.
-- Add Profile's and Edit Profile's Tags page reads "A category's tags show only while the category does." over every category, Uncategorized last, each a checkbox over its tags' checkboxes, which are disabled while it is unchecked and keep their checks, and its Presets page has a checkbox for each preset, or "No presets".
+- Add Profile's and Edit Profile's Tags page reads "A category's tags show only while the category does." over every category, Uncategorized last, each a checkbox over its tags' checkboxes, which are disabled while it is unchecked and keep their checks, or "No tags yet." while the catalog has no tags, and its Presets page has a checkbox for each preset, or "No presets".
+  - Each page has Select all and Select none over its boxes, each disabled while it would change nothing, which on Tags check or uncheck every category and tag.
   - Edit Profile starts from what the profile hides, and Add Profile from what a profile added later would hide, so the "All profiles" ones start checked.
   - Opening the dialog loads the tag catalog when none has loaded, saying "Loading the tags failed: {the server's reason}" when it fails, and the Tags page lists no tags until it has, nor the Presets page "No presets" until the presets have loaded.
   - Save sends what the profile hides only for the tags and presets that have loaded, so a list that couldn't load keeps what the profile hides.
@@ -853,6 +854,7 @@ ReelRoulette is a thin-client, API-first system:
   - The New tag name flags another tag's name, which disables Add tag.
   - A name only a category or tag the active profile hides has is flagged with its own message, as Profile visibility describes.
   - Edit Tag can take another tag's name, which the server merges.
+  - Deleting a tag or category Save hasn't created yet only drops it, so Save sends no delete for it.
   - Saving an unchanged name closes the dialog without a change.
 - Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, after the creation question once a second profile exists, expanding the category, without putting it on the playing item.
 - Tag categories, here and in the Filter tab's Tags section, expand and collapse when their header's name or padding is tapped or clicked, with no arrows, while the drag handle and the Filter tab's match mode select keep their own actions.
@@ -864,6 +866,7 @@ ReelRoulette is a thin-client, API-first system:
 #### Tags tab's tag editor
 
 - Header with **Auto Tag**, and a footer with add category, the new tag's category, New tag name, Add tag, **Discard changes** (`undo`), disabled without changes, and **Save**.
+- With no tag to show, in an empty library or a profile that hides every tag, it says "No tags yet." over any categories it shows.
 - It edits the playing item's tags and follows the playing item, unless it holds an add or remove for its item.
   - Then it stays on that item, with the line "Editing tags for {file name}" while that item isn't the one playing, until those changes are saved and the save lands, they are undone, or Discard changes drops them.
   - Catalog changes and a category reorder don't hold it.

@@ -174,6 +174,7 @@ Last milestone completed: M12n6
 | Server | ✅ Complete | Visibility in a new catalog schema step, kept through tag, category, preset, and profile writes, hidden tags left out of the library query, its counts, random picks, and Auto Tag's scan, and a preset update that keeps its conditions on what the profile hides. |
 | Contract | ✅ Complete | The creation choice, the visibility writes, each profile's visibility in the profile list, and `profileId` on the preset update, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
 | WebUI | ✅ Complete | Add and Edit Profile's Tags and Presets tabs, the creation question, Show in, hiding in every tab, the modified marker, and reordering in a profile. |
+| Follow-ups | ✅ Complete | The spot check's follow-ups: a delete Save sent for a category or tag deleted before it was saved, checking or unchecking everything in Add and Edit Profile's Tags and Presets tabs, and a "No tags yet." placeholder in the Tags tab. |
 
 #### Server slice
 
@@ -369,6 +370,39 @@ Last milestone completed: M12n6
 - The Library screen tests check the catalog's `needed` wiring through the app's services: a profile hiding a category loads it with nothing else asking, and one hiding none asks for nothing; the first fails with the wiring always false (measured).
 - Each second-review fix broken on its own failed its tests (measured): Update on None checking hidden presets, the applied filter set only on a follow, popups comparing raw filters, the Filter tab loading on its own, category ids compared exactly, and the catalog's wiring.
 - Each review fix broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): the catalog's load while needed, the dropdown's rebuild, the follow's comparison, the Tags tab's redraw, the menu's per-row reason, and the hidden-preset check left out, run on every Update, or run on no Update into a saved preset.
+
+#### Follow-ups slice
+
+**Scope**
+
+- Add and Edit Profile's Tags and Presets tabs get Select all and Select none buttons over their boxes, each disabled while it would change nothing (`src/ui/ProfileDialog.tsx`).
+- On the Tags tab they act on the categories and the tags alike, and a category's tags keep their checks while it is off, as they do now.
+- The Tags tab says "No tags yet." when it has no tag to show, in an empty library or a profile that hides every tag, over any categories it shows, and Uncategorized shows only while it has a tag to show, as now (`src/ui/TagEditor.tsx`).
+- Add and Edit Profile's Tags tab says "No tags yet." when the catalog has no tags, as its Presets tab says "No presets".
+
+**Traps**
+
+- The Tags tab's display keeps every category so category sort orders index the full order, and leaves out hidden rows only when it builds them (`settle()` in `src/tags/tagEditor.ts`), so the placeholder goes by the rows built.
+- Every catalog has Uncategorized, which the server always lists, so the profile dialog's Tags tab always has a category even with no tags.
+
+**Acceptance**
+
+- Select all and Select none check and uncheck every tag, category, and preset, and Save sends what it leaves unchecked as what the profile hides, in profile dialog screen tests.
+- The Tags tab shows "No tags yet." with no tag to show, in an empty library and in a profile that hides every tag, in Tags screen tests, and the profile dialog's Tags tab with no tags, in profile dialog screen tests.
+- The mockup matches what shipped, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `npm run verify` passes.
+
+**Evidence**
+
+- The user's spot check on main after the merge found "Category delete failed: That category doesn't exist." after adding a category and two tags, each only in one profile. Deleting a category or tag Save hadn't created yet sent a delete the server refuses, as it had before this milestone; it now only drops it.
+  - The Tags screen tests delete a new category and a new tag before Save, in the default profile and another one, and failed without the fix (measured).
+  - `npm run verify` passes, 105 test files and 2815 tests (measured).
+- The mockup offered three ways to check everything as a Mockup-tab choice, and the user approved Select all and Select none buttons on 2026-11-28 ("Buttons, approved"), with "No tags yet." placed as mocked. The mockup now shows only the buttons.
+- `ProfileDialog.tsx`'s `CheckAll` gives each page Select all and Select none, disabled by whether every box, or none, is checked; on Tags they set every category and tag the catalog lists. With a catalog that has no tags, the Tags page says "No tags yet." and offers neither.
+- The Tags tab says "No tags yet." over its rows while no row has a tag (`TagEditor.tsx`); Uncategorized already leaves the rows once it has no tag.
+- New tests: the profile dialog's Select all and Select none, their disabled states, and the hidden lists Save sends, and its "No tags yet."; the Tags tab's "No tags yet." in an empty library and in a profile that hides every tag, going once another device shows a tag. Each failed with its part broken, restored from a copy under `artifacts/scratch/` (measured).
+- `npm run verify` passes, 105 test files and 2819 tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
+- `CONTEXT.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`'s Profiles bullet describe them.
 
 #### Release checks
 

@@ -91,6 +91,9 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
   const sources = store.sources.value ?? [];
   const catalog = store.tagCatalog.value;
   const categories = catalog ? tagCategories(catalog) : [];
+  const anyTag = categories.some(({ names }) => names.length > 0);
+  const categoryKeys = categories.map(({ category }) => categoryFold(category.id));
+  const tagKeys = categories.flatMap(({ names }) => names.map(tagFold));
   const presets = store.presets.value;
   const presetsListed = store.presetsListed.value;
   const checked = (source: FilterSource) => checks === "all" || checks.has(source.id.toLowerCase());
@@ -128,6 +131,15 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
       } else {
         next.add(key);
       }
+      return { ...current, [kind]: next };
+    });
+  }
+
+  /** Checks every box of `kind` among `keys`, or unchecks them all. */
+  function setAll(kind: keyof Unchecked, keys: readonly string[], on: boolean): void {
+    setUnchecked((current) => {
+      const next = new Set(current[kind]);
+      keys.forEach((key) => (on ? next.delete(key) : next.add(key)));
       return { ...current, [kind]: next };
     });
   }
@@ -244,8 +256,22 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
           ) : null}
           {tabs ? (
             <div class="profile-page" hidden={tab !== "tags"}>
-              <p class="filter-hint">A category's tags show only while the category does.</p>
-              {categories.map(({ category, names }) => {
+              {catalog && !anyTag ? (
+                <span class="filter-hint">No tags yet.</span>
+              ) : (
+                <p class="filter-hint">A category's tags show only while the category does.</p>
+              )}
+              {anyTag ? (
+                <CheckAll
+                  allChecked={categoryKeys.every((key) => !unchecked.categories.has(key)) && tagKeys.every((key) => !unchecked.tags.has(key))}
+                  noneChecked={categoryKeys.every((key) => unchecked.categories.has(key)) && tagKeys.every((key) => unchecked.tags.has(key))}
+                  onSet={(on) => {
+                    setAll("categories", categoryKeys, on);
+                    setAll("tags", tagKeys, on);
+                  }}
+                />
+              ) : null}
+              {(anyTag ? categories : []).map(({ category, names }) => {
                 const shown = !unchecked.categories.has(categoryFold(category.id));
                 return (
                   <div key={category.id} class="profile-tag-category">
@@ -276,6 +302,13 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
           ) : null}
           {tabs ? (
             <div class="profile-page" hidden={tab !== "presets"}>
+              {presets.length > 0 ? (
+                <CheckAll
+                  allChecked={presets.every((preset) => !unchecked.presets.has(preset.id))}
+                  noneChecked={presets.every((preset) => unchecked.presets.has(preset.id))}
+                  onSet={(on) => setAll("presets", presets.map((preset) => preset.id), on)}
+                />
+              ) : null}
               <div class="profile-check-list">
                 {presets.map((preset) => (
                   <label key={preset.id}>
@@ -351,5 +384,19 @@ function SourceChecks({
         );
       })}
     </>
+  );
+}
+
+/** Select all and Select none, above the Tags or Presets page's boxes, each disabled while it would change nothing. */
+function CheckAll({ allChecked, noneChecked, onSet }: { allChecked: boolean; noneChecked: boolean; onSet: (on: boolean) => void }) {
+  return (
+    <div class="profile-check-all">
+      <button type="button" class="btn" disabled={allChecked} onClick={() => onSet(true)}>
+        Select all
+      </button>
+      <button type="button" class="btn" disabled={noneChecked} onClick={() => onSet(false)}>
+        Select none
+      </button>
+    </div>
   );
 }

@@ -862,6 +862,8 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .profile-tag-grid:disabled { opacity: 0.45; }
 .profile-check-list { display: flex; flex-direction: column; }
+/* Select all and Select none, above the Tags and Presets pages' boxes. */
+.profile-check-all { display: flex; flex-wrap: wrap; gap: 8px; }
 .profile-check-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 /* Show in, in Edit Tag, Edit Category, and Edit Preset: a checkbox for each profile but the default one, and one for
    profiles added later. */
@@ -7553,10 +7555,15 @@ function renderTags() {
   line.append(target);
   // While the server asks for pairing, the tags' load answers 401, so the tab shows none, and while it fails the
   // compatibility check or runs without a library, nothing loads. In a profile it shows only the categories and tags
-  // the profile shows, an item's hidden tags included.
-  const shown = state.pairing || heldBack() ? [] : state.situation === "empty"
-    ? TAGS.filter((category) => category.id === UNCATEGORIZED).map((category) => ({ category, chips: [] }))
-    : shownCategories(TAGS);
+  // the profile shows, an item's hidden tags included, and Uncategorized only while it has a tag to show. With no tag
+  // to show, as in an empty library or a profile that hides every tag, it says "No tags yet." over any categories.
+  const loaded = !state.pairing && !heldBack();
+  const shown = !loaded || state.situation === "empty"
+    ? []
+    : shownCategories(TAGS).filter(({ category, chips }) => category.id !== UNCATEGORIZED || chips.length);
+  if (loaded && !shown.some(({ chips }) => chips.length)) {
+    host.append(Object.assign(document.createElement("p"), { className: "filter-hint", textContent: "No tags yet." }));
+  }
   shown.forEach(({ category, chips }) => {
     // Uncategorized has a dimmed, disabled handle, so its name lines up and it is clear it can't move. Edit Category
     // opens from the category's menu.
@@ -8579,8 +8586,14 @@ function openProfileDialog(profile) {
     syncSources();
 
     // Tags: each category with its tags, in the catalog's order. A category's tags are greyed while it is off, and keep
-    // their checks.
-    savedTags.forEach((category) => {
+    // their checks. With no tags at all, as in an empty library, it says "No tags yet.", as Presets says "No presets".
+    const tagsPage = part('[data-page="tags"]');
+    const anyTag = state.situation !== "empty" && savedTags.some((category) => category.chips.length);
+    if (!anyTag) {
+      tagsPage.textContent = "";
+      tagsPage.append(Object.assign(document.createElement("span"), { className: "filter-hint", textContent: "No tags yet." }));
+    }
+    (anyTag ? savedTags : []).forEach((category) => {
       const block = Object.assign(document.createElement("div"), { className: "profile-tag-category" });
       const head = document.createElement("label");
       const categoryBox = Object.assign(document.createElement("input"), { type: "checkbox", checked: shows(category) });
@@ -8597,9 +8610,10 @@ function openProfileDialog(profile) {
       categoryBox.addEventListener("change", syncCategory);
       syncCategory();
       block.append(head, grid);
-      part('[data-page="tags"]').append(block);
+      tagsPage.append(block);
       tagBoxes.push({ key: category.id, box: categoryBox, category: true });
     });
+    if (anyTag) checkAllControl(tagsPage, tagBoxes.map(({ box }) => box), tagsPage.querySelector(".profile-tag-category"));
 
     // Presets: one checkbox each, in their saved order.
     presetSnapshot.forEach((presetId) => {
@@ -8610,6 +8624,7 @@ function openProfileDialog(profile) {
       presetBoxes.push({ id: presetId, box });
     });
     if (!presetSnapshot.length) part(".profile-check-list").append(Object.assign(document.createElement("span"), { className: "filter-hint", textContent: "No presets" }));
+    else checkAllControl(part('[data-page="presets"]'), presetBoxes.map(({ box }) => box), part(".profile-check-list"));
 
     // The tabs: the one shown is orange and underlined, and a tab holding a field that is not valid shows the badge.
     const showPage = (sub) => {
@@ -8714,6 +8729,33 @@ function openProfileDialog(profile) {
     nameInput.focus();
     nameInput.select();
   }, 0);
+}
+
+// Select all and Select none, above the boxes on Add and Edit Profile's Tags or Presets page, `boxes`, set above
+// `before`, each disabled while it would change nothing. On Tags they act on the categories and the tags alike.
+function checkAllControl(page, boxes, before) {
+  const setAll = (on) => {
+    boxes.forEach((box) => {
+      if (box.checked !== on) {
+        box.checked = on;
+        box.dispatchEvent(new Event("change"));
+      }
+    });
+    sync();
+  };
+  const control = Object.assign(document.createElement("div"), { className: "profile-check-all" });
+  const selectAll = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Select all" });
+  const selectNone = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Select none" });
+  selectAll.addEventListener("click", () => setAll(true));
+  selectNone.addEventListener("click", () => setAll(false));
+  control.append(selectAll, selectNone);
+  const sync = () => {
+    selectAll.disabled = boxes.every((box) => box.checked);
+    selectNone.disabled = boxes.every((box) => !box.checked);
+  };
+  page.insertBefore(control, before);
+  boxes.forEach((box) => box.addEventListener("change", sync));
+  sync();
 }
 
 // The creation question: once a second profile exists, creating a tag, category, or preset asks which profiles show
