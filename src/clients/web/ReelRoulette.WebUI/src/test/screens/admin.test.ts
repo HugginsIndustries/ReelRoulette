@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fireEvent, screen, waitFor } from "@testing-library/preact";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
 import {
@@ -162,7 +162,7 @@ beforeEach(() => {
 });
 
 describe("admin section", () => {
-  it("opens from the header's admin icon, always shown, as a full-page view whose header has no profile button", async () => {
+  it("opens from the header's admin icon, always shown, with the Admin and Activity tabs, Edit Layout, and Close in its bar, and no bell", async () => {
     const server = serveAdmin(new FakeServer());
     mountPage({ server });
     // Before the profiles load, so before the profile button shows.
@@ -172,22 +172,19 @@ describe("admin section", () => {
 
     await openAdmin();
     const view = adminView()!;
-    expect(view.classList.contains("admin-view")).toBe(true);
-    expect(view.querySelector("h2")?.textContent).toBe("Admin");
-    expect(screen.getByRole("tab", { name: "Manage" }).getAttribute("aria-selected")).toBe("true");
-    expect(document.getElementById("admin-notify-btn")).not.toBeNull();
-    // No panel tab opened for it.
+    expect(screen.getByRole("tab", { name: "Admin" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("false");
+    expect(within(view).getByRole("button", { name: "Edit layout" })).toBeTruthy();
+    expect(within(view).getByRole("button", { name: "Close" }).title).toBe("Close");
+    expect(within(view).queryByRole("button", { name: /^Notifications/ })).toBeNull();
+    // No panel tab opened for it, and the header under it stays as it was.
     expect(document.querySelector(".side-panel.is-open, #panel.is-open")).toBeNull();
-    expect(document.getElementById("profile-btn")).toBeNull();
-    expect(document.getElementById("admin-btn")).toBeNull();
-    expect(document.querySelector(".top-bar-page")?.textContent).toBe("Admin");
+    expect(document.getElementById("profile-btn")).not.toBeNull();
     // It names no profile in its requests.
     expect(server.calls.filter((call) => call.path.startsWith("/control") || call.path === "/api/library/stats" || call.path === "/api/web-runtime/settings").every((call) => !call.url.includes("profileId"))).toBe(true);
 
-    await click(byId("admin-back"));
+    await click(within(view).getByRole("button", { name: "Close" }));
     expect(adminView()).toBeNull();
-    expect(document.getElementById("profile-btn")).not.toBeNull();
-    expect(document.getElementById("admin-btn")).not.toBeNull();
   });
 
   it("from another machine shows nothing until the control token is accepted, and on the server machine opens at once", async () => {
@@ -251,7 +248,7 @@ describe("admin section", () => {
     await flush();
     expect(updates()).toBe(opened[1]! + 1);
 
-    await click(byId("admin-back"));
+    await click(byId("admin-close"));
     const closed = [statuses(), updates()];
     await vi.advanceTimersByTimeAsync(UPDATE_POLL_MS * 2);
     await flush();
@@ -313,6 +310,7 @@ describe("admin section", () => {
     expect(byId("admin-version").textContent).toBe("0.15.0");
     expect(byId("admin-running-for").textContent).toBe("3 days, 4 hours");
     expect(byId("admin-library").textContent).toBe(`${(1234).toLocaleString()} items in 2 sources`);
+    expect(byId("admin-library").title).toBe("");
     for (const [method, path] of [
       ["GET", "/control/status"],
       ["GET", "/control/update/status"],
@@ -330,7 +328,7 @@ describe("admin section", () => {
     expect(byId<HTMLInputElement>("admin-web-auth-off").checked).toBe(true);
   });
 
-  it("says the server runs without a library on its Library line, and asks for no library totals", async () => {
+  it("says the server runs without a library on its Library line, with the server's message as its tooltip, and asks for no library totals", async () => {
     const server = serveAdmin(new FakeServer(), {
       "GET /control/status": () => json(controlStatus({ libraryState: "newer", libraryMessage: "The catalog was saved by a newer version of ReelRoulette." }))
     });
@@ -341,6 +339,8 @@ describe("admin section", () => {
     await openAdmin();
 
     expect(byId("admin-library").textContent).toBe("None (newer catalog version)");
+    // Its tooltip holds the server's message, as the bell's Now does.
+    expect(byId("admin-library").title).toBe("Running without a library. The catalog was saved by a newer version of ReelRoulette.");
     expect(server.requests("GET", "/api/library/stats")).toHaveLength(before);
   });
 
@@ -625,35 +625,22 @@ describe("admin activity", () => {
     expect(writeText.mock.calls[0]![0]).toContain("web-3f9c2e81 · Windows — web · 192.168.1.20");
     expect(writeText.mock.calls[0]![0]).not.toContain("session-secret");
   });
-
-  it("jumps to a Manage card from its link", async () => {
-    await mountAdmin();
-    await openAdmin();
-
-    const scroll = vi.fn();
-    stubElementProperty(byId("admin-card-control"), "scrollIntoView", scroll);
-    await click(document.querySelector('.admin-nav button[data-card="control"]')!);
-    expect(scroll).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("admin notifications and menus", () => {
-  it("opens the bell's list from its bar, inside admin, and Escape closes the list before admin", async () => {
+  it("closes on Escape, and what popped up in it is in the player's bell's list", async () => {
+    stubClipboard();
     await mountAdmin();
     await openAdmin();
 
-    await click(byId("admin-notify-btn"));
-    const list = byId("notify-list");
-    expect(list.hidden).toBe(false);
-    expect(adminView()!.contains(list)).toBe(true);
-    fireEvent.keyDown(list, { key: "Escape" });
-    await flush();
-    expect(byId("notify-list").hidden).toBe(true);
-    expect(adminView()).not.toBeNull();
-
-    fireEvent.keyDown(byId("admin-back"), { key: "Escape" });
+    await click(byId("admin-control-copy"));
+    await waitFor(() => expect(popupsShown()).toContain("Control token copied."));
+    fireEvent.keyDown(byId("admin-close"), { key: "Escape" });
     await flush();
     expect(adminView()).toBeNull();
+
+    await click(byId("notify-btn"));
+    expect([...document.querySelectorAll("#notify-list .notify-entry .notify-text")].map((text) => text.textContent)).toContain("Control token copied.");
   });
 
   it("shows the app's context menus over itself, and the browser's own menu only in its text fields", async () => {
@@ -703,7 +690,7 @@ describe("admin and Auto-Pause", () => {
       const video = await playWithAutoPause(mode);
       await openAdmin();
       expect(video.paused).toBe(true);
-      await click(byId("admin-back"));
+      await click(byId("admin-close"));
       expect(video.paused).toBe(false);
     });
   }
@@ -712,7 +699,7 @@ describe("admin and Auto-Pause", () => {
     const video = await playWithAutoPause("never");
     await openAdmin();
     expect(video.paused).toBe(false);
-    await click(byId("admin-back"));
+    await click(byId("admin-close"));
     expect(video.paused).toBe(false);
   });
 
@@ -721,7 +708,7 @@ describe("admin and Auto-Pause", () => {
     await click(screen.getByRole("button", { name: "Play/Pause" }));
     expect(video.paused).toBe(true);
     await openAdmin();
-    await click(byId("admin-back"));
+    await click(byId("admin-close"));
     expect(video.paused).toBe(true);
   });
 });
@@ -745,8 +732,8 @@ describe("admin Edit Layout", () => {
     return byId(`admin-card-${key}`);
   }
 
-  /** Gives Manage a layout size, which happy-dom doesn't compute: the grid's width, each card's height, and boxes. */
-  function stubManageLayout(): void {
+  /** Gives the Admin tab a layout size, which happy-dom doesn't compute: the grid's width, each card's height, and boxes. */
+  function stubCardLayout(): void {
     const grid = document.querySelector<HTMLElement>(".admin-grid")!;
     stubElementProperty(grid, "clientWidth", WIDTH);
     for (const [key, height] of Object.entries(HEIGHTS)) stubElementProperty(card(key), "offsetHeight", height);
@@ -768,7 +755,7 @@ describe("admin Edit Layout", () => {
 
   async function openForLayout(): Promise<void> {
     await openAdmin();
-    stubManageLayout();
+    stubCardLayout();
   }
 
   async function edit(): Promise<void> {
@@ -795,11 +782,7 @@ describe("admin Edit Layout", () => {
     return raw === null ? null : JSON.parse(raw);
   }
 
-  function jumpLinks(): string[] {
-    return [...document.querySelectorAll<HTMLElement>(".admin-nav button")].map((link) => link.dataset.card ?? "");
-  }
-
-  it("turns editing on and off from its icon button on Manage, with its strip, and ends it on Activity and on leaving", async () => {
+  it("turns editing on and off from its icon button on the Admin tab, with its strip, and ends it on Activity and on closing", async () => {
     await mountAdmin();
     await openAdmin();
 
@@ -815,11 +798,11 @@ describe("admin Edit Layout", () => {
 
     await click(screen.getByRole("tab", { name: "Activity" }));
     expect(document.getElementById("admin-edit-layout")).toBeNull();
-    await click(screen.getByRole("tab", { name: "Manage" }));
+    await click(screen.getByRole("tab", { name: "Admin" }));
     expect(document.getElementById("admin-edit-strip")).toBeNull();
 
     await edit();
-    await click(byId("admin-back"));
+    await click(byId("admin-close"));
     await openAdmin();
     expect(document.getElementById("admin-edit-strip")).toBeNull();
   });
@@ -859,7 +842,6 @@ describe("admin Edit Layout", () => {
     expect(spotOf("web")).toEqual([LEFTS[0], 0]);
     expect(spotOf("server")).toEqual([LEFTS[0], 532]);
     expect(spotOf("control")).toEqual([LEFTS[1], 0]);
-    expect(jumpLinks()).toEqual(["web", "server", "control", "testing"]);
     expect(spot.hidden).toBe(true);
   });
 
@@ -902,7 +884,6 @@ describe("admin Edit Layout", () => {
     await mountAdmin();
     await openForLayout();
     await edit();
-    expect(jumpLinks()).toEqual(["server", "web", "control", "testing"]);
 
     await press(card("web"), 100, 400);
     await moveTo(100, 50);
@@ -983,7 +964,6 @@ describe("admin Edit Layout", () => {
     await click(buttonIn(confirm, "Reset"));
     expect(saved()).toBeNull();
     expect(spotOf("server")).toEqual([LEFTS[0], 0]);
-    expect(jumpLinks()).toEqual(["server", "web", "control", "testing"]);
   });
 
   it("keeps the layout across a page load", async () => {
@@ -997,8 +977,10 @@ describe("admin Edit Layout", () => {
 
     resetPageKeepingStorage();
     await mountAdmin();
-    await openAdmin();
-    expect(jumpLinks()).toEqual(["web", "server", "control", "testing"]);
+    await openForLayout();
+    await edit();
+    expect(spotOf("web")).toEqual([LEFTS[0], 0]);
+    expect(spotOf("server")).toEqual([LEFTS[0], 532]);
   });
 
   /** A page load: the page goes and comes back with this device's storage as it was. */

@@ -1,9 +1,9 @@
 /**
- * Manage's cards in columns. The window holds as many columns of at least `COLUMN_MIN_WIDTH` as fit, stretched equally
- * to fill it with `COLUMN_GAP` between them, the first at the left margin and the last at the right; a window narrower
- * than that has one column of its width. Every card fills its column's width and takes its content's height. Until the
- * user arranges them, the cards go in their default order, each into the shortest column; once arranged, the user's
- * columns are kept, and in a window too narrow for them, whole columns wrap to a new row.
+ * The Admin tab's cards in columns. The window holds as many columns of at least `COLUMN_MIN_WIDTH` as fit, stretched
+ * equally to fill it with `COLUMN_GAP` between them, the first at the left margin and the last at the right; a window
+ * narrower than that has one column of its width. Every card fills its column's width and takes its content's height.
+ * Until the user arranges them, the cards go in their default order, each into the shortest column; once arranged, the
+ * user's columns are kept, and in a window too narrow for them, whole columns wrap to a new row.
  */
 
 export const COLUMN_MIN_WIDTH = 360;

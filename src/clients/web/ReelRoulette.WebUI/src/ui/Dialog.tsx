@@ -12,8 +12,8 @@ import { HeldButton, ValidatedField } from "./FieldValidation";
 // own class, no outside to click, and a scan to wait for.
 
 export interface DialogProps {
-  /** The id of what names it: its heading, or a confirmation's or notice's message. */
-  labelledBy: string;
+  /** The id of what names it: its heading, or a confirmation's or notice's message. Admin, which has no heading, has none. */
+  labelledBy?: string;
   /** For a confirmation or a notice. */
   role?: "alertdialog";
   /** Escape, a click outside, or the browser closing it, as Android's back gesture does. */

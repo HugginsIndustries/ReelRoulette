@@ -298,7 +298,7 @@ ReelRoulette is a thin-client, API-first system:
   - A mouse or pen over a popup pauses its time, and so does its menu while it is open, a paused popup keeping at least 0.8 seconds.
   - A touch doesn't pause it, and a swipe past 64 px to either side closes it.
   - Popups show over the overlay panel and in fullscreen while Show in fullscreen is on, take no focus, take the pointer only on their own boxes, and don't move under reduced motion.
-  - While Auto Tag or admin is open they show inside it, over it, at its edge, clear of the home indicator at the bottom.
+  - While Auto Tag or admin is open they show inside it, over it: at the bottom at the window's edge, clear of the home indicator, and at the top under its bar.
   - Their settings, whether popups show, for which kinds, at which of six positions, whether in fullscreen, and for 3, 5, or 10 seconds, are read per device from `notifications.popups`, each falling back to its default (on, every kind, bottom center, in fullscreen, 5 seconds).
   - The Settings tab's Notifications section sets them, each applying at once to the next message, and the position to the popups showing too.
   - Changing the position or the time shows a sample popup, "Popups show here." with "For {n} seconds, unless you point at one or close it.", which a second one replaces, and which the list never keeps, the badge never counts, and `last.log` never gets.
@@ -326,7 +326,6 @@ ReelRoulette is a thin-client, API-first system:
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
   - Connection ("Reconnected." when Reconnecting… ends, unless the server comes back failing the compatibility check, and a further library page that fails).
 - The bell (`notifications`), at the player's top left, shows and hides with its corner buttons.
-  - Admin's bar ends with the same bell, whose list opens under it, inside admin.
   - Its badge counts the one-off messages in the list that didn't pop up since the list was last open, except an automatic refresh with no library changes, "9+" past nine, which its accessible name gives as "Notifications, {n} unread".
   - It is orange while it has unread messages and while its list is open.
   - A press opens the list under it, lined up with the bell's left edge in the window's left half and its right edge otherwise, starts no random pick, and keeps the player's controls shown while the list is open.
@@ -342,7 +341,7 @@ ReelRoulette is a thin-client, API-first system:
   - Messages that didn't pop up show marked, except an automatic refresh with no library changes, and in-app notices show unmarked with the `error` icon and aren't counted.
   - Clear empties Recent, and a message's menu dismisses only it.
   - While the list is open nothing pops up, and a popup showing with a new message's key closes.
-  - The list closes on its Close, the bell, Escape, which comes to it before the stage and before admin, except while an in-app dialog over it is open, a press outside it, which a press in a menu opened from it isn't, and the panel opening.
+  - The list closes on its Close, the bell, Escape, which comes to it before the stage except while an in-app dialog is open, a press outside it, which a press in a menu opened from it isn't, and the panel opening.
   - A menu opened from it takes Escape first.
   - However it closes, focus inside it goes to the page.
   - Notification settings, at its foot, closes it and opens the Settings tab at Show popups, with Popup settings open.
@@ -703,30 +702,31 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Admin section (`src/admin/`, `src/ui/Admin.tsx`, `src/ui/AdminCards.tsx`)
 
-- The header's admin button (`admin_panel_settings`, "Admin") sits after the profile button and opens admin, a full-page in-app dialog under the header, not a panel tab.
+- The header's admin button (`admin_panel_settings`, "Admin") sits after the profile button and opens admin, an in-app dialog over the whole page, the header included, not a panel tab.
+  - Like Auto Tag, it has a background just see-through enough that the player shows faintly behind it, through the overlay style the two share (`.page-overlay`).
   - It asks `GET /control/access` first: on the server machine or with a control session it opens at once, and from another machine it shows nothing until the control-token prompt accepts the token.
   - A control route's 401 while it shows, as after the token changed on another machine, asks for the token again, and Cancel goes back to the player.
-  - While it shows, the header shows the logo and "Admin", without now playing, the profile button, or the admin button, and on a phone on its side, where the header hides, admin fills the window and keeps its own bar.
-  - It covers the player and the panel, so the player's shortcuts and the stage's Escape are off, and the in-app dialogs, the context menus, the bell's list, and the popups show over it.
-  - Escape and Android's back gesture go back to the player, as the back arrow does.
+  - It covers the player and the panel, so the player's shortcuts and the stage's Escape are off, and the in-app dialogs, the context menus, and the popups show over it.
+  - It has no bell, as Auto Tag has none: what pops up in it is in the player's bell's list once it closes.
+  - Close, Escape, and Android's back gesture close it.
   - It asks no profile, so it covers the whole library.
-- Its bar has the back arrow ("Back to the player"), the title Admin, the text tabs Manage and Activity, which take a line of their own on a window narrower than 560 px, and the bell.
+- Its bar has the text tabs Admin and Activity, then the Admin tab's Edit Layout, and at its right end an X with the tooltip "Close", as Auto Tag's has.
 - It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, and testing settings as it opens; each save takes the server's answer to it.
 - Its cards always show the same lines and controls: a state changes their text, or disables a control with its reason as the tooltip.
   - Its acknowledgments pop up as Your actions popups, and it has no status line.
-- Manage has jump links to its cards, which scroll to them, in the default order or the saved columns' one after another, and the cards in columns (`src/admin/adminColumns.ts`):
+- The Admin tab has its cards in columns (`src/admin/adminColumns.ts`):
   - As many columns of at least 360 px as fit, stretched equally to fill the width with a 12 px gap, and one on a phone.
   - Each card fills its column's width and takes its content's height, and a card whose list grows, such as the Testing suite, has a height of its own in 20 px steps, at least its other contents with 72 px of its list, its list scrolling inside it.
   - Until the user arranges them, the cards go in their default order, each into the shortest column, the leftmost of equals.
   - Once arranged, the user's columns are kept: in a window too narrow for them, whole columns wrap to a new row under the tallest column above, and a card the saved layout doesn't have takes its default place, right after the card before it in the default order.
-- Edit Layout (`src/admin/adminLayout.ts`), Manage's icon button before the bell, `edit` with "Edit layout" and `check` with "Done" while editing, shows a strip under the jump links that says how to move and resize, with Reset Layout, and ends on Activity and on leaving admin.
+- Edit Layout (`src/admin/adminLayout.ts`), the Admin tab's icon button before Close, `edit` with "Edit layout" and `check` with "Done" while editing, shows a strip under admin's bar that says how to move and resize, with Reset Layout, and ends on Activity and on closing admin.
   - While editing, a card moves by dragging it, its contents dimmed and out of reach: with a mouse once it moves 5 px, and with a finger once it has held still for 300 ms, so a swipe still scrolls.
   - It lands in the column under the pointer, above the first card whose middle is below it, or in a new column within 48 px of a column's side or past the last; a phone's single column has no sides.
   - Only the columns it involves change while it moves: its own closes up, and the one it would land in opens a space with a dashed orange outline; a new column shows as an orange bar, or an outline in an empty slot, and appears, as an emptied column goes, only on the drop.
   - A list card resizes by its bottom edge in 20 px steps, no shorter than its least height, and nothing changes width.
   - Any move or resize keeps the columns as shown, with the list cards' heights, on the device as `admin.layout`, which Reset this device's settings clears.
   - Reset Layout asks "Reset the layout? Your arrangement on this device will be replaced by the default." with a red Reset, and is disabled with "The layout is already the default." until something is arranged.
-- Server shows Version (`runningVersion`), Running for (from `startedUtc` to the server's time, in its two largest units, such as "3 days, 4 hours"), and Library, the library's items in its enabled sources from `/api/library/stats`, or "None ({reason})" while the server runs without one.
+- Server shows Version (`runningVersion`), Running for (from `startedUtc` to the server's time, in its two largest units, such as "3 days, 4 hours"), and Library, the library's items in its enabled sources from `/api/library/stats`, or "None ({reason})" while the server runs without one, with the server's message as its tooltip.
   - Refresh Status reads the status, the update status, and the library's totals again; Restart and Stop ask nothing and pop up "Restarting the server…" or "Stopping the server…".
   - Updates has one line, "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", or "Restarting on {version}…", with Check for Updates, Download Update, and Apply & Restart always shown, each disabled with its reason.
   - Download and Apply & Restart ask first; while this page's download runs, which the server answers only once it finishes or fails, every update button is disabled with "Wait for the download to finish.", and a download goes on if admin closes.

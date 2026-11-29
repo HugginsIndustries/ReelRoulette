@@ -2,25 +2,26 @@ import type { RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { AdminPage } from "../admin/admin";
 import { defaultColumns, dropInto, dropTarget, placeColumns, slotsFor, type DropTarget, type PlacedColumns, type Slots } from "../admin/adminColumns";
-import { DEFAULT_LAYOUT_REASON, HEIGHT_STEP, MANAGE_CARDS, MANAGE_ORDER } from "../admin/adminLayout";
+import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } from "../admin/adminLayout";
 import { autoScrollStep, dragStarts, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { ClientsCard, ControlCard, EventsCard, ServerCard, TestingCard, WebAccessCard, type CardRef } from "./AdminCards";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { LONG_PRESS_MOVE_PX } from "./longPress";
-import { NotifyButton, Popups } from "./Notifications";
+import { Popups } from "./Notifications";
 import { TextTabs } from "./TextTabs";
 
 const PAGES = [
-  { tab: "manage" as const, label: "Manage", problem: false },
+  { tab: "admin" as const, label: "Admin", problem: false },
   { tab: "activity" as const, label: "Activity", problem: false }
 ];
 
 /**
- * Admin, over the whole page below the header while it shows. It is an in-app dialog rendered in the stage, beside
- * Auto Tag, so it covers the player and the panel, keeps the player's shortcuts off, and shows the in-app dialogs, the
- * context menus, the bell's list, and the popups over itself.
+ * Admin, over the whole page, the header included, as Auto Tag is, while it shows. It is an in-app dialog rendered in
+ * the stage, beside Auto Tag, so it covers the player and the panel, keeps the player's shortcuts off, and shows the
+ * in-app dialogs, the context menus, and the popups over itself. It has no bell, as Auto Tag has none: what pops up in
+ * it is in the player's bell's list once it closes.
  */
 export function Admin() {
   const { admin } = useApp();
@@ -28,26 +29,21 @@ export function Admin() {
 }
 
 /**
- * Its bar has the back arrow, the title, the Manage and Activity tabs, Manage's Edit Layout, and the bell; Escape and
- * Android's back gesture go back to the player as the arrow does. Both pages stay rendered, so a tab switch keeps what
- * a card's fields hold.
+ * Its bar has the Admin and Activity tabs, the Admin tab's Edit Layout, and Close, which takes focus as it opens.
+ * Escape and Android's back gesture close it as Close does. Both tabs stay rendered, so a tab switch keeps what a
+ * card's fields hold.
  */
 function AdminView() {
   const { admin } = useApp();
-  const back = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const page = admin.page.value;
   const editing = admin.layout.editing.value;
-  useBelowHeader();
   return (
-    <Dialog id="admin" class="admin-view" labelledBy="admin-title" onCancel={() => admin.close()} initialFocus={back} backdropCancels={false}>
+    <Dialog id="admin" class="page-overlay" onCancel={() => admin.close()} initialFocus={close} backdropCancels={false}>
       <div class="admin-bar">
-        <button ref={back} id="admin-back" type="button" class="icon-btn" aria-label="Back to the player" title="Back to the player" onClick={() => admin.close()}>
-          <Icon name="arrow_back" />
-        </button>
-        <h2 id="admin-title">Admin</h2>
         <TextTabs<AdminPage> tabs={PAGES} active={page} label="Admin pages" class="admin-tabs" onShow={(next) => admin.showPage(next)} />
         <span class="admin-bar-space" />
-        {page === "manage" ? (
+        {page === "admin" ? (
           <button
             id="admin-edit-layout"
             type="button"
@@ -59,64 +55,29 @@ function AdminView() {
             <Icon name={editing ? "check" : "edit"} />
           </button>
         ) : null}
-        <NotifyButton inBar />
+        <button ref={close} id="admin-close" type="button" class="icon-btn" aria-label="Close" title="Close" onClick={() => admin.close()}>
+          <Icon name="close" />
+        </button>
       </div>
-      <ManagePage shown={page === "manage"} />
-      <ActivityPage shown={page === "activity"} />
+      <AdminTab shown={page === "admin"} />
+      <ActivityTab shown={page === "activity"} />
       <Popups host="admin" />
     </Dialog>
   );
 }
 
 /**
- * Keeps admin's top edge under the header, which shows the logo and the page's name while admin shows, or at the
- * window's top where the header hides, as on a phone on its side, where admin keeps its own bar.
+ * The Admin tab: Edit Layout's strip while editing, and the cards in columns. While editing, a card moves by dragging
+ * it and a list card resizes by its bottom edge.
  */
-function useBelowHeader(): void {
-  useLayoutEffect(() => {
-    const view = document.getElementById("admin");
-    const header = document.querySelector<HTMLElement>("#app > header.top-bar");
-    if (!view) return;
-    const place = () => {
-      const shown = !!header && header.getClientRects().length > 0;
-      // The header keeps its own margin below it.
-      const top = shown ? header.getBoundingClientRect().bottom + parseFloat(getComputedStyle(header).marginBottom || "0") : 0;
-      view.classList.toggle("is-full", !shown);
-      view.style.setProperty("--admin-top", `${Math.round(top)}px`);
-    };
-    place();
-    const observer = window.ResizeObserver && header ? new ResizeObserver(place) : null;
-    if (header) observer?.observe(header);
-    window.addEventListener("resize", place);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, []);
-}
-
-/**
- * Manage: the jump links, in the cards' order, Edit Layout's strip while editing, and the cards in columns. While
- * editing, a card moves by dragging it and a list card resizes by its bottom edge.
- */
-function ManagePage({ shown }: { shown: boolean }) {
+function AdminTab({ shown }: { shown: boolean }) {
   const { admin } = useApp();
   const layout = admin.layout;
   const columns = layout.columns.value;
   const editing = layout.editing.value;
-  const manage = useManageLayout(columns, layout.heights.value, editing);
-  const order = columns ? columns.flat() : MANAGE_ORDER;
-  // A jump link scrolls the page to its card. It is a button, since the app's menu, not the browser's, shows here.
-  const jump = (key: string) => document.getElementById(`admin-card-${key}`)?.scrollIntoView({ block: "start" });
+  const cardLayout = useCardLayout(columns, layout.heights.value, editing);
   return (
     <div class="admin-page" hidden={!shown}>
-      <nav class="admin-nav" aria-label="Admin sections">
-        {order.map((key) => (
-          <button key={key} type="button" class="btn btn-pill" data-card={key} onClick={() => jump(key)}>
-            {MANAGE_CARDS.find((card) => card.key === key)?.link ?? key}
-          </button>
-        ))}
-      </nav>
       {editing ? (
         <div class="edit-strip" id="admin-edit-strip">
           <span class="edit-strip-hint">Drag a card within its column or to another; drop it between columns for a new one. Drag a list's bottom edge to resize it. On a touch screen, hold a card first.</span>
@@ -133,12 +94,12 @@ function ManagePage({ shown }: { shown: boolean }) {
         </div>
       ) : null}
       <div class="admin-body themed-scrollbar">
-        <div class={editing ? "admin-grid is-editing" : "admin-grid"} ref={manage.grid}>
-          <ServerCard cardRef={manage.card("server")} />
-          <WebAccessCard cardRef={manage.card("web")} />
-          <ControlCard cardRef={manage.card("control")} />
-          <TestingCard cardRef={manage.card("testing")} resizable={editing} />
-          <div class="drop-spot" ref={manage.dropSpot} hidden></div>
+        <div class={editing ? "admin-grid is-editing" : "admin-grid"} ref={cardLayout.grid}>
+          <ServerCard cardRef={cardLayout.card("server")} />
+          <WebAccessCard cardRef={cardLayout.card("web")} />
+          <ControlCard cardRef={cardLayout.card("control")} />
+          <TestingCard cardRef={cardLayout.card("testing")} resizable={editing} />
+          <div class="drop-spot" ref={cardLayout.dropSpot} hidden></div>
         </div>
       </div>
     </div>
@@ -146,10 +107,10 @@ function ManagePage({ shown }: { shown: boolean }) {
 }
 
 /**
- * Activity: Connected clients above API events, each filling half the page and scrolling inside. The Log Viewer joins
- * them on the left when Log Viewer Redesign adds it.
+ * The Activity tab: Connected clients above API events, each filling half the page and scrolling inside. The Log Viewer
+ * joins them on the left when Log Viewer Redesign adds it.
  */
-function ActivityPage({ shown }: { shown: boolean }) {
+function ActivityTab({ shown }: { shown: boolean }) {
   return (
     <div class="admin-page" hidden={!shown}>
       <div class="admin-body themed-scrollbar">
@@ -208,9 +169,9 @@ function sameTarget(a: DropTarget | null, b: DropTarget | null): boolean {
 }
 
 /**
- * Places Manage's cards in columns as their sizes change: each card its column's width and its content's height, or
- * for a list card its height in steps, no less than its other contents with a little of its list. The columns are the
- * user's, or until they arrange them the default for the window. Positions go straight to the cards' styles, so
+ * Places the Admin tab's cards in columns as their sizes change: each card its column's width and its content's height,
+ * or for a list card its height in steps, no less than its other contents with a little of its list. The columns are
+ * the user's, or until they arrange them the default for the window. Positions go straight to the cards' styles, so
  * measuring and dragging render nothing.
  *
  * While editing, a card follows the pointer that drags it, and only the columns it involves change: its own closes up
@@ -219,7 +180,7 @@ function sameTarget(a: DropTarget | null, b: DropTarget | null): boolean {
  * moves a few pixels; a finger lifts a card once it has held still a moment, so a swipe still scrolls. A list card's
  * bottom edge resizes it in steps. Either change keeps the columns as shown as this device's layout.
  */
-function useManageLayout(
+function useCardLayout(
   columns: string[][] | null,
   heights: Readonly<Record<string, number>>,
   editing: boolean
@@ -244,7 +205,7 @@ function useManageLayout(
     let drag: { key: string; target: DropTarget | null } | null = null;
     let shown: { columns: string[][]; slots: Slots; base: PlacedColumns } | null = null;
 
-    const listSteps = (key: string) => MANAGE_CARDS.find((card) => card.key === key)?.height;
+    const listSteps = (key: string) => ADMIN_CARDS.find((card) => card.key === key)?.height;
     const heightOf = (key: string) => measured.get(key) ?? 0;
 
     function measure(keys: readonly string[], slots: Slots): void {
@@ -269,7 +230,7 @@ function useManageLayout(
       const width = area.clientWidth;
       if (!width) return;
       const slots = slotsFor(width);
-      const keys = MANAGE_ORDER.filter((key) => cards.current.has(key));
+      const keys = ADMIN_CARD_ORDER.filter((key) => cards.current.has(key));
       measure(keys, slots);
       const saved = layout.columns.peek()?.map((column) => column.filter((key) => keys.includes(key))).filter((column) => column.length > 0);
       const columnsShown = working ?? saved ?? defaultColumns(keys, slots.lefts.length, heightOf);

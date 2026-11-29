@@ -12,8 +12,8 @@ An interactive mockup of the app's whole visible UI, approved before the v0.15.0
   - the Settings tab's Developer section, with Counts disabled on the player and the live layout measurements;
   - the in-app dialogs, the keyboard shortcuts, and the volume control;
   - what Auto-Pause does, shown by a stand-in video that plays;
-  - random picks and the play history, how each server situation looks, and each lasting state and kind of notification, set from the magenta Mockup tab.
-- `admin.html` shows the full-page admin view, its sections, its notifications bell and popups, duplicate review, and the control token gate.
+  - random picks and the play history, how each server situation looks, and each lasting state and kind of notification, set from the magenta Mockup tab;
+  - admin, which the header's admin icon opens over the whole window, with its cards, Edit Layout, the Activity page, duplicate review, and the control token prompt from another machine.
 - `recovery.html` shows the server's plain recovery page, for when the WebUI's files are missing or broken.
 - `validation.html` shows each state of the field validation pattern.
 
@@ -36,7 +36,7 @@ Then open `http://<this computer's LAN address>:8000/` on the phone, and stop th
 Each page is self-contained: styles, script, icons, and the logo are inlined, so it opens without the WebUI or a network. The build reads the logo from the repository's `assets/logo/`. The pages are built from the sources in `build/`:
 
 - `common.css` and `common.js` are shared by every page. They hold the WebUI's theme tokens, the field validation pattern, and the dialog component.
-- `*.src.html` are the pages, with placeholders for the shared parts.
+- `*.src.html` are the pages, with placeholders for the shared parts, except `admin.src.html`, which holds admin's styles, markup, and script for the build to put into `layout.html` at its three admin placeholders.
 - `icons.json` holds the icon font, cut down to the icons the pages use, and their codepoints.
 
 After editing a source, rebuild the pages:

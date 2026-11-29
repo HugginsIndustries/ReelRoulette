@@ -24,7 +24,7 @@ type OperatorTestingActionResponse = Schemas["OperatorTestingActionResponse"];
 type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
 type RestartResponse = Schemas["RestartResponse"];
 
-export type AdminPage = "manage" | "activity";
+export type AdminPage = "admin" | "activity";
 
 /** What admin has read from the server, each null until it has been read. */
 export interface AdminData {
@@ -56,9 +56,9 @@ export interface ControlValues {
 export type TestingValues = { testingModeEnabled: boolean } & Record<TestingFlag, boolean>;
 
 /**
- * The admin section: a full-page view over the player that opens behind the control-token check, reads the server's
- * status and settings through the control routes while it shows, and saves them back. It asks no profile, so it covers
- * the whole library.
+ * The admin section: an overlay over the whole page, as Auto Tag is, that opens behind the control-token check, reads
+ * the server's status and settings through the control routes while it shows, and saves them back. It asks no profile,
+ * so it covers the whole library.
  */
 export interface Admin {
   readonly open: ReadonlySignal<boolean>;
@@ -73,7 +73,7 @@ export interface Admin {
   readonly webRevision: ReadonlySignal<number>;
   readonly controlRevision: ReadonlySignal<number>;
   readonly testingRevision: ReadonlySignal<number>;
-  /** Manage's layout on this device, which Edit Layout changes. */
+  /** The Admin tab's layout on this device, which Edit Layout changes. */
   readonly layout: AdminLayout;
   /**
    * Opens admin: on the server machine or with a control session at once, and otherwise once the control-token prompt
@@ -116,7 +116,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   const control = createControlRequests(api);
   const layout = createAdminLayout({ device, dialogs });
   const open = signal(false);
-  const page = signal<AdminPage>("manage");
+  const page = signal<AdminPage>("admin");
   const data = signal<AdminData>(EMPTY_DATA);
   const downloading = signal(false);
   const webRevision = signal(0);
@@ -288,10 +288,10 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
     close,
 
-    // Edit Layout belongs to Manage, so another page ends it.
+    // Edit Layout belongs to the Admin tab, so the Activity tab ends it.
     showPage(next) {
       batch(() => {
-        if (next !== "manage") layout.setEditing(false);
+        if (next !== "admin") layout.setEditing(false);
         page.value = next;
       });
     },

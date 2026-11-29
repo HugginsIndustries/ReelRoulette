@@ -7,16 +7,11 @@ import { mergeSavedColumns } from "./adminColumns";
 export const HEIGHT_STEP = 20;
 
 /**
- * Manage's cards in their default order, each with its jump link and, for a card whose list grows, its default height
- * in steps. The cards later milestones add take their places in this order, and in a saved layout their default ones.
+ * The Admin tab's cards in their default order, with the default height, in steps, of each card whose list grows. The
+ * cards later milestones add take their places in this order, and in a saved layout their default ones.
  */
-export const MANAGE_CARDS: ReadonlyArray<{ key: string; link: string; height?: number }> = [
-  { key: "server", link: "Server" },
-  { key: "web", link: "Web access" },
-  { key: "control", link: "Control" },
-  { key: "testing", link: "Testing", height: 17 }
-];
-export const MANAGE_ORDER = MANAGE_CARDS.map((card) => card.key);
+export const ADMIN_CARDS: ReadonlyArray<{ key: string; height?: number }> = [{ key: "server" }, { key: "web" }, { key: "control" }, { key: "testing", height: 17 }];
+export const ADMIN_CARD_ORDER = ADMIN_CARDS.map((card) => card.key);
 
 /** Where each device keeps its layout. Reset this device's settings clears it with the other settings. */
 export const ADMIN_LAYOUT_KEY = "admin.layout";
@@ -24,8 +19,8 @@ export const RESET_LAYOUT_MESSAGE = "Reset the layout? Your arrangement on this 
 export const DEFAULT_LAYOUT_REASON = "The layout is already the default.";
 
 /**
- * Manage's layout on this device: the user's columns, or null for the default, worked out for the window, and the list
- * cards' heights in steps. Edit Layout changes them, and any change it makes keeps the columns as shown.
+ * The Admin tab's layout on this device: the user's columns, or null for the default, worked out for the window, and
+ * the list cards' heights in steps. Edit Layout changes them, and any change it makes keeps the columns as shown.
  */
 export interface AdminLayout {
   readonly columns: ReadonlySignal<string[][] | null>;
@@ -50,7 +45,7 @@ function isSavedLayout(value: unknown): value is Record<string, unknown> | null 
 /** The list cards' heights kept, each a whole number of steps, or its default. */
 function readHeights(value: unknown): Record<string, number> {
   const heights: Record<string, number> = {};
-  for (const card of MANAGE_CARDS) {
+  for (const card of ADMIN_CARDS) {
     if (card.height === undefined) continue;
     const kept = isRecord(value) ? value[card.key] : undefined;
     heights[card.key] = typeof kept === "number" && Number.isInteger(kept) && kept > 0 ? kept : card.height;
@@ -60,7 +55,7 @@ function readHeights(value: unknown): Record<string, number> {
 
 export function createAdminLayout({ device, dialogs }: AdminLayoutOptions): AdminLayout {
   const saved = device.read(ADMIN_LAYOUT_KEY, null, isSavedLayout);
-  const columns = signal(mergeSavedColumns(saved?.columns, MANAGE_ORDER));
+  const columns = signal(mergeSavedColumns(saved?.columns, ADMIN_CARD_ORDER));
   const heights = signal<Readonly<Record<string, number>>>(columns.peek() ? readHeights(saved?.heights) : readHeights(null));
   const editing = signal(false);
 

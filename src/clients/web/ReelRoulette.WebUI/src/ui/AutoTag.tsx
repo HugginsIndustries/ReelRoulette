@@ -46,7 +46,7 @@ function AutoTagDialog({ view }: { view: TagEditorView | null }) {
   return (
     <Dialog
       id="autotag"
-      class="autotag-overlay"
+      class="page-overlay autotag-overlay"
       labelledBy="autotag-title"
       onCancel={() => tagEditor.closeAutoTag()}
       initialFocus={close}

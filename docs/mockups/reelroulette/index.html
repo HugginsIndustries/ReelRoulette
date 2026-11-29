@@ -775,13 +775,14 @@ th { font-weight: 600; }
     </ul>
   </a>
 
-  <a class="card" href="admin.html">
-    <h2><span class="material-symbol-icon">admin_panel_settings</span>Admin view</h2>
+  <a class="card" href="layout.html">
+    <h2><span class="material-symbol-icon">admin_panel_settings</span>Admin</h2>
     <ul>
-      <li>The full-page view the header's admin icon opens: server and updates, web access, control, refresh, library transfer, backups, sources, duplicates, the testing suite, clients, the Log Viewer, and events. Daily backups start off, at 0 days, and the restore list shows daily backups only once they're on. Backups, connected clients, and the Log Viewer's lines show their time, "HH:MM" today and with "MM-DD" before it for another day. An import or a restore first backs up the current library, listed first as "(before import)" or "(before restore)". Apply &amp; Restart brings the server back on the new version, and its bell's Now then lists the update notice, whose tap reloads the page. Adding a source starts a library refresh, which brings in its files, and restarts one that runs.</li>
-      <li>Duplicate review opens within it. The control token gate shows first from another machine.</li>
-      <li>It has no player, so its bell is at the end of its own bar, which stays on a phone on its side; its acknowledgments pop up, and Refresh Now shows its stage, percent, and progress line in its own card, which otherwise shows the last refresh's time and summary, or that the server has run none since it started.</li>
-      <li>Refresh Status, the import's upload progress, and its notice for a file that isn't a library. The mockup bar also shows a dev run's version line and a phone on its side, where the admin bar stays.</li>
+      <li>The main page's header admin icon opens admin over the whole window, the header included, with Auto Tag's slightly see-through background, so the player shows faintly behind it. From another machine the control token prompt shows first.</li>
+      <li>Its bar has the Admin and Activity tabs, then Edit Layout and Close at the right end. It has no bell, as Auto Tag has none. While editing, Edit Layout's hint and Reset Layout show under the bar. Escape closes admin too, after the Log Viewer's filters or duplicate review.</li>
+      <li>The Admin page's cards: server and updates, web access, control, refresh, library transfer, backups, sources, duplicates, and the testing suite. Activity: the Log Viewer, clients, and events. Daily backups start off, at 0 days, and the restore list shows daily backups only once they're on. Backups, connected clients, and the Log Viewer's lines show their time, "HH:MM" today and with "MM-DD" before it for another day. An import or a restore first backs up the current library, listed first as "(before import)" or "(before restore)". Apply &amp; Restart shows the main page's Reconnecting… while the server is away, then its update notice. Adding a source starts a library refresh, which brings in its files, and restarts one that runs.</li>
+      <li>Duplicate review opens within it. Its acknowledgments pop up over it and wait in the player's bell's list once it closes, and the main page's menus, dialogs, and Auto-Pause serve it. A card's status line ends in an ellipsis where it doesn't fit, and its tooltip holds it whole; running without a library, Server's Library line reads "None (newer catalog version)", with the server's message as its tooltip. Refresh Now starts the main page's library refresh, whose stage, percent, and progress line show in the Library refresh card too, which otherwise shows the last refresh's time and summary, or that the server has run none since it started.</li>
+      <li>Refresh Status, the import's upload progress, and its notice for a file that isn't a library. The Mockup tab's Admin options show a dev run's version line, pick the last refresh, and import a file that isn't a library.</li>
     </ul>
   </a>
 
@@ -946,7 +947,7 @@ const two = (n) => String(n).padStart(2, "0");
 const dayText = (date) => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 // A time of day as HH:MM, or HH:MM:SS with `seconds`.
 const clockText = (date, seconds = false) => `${two(date.getHours())}:${two(date.getMinutes())}` + (seconds ? `:${two(date.getSeconds())}` : "");
-// A time as the bell's list and the admin view show it: its time of day for today, with MM-DD before it for another day.
+// A time as the bell's list and admin show it: its time of day for today, with MM-DD before it for another day.
 function whenText(time, seconds = false) {
   const date = new Date(time);
   if (dayText(date) === dayText(new Date())) return clockText(date, seconds);
@@ -1354,8 +1355,8 @@ function holdAction(button, fields, options) {
 /**
  * The WebUI's dialog: a themed modal that stacks above any dialog already open, so a confirmation opens
  * over the dialog that asked for it. Escape or a click outside closes only the top one, and focus goes back nowhere
- * when it closes. It opens inside the first showing element marked `data-dialog-host` (on the main page, the fullscreen
- * stage) so it shows in fullscreen.
+ * when it closes. On the main page it opens inside the fullscreen stage, marked `data-dialog-host`, so it shows in
+ * fullscreen.
  */
 let dialogCounter = 0;
 function openDialog({ content, labelledBy, role, onClose }) {
@@ -1364,10 +1365,7 @@ function openDialog({ content, labelledBy, role, onClose }) {
   if (labelledBy) dialog.setAttribute("aria-labelledby", labelledBy);
   if (role) dialog.setAttribute("role", role);
   dialog.append(content);
-  // The first host that is showing: a dialog inside a hidden view, such as admin behind duplicate review, would leave the
-  // page inert with nothing to answer.
-  const host = [...document.querySelectorAll("[data-dialog-host]")].find((el) => !el.closest("[hidden]"));
-  (host || document.body).append(dialog);
+  (document.querySelector("[data-dialog-host]") || document.body).append(dialog);
   let closed = false;
   const close = (result) => {
     if (closed) return;
@@ -1757,15 +1755,14 @@ const contextMenu = (() => {
 /**
  * Notifications, which replace the status line:
  * - Lasting states, such as Reconnecting…, show as one indicator on the player: the first active one in
- *   `NOTIFY_LASTING_ORDER`. The list shows every active one, with its full text, under Now, on the main page and in
- *   the admin view alike. A state with an `onTap`, such as the update notice, takes a tap on the indicator and on its
- *   Now row; the indicator's tap doesn't reach the player.
+ *   `NOTIFY_LASTING_ORDER`. The list shows every active one, with its full text, under Now. A state with an `onTap`,
+ *   such as the update notice, takes a tap on the indicator and on its Now row; the indicator's tap doesn't reach the
+ *   player.
  * - One-off messages pop up briefly, as the Settings tab's Notifications section allows, by kind.
- * - The bell, on the player or at the end of the admin view's bar, opens the list of recent messages: every one-off message,
- *   whether it popped up or not, and every notice the in-app dialog showed, each with its time, "HH:MM" today and
- *   "MM-DD HH:MM" for another day, or with seconds while Show seconds is on. Its badge counts the unread messages: those
- *   that didn't pop up since the list was last open. The list keeps the last 50 on the device, with their read state,
- *   across reloads and between the main page and the admin view, and Clear empties it.
+ * - The bell, on the player, opens the list of recent messages: every one-off message, whether it popped up or not,
+ *   and every notice the in-app dialog showed, each with its time, "HH:MM" today and "MM-DD HH:MM" for another day, or
+ *   with seconds while Show seconds is on. Its badge counts the unread messages: those that didn't pop up since the list
+ *   was last open. The list keeps the last 50 on the device, with their read state, across reloads, and Clear empties it.
  * Errors and anything that needs an answer stay in the in-app dialog, and field problems stay in their fields.
  */
 const NOTIFY_KINDS = {
@@ -1800,7 +1797,7 @@ const keptFields = ({ kind, icon, text, detail, level, time, unread }) => ({ kin
 // `listHost` holds the list: on the main page the stage, so the list shows in fullscreen. `inFullscreen` tells whether the
 // player is in fullscreen, where popups show only while Show in fullscreen is on. `onClose` runs whenever the list
 // closes, so the player's controls, which stay while it is open, can start their countdown again.
-function initNotifications({ button, host, indicator, listHost = document.body, indicatorHidden = () => false, inFullscreen = () => false, onSettings, onClose, instant = false }) {
+function initNotifications({ button, host, indicator, listHost, indicatorHidden = () => false, inFullscreen = () => false, onSettings, onClose, instant = false }) {
   let settings = notifySettings();
   let showSeconds = store.get("notify.showSeconds", false) === true;
   const entries = store.get("notify.recent", []).map(keptFields);
@@ -1931,7 +1928,7 @@ function initNotifications({ button, host, indicator, listHost = document.body, 
   });
   // The indicator takes a tap only while it shows a state with an `onTap`, and the tap goes no further, so the player
   // neither shows nor hides its controls nor starts a pick.
-  indicator?.addEventListener("click", (event) => {
+  indicator.addEventListener("click", (event) => {
     if (!indicated?.onTap) return;
     event.stopPropagation();
     indicated.onTap();
@@ -2135,7 +2132,6 @@ function initNotifications({ button, host, indicator, listHost = document.body, 
   }
 
   function renderIndicator() {
-    if (!indicator) return;
     const top = indicatorHidden() ? null : activeLasting()[0];
     indicated = top;
     indicator.hidden = !top;
@@ -2196,11 +2192,11 @@ function initNotifications({ button, host, indicator, listHost = document.body, 
 }
 
 /**
- * A library refresh as the mockup runs it, on the main page and in the admin view alike. Each step is a stage, its
- * percent, and the progress line that the bell's Now entry and the admin view's Library refresh card show under it,
- * with a real catalog's numbers: 49,455 files, 17,840 of them videos. The percent follows the count the line shows, so
- * a stage with two parts starts again at 0 with its second. Starting has no line, and neither has a stage with nothing
- * to do, such as durations with no video to scan, so "0 of 0" never shows.
+ * A library refresh as the mockup runs it. Each step is a stage, its percent, and the progress line that the bell's Now
+ * entry and admin's Library refresh card show under it, with a real catalog's numbers: 49,455 files, 17,840 of them
+ * videos. The percent follows the count the line shows, so a stage with two parts starts again at 0 with its second.
+ * Starting has no line, and neither has a stage with nothing to do, such as durations with no video to scan, so "0 of 0"
+ * never shows.
  */
 // "X of Y", both numbers grouped as the count line groups them, and the noun counted by Y.
 const ofText = (done, total, noun) => `${done.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? noun : `${noun}s`}`;

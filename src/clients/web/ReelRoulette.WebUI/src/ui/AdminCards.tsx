@@ -15,6 +15,7 @@ import {
   TESTING_SCENARIOS,
   updateView
 } from "../admin/adminModel";
+import { noLibraryText } from "../state/lastingStates";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { HeldButton, ValidatedField } from "./FieldValidation";
@@ -43,6 +44,8 @@ export function ServerCard({ cardRef }: { cardRef: CardRef }) {
   const view = updateView(update, admin.downloading.value);
   const runningFor = status ? runningForText(Date.parse(status.startedUtc), Date.parse(status.serverTimeUtc)) : "";
   const libraryText = status ? libraryLine(status.libraryState ?? "ready", library) : "";
+  // Running without a library, the line's tooltip holds the server's message.
+  const libraryTip = status && (status.libraryState ?? "ready") !== "ready" ? noLibraryText(status.libraryMessage ?? null) : undefined;
   return (
     <section class="card" id="admin-card-server" ref={cardRef}>
       <div class="card-head">
@@ -61,7 +64,9 @@ export function ServerCard({ cardRef }: { cardRef: CardRef }) {
         <dt>Running for</dt>
         <dd id="admin-running-for">{runningFor}</dd>
         <dt>Library</dt>
-        <dd id="admin-library">{libraryText}</dd>
+        <dd id="admin-library" title={libraryTip}>
+          {libraryText}
+        </dd>
       </dl>
       <div class="card-row">
         <button id="admin-restart" type="button" class="btn" onClick={() => void admin.restart()}>

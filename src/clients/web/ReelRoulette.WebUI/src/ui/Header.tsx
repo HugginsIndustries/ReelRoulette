@@ -8,13 +8,12 @@ import { ProfileButton, ProfilePicker } from "./ProfilePicker";
 
 /**
  * The top bar: logo, the playing file, which fills the space after it, the pairing prompt, and at the right the profile
- * button, with its picker, and the admin button. While admin shows, it shows the logo and "Admin", since admin asks no
- * profile. The stylesheet shows one of the logo's images, by theme and width, and each carries the name "ReelRoulette"
- * for the heading. On a phone on its side it shows only while the server asks for pairing.
+ * button, with its picker, and the admin button. Admin covers it while it shows. The stylesheet shows one of the logo's
+ * images, by theme and width, and each carries the name "ReelRoulette" for the heading. On a phone on its side it shows
+ * only while the server asks for pairing.
  */
 export function Header() {
-  const { store, admin } = useApp();
-  const adminOpen = admin.open.value;
+  const { store } = useApp();
   return (
     <header class={store.pairingRequired.value ? "top-bar is-pairing" : "top-bar"}>
       <h1 class="brand">
@@ -22,15 +21,11 @@ export function Header() {
         <img class="brand-on-light" src="/icons/logo-lockup-dark.svg" alt="ReelRoulette" />
         <img class="brand-icon" src="/icons/logo-icon.svg" alt="ReelRoulette" />
       </h1>
-      {adminOpen ? <span class="top-bar-page">Admin</span> : <NowPlaying />}
+      <NowPlaying />
       <PairingPrompt />
       <div class="top-bar-end">
-        {adminOpen ? null : (
-          <>
-            <ProfileButton />
-            <AdminButton />
-          </>
-        )}
+        <ProfileButton />
+        <AdminButton />
       </div>
       <ProfilePicker />
     </header>

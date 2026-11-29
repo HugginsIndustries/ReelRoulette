@@ -20,8 +20,26 @@ logos = {
 }
 page_icon = f'<link rel="icon" type="image/svg+xml" href="{logos["@LOGO_ICON@"]}">'
 
-for name in ("index", "layout", "validation", "admin", "recovery"):
+# Admin, which layout.html opens over the player, keeps its styles, markup, and script in admin.src.html, which goes into
+# layout.html at its three placeholders: the styles after the main page's, the markup in the stage after Auto Tag, and the
+# script after the main page's.
+admin = open(os.path.join(here, "admin.src.html")).read()
+admin_parts = {}
+for tag, placeholder in (("style", "/*@ADMIN_CSS@*/"), ("script", "/*@ADMIN_JS@*/")):
+    start, end = f"<{tag}>\n", f"</{tag}>\n"
+    assert admin.count(start) == 1 and admin.count(end) == 1, tag
+    before, rest = admin.split(start)
+    inner, after = rest.split(end)
+    admin_parts[placeholder] = inner.rstrip("\n")
+    admin = before + after
+admin_parts["<!--@ADMIN_HTML@-->"] = admin.strip("\n")
+
+for name in ("index", "layout", "validation", "recovery"):
     page = open(os.path.join(here, f"{name}.src.html")).read()
+    if name == "layout":
+        for placeholder, part in admin_parts.items():
+            assert page.count(placeholder) == 1, placeholder
+            page = page.replace(placeholder, part)
     assert page.count("/*@COMMON_CSS@*/") == 1 and page.count("/*@COMMON_JS@*/") == 1, name
     page = page.replace("/*@COMMON_CSS@*/", css).replace("/*@COMMON_JS@*/", js)
     assert page.count("</title>") == 1, name

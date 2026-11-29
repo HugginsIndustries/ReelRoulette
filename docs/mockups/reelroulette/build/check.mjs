@@ -98,16 +98,6 @@ async function dialogOpensAndCancels(document, open) {
   return !topDialog(document);
 }
 
-async function bellOpensAndCloses(page) {
-  const { $ } = page;
-  await step(page, "the bell's list opens and closes", () => {
-    $("notify-btn").click();
-    const opened = shown($("notify-list"));
-    $("notify-btn").click();
-    return opened && $("notify-list").hidden;
-  });
-}
-
 async function plainPage(name, width) {
   const page = await load(name, width);
   await step(page, "loads", () => true);
@@ -174,49 +164,64 @@ async function layout(width) {
     if (!$("panel").hidden) $("panel-close").click();
     return $("panel").hidden;
   });
-  await bellOpensAndCloses(page);
+  await step(page, "the bell's list opens and closes", () => {
+    $("notify-btn").click();
+    const opened = shown($("notify-list"));
+    $("notify-btn").click();
+    return opened && $("notify-list").hidden;
+  });
   await step(page, "the Mockup tab opens and closes", () => {
     $("mock-toggle").click();
     const opened = shown($("mock-sheet"));
     $("mock-close").click();
     return opened && $("mock-sheet").hidden;
   });
-}
-
-// From another machine, the control token gate shows first, and the token opens the page.
-async function tokenGate(page, view, submit) {
-  const { window, $ } = page;
-  await step(page, "the control token gate shows from another machine, and the token opens it", () => {
-    $("mock-remote").click();
-    const gated = shown($("gate")) && $(view).hidden;
-    const token = $("gate-token");
+  // Admin, over the player: from another machine the control token opens it.
+  await step(page, "admin opens from the header after the control token", async () => {
+    $("header-admin").click();
+    await tick();
+    const prompt = topDialog(document);
+    if (!prompt || shown($("admin"))) return false;
+    const token = prompt.querySelector("input");
     token.value = "secret";
     token.dispatchEvent(new window.Event("input"));
-    $(submit).dispatchEvent(new window.Event("submit", { cancelable: true }));
-    return gated && $("gate").hidden && shown($(view));
+    prompt.querySelector("form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await tick();
+    return !topDialog(document) && shown($("admin"));
   });
-}
-
-async function admin(width) {
-  const page = await load("admin", width);
-  const { document, $ } = page;
-  await step(page, "loads", () => true);
-  await bellOpensAndCloses(page);
+  await step(page, "admin's Activity tab shows", () => {
+    $("tab-activity").click();
+    const activity = shown($("activity-body")) && $("admin-body").hidden;
+    $("tab-admin").click();
+    return activity && shown($("admin-body"));
+  });
   await step(page, "duplicate review opens from Scan and goes back", () => {
     $("dup-scan").click();
-    const opened = shown($("review")) && $("admin").hidden;
+    const opened = shown($("review")) && $("admin-main").hidden;
     $("review-back").click();
-    return opened && $("review").hidden && shown($("admin"));
+    return opened && $("review").hidden && shown($("admin-main"));
   });
   await step(page, "Clear all stats asks first, and Cancel closes it", () => dialogOpensAndCancels(document, () => $("clear-all-stats").click()));
-  await tokenGate(page, "admin", "gate-form");
+  await step(page, "admin's Close closes it", () => {
+    $("admin-close").click();
+    return $("admin").hidden;
+  });
 }
 
 async function recovery(width) {
   const page = await load("recovery", width);
-  const { document, $ } = page;
+  const { window, document, $ } = page;
   await step(page, "loads", () => true);
-  await tokenGate(page, "recovery", "gate");
+  // From another machine, the control token gate shows first, and the token opens the page.
+  await step(page, "the control token gate shows from another machine, and the token opens it", () => {
+    $("mock-remote").click();
+    const gated = shown($("gate")) && $("recovery").hidden;
+    const token = $("gate-token");
+    token.value = "secret";
+    token.dispatchEvent(new window.Event("input"));
+    $("gate").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    return gated && $("gate").hidden && shown($("recovery"));
+  });
   await step(page, "Download asks first, and Cancel closes it", () => {
     $("update-check").click();
     return dialogOpensAndCancels(document, () => $("update-download").click());
@@ -227,7 +232,6 @@ for (const width of [1280, 390]) {
   await plainPage("index", width);
   await plainPage("validation", width);
   await layout(width);
-  await admin(width);
   await recovery(width);
 }
 

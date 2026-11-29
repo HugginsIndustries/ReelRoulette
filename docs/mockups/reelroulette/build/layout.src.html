@@ -630,8 +630,9 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
 .tags-footer-row > .vfield { flex: 1 1 auto; }
 .placeholder-page { padding: 12px; }
 
-/* Auto Tag, over the whole page as today. */
-.autotag-overlay {
+/* Auto Tag and admin cover the whole window, the header included, over a background just see-through enough that the
+   player shows faintly behind them. */
+.page-overlay {
   position: fixed;
   inset: 0;
   z-index: 1100;
@@ -641,7 +642,8 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
   gap: 12px;
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
-html.theme-light .autotag-overlay { background: rgba(248, 249, 252, 0.98); }
+html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
+/* Auto Tag. */
 .autotag-head { display: flex; align-items: center; justify-content: space-between; }
 .autotag-head h2 { margin: 0; }
 .autotag-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -1034,9 +1036,10 @@ body.short-screen .stage:not(.fullscreen-pseudo):not(:fullscreen) .player-col.is
    indicator. */
 .stage:not(.covers-player) .media-container.controls-visible ~ .toasts[data-pos^="bottom"] { bottom: 112px; }
 .player-col.is-narrow .toasts[data-pos^="top"] { top: 104px; }
-/* While Auto Tag is open the popups sit inside it, at the window's edge, clear of the home indicator, as the app's do,
-   whose Auto Tag covers the page from the browser's top layer. */
-.autotag-overlay > .toasts[data-pos^="bottom"] { bottom: max(12px, env(safe-area-inset-bottom)); }
+/* While Auto Tag or admin is open the popups sit inside it: at the bottom, at the window's edge, clear of the home
+   indicator, and at the top, under its bar. */
+.page-overlay > .toasts[data-pos^="bottom"] { bottom: max(12px, env(safe-area-inset-bottom)); }
+.page-overlay > .toasts[data-pos^="top"] { top: calc(max(16px, env(safe-area-inset-top)) + 48px); }
 .pair-label { white-space: nowrap; }
 body.short-screen.pairing .top-bar { display: flex; padding: 6px 0; margin: 0; }
 /* While the server asks for pairing, the Filter tab's load answers 401, and while it fails the compatibility check or
@@ -1121,6 +1124,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
   cursor: pointer;
 }
 .mock-sheet-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+/*@ADMIN_CSS@*/
 </style>
 </head>
 <body>
@@ -1135,7 +1139,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
     </form>
     <div class="top-bar-end">
       <button class="icon-btn profile-btn" id="profile-btn" type="button"><span class="profile-circle" id="profile-circle"></span></button>
-      <a class="icon-btn" id="header-admin" href="admin.html" aria-label="Admin" title="Admin"><span class="material-symbol-icon">admin_panel_settings</span></a>
+      <button class="icon-btn" type="button" id="header-admin" aria-label="Admin" title="Admin"><span class="material-symbol-icon">admin_panel_settings</span></button>
     </div>
   </header>
 
@@ -1740,7 +1744,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
       <div id="dev-box" class="dev-box dev-note"></div>
     </div>
 
-    <div id="autotag" class="autotag-overlay" role="dialog" aria-labelledby="autotag-title" hidden>
+    <div id="autotag" class="page-overlay autotag-overlay" role="dialog" aria-labelledby="autotag-title" hidden>
       <div class="autotag-head">
         <h2 id="autotag-title">Auto Tag</h2>
         <button class="icon-btn" type="button" id="autotag-close" aria-label="Close" title="Close"><span class="material-symbol-icon">close</span></button>
@@ -1764,6 +1768,8 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
         <button class="btn" type="button" id="autotag-apply" disabled>Apply</button>
       </div>
     </div>
+
+<!--@ADMIN_HTML@-->
 
     <div id="startup-error" class="startup-error" hidden>
       <main>
@@ -1996,7 +2002,8 @@ const state = {
   // How the Stats tab's first load goes: it loads, fails, or finds the playing file removed from the server.
   statsLoad: "loads",
   mode: "side",
-  autoTag: false
+  autoTag: false,
+  admin: false
 };
 // Unsaved changes survive closing the panel and switching tabs; the dots keep them from being forgotten.
 const unsaved = { filter: false, tags: false };
@@ -2888,10 +2895,10 @@ function chooseItem(item) {
 
 let pauseWanted = false;
 function autoPauseWants() {
-  if (!state.open && !state.autoTag) return false;
+  if (!state.open && !state.autoTag && !state.admin) return false;
   if (state.autoPause === "never") return false;
   if (state.autoPause === "always") return true;
-  return state.autoTag || state.mode === "overlay";
+  return state.autoTag || state.admin || state.mode === "overlay";
 }
 // Auto-Pause acts only when what it wants changes, so the user's own play or pause while the panel is open stands.
 function syncAutoPause() {
@@ -3779,7 +3786,9 @@ document.addEventListener("webkitfullscreenchange", syncFullscreenIcon);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || document.body.classList.contains("sorting")) return;
   if (document.querySelector("dialog[open]")) return;
-  if (state.autoTag) {
+  if (state.admin) {
+    adminOverlay.onEscape();
+  } else if (state.autoTag) {
     // Auto Tag can't close while a scan runs.
     if (!autoTag.scanning) closeAutoTag();
   } else if (!$("bulk-menu").hidden) {
@@ -6958,17 +6967,20 @@ $("mock-kept-one").addEventListener("click", () => refreshKeptSources(["phone"])
 $("mock-kept-both").addEventListener("click", () => refreshKeptSources(["videos", "phone"]));
 
 // A library refresh, as the shared script runs it: its stage and percent on the player's indicator while the controls
-// show, its progress line too under the bell's Now, and how it ended in a popup, by the kind of run picked below.
+// show, its progress line too under the bell's Now and on admin's Library refresh card, and how it ended in a popup, by
+// the kind of run picked below. Admin's Refresh Now starts it too.
 const refreshRun = refreshRunner({
   wait: instant ? 0 : 2500,
   onStep: (step) => {
     notes.setLasting("refresh", refreshLasting(step));
     renderMockLasting();
+    adminOverlay.refreshStep(step);
   },
   onEnd: () => {
     notes.setLasting("refresh", null);
     notes.notify(refreshFinished());
     renderMockLasting();
+    adminOverlay.refreshEnded();
     // The library window reloads once the refresh finishes.
     reloadGrid();
   }
@@ -7501,7 +7513,7 @@ function rateDialog(noun, rating) {
   });
 }
 
-// Admin actions ask for the control token from another machine, as the admin view does. The server's answer to an
+// Admin actions, opening admin among them, ask for the control token from another machine. The server's answer to an
 // accepted token is a control session, which lasts, so another admin action asks for none; here it lasts while the page
 // is open. A token of "wrong" is refused, and the prompt stays open with the server's reason in the token field until
 // the token changes.
@@ -8505,7 +8517,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
   // Escape closes what is open, through its own listeners.
   if (event.key === "Escape" || FUNCTION_KEY.test(event.key)) return;
-  if (isTextField(event.target) || document.querySelector("dialog[open]") || state.autoTag) return;
+  if (isTextField(event.target) || document.querySelector("dialog[open]") || state.autoTag || state.admin) return;
   // Every other key is the page's, held or not, and does only what a shortcut binds it to, or nothing, which keeps every
   // plain key free for shortcuts: Tab moves no focus, Enter presses no button, the arrows move no slider, and no key
   // scrolls.
@@ -8830,6 +8842,8 @@ setTimeout(() => {
   renderLibPresets();
   layoutGrid(true);
 }, instant ? 0 : 400);
+
+/*@ADMIN_JS@*/
 </script>
 </body>
 </html>
