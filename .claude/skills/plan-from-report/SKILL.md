@@ -15,7 +15,7 @@ A finding that is a bug, something that behaves wrong, is not planned work: it b
 
 ## Placement
 
-- Fit each new item to the release whose theme it matches, using the Planned Releases outline. If it fits none, put it in the unscheduled backlog and say why it waits.
+- Fit each new item to the release whose theme it matches, using the Planned Releases outline. If it fits none, add a new planned release for it, with a one-sentence summary of its theme, and say why it goes there.
 - Keep contract changes (OpenAPI and generated client types) in their own slices.
 - Group related small items into one milestone with slices, each with its own acceptance criteria, rather than many tiny milestones or one milestone with many unrelated slices.
 - Note dependencies and order: if one item must land before another, name the earlier one in the later one's Depends on, and keep them in that order in the Planned Releases outline.
