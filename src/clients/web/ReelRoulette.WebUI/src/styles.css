@@ -2438,11 +2438,52 @@ html.theme-light .panel {
 @media (prefers-reduced-motion: reduce) {
   .admin-grid.is-editing > .card { transition: none; }
 }
-/* Activity: Connected clients above API events, each filling half the page. */
-.activity-grid { display: grid; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; height: 100%; min-height: 480px; }
+/* Activity: the Log Viewer on the left, taking the width the right column leaves, and Connected clients above API
+   events in a column of the Admin tab's least column width, which the page sets as `--admin-column-min-width`, each
+   filling the window's height. On a narrower window they stack, the Log Viewer first, each with a height of its own. */
+.activity-grid { display: flex; flex-direction: column; gap: 12px; }
+.activity-grid > .card { position: relative; flex: none; }
+@media (max-width: 899.98px) {
+  #admin-card-logs { height: max(360px, 70dvh); }
+  #admin-card-clients { height: 320px; }
+  #admin-card-events { height: 400px; }
+}
+@media (min-width: 900px) {
+  .activity-grid { display: grid; height: 100%; min-height: 480px; grid-template-columns: minmax(0, 1fr) var(--admin-column-min-width); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  #admin-card-logs { grid-row: 1 / 3; }
+}
 .events.card-fill { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; }
 .events > div { display: flex; flex-direction: column; min-height: 0; }
 .events .logbox { flex: 1 1 0; min-height: 0; }
+/* The Log Viewer: its toolbar, its filters, which open over it under the toolbar so it keeps its size, and its rows,
+   each expanding to the whole line. */
+.log-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.log-toolbar .chips { margin: 0; }
+.log-toolbar-space { flex: 1 1 auto; }
+/* A live indicator: a green dot while live, and a grey one while paused. */
+.live { display: inline-flex; align-items: center; gap: 4px; font-size: 0.82rem; color: var(--muted-fg); }
+.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--lime-green); }
+.live.is-paused::before { background: var(--muted-fg); }
+.log-filters { position: absolute; z-index: 10; left: 12px; right: 12px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 18px; padding: 10px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+.log-filters[hidden] { display: none; }
+.log-filter { min-width: 0; margin: 0; padding: 0; border: 0; }
+.log-filter > legend { padding: 0; }
+.log-rows { border: 1px solid var(--surface-border); border-radius: 6px; background: var(--surface); }
+.log-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; width: 100%; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--surface-border); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.log-line:hover { background: rgba(127, 127, 127, 0.1); }
+.log-time, .log-source { color: var(--muted-fg); }
+.log-message { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+/* A line's level, red for an error and orange for a warning. */
+.log-level { padding: 0 6px; border: 1px solid var(--control-border); border-radius: 4px; background: var(--control-bg); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
+.log-level-error { border-color: var(--error); background: var(--error); color: #fff; }
+.log-level-warn { border-color: var(--huggins-orange); background: var(--huggins-orange); color: #1a1a1a; }
+.log-raw { margin: 0; padding: 6px 8px 8px 24px; border-bottom: 1px solid var(--surface-border); background: var(--surface-raised); white-space: pre-wrap; word-break: break-all; }
+.log-more { padding: 8px; text-align: center; font-size: 0.82rem; color: var(--muted-fg); }
+/* A dropdown of checkboxes, such as the Log Viewer's sources: a control whose list opens under it. */
+.multi { position: relative; }
+.multi > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.multi > summary::-webkit-details-marker { display: none; }
+.multi-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 200px; padding: 6px 10px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
 
 /* A phone on its side (a touch screen below 500 px of viewport height): the header hides and the player fills the
    screen, as in fullscreen without the browser's fullscreen mode. The header shows while the server asks for pairing,

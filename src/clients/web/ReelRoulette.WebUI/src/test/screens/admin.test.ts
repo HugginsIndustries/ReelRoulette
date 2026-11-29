@@ -2,17 +2,22 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
+import { LOG_LINES_READ, LOG_POLL_LINES, LOG_POLL_MS, LOG_TEXT_DELAY_MS, parseLogLine } from "../../admin/logViewer";
 import {
   buttonIn,
   click,
+  closeNotices,
   CONTROL_TOKEN,
   continueButton,
   contextMenuShown,
   dialogWith,
   FakeServer,
   findDialog,
+  fingerPress,
   flush,
   json,
+  menuIcons,
+  menuItemIn,
   mountPage,
   nextFrame,
   openNotices,
@@ -26,6 +31,7 @@ import {
   status,
   stubClipboard,
   stubElementProperty,
+  stubScroller,
   tokenPrompt,
   typeToken,
   type Reply
@@ -624,6 +630,494 @@ describe("admin activity", () => {
     await waitFor(() => expect(popupsShown()).toContain("Client list copied."));
     expect(writeText.mock.calls[0]![0]).toContain("web-3f9c2e81 · Windows — web · 192.168.1.20");
     expect(writeText.mock.calls[0]![0]).not.toContain("session-secret");
+  });
+});
+
+describe("admin Log Viewer", () => {
+  const NOW = Date.now();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  /** A time as `last.log` writes it, `YYYY-MM-DD HH:MM:SS.mmm` on this device's clock, as the server's is here. */
+  function timestamp(ms: number): string {
+    const at = new Date(ms);
+    const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+    const day = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+    return `${day} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}.${pad(at.getMilliseconds(), 3)}`;
+  }
+
+  /** A `last.log` line in today's format, written `secondsAgo` before the test began. */
+  function logLine(secondsAgo: number, source: string, level: string, message: string): string {
+    return `[${timestamp(NOW - secondsAgo * 1000)}] [${source}] [${level}] ${message}`;
+  }
+
+  /**
+   * Answers the log route from `lines()`, oldest first, filtered by level, source, and message as the server does, its
+   * time window aside, giving the window's start as the lines write their time, `laterMs()` later, as when time passes.
+   */
+  function serveLog(server: FakeServer, lines: () => string[], laterMs: () => number = () => 0): FakeServer {
+    return server.on("GET", "/control/logs/server", logReply(lines, laterMs));
+  }
+
+  /** The log route's answer from `lines()`, as `serveLog` gives it. */
+  function logReply(lines: () => string[], laterMs: () => number = () => 0): Reply {
+    return (call) => {
+      const query = new URL(call.url).searchParams;
+      const levels = query.getAll("level");
+      const sources = query.getAll("source");
+      const text = (query.get("contains") ?? "").toLowerCase();
+      const kept = lines().filter((line) => {
+        const parts = parseLogLine(line);
+        if (!parts) return levels.length === 0 && sources.length === 0 && line.toLowerCase().includes(text);
+        return (levels.length === 0 || levels.includes(parts.level)) && (sources.length === 0 || sources.includes(parts.source)) && parts.message.toLowerCase().includes(text);
+      });
+      const tail = Number(query.get("tail") ?? 200);
+      const answered = kept.slice(-tail);
+      const from = query.get("from");
+      const fromTimestamp = from === null ? null : timestamp(Date.parse(from) + laterMs());
+      return json({ sourcePath: "/data/last.log", totalLinesRead: answered.length, lines: answered, fromTimestamp });
+    };
+  }
+
+  /**
+   * Answers the log route from `lines()`, holding back each read of every line asked while `held.gate` is set, until
+   * that gate opens.
+   */
+  function serveLogHeld(server: FakeServer, lines: () => string[]): { gate: Promise<void> | null } {
+    const held: { gate: Promise<void> | null } = { gate: null };
+    const reply = logReply(lines);
+    server.on("GET", "/control/logs/server", async (call) => {
+      const gate = held.gate;
+      if (gate && new URL(call.url).searchParams.get("tail") === String(LOG_LINES_READ)) await gate;
+      return reply(call);
+    });
+    return held;
+  }
+
+  /** A gate for `serveLogHeld`, and the function that opens it. */
+  function gate(): { promise: Promise<void>; open: () => void } {
+    let open = () => {};
+    const promise = new Promise<void>((resolve) => (open = resolve));
+    return { promise, open };
+  }
+
+  const LINES = [
+    logLine(600, "server", "info", "Catalog opened: 49055 items"),
+    logLine(300, "webui", "info", "status=Library refresh finished"),
+    logLine(85, "webui", "warn", "playback=failed reason=format"),
+    logLine(60, "server", "error", "Media read failed: file not found.")
+  ];
+
+  function logQueries(server: FakeServer): URLSearchParams[] {
+    return server.requests("GET", "/control/logs/server").map((call) => new URL(call.url).searchParams);
+  }
+
+  function messages(): string[] {
+    return [...byId("admin-log-rows").querySelectorAll(".log-line .log-message")].map((message) => message.textContent ?? "");
+  }
+
+  function chips(): string[] {
+    return [...byId("admin-log-chips").querySelectorAll(".chip")].map((chip) => chip.textContent ?? "");
+  }
+
+  function filtersShown(): boolean {
+    return !byId("admin-log-filters").hidden;
+  }
+
+  async function openActivity(server: FakeServer): Promise<void> {
+    await mountAdmin(server);
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await settle();
+  }
+
+  /** Scrolls the list to `top`, which happy-dom doesn't do on its own, and sends the scroll event a browser would. */
+  async function scrollRows(top: number): Promise<void> {
+    const rows = byId("admin-log-rows");
+    rows.scrollTop = top;
+    fireEvent.scroll(rows);
+    await flush();
+  }
+
+  /** Expects `from` to be `reachMs` before now, to within the time the test takes. */
+  function expectFrom(query: URLSearchParams, reachMs: number): void {
+    const from = Date.parse(query.get("from")!);
+    expect(Math.abs(Date.now() - reachMs - from)).toBeLessThan(5000);
+  }
+
+  it("names it Log Viewer, never Server Logs, and reads the newest 5000 lines of the last 24 hours once Activity shows, newest first", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await mountAdmin(server);
+    await openAdmin();
+    expect(logQueries(server)).toEqual([]);
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await settle();
+    expect(within(byId("admin-card-logs")).getByRole("heading").textContent).toBe("articleLog Viewer");
+    expect(adminView()!.textContent).not.toContain("Server Logs");
+    const [query, ...more] = logQueries(server);
+    expect(more).toEqual([]);
+    expect(query!.get("tail")).toBe(String(LOG_LINES_READ));
+    expectFrom(query!, DAY_MS);
+    expect([query!.has("level"), query!.has("source"), query!.has("contains")]).toEqual([false, false, false]);
+    expect(messages()).toEqual(["Media read failed: file not found.", "playback=failed reason=format", "status=Library refresh finished", "Catalog opened: 49055 items"]);
+    expect(chips()).toEqual(["Levels: All", "Source: All", "Message: any", "Last 24 hours"]);
+    expect(byId("admin-log-live").textContent).toBe("Live");
+    expect(byId<HTMLButtonElement>("admin-log-resume").disabled).toBe(true);
+    expect(byId("admin-log-resume").title).toBe("Already showing the newest lines.");
+  });
+
+  it("filters by several levels and sources, by text in the message, and by time window, always with the same four chips", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await openActivity(server);
+    await click(byId("admin-log-filters-toggle"));
+    const filters = byId("admin-log-filters");
+
+    await click(within(filters).getByLabelText("info"));
+    let query = logQueries(server).at(-1)!;
+    expect(query.getAll("level")).toEqual(["warn", "error"]);
+    expect(chips()[0]).toBe("Levels: warn, error");
+    expect(messages()).toEqual(["Media read failed: file not found.", "playback=failed reason=format"]);
+
+    await click(within(filters).getByText("All ▾"));
+    await click(within(filters).getByLabelText("webui"));
+    query = logQueries(server).at(-1)!;
+    expect([query.getAll("level"), query.getAll("source")]).toEqual([["warn", "error"], ["server"]]);
+    expect(chips()[1]).toBe("Source: server");
+    expect(messages()).toEqual(["Media read failed: file not found."]);
+
+    await click(within(filters).getByLabelText("webui"));
+    await click(within(filters).getByLabelText("info"));
+    const asked = logQueries(server).length;
+    await type(byId("admin-log-text"), "FAILED");
+    expect(chips()[2]).toBe("Message: “FAILED”");
+    await waitFor(() => expect(logQueries(server).length).toBe(asked + 1));
+    query = logQueries(server).at(-1)!;
+    expect([query.get("contains"), query.has("level"), query.has("source")]).toEqual(["FAILED", false, false]);
+    expect(messages()).toEqual(["Media read failed: file not found.", "playback=failed reason=format"]);
+
+    fireEvent.change(byId("admin-log-time"), { target: { value: "hour" } });
+    await flush();
+    expectFrom(logQueries(server).at(-1)!, 60 * 60 * 1000);
+    expect(chips()[3]).toBe("Last hour");
+    fireEvent.change(byId("admin-log-time"), { target: { value: "all" } });
+    await flush();
+    expect(logQueries(server).at(-1)!.has("from")).toBe(false);
+    expect(chips()).toEqual(["Levels: All", "Source: All", "Message: “FAILED”", "All"]);
+  });
+
+  it("shows no lines, asking nothing, while every level is unchecked", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await openActivity(server);
+    await click(byId("admin-log-filters-toggle"));
+    const filters = byId("admin-log-filters");
+    const asked = logQueries(server).length;
+
+    for (const level of ["info", "warn", "error"]) await click(within(filters).getByLabelText(level));
+    expect(chips()[0]).toBe("Levels: None");
+    expect(messages()).toEqual([]);
+    // Each uncheck before the last asked for the levels left.
+    expect(logQueries(server).length).toBe(asked + 2);
+  });
+
+  it("offers each level and source found beyond today's, and keeps offering one that is unchecked", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => [...LINES, logLine(30, "tray", "debug", "Tray menu opened")]);
+    await openActivity(server);
+    await click(byId("admin-log-filters-toggle"));
+    const filters = byId("admin-log-filters");
+    const labels = (host: Element) => [...host.querySelectorAll("label")].map((label) => label.textContent);
+    expect(labels(within(filters).getByRole("group", { name: "Level" }))).toEqual(["info", "warn", "error", "debug"]);
+    expect(labels(byId("admin-log-sources"))).toEqual(["server", "webui", "tray"]);
+
+    await click(within(filters).getByText("All ▾"));
+    await click(within(filters).getByLabelText("tray"));
+    expect(logQueries(server).at(-1)!.getAll("source")).toEqual(["server", "webui"]);
+    expect(labels(byId("admin-log-sources"))).toEqual(["server", "webui", "tray"]);
+    expect(messages()).not.toContain("Tray menu opened");
+  });
+
+  it("opens its filters over itself and closes them on Filters again, a press outside them, or Escape, which leaves admin open", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await openActivity(server);
+    expect(filtersShown()).toBe(false);
+
+    await click(byId("admin-log-filters-toggle"));
+    expect(filtersShown()).toBe(true);
+    await click(byId("admin-log-filters-toggle"));
+    expect(filtersShown()).toBe(false);
+
+    await click(byId("admin-log-filters-toggle"));
+    fireEvent.pointerDown(byId("admin-log-text"));
+    expect(filtersShown()).toBe(true);
+    fireEvent.pointerDown(byId("admin-log-rows"));
+    await flush();
+    expect(filtersShown()).toBe(false);
+
+    await click(byId("admin-log-filters-toggle"));
+    fireEvent.keyDown(byId("admin-log-text"), { key: "Escape" });
+    await flush();
+    expect(filtersShown()).toBe(false);
+    expect(adminView()).not.toBeNull();
+    fireEvent.keyDown(byId("admin-close"), { key: "Escape" });
+    await flush();
+    expect(adminView()).toBeNull();
+  });
+
+  it("adds newer lines at the top while live, pauses while scrolled away from the newest lines, and resumes with Resume", async () => {
+    const lines = [...LINES];
+    const server = serveLog(serveAdmin(new FakeServer()), () => lines);
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    stubScroller(byId("admin-log-rows"), 0, 300, 2000);
+
+    lines.push(logLine(5, "webui", "info", "favorite=set source=player"));
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS);
+    await flush();
+    expect(logQueries(server).at(-1)!.get("tail")).toBe(String(LOG_POLL_LINES));
+    expect(messages()[0]).toBe("favorite=set source=player");
+    expect(messages()).toHaveLength(5);
+
+    await scrollRows(200);
+    expect(byId("admin-log-live").textContent).toBe("Paused");
+    expect(byId<HTMLButtonElement>("admin-log-resume").disabled).toBe(false);
+    lines.push(logLine(2, "server", "info", "Update check: up to date"));
+    const asked = logQueries(server).length;
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS * 3);
+    await flush();
+    expect(logQueries(server).length).toBe(asked);
+    expect(messages()[0]).toBe("favorite=set source=player");
+
+    await click(byId("admin-log-resume"));
+    expect(byId("admin-log-rows").scrollTop).toBe(0);
+    expect(byId("admin-log-live").textContent).toBe("Live");
+    expect(logQueries(server).length).toBe(asked + 1);
+    expect(messages()[0]).toBe("Update check: up to date");
+  });
+
+  it("reads every line again when a poll doesn't reach the newest line it holds, as after the server restarts", async () => {
+    let lines = [...LINES];
+    const server = serveLog(serveAdmin(new FakeServer()), () => lines);
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+
+    lines = [logLine(1, "server", "info", "Server started on port 45123")];
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS);
+    await flush();
+    expect(logQueries(server).slice(-2).map((query) => query.get("tail"))).toEqual([String(LOG_POLL_LINES), String(LOG_LINES_READ)]);
+    expect(messages()).toEqual(["Server started on port 45123"]);
+  });
+
+  it("waits for typing in Message to pause before reading the lines again, once, with the text typed", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    await click(byId("admin-btn"));
+    for (let i = 0; i < 5 && !adminView(); i++) await flush();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await flush();
+    const asked = logQueries(server).length;
+    expect(asked).toBe(1);
+
+    // Typed just before a poll is due: the wait holds it back, since the lines held are for the old text.
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS - 150);
+    fireEvent.input(byId("admin-log-text"), { target: { value: "fa" } });
+    await vi.advanceTimersByTimeAsync(100);
+    fireEvent.input(byId("admin-log-text"), { target: { value: "failed" } });
+    await vi.advanceTimersByTimeAsync(LOG_TEXT_DELAY_MS - 50);
+    expect(logQueries(server)).toHaveLength(asked);
+
+    await vi.advanceTimersByTimeAsync(50);
+    await flush();
+    const queries = logQueries(server).slice(asked);
+    expect(queries.map((query) => [query.get("tail"), query.get("contains")])).toEqual([[String(LOG_LINES_READ), "failed"]]);
+    expect(messages()).toEqual(["Media read failed: file not found.", "playback=failed reason=format"]);
+  });
+
+  it("asks for no newer lines while a filter change's read is pending, so its answer never meets the old filter's lines", async () => {
+    const server = serveAdmin(new FakeServer());
+    const held = serveLogHeld(server, () => LINES);
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await click(byId("admin-log-filters-toggle"));
+
+    const read = gate();
+    held.gate = read.promise;
+    await click(within(byId("admin-log-filters")).getByLabelText("info"));
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS * 2);
+    await flush();
+    expect(logQueries(server).filter((query) => query.get("tail") === String(LOG_POLL_LINES))).toEqual([]);
+
+    read.open();
+    await flush();
+    expect(messages()).toEqual(["Media read failed: file not found.", "playback=failed reason=format"]);
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS);
+    await flush();
+    expect(logQueries(server).at(-1)!.get("tail")).toBe(String(LOG_POLL_LINES));
+  });
+
+  it("shows the newest filter's lines when an older filter's answer comes after them", async () => {
+    const server = serveAdmin(new FakeServer());
+    const held = serveLogHeld(server, () => LINES);
+    await openActivity(server);
+    await click(byId("admin-log-filters-toggle"));
+    const filters = byId("admin-log-filters");
+
+    const first = gate();
+    held.gate = first.promise;
+    await click(within(filters).getByLabelText("info"));
+    held.gate = null;
+    await click(within(filters).getByLabelText("warn"));
+    expect(messages()).toEqual(["Media read failed: file not found."]);
+
+    first.open();
+    await settle();
+    expect(messages()).toEqual(["Media read failed: file not found."]);
+    expect(chips()[0]).toBe("Levels: error");
+  });
+
+  it("drops the lines that have left the time window each time it polls, so a long watch shows none older", async () => {
+    let laterMs = 0;
+    const lines = [logLine(3590, "server", "info", "Almost an hour ago"), logLine(60, "server", "info", "A minute ago")];
+    const server = serveLog(serveAdmin(new FakeServer()), () => lines, () => laterMs);
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    fireEvent.change(byId("admin-log-time"), { target: { value: "hour" } });
+    await flush();
+    expect(messages()).toEqual(["A minute ago", "Almost an hour ago"]);
+
+    // Twenty seconds on, the first line is more than an hour old.
+    laterMs = 20_000;
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS);
+    await flush();
+    expect(logQueries(server).at(-1)!.get("tail")).toBe(String(LOG_POLL_LINES));
+    expect(messages()).toEqual(["A minute ago"]);
+  });
+
+  it("reads the log only while Activity shows, and again each time it shows", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS);
+    await flush();
+    expect(logQueries(server).map((query) => query.get("tail"))).toEqual([String(LOG_LINES_READ), String(LOG_POLL_LINES)]);
+
+    await click(screen.getByRole("tab", { name: "Admin" }));
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS * 3);
+    await flush();
+    expect(logQueries(server)).toHaveLength(2);
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    expect(logQueries(server).at(-1)!.get("tail")).toBe(String(LOG_LINES_READ));
+    await click(byId("admin-close"));
+    const asked = logQueries(server).length;
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS * 3);
+    await flush();
+    expect(logQueries(server)).toHaveLength(asked);
+  });
+
+  it("shows older lines as the list nears its end, from the lines already read, without another request", async () => {
+    const many = Array.from({ length: 250 }, (_, index) => logLine(1000 - index, "server", "info", `Library query served: ${index} items`));
+    const server = serveLog(serveAdmin(new FakeServer()), () => many);
+    await openActivity(server);
+    stubScroller(byId("admin-log-rows"), 0, 300, 3000);
+    const more = () => byId("admin-log-rows").querySelector(".log-more")?.textContent;
+    expect(messages()).toHaveLength(100);
+    expect(more()).toBe("Loading older lines…");
+
+    await scrollRows(2700);
+    expect(messages()).toHaveLength(200);
+    await scrollRows(2700);
+    expect(messages()).toHaveLength(250);
+    expect(messages().at(-1)).toBe("Library query served: 0 items");
+    expect(more()).toBe("No older lines. The server returns up to the newest 5000.");
+    expect(logQueries(server)).toHaveLength(1);
+  });
+
+  it("shows each line's time of day, with MM-DD before it for another day, and expands a row to its whole line", async () => {
+    const yesterday = logLine(DAY_MS / 1000, "server", "warn", "Event stream reconnect");
+    const today = logLine(0, "webui", "info", "status=Ready");
+    const loose = "Unformatted line from a crash";
+    const server = serveLog(serveAdmin(new FakeServer()), () => [loose, yesterday, today]);
+    await openActivity(server);
+
+    const rows = [...byId("admin-log-rows").querySelectorAll<HTMLElement>(".log-line")];
+    const time = (row: HTMLElement) => row.querySelector(".log-time")?.textContent;
+    const at = new Date(NOW);
+    const before = new Date(NOW - DAY_MS);
+    const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+    const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+    expect(time(rows[0]!)).toBe(clock(at));
+    expect(time(rows[1]!)).toBe(`${pad(before.getMonth() + 1)}-${pad(before.getDate())} ${clock(before)}`);
+    expect([rows[0]!.querySelector(".log-level")?.textContent, rows[0]!.querySelector(".log-source")?.textContent]).toEqual(["info", "webui"]);
+    // A line not in today's format shows whole, with no time, level, or source.
+    expect([time(rows[2]!), rows[2]!.textContent]).toEqual([undefined, loose]);
+
+    await click(rows[1]!);
+    expect(byId("admin-log-rows").querySelector(".log-raw")?.textContent).toBe(yesterday);
+    await click(rows[1]!);
+    expect(byId("admin-log-rows").querySelector(".log-raw")).toBeNull();
+  });
+
+  it("copies the lines it holds, whole, oldest first, as the log reads", async () => {
+    const writeText = stubClipboard();
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await openActivity(server);
+
+    await click(byId("admin-log-copy"));
+    await waitFor(() => expect(popupsShown()).toContain("Logs copied."));
+    expect(writeText.mock.calls[0]![0]).toBe(LINES.join("\n"));
+  });
+
+  it("opens a row's menu by right-click or a long press, whose Copy line copies the whole line", async () => {
+    const writeText = stubClipboard();
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    await openActivity(server);
+    const row = [...byId("admin-log-rows").querySelectorAll<HTMLElement>(".log-line")][1]!;
+
+    rightClick(row);
+    await flush();
+    const menu = contextMenuShown()!;
+    expect(menuIcons(menu)).toEqual(["content_copy Copy line"]);
+    expect(adminView()!.contains(menu)).toBe(true);
+    await click(menuItemIn(menu, "Copy line"));
+    await waitFor(() => expect(popupsShown()).toContain("Line copied."));
+    expect(writeText.mock.calls[0]![0]).toBe(LINES[2]);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await fingerPress(row, 500);
+    expect(menuIcons(contextMenuShown()!)).toEqual(["content_copy Copy line"]);
+    // The press that opened it doesn't expand the row.
+    expect(byId("admin-log-rows").querySelector(".log-raw")).toBeNull();
+  });
+
+  it("says in the notice that reading the log failed, with the server's reason, while a failed poll says nothing", async () => {
+    let refuse = true;
+    const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
+    server.on("GET", "/control/logs/server", () => (refuse ? json({ error: "The log couldn't be read." }, 500) : json({ sourcePath: "", totalLinesRead: 0, lines: [] })));
+    await mountAdmin(server);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    expect(openNotices()).toEqual(["Reading the log failed: The log couldn't be read."]);
+
+    refuse = false;
+    await click(screen.getByRole("tab", { name: "Admin" }));
+    await closeNotices();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    refuse = true;
+    await vi.advanceTimersByTimeAsync(LOG_POLL_MS);
+    await flush();
+    expect(logQueries(server).at(-1)!.get("tail")).toBe(String(LOG_POLL_LINES));
+    expect(openNotices()).toEqual([]);
   });
 });
 

@@ -664,6 +664,12 @@ public sealed class ServerLogResponse
     public string SourcePath { get; set; } = string.Empty;
     public int TotalLinesRead { get; set; }
     public List<string> Lines { get; set; } = [];
+
+    /// <summary>
+    /// The time window's start, written as the lines' timestamps are, in the server's local time, so a client can drop
+    /// the lines it already holds from before it; null when no window was asked for.
+    /// </summary>
+    public string? FromTimestamp { get; set; }
 }
 
 public sealed class OperatorTestingStateSnapshot

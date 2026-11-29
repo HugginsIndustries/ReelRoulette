@@ -149,7 +149,7 @@ server {
 
 ## Logging and Diagnostics
 
-- Server diagnostics are available through `last.log` and `/control/logs/server`.
+- Server diagnostics are available through `last.log`, admin's Log Viewer, and `/control/logs/server`.
 - The server console shows the listen URL, start and stop, the server's own messages, and warnings and errors. ASP.NET Core's per-request lines are off (`Logging:LogLevel` in ServerApp's `appsettings.json`). To turn them on for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:
   - Linux/macOS: `env Logging__LogLevel__Microsoft.AspNetCore=Information pwsh ./tools/scripts/run-server.ps1`
   - Any OS: `pwsh -c '${env:Logging__LogLevel__Microsoft.AspNetCore} = "Information"; ./tools/scripts/run-server.ps1'`, which drops the variable when that shell exits.

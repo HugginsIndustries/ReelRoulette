@@ -9,6 +9,7 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
 import { updateView, type TestingFlag } from "./adminModel";
+import { createLogViewer, type LogViewer } from "./logViewer";
 
 type Schemas = components["schemas"];
 type ControlStatusResponse = Schemas["ControlStatusResponse"];
@@ -75,6 +76,8 @@ export interface Admin {
   readonly testingRevision: ReadonlySignal<number>;
   /** The Admin tab's layout on this device, which Edit Layout changes. */
   readonly layout: AdminLayout;
+  /** The Activity tab's Log Viewer, which reads the log while that tab shows. */
+  readonly logViewer: LogViewer;
   /**
    * Opens admin: on the server machine or with a control session at once, and otherwise once the control-token prompt
    * accepts the token; nothing shows before.
@@ -124,6 +127,12 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   const testingRevision = signal(0);
   let timers: ReturnType<typeof setInterval>[] = [];
   let regaining = false;
+  const logViewer = createLogViewer({ control, failed });
+
+  /** The Log Viewer reads the log while admin shows its Activity tab, and not while it asks for the token again. */
+  function syncLogViewer(): void {
+    logViewer.setActive(open.peek() && page.peek() === "activity" && !regaining);
+  }
 
   function set(patch: Partial<AdminData>): void {
     data.value = { ...data.peek(), ...patch };
@@ -151,8 +160,10 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     if (regaining || !open.peek()) return;
     regaining = true;
     stopPolling();
+    syncLogViewer();
     const allowed = await controlAccess.ensure(OPEN_FAILED);
     regaining = false;
+    syncLogViewer();
     if (!open.peek()) return;
     if (allowed) {
       startPolling();
@@ -244,6 +255,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       layout.setEditing(false);
       open.value = false;
     });
+    syncLogViewer();
   }
 
   /** Sends an update action and takes the update status it answers; a refused action shows its reason. */
@@ -277,12 +289,14 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     controlRevision,
     testingRevision,
     layout,
+    logViewer,
 
     async show() {
       if (open.peek()) return;
       if (!(await controlAccess.ensure(OPEN_FAILED))) return;
       open.value = true;
       startPolling();
+      syncLogViewer();
       await loadAll();
     },
 
@@ -294,6 +308,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         if (next !== "admin") layout.setEditing(false);
         page.value = next;
       });
+      syncLogViewer();
     },
 
     async refreshStatus() {

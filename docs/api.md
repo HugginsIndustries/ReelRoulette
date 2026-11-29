@@ -629,7 +629,7 @@ Reconnect/resync behavior:
 - `POST /control/update/check` — query the configured feed; does not download or apply.
 - `POST /control/update/download` — download the update from the last successful check; does not apply.
 - `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section and the operator UI disconnect).
-- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which the Operator's log panel shows.
+- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which admin's Log Viewer and the Operator's log panel show.
 
 - `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The Operator page shows that message, and the WebUI's admin section names the state on its Library line. `isHealthy` does not change with the library state.
   - `startedUtc` is when the server process started, which the admin section shows as Running for; a restart, including one that applies an update, starts a new process.
@@ -641,7 +641,13 @@ Reconnect/resync behavior:
 - `GET /control/access`
 - `POST /control/restart`
 - `POST /control/stop`
-- `GET /control/logs/server`
+- `GET /control/logs/server` — `ServerLogResponse`: the newest lines of `last.log` that match every filter given, the filters applied before the last `tail` lines (1–5000, 200 when not given) are taken.
+  - Lines are in today's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time.
+  - `level` and `source` each take several values as repeated keys, such as `level=warn&level=error`, and keep lines whose level or source is one of them, ignoring case; without them every level and source is kept.
+  - `from` is an instant with its offset, such as `2026-11-29T09:00:00.000Z`, and keeps lines written at or after it.
+  - With `from`, the answer's `fromTimestamp` gives it as the lines write their time, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client drops the lines it already holds from before it by comparing their text; it is null without `from`.
+  - `contains` keeps lines whose message contains its text, ignoring case.
+  - A line not in today's format is kept only when no `level`, `source`, or `from` is given, with `contains` searched in its whole text.
 - `GET /control/testing`
 - `POST /control/testing/update`
 - `POST /control/testing/reset`

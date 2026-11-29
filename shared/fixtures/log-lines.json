@@ -1,0 +1,30 @@
+[
+  {
+    "line": "[2026-11-29 02:22:50.190] [webui] [info] status=SSE connected hasCurrent=true attempt=1",
+    "parts": { "timestamp": "2026-11-29 02:22:50.190", "source": "webui", "level": "info", "message": "status=SSE connected hasCurrent=true attempt=1" }
+  },
+  {
+    "line": "[2026-11-28 23:59:59.999] [server] [warn] Thumbnail failed: [codec] unsupported",
+    "parts": { "timestamp": "2026-11-28 23:59:59.999", "source": "server", "level": "warn", "message": "Thumbnail failed: [codec] unsupported" }
+  },
+  {
+    "line": "[2026-11-29 08:00:00.000] [Server] [ERROR] first\\nsecond",
+    "parts": { "timestamp": "2026-11-29 08:00:00.000", "source": "server", "level": "error", "message": "first\\nsecond" }
+  },
+  {
+    "line": "[2026-11-29 08:00:00.001] [webui] [info] ",
+    "parts": { "timestamp": "2026-11-29 08:00:00.001", "source": "webui", "level": "info", "message": "" }
+  },
+  {
+    "line": "ReelRoulette.ServerApp started",
+    "parts": null
+  },
+  {
+    "line": "[2026-11-29 08:00:00.000] [server] info without brackets",
+    "parts": null
+  },
+  {
+    "line": "[08:00:00] [server] [info] a time without its day",
+    "parts": null
+  }
+]

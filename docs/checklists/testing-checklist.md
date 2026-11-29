@@ -151,6 +151,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] In a profile that hides a tag and a preset, neither shows in any tab, a preset updated there keeps its condition on the hidden tag in the default profile, and a tag created "Only this profile" doesn't show in another profile.
 - [ ] From another machine, the admin section asks for the control token and works after it is entered.
 - [ ] On the iPad, Edit Layout moves a card after a short hold, and a quick swipe over the cards scrolls.
+- [ ] In Firefox on the Linux desktop, admin's Activity tab shows the Log Viewer on the left; Filters narrows it to warnings, and scrolling down shows Paused until Resume.
 
 ## Release Flow
 

@@ -1,13 +1,14 @@
 import type { RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { AdminPage } from "../admin/admin";
-import { defaultColumns, dropInto, dropTarget, placeColumns, slotsFor, type DropTarget, type PlacedColumns, type Slots } from "../admin/adminColumns";
+import { COLUMN_MIN_WIDTH, defaultColumns, dropInto, dropTarget, placeColumns, slotsFor, type DropTarget, type PlacedColumns, type Slots } from "../admin/adminColumns";
 import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } from "../admin/adminLayout";
 import { autoScrollStep, dragStarts, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { ClientsCard, ControlCard, EventsCard, ServerCard, TestingCard, WebAccessCard, type CardRef } from "./AdminCards";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
+import { LogViewer } from "./LogViewer";
 import { LONG_PRESS_MOVE_PX } from "./longPress";
 import { Popups } from "./Notifications";
 import { TextTabs } from "./TextTabs";
@@ -107,14 +108,16 @@ function AdminTab({ shown }: { shown: boolean }) {
 }
 
 /**
- * The Activity tab: Connected clients above API events, each filling half the page and scrolling inside. The Log Viewer
- * joins them on the left when Log Viewer Redesign adds it.
+ * The Activity tab: the Log Viewer on the left, beside Connected clients above API events in a column of the Admin tab's
+ * least column width, each filling the window's height and scrolling inside, or on a narrower window all three stacked,
+ * the Log Viewer first.
  */
 function ActivityTab({ shown }: { shown: boolean }) {
   return (
     <div class="admin-page" hidden={!shown}>
       <div class="admin-body themed-scrollbar">
-        <div class="activity-grid">
+        <div class="activity-grid" style={{ "--admin-column-min-width": `${COLUMN_MIN_WIDTH}px` }}>
+          <LogViewer shown={shown} />
           <ClientsCard />
           <EventsCard />
         </div>

@@ -143,13 +143,15 @@ public sealed class ControlTokenTests : IDisposable
         Assert.True(testing.GetSnapshot().TestingModeEnabled);
     }
 
-    [Fact]
-    public async Task NonLocalTestingRoute_WithoutTheToken_IsUnauthorized()
+    [Theory]
+    [InlineData("/control/testing/reset")]
+    [InlineData("/control/logs/server")]
+    public async Task NonLocalTestingAndLogRoutes_WithoutTheToken_AreUnauthorized(string path)
     {
         var settings = CreateSettings(SavedOffSettings);
         var options = new ServerRuntimeOptions { RequireAuth = false };
 
-        var (nextCalled, context) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/testing/reset", LanClient);
+        var (nextCalled, context) = await InvokeMiddleware(options, new ServerSessionStore(), settings, path, LanClient);
 
         Assert.False(nextCalled);
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);

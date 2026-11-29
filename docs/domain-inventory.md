@@ -181,7 +181,7 @@ Boundary:
 - `src/core/ReelRoulette.Server/Services/OperatorTestingService.cs`
   - testing mode and fault simulation state transitions.
 - `src/core/ReelRoulette.Server/Services/ServerLogService.cs`
-  - bounded/filterable server log reads for operator tooling.
+  - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer and the Operator.
 
 Includes:
 
@@ -491,13 +491,15 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - admin, over the whole page, the header included: the in-app dialog with the overlay style it shares with Auto Tag and no outside to click, rendered in the stage; its bar with the Admin and Activity text tabs, the Admin tab's Edit Layout, and Close; and its popups.
   - Escape or the browser's cancel or close closes it, as Close does.
   - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag, which starts after a few pixels with a mouse and after a hold with a finger, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
-  - the Activity tab's Connected clients above API events.
+  - the Activity tab's Log Viewer beside Connected clients above API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
   - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, the Testing suite, Connected clients, and API events.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/LogViewer.tsx`
+  - the Log Viewer's card: its toolbar with Filters, the four chips, the live indicator, Resume, and Copy; its filters over it, closed by light dismiss; and its rows, newest first, rendering more as the list nears its end, each expanding to the whole line, with one menu surface for every row, whose Copy line copies it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/reducedMotion.ts`
   - whether the system asks for reduced motion, for the field validation pattern's fades and the library grid's tile moves.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LightDismiss.ts`
-  - closing a popover, the profile picker, the bell's list, the rating's popover, or the Selection actions menu, on a press outside it, which still does what it does, and on Escape, which it takes before the stage except while an in-app dialog is open, both heard from the page in the capture phase.
+  - closing a popover, the profile picker, the bell's list, the rating's popover, the Selection actions menu, or the Log Viewer's filters, on a press outside it, which still does what it does, and on Escape, which it takes before the stage except while an in-app dialog it isn't inside is open, both heard from the page in the capture phase.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Reorder.tsx`
   - reordering by drag handle, which the tag editor's categories and the Filter tab's presets use: a drag starts on the handle only, once the pointer has moved a few pixels, and the dragged row shows lifted, follows the pointer within the list, and is measured after it shows lifted, so a dragged category's tags are already hidden.
   - The rows it passes slide out of its way by transforms, the rows stay where they are in the page until the drop, whatever scrolls the list scrolls near its edges, the dragged row is placed again whenever the list scrolls, and the move is set on the drop.
@@ -940,6 +942,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - admin's JSON requests to the control routes, and `/api/web-runtime/settings` and `/api/library/stats`, around the pairing prompt: a 401 throws `ControlSessionEnded`, and a refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
   - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, and testing settings, and the library's totals), reading the status every 3 seconds and the update status every 15 while it shows, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, and the saves, each card's fields reset by its own revision.
+- `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
+  - the Log Viewer's service: splitting a line in today's format, held with the server's parser to `shared/fixtures/log-lines.json`, its filters and the levels and sources offered, reading the newest matching lines once for its filters, polling for newer ones while it is live and Activity shows, the lines after the newest held, dropping those held from before the time window's start, its chips, and a row's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
   - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the operating system a user agent names, the connected clients' rows, API event lines, the values each settings field accepts, and the testing scenarios.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`

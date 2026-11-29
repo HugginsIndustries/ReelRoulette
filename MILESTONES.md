@@ -147,7 +147,7 @@ Last milestone completed: M12o1
 
 ### M12o2 - Log Viewer Redesign
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: The Log Viewer on the admin section's Activity page filters today's log by time, source, level, and text, in the design Admin Log Viewer later moves to structured entries.
 - **Depends on**: WebUI Admin Section, WebUI Context Menus, whose menu and long press a log row's menu uses, and WebUI Update Notice, whose time formatters a log row's time uses.
 - **Design**: `docs/mockups/reelroulette/`.
@@ -161,15 +161,17 @@ Last milestone completed: M12o1
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Contract | ⏳ Planned | `GET /control/logs/server` takes several levels, several sources, and a time window, in OpenAPI and the generated WebUI types. |
-| Log Viewer | ⏳ Planned | The Operator's Server Logs redesigned as the Log Viewer on the admin section's Activity page, with filters, chips, a live indicator, and expanding rows. |
+| Contract | ✅ Complete | `GET /control/logs/server` takes several levels, several sources, and a time window, in OpenAPI and the generated WebUI types. |
+| Log Viewer | ✅ Complete | The Operator's Server Logs redesigned as the Log Viewer on the admin section's Activity page, with filters, chips, a live indicator, and expanding rows. |
 
 #### Contract slice
 
 **Scope**
 
-- `GET /control/logs/server` also takes several levels, several sources, and a time window, applied before it takes the last lines, as level and text are. The change only adds.
+- `GET /control/logs/server` also takes several levels, several sources, and a time window, applied before it takes the last lines, as level and text are.
+- A single `level` still works, but `level` now matches the line's level bracket exactly, and `contains` searches only the message, which the Operator page's Server Logs filters see too.
 - OpenAPI and the generated WebUI types carry the new filters.
+- The answer's `fromTimestamp` gives the time window's start as the lines write their time, so the Log Viewer drops the lines it holds from before it as it polls without reading the server's time zone.
 - Server tests call the handlers and gating as functions over `DefaultHttpContext`, as the library route gate's tests do. `Microsoft.AspNetCore.TestHost` is not added.
 
 **Traps**
@@ -186,6 +188,20 @@ Last milestone completed: M12o1
 - The route's new filters are in OpenAPI, and `npm run verify:contracts` passes.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass.
 
+**Evidence**
+
+- `GET /control/logs/server` takes `level` and `source` as repeated keys and `from` as an instant with its offset, through `ServerHostComposition.GetServerLogs`, applied before the last `tail` lines are taken.
+- `level` and `source` match the line's brackets exactly, ignoring case, and `contains` searches only the message, as the Log Viewer's Message filter does; a line not in today's format is kept only without a level, source, or time filter.
+- `ServerLogService.ParseLine` and the WebUI's parser are both held to `shared/fixtures/log-lines.json`.
+- `ServerLogService.Append` writes its timestamp with the invariant culture, so it parses back on every culture.
+- The answer's `fromTimestamp` is `from` written as the lines write their time, in the server's local time, and null without `from`, in `ServerLogRouteTests`; written in UTC instead, its test failed (measured).
+- `ServerLogRouteTests` covers several levels, one level, several sources, `from` in the server's local time, filters before the last lines, `contains` in the message, lines not in today's format, the shared fixture, and `Append`'s format.
+- `ServerLogRouteTests` binds the WebUI's query through `RequestDelegateFactory` with `MapGet`'s GET options: without `DisableInferBodyFromParameters`, `level` is inferred as a body (measured).
+- `ControlTokenTests` refuses the log route from another machine without the control token.
+- Ignoring levels, sources, or `from`, taking the last lines before filtering, and searching `contains` in the whole line each failed their tests, restored from a copy (measured).
+- `npm run generate:contracts` regenerated the WebUI's types, and `docs/api.md` describes the route's filters.
+- `dotnet test ReelRoulette.sln` passed 860 tests, and `npm run verify` passed 2909 tests in 110 files (measured).
+
 #### Log Viewer slice
 
 **Scope**
@@ -195,6 +211,7 @@ Last milestone completed: M12o1
 - Filters opens its filters over the Log Viewer, under its toolbar, and they close on Filters again, a press outside them, or Escape, so the Log Viewer keeps its size.
 - The toolbar always shows the same four chips, Levels, Source, Message, and Time, with "Message: any" while no text is entered.
 - A live indicator pauses while the list is scrolled away from the newest lines, and Resume, always shown, is disabled with "Already showing the newest lines." while it is live.
+- While live, each poll drops the lines held from before the time window's start, so watching Last hour for longer never shows older lines.
 - Rows expand to the full line.
 - A row shows its line's time of day, with "MM-DD" before it for a line from another day.
 - The Operator's Tail lines field goes.
@@ -213,9 +230,35 @@ Last milestone completed: M12o1
 - The Log Viewer takes the Activity page's left side on a wide window and comes first on a narrower one, checked in the spot check.
 - The Log Viewer has no Tail lines field: it fetches the newest matching lines once, up to 5000, and shows older ones as the list scrolls without another request, in admin section UI tests for showing older lines.
 - A row shows its line's time of day, with "MM-DD" before it for a line from another day, in admin section UI tests for the Log Viewer.
+- Each poll drops the lines that have left the time window, in admin section UI tests for the Log Viewer's polls.
 - A log row's context menu copies its full line, in admin section UI tests for the Log Viewer.
 - The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes, and one quick spot check.
+
+**Evidence**
+
+- Activity has the Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) on the left at 900 px and wider, beside Connected clients above API events in a column of `COLUMN_MIN_WIDTH`, which the page sets as `--admin-column-min-width`, and first above them on a narrower window, as the mockup lays it out; the spot check covers where it sits.
+- Filters opens Level, Source, a new shared `.multi` dropdown of checkboxes, Message, and Time over the Log Viewer, and they close on Filters, a press outside them, or Escape.
+- Light dismiss takes back its `element` option, which WebUI Admin Section removed as unused, so Escape closes the filters before admin while a dialog over them still takes it first.
+- Level offers info, warn, and error and Source server and webui, then any other value found, and a kind with every value checked leaves its filter out of the request.
+- It reads the newest 5000 matching lines once per filter change and renders 100 more rows as the list nears its end, from the lines already read.
+- While Activity shows at the newest lines, it polls the newest 200 lines every 3 seconds, adds those after the newest held, drops those from before the answer's `fromTimestamp`, and reads all 5000 again when the newest held line isn't among them, as after a restart.
+- Scrolled away from the newest lines it shows Paused and asks nothing, and Resume, disabled with "Already showing the newest lines." while live, scrolls back and polls at once.
+- A poll waits while a filter change's read, or the wait while Message is typed in, is pending, so its answer never meets lines read for other filters, and an older filter's answer that comes late is dropped.
+- Rows show their time with milliseconds through `whenText`, with MM-DD for another day, their level, source, and message, and expand to the whole line.
+- Copy copies the lines held, oldest first, and a row's menu, one surface for every row, holds Copy line.
+- A failed read shows "Reading the log failed: {reason}" in the notice, and a failed poll says nothing.
+- `src/test/screens/admin.test.ts`'s Log Viewer tests cover the name, the filters and their requests, the chips, closing the filters, the levels and sources found, the wait while Message is typed in, Live and Resume, polls held while a read is pending, an older filter's late answer, the reread after a restart, the window trim, reading only while Activity shows, older lines without a request, a row's time and expansion, Copy, the row's menu, and a failed read.
+- `src/test/logViewer.test.ts` holds the WebUI's parser to `shared/fixtures/log-lines.json` and covers the lines after the newest held, the window trim, the chips, and a row's time.
+- Breaking the pause, leaving out a filter with every value checked, the reread after a restart, rendering older rows only near the end, Copy's order, Escape inside admin, stopping on another tab, MM-DD, the window trim, the row menu's surface and its long press, the wait while Message is typed in, holding polls during that wait and during a read, and dropping an older filter's answer each failed their tests, restored from a copy (measured).
+- A guard in the poll that stopped it while paused changed no test when broken, since polling runs only while live, so it was removed.
+- The user approved the row's Copy line menu in the mockup at `94337375`; the rest of the Log Viewer already matched the approved mockup, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `CONTEXT.md`, `docs/domain-inventory.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/api.md`, and `CHANGELOG.md` describe the Log Viewer.
+- `dotnet test ReelRoulette.sln` passed 860 tests, and `npm run verify` passed 2913 tests in 110 files (measured).
+
+#### Release checks
+
+- Manual: In Firefox on the Linux desktop, admin's Activity tab shows the Log Viewer on the left; Filters narrows it to warnings, and scrolling down shows Paused until Resume.
 
 #### Not included
 

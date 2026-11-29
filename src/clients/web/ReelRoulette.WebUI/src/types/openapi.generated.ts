@@ -239,7 +239,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read server last.log lines */
+        /**
+         * Read server last.log lines
+         * @description Returns the newest lines that match every filter given, the filters applied before the trailing lines are taken. Lines are in today's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time. A line not in that format matches only when no level, source, or time filter is given.
+         */
         get: operations["getControlServerLogs"];
         put?: never;
         post?: never;
@@ -1639,6 +1642,8 @@ export interface components {
             /** Format: int32 */
             totalLinesRead: number;
             lines: string[];
+            /** @description The `from` filter written as the lines' timestamps are, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client can drop the lines it already holds from before it by comparing their text; null without `from`. */
+            fromTimestamp?: string | null;
         };
         OperatorTestingStateSnapshot: {
             testingModeEnabled: boolean;
@@ -3610,12 +3615,16 @@ export interface operations {
     getControlServerLogs: {
         parameters: {
             query?: {
-                /** @description Number of trailing lines to return. */
+                /** @description Number of trailing matching lines to return; 200 when not given. */
                 tail?: number;
-                /** @description Optional case-insensitive contains filter. */
+                /** @description Case-insensitive text the line's message contains; for a line not in today's format, its whole text. */
                 contains?: string | null;
-                /** @description Optional level hint filter (for example info/warn/error). */
-                level?: string | null;
+                /** @description Levels to keep, ignoring case, as repeated keys (for example `level=warn&level=error`); every level when not given. */
+                level?: string[];
+                /** @description Sources to keep, ignoring case, as repeated keys (for example `source=server&source=webui`); every source when not given. */
+                source?: string[];
+                /** @description Keeps lines written at or after this instant, given with its offset (for example `2026-11-29T09:00:00.000Z`). */
+                from?: string;
             };
             header?: never;
             path?: never;

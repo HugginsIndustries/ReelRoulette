@@ -228,11 +228,7 @@ public static class ServerHostComposition
             return UpdateControlSettings(context, snapshot, options, settings, sessions);
         });
 
-        app.MapGet("/control/logs/server", (int? tail, string? contains, string? level, ServerLogService logs) =>
-        {
-            var response = logs.Read(tail ?? 200, contains, level);
-            return Results.Ok(response);
-        });
+        app.MapGet("/control/logs/server", GetServerLogs);
 
         app.MapGet("/control/testing", (OperatorTestingService testingService) =>
         {
@@ -489,6 +485,15 @@ public static class ServerHostComposition
             LibraryState = catalog.StateName,
             LibraryMessage = catalog.UnavailableMessage
         });
+    }
+
+    /// <summary>
+    /// <c>GET /control/logs/server</c>: the newest lines of <c>last.log</c> that match its filters. <c>level</c> and
+    /// <c>source</c> each take several values as repeated query keys, and <c>from</c> is an instant with its offset.
+    /// </summary>
+    internal static IResult GetServerLogs(int? tail, string? contains, string[]? level, string[]? source, DateTimeOffset? from, ServerLogService logs)
+    {
+        return Results.Ok(logs.Read(tail ?? 200, contains, level, source, from));
     }
 
     /// <summary>

@@ -1010,7 +1010,8 @@ const adminOverlay = (() => {
     $("client-list").append(row);
   });
   $("clients-copy").addEventListener("click", () => status("Client list copied."));
-  // Today's last.log lines, "[timestamp] [source] [level] message", newest first; a row expands to the full line. The
+  // Today's last.log lines, "[timestamp] [source] [level] message", newest first; a row expands to the full line, and
+  // its menu copies it. The
   // sample lines are timed back from when the page opened: the story's over its last 20 minutes, by seconds ago, and
   // the rest spread back from there over the Log Viewer's Last 24 hours, so the oldest are from the day before, unless
   // the page opens in the last minutes before midnight.
@@ -1044,6 +1045,8 @@ const adminOverlay = (() => {
   // The newest matching lines first; older ones load as the list nears its end, up to the route's 5000 lines.
   const LOG_PAGE = 20;
   let logShown = LOG_PAGE;
+  // Each row's full line, for its menu.
+  const rowLine = new WeakMap();
   const LOG = LOG_LINES.map((raw) => {
     const [, ts, svc, lvl, msg] = /^\[([^\]]+)\] \[([^\]]+)\] \[([^\]]+)\] (.*)$/.exec(raw);
     return { raw, ts, svc, lvl, msg };
@@ -1102,6 +1105,7 @@ const adminOverlay = (() => {
       line.querySelector(".lvl").classList.add(`lvl-${entry.lvl}`);
       line.querySelector(".meta").textContent = entry.svc;
       line.querySelector(".msg").textContent = entry.msg;
+      rowLine.set(line, entry.raw);
       const raw = document.createElement("pre");
       raw.className = "log-raw";
       raw.textContent = entry.raw;
@@ -1122,6 +1126,10 @@ const adminOverlay = (() => {
     logShown = LOG_PAGE;
     renderLog();
   }
+  // A row's menu, by right-click or a long press, holds Copy line, which copies the full line.
+  contextMenu.add("#log-rows .log-line", (line) => [[menuItem("content_copy", "Copy line", () => copyText(rowLine.get(line), "Line copied."))]], {
+    pressOn: ".log-line"
+  });
   checkboxes($("log-levels"), LEVELS, logFilter.levels, resetLogPaging);
   checkboxes($("log-svc").querySelector(".multi-list"), SOURCES_SVC, logFilter.svcs, resetLogPaging);
   $("log-text").addEventListener("input", resetLogPaging);

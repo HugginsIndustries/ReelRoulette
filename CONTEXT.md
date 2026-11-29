@@ -739,9 +739,24 @@ ReelRoulette is a thin-client, API-first system:
   - Launch Server on Startup is sent only when it changed, and it is disabled with the server's message where the server can't start with the system.
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
 - The Testing suite's scenarios are disabled with "Turn on Testing mode first." until testing mode is on, and Apply sends them only with it, since the server refuses them without.
-- Activity shows Connected clients above API events, each filling half the page.
+- Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
   - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event.
+- The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads `last.log` lines in today's format, `[timestamp] [source] [level] message`, through `GET /control/logs/server`, the server filtering them before it takes the newest.
+  - It reads the newest 5000 matching lines once each time Activity shows and each time a filter changes, typing in Message waiting 300 ms first, and lists them newest first.
+  - It renders 100 rows, and 100 more from the lines already read each time the list nears its end, which then says "Loading older lines…", or "No older lines. The server returns up to the newest 5000." once every line read shows.
+  - Filters (`tune`) opens its filters over the Log Viewer, under its toolbar, so it keeps its size: Level, a checkbox per level; Source, a dropdown of checkboxes; Message, text the message contains; and Time, Last hour, Last 24 hours (the default), Last 7 days, or All.
+  - Level offers info, warn, and error, and Source server and webui, each then any other value found, kept once found; the filters last until the page reloads.
+  - With every level or every source checked, the request leaves that filter out, so a value not offered yet still comes and is offered; with none checked, it shows no lines and asks nothing.
+  - The filters close on Filters, a press outside them, or Escape, which comes to them before admin.
+  - The toolbar always shows the same four chips: Levels and Source, each "All", "None", or the values checked, Message, "Message: any" while no text is entered, and the time window's name.
+  - It is Live, with a green dot, while the list shows its newest lines: every 3 seconds it asks for the newest 200 matching lines and adds those after the newest line it holds, or reads all 5000 again when that line isn't among them, as after a restart.
+  - Each of those polls drops the lines held from before the time window's start, which the server gives as the lines write their time, so a long watch shows none older than the window.
+  - Scrolled away from the newest lines, it shows Paused, with a grey dot, and asks nothing; Resume, always shown and disabled with "Already showing the newest lines." while live, scrolls back and asks at once.
+  - A row shows its line's time of day with milliseconds, with MM-DD before it for a line from another day, its level, red for error and orange for warn, its source, and its message, and a press expands it to the whole line; a line not in today's format shows whole.
+  - A row's menu, by right-click or a long press, holds Copy line, as Context menus below describes.
+  - Copy copies the lines it holds, whole, oldest first, as `last.log` reads, saying "Logs copied.".
+  - A failed read shows "Reading the log failed: {reason}" in the notice, and a failed poll says nothing.
 
 #### Stats tab (the panel's, same shell as the Settings tab)
 
@@ -1076,7 +1091,7 @@ ReelRoulette is a thin-client, API-first system:
 
 - The browser's own right-click menu is off across the page except in text fields, textareas and text, search, url, tel, email, password, and number inputs, which keep it for copy, paste, and spell check.
 - A part of the page with a menu registers as a surface with the context menu (`addSurface` in `src/ui/menuModel.ts`), and the elements its menu opens on carry the `menu-surface` class, which turns off the browser's long-press callout and, on a touch screen, text selection.
-  - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, and Auto Tag's results, for its file rows, register themselves.
+  - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, Auto Tag's results, for its file rows, and the Log Viewer's list, for its rows, register themselves.
   - A component gives the header's now-playing name, the Stats tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter tab's preset rows and sources, the bell's list rows, the popups, the profile picker's rows, and the Settings tab's client and session ids a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
   - The name's menu and the Stats tab's file name's and path's open through the menus on the playing item, so they close when another item plays.
 - A mouse's right-click anywhere on a surface opens the innermost surface's menu at the pointer, and one where no menu exists opens nothing.
@@ -1124,6 +1139,7 @@ ReelRoulette is a thin-client, API-first system:
   - A long press that opens a popup's menu ends its swipe, so sliding on leaves the popup in place.
   - Copy text copies the message, with its second line on a line of its own, saying "Text copied." or "Couldn't copy the text.".
   - A menu opened from the list keeps it open while it is used.
+- A Log Viewer row's menu holds Copy line (`content_copy`), which copies the whole line, saying "Line copied." or "Couldn't copy the line.".
 - An Auto Tag file row's menu holds Copy path and Show in File Manager, the file items without Copy name, with the file's name, the last part of its path, as the popups' second line.
 - The Settings tab's client and session ids each have a menu with Copy (`content_copy`), saying "Client ID copied." or "Session ID copied.", or "Couldn't copy the client ID." or "Couldn't copy the session ID.".
 - Every copy goes through one helper (`src/ui/copyText.ts`), which copies with the Clipboard API where the browser has it, and otherwise, as over plain HTTP from another device, or when the Clipboard API refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in, or else in the fullscreen stage, and says so in a Your actions popup, or in the notice when it can't.
