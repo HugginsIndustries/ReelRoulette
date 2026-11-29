@@ -201,6 +201,7 @@ Last milestone completed: M12o1
 - Ignoring levels, sources, or `from`, taking the last lines before filtering, and searching `contains` in the whole line each failed their tests, restored from a copy (measured).
 - `npm run generate:contracts` regenerated the WebUI's types, and `docs/api.md` describes the route's filters.
 - `dotnet test ReelRoulette.sln` passed 860 tests, and `npm run verify` passed 2909 tests in 110 files (measured).
+- The user's spot check on main at `de8cea06` passed: the Log Viewer read the server's log narrowed to warnings through the route's filters.
 
 #### Log Viewer slice
 
@@ -255,6 +256,7 @@ Last milestone completed: M12o1
 - The user approved the row's Copy line menu in the mockup at `94337375`; the rest of the Log Viewer already matched the approved mockup, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `CONTEXT.md`, `docs/domain-inventory.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/api.md`, and `CHANGELOG.md` describe the Log Viewer.
 - `dotnet test ReelRoulette.sln` passed 860 tests, and `npm run verify` passed 2913 tests in 110 files (measured).
+- The user's spot check on main at `de8cea06` passed: in Firefox on the Linux desktop, Activity showed the Log Viewer on the left, Filters narrowed it to warnings, scrolling down showed Paused until Resume, and a row's Copy line copied it.
 
 #### Release checks
 
@@ -404,6 +406,7 @@ Last milestone completed: M12o1
 - With the old behavior put back, an omitted field written at its default, the five partial-post cases, the three empty-post cases, and the kept-token cases fail, and with `enabled` dropped from the backup request schema the contract test fails (measured).
 - `dotnet build ReelRoulette.sln` passes with no warnings, `dotnet test ReelRoulette.sln` passes 871 tests, and `npm run verify` passes 2890 tests, its contracts check included.
 - `docs/api.md` and `CONTEXT.md` describe the partial saves, and admin's Web access save.
+- The user's spot check on main at `de8cea06` passed: saving admin's Web access card once kept the server's other settings.
 
 #### Settings file slice
 
@@ -443,6 +446,7 @@ Last milestone completed: M12o1
 - The user approved the mockup's report at `735fb5aa`, after dropping a first proposal, a Settings line in admin's Server card, which almost always said nothing; the shipped report matches it.
 - `dotnet build ReelRoulette.sln` passes with no warnings, `dotnet test ReelRoulette.sln` passes 886 tests, `npm run verify` passes 2916 tests, its contracts check included, and `node docs/mockups/reelroulette/build/check.mjs` passes, after merging main with Log Viewer Redesign.
 - `CONTEXT.md`, `docs/api.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and the changelog describe the atomic write, the kept-aside file, and the report.
+- The user's spot check on main at `de8cea06` passed: after a server restart, the settings saved from admin's Web access card were still there.
 
 #### Release checks
 
@@ -702,6 +706,7 @@ Last milestone completed: M12o1
 - `docs/api.md`, CONTEXT.md, and `docs/domain-inventory.md` describe the source routes and the restart and no longer describe import; `CHANGELOG.md`'s browser-playable bullet no longer names import.
 - The refresh inserts a file it found through `LibraryCatalogSession.InsertDiscoveredItem`, which inserts only while the item's source exists, in the same statement, so a source removed while its source stage inserts its files gets no item back; `SourceRouteTests.Remove_WhileTheSourceStageInsertsItsFiles_LeavesNoItemWithoutASource` holds the stage inside its insert loop, and fails without the check (measured).
 - Delete files, duplicate apply, and source removal publish `itemsRemoved` through one `ServerStateService.PublishItemsRemoved`.
+- The user's spot check on main at `de8cea06` passed through the Sources card, without adding or removing a real source, which tests cover.
 
 #### Manage Sources slice
 
@@ -752,6 +757,7 @@ Last milestone completed: M12o1
 - `node docs/mockups/reelroulette/build/check.mjs` passes on the mockup as shipped, and `npm run verify` passed 2,913 tests in 110 files when the slice landed.
 - New tests: the admin screen tests for Manage Sources (rows and stats, the switch, the path field's five sentences, empty and pending paths, stale answers, add and its refusal, Edit Source's rename, duplicate and empty names, Remove, the row menu, Refresh Sources, no library, the token prompt on a 403, and the reloads on events), `controlRequest.test.ts`, and additions to the admin model, layout, and server connection tests; the Edit Layout tests take the fifth card.
 - Breaking each guard fails its tests (measured): the stale-answer drop, the beside rule on Add Source, the duplicate-name check, the 403 mapping, and the reload on events.
+- The user's spot check on main at `de8cea06` passed: admin's Sources card listed the sources with their counts, and unticking a source and ticking it again worked.
 
 #### WebUI source sync slice
 
@@ -790,6 +796,7 @@ Last milestone completed: M12o1
 - The foundation screen tests of a finished refresh now wait for its gathered reload, which still checks one reload per run and keeps it from reaching the next test's page.
 - Breaking each guard fails its tests (measured): the library's coalescing, its resync flag, its `sourceStateChanged` registration, the Filter tab's `sourceRenamed` registration, and the source list's subscriptions.
 - `npm run verify` passes 2,961 tests in 111 files, and `dotnet test ReelRoulette.sln` 892 Core and 19 ServerApp tests; the spot check of a source toggle seen in another tab is the user's, on main.
+- The user's spot check on main at `de8cea06` passed: unticking a source in admin on the Linux desktop took its items out of the iPad's open library without a reload, and ticking it again brought them back.
 
 #### Release checks
 
