@@ -574,6 +574,7 @@ Last milestone completed: M12r
 - The suite runs from the admin section.
 - Each scenario shows its expected message under it, labeled "Expected message:": the lasting state the player's indicator shows, or the popup the WebUI sends. The mockup leaves the messages to this milestone, which takes them from WebUI Notifications' per-event messages.
 - If the redesign changes the scenarios the testing routes under `/control` take, that is a contract change that doesn't only add, and OpenAPI and the admin section change together.
+- The API version mismatch and capability mismatch scenarios go, with their flags in the testing contract and the server's handling of them in `ServerHostComposition.cs` and `OperatorTestingService.cs`, since Server and WebUI Cleanup removes the WebUI's compatibility check they exercise. The suite keeps API unavailable, missing media, and SSE disconnect.
 - The testing suite's names that still say Operator become plain testing names, since the Operator page is gone: `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, the generated WebUI types, and their tests. That is a contract change too, made with the routes' other changes.
 
 **Traps**
@@ -586,7 +587,7 @@ Last milestone completed: M12r
 - Each scenario lists the expected WebUI message, and the WebUI shows it while the scenario is active, in automated tests that each scenario's simulated server responses make the WebUI show its expected message.
 - SSE disconnect behaves the same way on every run, in automated tests that it closes and reconnects the same way on repeated runs.
 - Running and resetting each scenario leaves the WebUI connected and working, in automated tests that each scenario sets and resets the server state it describes.
-- If the scenarios change, contract tests cover the testing routes' new shape.
+- The testing routes take only the three remaining scenarios, in contract tests of their new shape.
 - No testing suite type, schema, or service is named after the Operator, checked by searching `src/` and `shared/` for "OperatorTesting".
 - The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass, and one quick spot check of one scenario.
@@ -2807,7 +2808,6 @@ Last milestone completed: M12r
 
 - `ResolveFfmpegPath` and `ResolveFfprobePath` become one `ResolveTool(name)` (`RefreshPipelineService.cs`).
 - The `playbackRecorded` payload is built once, for `PlayItem` and `RecordPlayback` (`ServerHostComposition.cs`).
-- The ForceCapabilityMismatch filter is written once.
 - Pair and control session creation share one helper taking the scope and the cookie name.
 - `SetFavorite` and `SetBlacklist` share one handler.
 - The testing mode's exemption list uses `LibraryRouteGate`'s routes with `StartsWithSegments`, so `/api/versionX` no longer matches it.
