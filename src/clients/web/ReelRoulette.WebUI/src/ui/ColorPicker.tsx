@@ -191,7 +191,7 @@ export function ColorPicker(props: ColorPickerProps) {
           <button
             key={swatch}
             type="button"
-            class={swatch === shown ? "is-chosen" : undefined}
+            class={swatch === shown ? "color-swatch is-chosen" : "color-swatch"}
             title={swatch}
             aria-label={swatch}
             style={{ "--swatch": swatch }}

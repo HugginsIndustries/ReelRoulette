@@ -21,7 +21,6 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 .top-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 12px; flex-shrink: 0; }
 .top-bar h1 { margin: 0; font-size: 1.5rem; }
 .top-bar .muted { color: var(--muted-fg); font-size: 0.95rem; }
-a.icon-btn { text-decoration: none; }
 
 /* The admin view: a full page below the header, covering the player. */
 .admin { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--surface-border); border-radius: 8px; overflow: hidden; }
@@ -75,7 +74,6 @@ a.icon-btn { text-decoration: none; }
 .events { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @media (min-width: 620px) { .events { grid-template-columns: 1fr 1fr; } }
 .switch { width: 40px; height: 22px; }
-.btn .material-symbol-icon:not(.btn-problem) { font-size: 20px; }
 
 /* Duplicate review, inside the admin view. */
 .dup-group { border: 1px solid var(--surface-border); border-radius: 8px; padding: 10px; margin-bottom: 12px; background: var(--surface-raised); }

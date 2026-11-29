@@ -97,7 +97,6 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 .profile-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-row.is-active .profile-name { font-weight: 700; }
 .profile-check { font-size: 22px; color: var(--huggins-orange); }
-.profile-row .icon-btn .material-symbol-icon { font-size: 24px; }
 /* Add Profile and Edit Profile: one dialog whose text tabs follow the shared tab rule, as the Filter tab's sections do.
    With its tabs it keeps one height, so switching tabs doesn't move its buttons, and only the tab's page scrolls. */
 .app-dialog.profile-dialog { width: min(520px, calc(100vw - 32px)); }
@@ -166,8 +165,8 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 .color-sv-thumb { width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: var(--thumb); }
 .color-hue-thumb { left: -4px; right: -4px; height: 14px; margin-top: -7px; border-radius: 7px; background: hsl(var(--hue, 25) 100% 50%); }
 .color-quick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-.color-quick button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--swatch); cursor: pointer; }
-.color-quick button.is-chosen { box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--page-fg); }
+.color-swatch { aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--swatch); cursor: pointer; }
+.color-swatch.is-chosen { box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--page-fg); }
 .color-hex-row { display: flex; align-items: center; gap: 6px; }
 .dialog-body .color-hex-row .vfield { flex: 1 1 auto; width: auto; }
 .profile-page .choice-stack label { min-height: 36px; }
@@ -178,8 +177,6 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 /* A category's name, then its own Select all and Select none for its tags, a check and an X. */
 .profile-tag-head { display: flex; align-items: center; gap: 4px; }
 .profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
-.profile-tag-head .icon-btn { width: 36px; min-width: 36px; height: 36px; flex: 0 0 auto; }
-.profile-tag-head .icon-btn .material-symbol-icon { font-size: 20px; }
 .profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .profile-tag-grid:disabled { opacity: 0.45; }
@@ -375,8 +372,8 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
 }
 @media (pointer: coarse) { .overlay-seek-row { --thumb-half: 14px; } }
 /* The sliders drop a browser's own margin, 2 px, so the bar, the time, Mute, and the volume sit the row's gap apart. */
-.overlay-seek-row input[type="range"] { flex: 1; min-width: 0; height: 24px; margin: 0; }
-@media (pointer: coarse) { .overlay-seek-row input[type="range"] { height: 32px; margin: -4px 0; } }
+.overlay-seek-row .player-slider { flex: 1; min-width: 0; margin: 0; }
+@media (pointer: coarse) { .overlay-seek-row .player-slider { margin: -4px 0; } }
 .slider-wrap { position: relative; --track-h: var(--slider-track); --knob: var(--slider-knob); }
 @media (hover: hover) { .slider-wrap:hover:has(> .player-slider:not(:disabled)) { --track-h: 6px; --knob: 16px; } }
 .slider-wrap:has(> .player-slider:not(:disabled):active), .slider-wrap.is-touched:has(> .player-slider:not(:disabled)) { --track-h: 6px; --knob: 16px; }
@@ -389,7 +386,9 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
   background: linear-gradient(to right, var(--huggins-orange) calc(var(--fill, 0) * 100%), var(--slider-preview) calc(var(--fill, 0) * 100%),
     var(--slider-preview) calc(var(--preview, 0) * 100%), var(--slider-ahead) calc(var(--preview, 0) * 100%));
 }
-.player-slider { position: relative; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+.player-slider { position: relative; height: 24px; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+@media (pointer: coarse) { .player-slider { height: 32px; } }
+.player-slider:disabled { cursor: default; }
 .player-slider::-webkit-slider-runnable-track { height: var(--slider-track); background: transparent; }
 .player-slider::-moz-range-track { height: var(--slider-track); background: transparent; }
 .player-slider::-moz-range-progress { background: transparent; }
@@ -444,7 +443,6 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
   background: var(--huggins-orange);
 }
 @media (pointer: coarse) { .loop-mark { --mark-press: 36px; } }
-.overlay-seek-row input[type="range"]:disabled { cursor: default; }
 /* Its digits are all one width, so the time doesn't jitter while it plays. It takes its own width, so that width may
    change between items with different time formats. */
 #time-display { font-size: 0.9rem; white-space: nowrap; color: var(--time-display-fg); font-variant-numeric: tabular-nums; }
@@ -521,16 +519,11 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
 .lib-controls { display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
 .lib-controls > .ctl { width: 100%; }
 .lib-sort { display: flex; gap: 8px; }
-.lib-sort select { flex: 1 1 auto; }
+.lib-sort .ctl { flex: 1 1 auto; }
 .lib-sort .btn { flex: 0 0 auto; min-width: 128px; }
-/* Sort, its direction, and search are disabled while the server fails the compatibility check, and the preset dropdown
-   while it shows a message in place of the presets; each is dimmed to half then, as the app dims them. */
-#lib-preset:disabled, #lib-sort:disabled, #lib-dir:disabled, #lib-search:disabled { opacity: 0.5; cursor: not-allowed; }
-/* The preset dropdown, search, Sort, and its direction are the Filters and Random lines' height, one height every
-   browser keeps: a height rather than a minimum, which Safari ignores on a dropdown. Their text stays 16 px, since
-   Safari on iOS zooms the page into a field with smaller text when it is focused, and only their padding shrinks. */
-#tab-library { --lib-row-height: 32px; }
-#lib-preset, #lib-search, #lib-sort, #lib-dir { height: var(--lib-row-height); min-height: 0; padding-top: 0; padding-bottom: 0; }
+/* The preset dropdown, search, Sort, and its direction are the Filters and Random lines' height, and dim while the server
+   fails the compatibility check, and the preset dropdown while it shows a message in place of the presets. */
+#tab-library { --library-line-height: 32px; }
 /* The preset dropdown reads "Preset: {name}" while closed, and its options keep their plain names. The dropdown draws
    the chosen name, its "…", and its arrow itself, and "Preset:", bold in the name's color as the Filters line's
    "Filters:" is, sits in its left padding, inside its border, where the Sort dropdown's and the search field's text
@@ -621,7 +614,7 @@ html.theme-light .ambient canvas { filter: blur(var(--ambient-blur)) brightness(
 .filter-preset-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-preset-field { flex: 1 1 180px; }
 /* A category's match mode, with no label of its own: its accessible name and its tooltip say what it is. */
-.filter-local { min-height: 36px; font-size: 0.85rem; }
+.filter-local-mode { min-height: 36px; font-size: 0.85rem; }
 
 /* Tags tab. */
 .tags-body { border: 1px solid var(--surface-border); border-radius: 8px; padding: 10px; }
@@ -680,10 +673,8 @@ html.theme-light .autotag-overlay { background: rgba(248, 249, 252, 0.98); }
 .autotag-footer #autotag-cancel { margin-left: auto; }
 
 /* Header: the file name opens the Stats tab; the pairing prompt shows when the server asks for pairing. */
-a.icon-btn { text-decoration: none; }
 .pair { display: flex; align-items: center; gap: 6px; margin: 0; }
 .pair .vfield { width: 12rem; }
-.pair .ctl, .pair .btn { min-height: 38px; }
 @media (max-width: 600px) {
   .pair { order: 4; flex: 1 1 100%; }
   .pair .vfield { flex: 1 1 auto; width: auto; }
@@ -693,7 +684,7 @@ a.icon-btn { text-decoration: none; }
    (iOS), since a control hides only because of a user setting. */
 .volume { display: inline-flex; align-items: center; position: relative; }
 /* 84 px on every screen, a phone's too. */
-.volume input[type="range"] { flex: none; width: 84px; }
+.volume .player-slider { flex: none; width: 84px; }
 .fake-video.is-error { background: #000; animation: none; }
 .fake-video.is-error .subject { display: none; }
 
@@ -706,7 +697,7 @@ a.icon-btn { text-decoration: none; }
   align-items: center;
   gap: 4px;
   width: 100%;
-  height: var(--lib-row-height);
+  height: var(--library-line-height);
   margin: 0;
   padding: 0 4px 0 8px;
   border: 1px solid var(--surface-border);
@@ -723,7 +714,6 @@ a.icon-btn { text-decoration: none; }
 .lib-line-chevron { flex: 0 0 auto; font-size: 18px; line-height: 1; }
 @media (hover: hover) { .lib-filters:hover { background: rgba(127, 127, 127, 0.1); } }
 .lib-filters b { color: var(--page-fg); font-weight: 600; }
-.icon-btn.active { color: var(--huggins-orange); }
 .lib-tile.is-placeholder { background: var(--placeholder, #2b2b2b); animation: pulse 1.1s ease-in-out infinite; }
 html.theme-light .lib-tile.is-placeholder { --placeholder: #dde1e8; }
 .lib-tile.is-placeholder > * { visibility: hidden; }
@@ -754,7 +744,6 @@ html.theme-light .lib-tile.is-placeholder { --placeholder: #dde1e8; }
 .lib-tile.is-selected .select-mark .tile-icon { filter: none; }
 @media (prefers-reduced-motion: reduce) { .lib-tile-frame, .lib-tile-art { transition: none; } }
 .bulk-bar { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; position: relative; }
-.bulk-bar .btn { min-height: 40px; padding: 4px 10px; }
 /* A count wider than its room is cut off with "…" rather than wrapping. */
 #bulk-count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The Selection actions menu opens above its button. */
@@ -817,7 +806,7 @@ html.theme-light .lib-tile.is-placeholder { --placeholder: #dde1e8; }
 .setting-fields .btn { justify-self: start; margin-top: 6px; }
 .setting-fields:disabled, .choice-row label:has(input:disabled) { opacity: 0.55; }
 .setting-fields:disabled .choice-row label:has(input:disabled) { opacity: 1; }
-#set-popup-position { justify-self: start; min-width: 12rem; }
+#set-popup-position { justify-self: start; }
 .choice-row { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .choice-row label, .choice-stack label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .choice-stack { display: flex; flex-direction: column; }
@@ -844,7 +833,6 @@ kbd {
 
 /* Randomization tab: the Settings tab's sections, with the Shuffle cycle card styled like the Stats tab's. */
 .cycle-body { padding-top: 4px; }
-#rnd-window { min-width: 12rem; }
 
 /* Library controls and the Filters and Random lines collapse to give the grid room. Preset and search share a row once
    the controls are 520 px wide, a panel about 546 px wide, since the controls are 26 px narrower than the panel (its
@@ -873,6 +861,7 @@ body.short-screen .lib-pair { display: contents; }
 /* Preset and search on the first row, and sort with its direction across both columns below them. */
 body.short-screen .lib-sort { grid-column: 1 / -1; }
 body.short-screen .ctl, body.short-screen .btn { min-height: 38px; }
+body.short-screen .ctl-line, body.short-screen .btn-line { min-height: 0; }
 body.short-screen .text-tab { min-height: 38px; font-size: 1rem; }
 body.short-screen .app-dialog { max-height: calc(100dvh - 12px); }
 body.short-screen .dialog-body { padding: 10px 12px; gap: 6px; }
@@ -1140,8 +1129,8 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
     <div class="now-playing"><span id="np-name" class="is-link" title="Show stats"></span><span id="np-duration" class="muted"></span></div>
     <form class="pair" id="pair" novalidate hidden>
       <label class="pair-label" for="pair-token">Pairing token</label>
-      <span class="vfield"><input class="ctl" type="text" id="pair-token" placeholder="Enter token" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
-      <button class="btn" type="submit" id="pair-btn"><span class="btn-label">Pair</span><span class="btn-problem material-symbol-icon">error</span></button>
+      <span class="vfield"><input class="ctl ctl-compact" type="text" id="pair-token" placeholder="Enter token" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
+      <button class="btn btn-compact" type="submit" id="pair-btn"><span class="btn-label">Pair</span><span class="btn-problem material-symbol-icon">error</span></button>
     </form>
     <div class="top-bar-end">
       <button class="icon-btn profile-btn" id="profile-btn" type="button"><span class="profile-circle" id="profile-circle"></span></button>
@@ -1218,7 +1207,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
         <div class="lib-controls" id="lib-controls">
           <div class="lib-pair">
           <span class="preset-field">
-          <select class="ctl" id="lib-preset" aria-label="Choose preset">
+          <select class="ctl ctl-line" id="lib-preset" aria-label="Choose preset">
             <option value="">None</option>
             <option>Favorites</option>
             <option>Short clips</option>
@@ -1226,10 +1215,10 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
           </select>
           <span class="preset-label" id="lib-preset-label">Preset:</span>
           </span>
-          <input class="ctl" type="search" id="lib-search" placeholder="Search…" aria-label="Search library" autocomplete="off">
+          <input class="ctl ctl-line" type="search" id="lib-search" placeholder="Search…" aria-label="Search library" autocomplete="off">
           </div>
           <div class="lib-sort">
-            <select class="ctl" id="lib-sort" aria-label="Sort library">
+            <select class="ctl ctl-line" id="lib-sort" aria-label="Sort library">
               <option value="Name">Name</option>
               <option value="LastPlayed">Last played</option>
               <option value="PlayCount">Play count</option>
@@ -1238,7 +1227,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
               <option value="DateCreated">Date created</option>
               <option value="Rating">Rating</option>
             </select>
-            <button class="btn" id="lib-dir" type="button" aria-label="Toggle sort direction">A–Z</button>
+            <button class="btn btn-line" id="lib-dir" type="button" aria-label="Toggle sort direction">A–Z</button>
           </div>
         </div>
         <div id="lib-grid" class="lib-grid scroll-y themed-scrollbar"></div>
@@ -1417,7 +1406,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
             </div>
             <div class="setting">
               <label class="setting-label" for="rnd-window">Remember plays for</label>
-              <select class="ctl" id="rnd-window">
+              <select class="ctl ctl-wide" id="rnd-window">
                 <option value="1">1 day</option>
                 <option value="7">7 days</option>
                 <option value="30">30 days</option>
@@ -1653,7 +1642,7 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
                     <label><input type="checkbox" name="set-popup-kind" value="connection"><span>Connection<small>When the connection to the server comes back, or the library can't load more.</small></span></label>
                   </div>
                   <label class="setting-label" for="set-popup-position">Position</label>
-                  <select class="ctl" id="set-popup-position">
+                  <select class="ctl ctl-wide" id="set-popup-position">
                     <option value="bottom-center">Bottom center</option>
                     <option value="bottom-left">Bottom left</option>
                     <option value="bottom-right">Bottom right</option>
@@ -5239,7 +5228,7 @@ function chipEl(name, buttons, stateClass) {
   buttons.forEach(([icon, title, selected, onClick]) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "icon-btn" + (selected ? " is-selected" : "");
+    button.className = "icon-btn icon-btn-on-color" + (selected ? " is-selected" : "");
     button.title = title;
     button.setAttribute("aria-label", `${title} ${name}`);
     button.append(iconSpan(icon));
@@ -5318,7 +5307,7 @@ function renderFilterTags() {
   categories.forEach((category) => {
     // ALL (AND) leaves no entry, as a category without one matches all its tags.
     const local = document.createElement("select");
-    local.className = "ctl filter-local";
+    local.className = "ctl filter-local-mode";
     local.setAttribute("aria-label", `Match mode for ${category.name}`);
     local.title = "Match mode";
     local.innerHTML = '<option value="AND">ALL (AND)</option><option value="OR">ANY (OR)</option>';
@@ -5469,7 +5458,7 @@ function renderTags() {
   $("tags-discard").disabled = !pending;
   unsaved.tags = pending;
   renderUnsaved();
-  $("tags-save").style.color = pending ? "var(--huggins-orange)" : "";
+  $("tags-save").classList.toggle("has-pending", pending);
   $("tags-save").querySelector(".unsaved-dot").hidden = !pending;
   const select = $("tags-category-select");
   const keep = select.value || UNCATEGORIZED;
@@ -5967,7 +5956,7 @@ const picker = (() => {
     '<div class="notify-head"><h2>Profiles</h2>' +
     '<button class="icon-btn" type="button" data-act="close" aria-label="Close" title="Close"><span class="material-symbol-icon">close</span></button></div>' +
     '<ul class="profile-rows notify-scroll themed-scrollbar"></ul>' +
-    '<div class="notify-foot"><button class="btn" type="button" data-act="add"><span class="material-symbol-icon">add</span>Add Profile</button></div>';
+    '<div class="notify-foot"><button class="btn btn-small" type="button" data-act="add"><span class="material-symbol-icon">add</span>Add Profile</button></div>';
   hydrateIcons(list);
   $("app").append(list);
   let open = false;
@@ -5988,7 +5977,7 @@ const picker = (() => {
       choose.addEventListener("click", () => switchProfile(profile.id));
       const edit = document.createElement("button");
       edit.type = "button";
-      edit.className = "icon-btn";
+      edit.className = "icon-btn icon-btn-medium";
       edit.setAttribute("aria-label", `Edit ${profile.name}`);
       edit.title = "Edit profile";
       edit.append(iconSpan("edit_note"));
@@ -6249,6 +6238,7 @@ function colorPicker({ host, button, pickRandom, onChange }) {
   const quick = PROFILE_COLORS.map((swatch) => {
     const pick = document.createElement("button");
     pick.type = "button";
+    pick.className = "color-swatch";
     pick.title = swatch;
     pick.setAttribute("aria-label", swatch);
     pick.style.setProperty("--swatch", swatch);
@@ -6624,7 +6614,7 @@ function checkAllControl(page, boxes, before) {
 function categoryCheckAll(head, categoryBox, boxes) {
   const name = head.textContent.trim();
   const button = (icon, label) => {
-    const each = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn", title: label });
+    const each = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn icon-btn-small", title: label });
     each.setAttribute("aria-label", `${label} in ${name}`);
     each.append(iconSpan(icon));
     return each;

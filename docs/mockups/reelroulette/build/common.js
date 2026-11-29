@@ -756,7 +756,7 @@ function fillMenu(menu, groups, close) {
     group.forEach(({ icon, label, run, danger, reason }) => {
       const button = document.createElement("button");
       button.type = "button";
-      if (danger) button.className = "menu-danger";
+      button.className = danger ? "menu-item menu-danger" : "menu-item";
       button.disabled = !!reason;
       if (reason) button.title = reason;
       button.append(iconSpan(icon), label);
@@ -997,13 +997,13 @@ function initNotifications({ button, host, indicator, listHost = document.body, 
   list.hidden = true;
   list.innerHTML =
     '<div class="notify-head"><h2>Notifications</h2>' +
-    '<button class="btn" type="button" data-act="clear">Clear</button>' +
+    '<button class="btn btn-small" type="button" data-act="clear">Clear</button>' +
     '<button class="icon-btn" type="button" data-act="close" aria-label="Close" title="Close"><span class="material-symbol-icon">close</span></button></div>' +
     '<div class="notify-scroll themed-scrollbar">' +
     '<div data-part="now" hidden><h3 class="notify-group-title">Now</h3><ul class="notify-entries"></ul></div>' +
     '<div data-part="recent"><h3 class="notify-group-title">Recent</h3><ul class="notify-entries"></ul><p class="notify-empty">No notifications yet.</p></div>' +
     "</div>" +
-    '<div class="notify-foot"><button class="btn" type="button" data-act="settings"><span class="material-symbol-icon">settings</span>Notification settings</button></div>';
+    '<div class="notify-foot"><button class="btn btn-small" type="button" data-act="settings"><span class="material-symbol-icon">settings</span>Notification settings</button></div>';
   hydrateIcons(list);
   listHost.append(list);
   const part = (name) => list.querySelector(`[data-part="${name}"]`);
@@ -1223,7 +1223,7 @@ function initNotifications({ button, host, indicator, listHost = document.body, 
     }
     const close = document.createElement("button");
     close.type = "button";
-    close.className = "icon-btn";
+    close.className = "icon-btn icon-btn-small";
     close.setAttribute("aria-label", "Dismiss");
     close.title = "Dismiss";
     close.append(iconSpan("close"));

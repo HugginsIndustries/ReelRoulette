@@ -77,15 +77,15 @@ export function LibraryOverlay() {
       <div id="library-controls" class={collapsed ? "library-controls is-collapsed" : "library-controls"}>
         <div class="library-controls-pair">
           <PresetSelect />
-          <input id="library-search-input" class="ctl" type="search" placeholder="Search…" aria-label="Search library" autocomplete="off" value={controls.searchQuery} disabled={blocked} onInput={(event) => library.setSearch(event.currentTarget.value)} />
+          <input id="library-search-input" class="ctl ctl-line" type="search" placeholder="Search…" aria-label="Search library" autocomplete="off" value={controls.searchQuery} disabled={blocked} onInput={(event) => library.setSearch(event.currentTarget.value)} />
         </div>
         <div class="library-controls-sort">
-          <select id="library-sort-select" class="ctl" aria-label="Sort library" value={controls.sortMode} disabled={blocked} onChange={(event) => library.setSortMode(event.currentTarget.value)}>
+          <select id="library-sort-select" class="ctl ctl-line" aria-label="Sort library" value={controls.sortMode} disabled={blocked} onChange={(event) => library.setSortMode(event.currentTarget.value)}>
             {LIBRARY_SORT_MODES.map((mode) => (
               <option key={mode} value={mode}>{getSortLabel(mode)}</option>
             ))}
           </select>
-          <button id="library-sort-direction-btn" class="btn library-overlay-sort-direction" type="button" aria-label="Toggle sort direction" disabled={blocked} onClick={library.toggleSortDirection}>{library.directionLabel.value}</button>
+          <button id="library-sort-direction-btn" class="btn btn-line library-overlay-sort-direction" type="button" aria-label="Toggle sort direction" disabled={blocked} onClick={library.toggleSortDirection}>{library.directionLabel.value}</button>
         </div>
       </div>
       {body.kind === "grid" ? (
@@ -190,14 +190,14 @@ function RateDialogContent({ view }: { view: RateDialogView }) {
         <RatingStars rating={view.rating} onSet={bulk.chooseRating} />
         <p class="rate-dialog-words">{chosen ? ratingText(view.rating) : "Choose a rating"}</p>
         <div class="dialog-actions">
-          <button type="button" onClick={() => void bulk.clearRating()}>
+          <button type="button" class="btn" onClick={() => void bulk.clearRating()}>
             Clear rating
           </button>
           <span class="dialog-spacer" />
-          <button ref={cancel} type="button" onClick={bulk.cancelRate}>
+          <button ref={cancel} type="button" class="btn" onClick={bulk.cancelRate}>
             Cancel
           </button>
-          <button type="button" disabled={!chosen} title={chosen ? undefined : CHOOSE_RATING_REASON} onClick={() => void bulk.rate()}>
+          <button type="button" class="btn" disabled={!chosen} title={chosen ? undefined : CHOOSE_RATING_REASON} onClick={() => void bulk.rate()}>
             Rate
           </button>
         </div>
@@ -285,7 +285,7 @@ function PresetSelect() {
     <div class="library-preset-field" ref={field}>
       <select
         id="preset-select"
-        class="ctl"
+        class="ctl ctl-line"
         aria-label="Choose preset"
         value={menu.selectedValue}
         disabled={menu.message}

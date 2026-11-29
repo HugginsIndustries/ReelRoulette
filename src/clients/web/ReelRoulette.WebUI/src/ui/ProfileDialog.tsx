@@ -201,6 +201,7 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
                   {...control}
                   type="text"
                   id={`${id}-name`}
+                  class="ctl"
                   autocomplete="off"
                   value={name}
                   onInput={(event) => setName(event.currentTarget.value)}
@@ -341,15 +342,15 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
         </div>
         <div class="dialog-actions">
           {own && !own.isDefault ? (
-            <button type="button" class="btn-danger" onClick={() => void profiles.confirmDelete(own.id)}>
+            <button type="button" class="btn btn-danger" onClick={() => void profiles.confirmDelete(own.id)}>
               Delete
             </button>
           ) : null}
           <span class="dialog-spacer" />
-          <button type="button" onClick={() => profiles.closeDialog()}>
+          <button type="button" class="btn" onClick={() => profiles.closeDialog()}>
             Cancel
           </button>
-          <HeldButton id="profile-save" disabled={saveDisabled} heldReason={null} onClick={save}>
+          <HeldButton id="profile-save" class="btn" disabled={saveDisabled} heldReason={null} onClick={save}>
             Save
           </HeldButton>
         </div>
@@ -422,10 +423,10 @@ function CheckAll({ allChecked, noneChecked, onSet }: { allChecked: boolean; non
 function CategoryCheckAll({ name, off, allChecked, noneChecked, onSet }: { name: string; off: boolean; allChecked: boolean; noneChecked: boolean; onSet: (on: boolean) => void }) {
   return (
     <>
-      <button type="button" class="icon-btn" title="Select all" aria-label={`Select all in ${name}`} disabled={off || allChecked} onClick={() => onSet(true)}>
+      <button type="button" class="icon-btn icon-btn-small" title="Select all" aria-label={`Select all in ${name}`} disabled={off || allChecked} onClick={() => onSet(true)}>
         <Icon name="check" />
       </button>
-      <button type="button" class="icon-btn" title="Select none" aria-label={`Select none in ${name}`} disabled={off || noneChecked} onClick={() => onSet(false)}>
+      <button type="button" class="icon-btn icon-btn-small" title="Select none" aria-label={`Select none in ${name}`} disabled={off || noneChecked} onClick={() => onSet(false)}>
         <Icon name="close" />
       </button>
     </>

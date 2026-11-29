@@ -169,7 +169,7 @@ function Toast({ popup }: { popup: Popup }) {
         <div>{entry.text}</div>
         {entry.detail ? <div class="toast-detail">{entry.detail}</div> : null}
       </div>
-      <button type="button" class="icon-btn" aria-label="Dismiss" title="Dismiss" onClick={() => notifications.dismiss(id)}>
+      <button type="button" class="icon-btn icon-btn-small" aria-label="Dismiss" title="Dismiss" onClick={() => notifications.dismiss(id)}>
         <span class="material-symbol-icon">close</span>
       </button>
     </div>
@@ -302,7 +302,7 @@ export function NotificationList() {
     <section id="notify-list" class="notify-list" hidden={!open} ref={list}>
       <div class="notify-head">
         <h2>Notifications</h2>
-        <button type="button" class="btn" data-act="clear" disabled={entries.length === 0} onClick={() => notifications.clear()}>Clear</button>
+        <button type="button" class="btn btn-small" data-act="clear" disabled={entries.length === 0} onClick={() => notifications.clear()}>Clear</button>
         <button type="button" class="icon-btn" data-act="close" aria-label="Close" title="Close" onClick={() => notifications.closeList()}>
           <span class="material-symbol-icon">close</span>
         </button>
@@ -327,7 +327,7 @@ export function NotificationList() {
         </div>
       </div>
       <div class="notify-foot">
-        <button type="button" class="btn" data-act="settings" onClick={() => void openSettings()}>
+        <button type="button" class="btn btn-small" data-act="settings" onClick={() => void openSettings()}>
           <span class="material-symbol-icon" aria-hidden="true">settings</span>
           Notification settings
         </button>

@@ -106,7 +106,7 @@ export function ProfilePicker() {
         ))}
       </ul>
       <div class="notify-foot">
-        <button type="button" class="btn" onClick={() => profiles.openAdd()}>
+        <button type="button" class="btn btn-small" onClick={() => profiles.openAdd()}>
           <span class="material-symbol-icon" aria-hidden="true">add</span>
           Add Profile
         </button>
@@ -131,7 +131,7 @@ function ProfileRow({ profile, active }: { profile: Profile; active: boolean }) 
           </span>
         ) : null}
       </button>
-      <button type="button" class="icon-btn" aria-label={`Edit ${profile.name}`} title="Edit profile" onClick={() => profiles.openEdit(profile.id)}>
+      <button type="button" class="icon-btn icon-btn-medium" aria-label={`Edit ${profile.name}`} title="Edit profile" onClick={() => profiles.openEdit(profile.id)}>
         <span class="material-symbol-icon">edit_note</span>
       </button>
     </li>

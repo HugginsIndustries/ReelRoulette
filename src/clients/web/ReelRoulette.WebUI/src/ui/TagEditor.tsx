@@ -138,10 +138,10 @@ function Chip({ chip, several }: { chip: TagChipRow; several: boolean }) {
     <div class={`tag-chip ${chip.state} menu-surface`} ref={element}>
       <span class="tag-chip-label">{chip.name}</span>
       {chip.canAdd ? (
-        <button class={chip.pending === "add" ? "icon-btn is-selected" : "icon-btn"} type="button" title={`Add to ${noun}`} aria-label={`Add to ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "add")}><Icon name="add" /></button>
+        <button class={chip.pending === "add" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Add to ${noun}`} aria-label={`Add to ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "add")}><Icon name="add" /></button>
       ) : null}
       {chip.canRemove ? (
-        <button class={chip.pending === "remove" ? "icon-btn is-selected" : "icon-btn"} type="button" title={`Remove from ${noun}`} aria-label={`Remove from ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "remove")}><Icon name="remove" /></button>
+        <button class={chip.pending === "remove" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Remove from ${noun}`} aria-label={`Remove from ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "remove")}><Icon name="remove" /></button>
       ) : null}
     </div>
   );
@@ -165,7 +165,7 @@ function EditTagDialog({ view }: { view: TagEditorView }) {
       onDelete={() => void tagEditor.deleteEditedTag()}
     >
       <label for="tag-edit-category">Category</label>
-      <select id="tag-edit-category" value={edit.categoryId} onChange={(event) => tagEditor.chooseEditCategory(event.currentTarget.value)}>
+      <select id="tag-edit-category" class="ctl" value={edit.categoryId} onChange={(event) => tagEditor.chooseEditCategory(event.currentTarget.value)}>
         <CategoryOptions options={view.editCategoryOptions} />
       </select>
       <ShowIn kind="tag" choice={edit.showIn} onChange={(choice) => tagEditor.chooseEditShowIn(choice)} />

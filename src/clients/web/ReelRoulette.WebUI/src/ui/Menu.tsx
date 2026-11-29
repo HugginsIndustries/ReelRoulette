@@ -30,7 +30,7 @@ export function Menu({ id, class: extraClass, hidden, groups, onClose }: MenuPro
             <button
               key={item.label}
               type="button"
-              class={item.danger ? "menu-danger" : undefined}
+              class={item.danger ? "menu-item menu-danger" : "menu-item"}
               disabled={!!item.disabledReason}
               title={item.disabledReason ?? undefined}
               onClick={(event) => {

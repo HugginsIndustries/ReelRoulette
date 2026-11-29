@@ -171,6 +171,7 @@ export function NameDialog(props: NameDialogProps) {
               // Preact types each input type's attributes apart, so the type is spread.
               {...(inputType === "password" ? { type: "password" } : { type: "text" })}
               id={fieldId}
+              class="ctl"
               autocomplete="off"
               value={value}
               onInput={(event) => onInput(event.currentTarget.value)}
@@ -188,15 +189,15 @@ export function NameDialog(props: NameDialogProps) {
         {children}
         <div class="dialog-actions">
           {onDelete ? (
-            <button type="button" class="btn-danger" onClick={onDelete}>
+            <button type="button" class="btn btn-danger" onClick={onDelete}>
               Delete
             </button>
           ) : null}
           <span class="dialog-spacer" />
-          <button type="button" onClick={onCancel}>
+          <button type="button" class="btn" onClick={onCancel}>
             Cancel
           </button>
-          <HeldButton id={saveId} disabled={saveDisabled} heldReason={null} onClick={onSave}>
+          <HeldButton id={saveId} class="btn" disabled={saveDisabled} heldReason={null} onClick={onSave}>
             {saveLabel}
           </HeldButton>
         </div>
@@ -215,10 +216,10 @@ function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind:
         <p id={messageId} class="dialog-message">{dialog.message}</p>
         <div class="dialog-actions">
           <span class="dialog-spacer" />
-          <button ref={cancel} type="button" onClick={() => answer(false)}>
+          <button ref={cancel} type="button" class="btn" onClick={() => answer(false)}>
             Cancel
           </button>
-          <button type="button" class={dialog.danger ? "btn-danger" : undefined} onClick={() => answer(true)}>
+          <button type="button" class={dialog.danger ? "btn btn-danger" : "btn"} onClick={() => answer(true)}>
             {dialog.confirmLabel}
           </button>
         </div>
@@ -241,7 +242,7 @@ function ChoiceDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: 
         <div class="dialog-actions">
           <span class="dialog-spacer" />
           {dialog.choices.map((choice, index) => (
-            <button key={choice} ref={index === 0 ? first : undefined} type="button" onClick={() => answer(choice)}>
+            <button key={choice} ref={index === 0 ? first : undefined} type="button" class="btn" onClick={() => answer(choice)}>
               {choice}
             </button>
           ))}
@@ -261,11 +262,11 @@ function NoticeDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: 
         <p id={messageId} class="dialog-message">{dialog.message}</p>
         <div class="dialog-actions">
           <span class="dialog-spacer" />
-          <button ref={ok} type="button" onClick={() => answer(false)}>
+          <button ref={ok} type="button" class="btn" onClick={() => answer(false)}>
             OK
           </button>
           {dialog.action ? (
-            <button type="button" onClick={() => answer(true)}>
+            <button type="button" class="btn" onClick={() => answer(true)}>
               {dialog.action}
             </button>
           ) : null}

@@ -16,8 +16,6 @@
   --page-bg: #1a1a1a;
   --page-fg: #e0e0e0;
   --panel-border: #444444;
-  --input-bg: #2a2a2a;
-  --input-fg: #e0e0e0;
   --muted-fg: #888888;
   --time-display-fg: #ffffff;
   --control-drop-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
@@ -61,8 +59,6 @@ html.theme-light {
   --page-bg: #eceff4;
   --page-fg: #1a1d21;
   --panel-border: #c5cad3;
-  --input-bg: #ffffff;
-  --input-fg: #1a1d21;
   --muted-fg: #5c6570;
   /* Light like the player's other controls, since the player stays dark. */
   --time-display-fg: #ffffff;
@@ -152,9 +148,8 @@ input, progress, meter { accent-color: var(--huggins-orange); }
   display: inline-flex;
   min-width: 0;
 }
-/* Specific enough to win over the dialogs' own input padding. */
-.vfield:not(.vfield-after) > input[type="text"],
-.vfield:not(.vfield-after) > input[type="password"] {
+/* Room for the icon at the field's right, specific enough to win over the field's own padding. */
+.vfield:not(.vfield-after) > .ctl {
   flex: 1 1 auto;
   min-width: 0;
   padding-right: 40px;
@@ -352,7 +347,7 @@ html.theme-light .app-dialog {
   font-size: 1.1rem;
 }
 .dialog-body .vfield,
-.dialog-body select {
+.dialog-body > .ctl {
   width: 100%;
 }
 .dialog-message {
@@ -368,43 +363,6 @@ html.theme-light .app-dialog {
 }
 .dialog-spacer {
   flex: 1;
-}
-.app-dialog button,
-.app-dialog input[type="text"],
-.app-dialog input[type="password"],
-.app-dialog select {
-  min-height: 44px;
-  font-size: 1rem;
-  font-family: inherit;
-  background: var(--control-bg);
-  color: var(--control-fg);
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-}
-.app-dialog button {
-  padding: 8px 14px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.app-dialog button:hover:not(:disabled) {
-  background: var(--control-bg-hover);
-}
-.app-dialog button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.app-dialog input[type="text"],
-.app-dialog input[type="password"],
-.app-dialog select {
-  padding: 0 10px;
-  min-width: 0;
-}
-.app-dialog .btn-danger {
-  color: var(--error);
 }
 
 /* The app's menu: actions in groups with a rule between them, each with its icon at its left in the item's color, one
@@ -423,7 +381,7 @@ html.theme-light .app-dialog {
 .menu[hidden] {
   display: none;
 }
-.menu button {
+.menu-item {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -437,19 +395,19 @@ html.theme-light .app-dialog {
   text-align: left;
   cursor: pointer;
 }
-.menu button .material-symbol-icon {
+.menu-item .material-symbol-icon {
   font-size: 20px;
 }
 @media (hover: hover) {
-  .menu button:hover:not(:disabled) {
+  .menu-item:hover:not(:disabled) {
     background: rgba(127, 127, 127, 0.16);
   }
 }
-.menu button:disabled {
+.menu-item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.menu .menu-danger {
+.menu-danger {
   color: var(--error);
 }
 .menu-rule {
@@ -499,6 +457,11 @@ html.theme-light .app-dialog {
 .icon-btn:hover:not(:disabled) { opacity: var(--icon-hover-opacity); }
 .icon-btn:active:not(:disabled) { opacity: var(--icon-pressed-opacity); }
 .icon-btn:disabled { opacity: var(--icon-disabled-opacity); cursor: default; }
+/* An icon button with a smaller icon, such as a profile row's Edit, and a smaller one, such as a popup's Dismiss or a
+   category's Select all and Select none in the profile dialog. */
+.icon-btn-medium .material-symbol-icon { font-size: 24px; }
+.icon-btn-small { width: 36px; min-width: 36px; height: 36px; flex: 0 0 auto; }
+.icon-btn-small .material-symbol-icon { font-size: 20px; }
 /* A held icon button, such as Apply or Update preset, wraps its icon in a label. As a flex box the label holds no line of
    text, whose spacing would lift the icon, so the icon sits where a plain icon button's does, such as Save's. */
 .icon-btn > .btn-label { display: inline-flex; }
@@ -525,7 +488,22 @@ html.theme-light .app-dialog {
 .btn:hover:not(:disabled) { background: var(--control-bg-hover); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn.has-pending { color: var(--huggins-orange); }
+.btn-danger { color: var(--error); }
 .ctl { padding: 0 10px; min-width: 0; }
+/* A text button's icon, beside its label. */
+.btn .material-symbol-icon:not(.btn-problem) { font-size: 20px; }
+/* A smaller text button, such as those in the notifications and profile lists' head and foot. */
+.btn-small { min-height: 36px; padding: 4px 10px; font-size: 0.9rem; }
+/* A shorter field and button, such as the pairing prompt's. */
+.btn-compact, .ctl-compact { min-height: 38px; }
+/* A field and button the height of the Library tab's Filters and Random lines, such as its search, Sort, and preset
+   dropdown: a height every browser keeps, rather than a minimum, which Safari ignores on a dropdown. Their text stays
+   16 px, since Safari on iOS zooms the page into a field with smaller text when it is focused, and only their padding
+   shrinks. They dim to half while disabled. */
+.btn-line, .ctl-line { height: var(--library-line-height); min-height: 0; padding-top: 0; padding-bottom: 0; }
+.btn-line:disabled, .ctl-line:disabled { opacity: 0.5; cursor: not-allowed; }
+/* A dropdown kept wide enough for its longest choice, such as the popups' Position. */
+.ctl-wide { min-width: 12rem; }
 input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
 
 .icon-glyph-base {
@@ -676,41 +654,8 @@ body {
   flex-shrink: 0;
   white-space: nowrap;
 }
-.pair-section input[type="text"],
-.pair-section input:not([type]) {
-  margin: 0;
-  padding: 8px 12px;
-  min-width: 160px;
-  min-height: 40px;
-  font-size: 1rem;
-  font-family: inherit;
-  background: var(--input-bg);
-  color: var(--input-fg);
-  border: 1px solid var(--panel-border);
-  border-radius: 6px;
-  box-sizing: border-box;
-}
-.pair-section input::placeholder {
-  color: var(--muted-fg);
-  opacity: 0.9;
-}
-.pair-section button {
-  padding: 8px 16px;
-  min-height: 40px;
-  font-size: 1rem;
-  font-family: inherit;
-  cursor: pointer;
-  background: var(--input-bg);
-  color: var(--input-fg);
-  border: 1px solid var(--panel-border);
-  border-radius: 6px;
-  box-sizing: border-box;
-}
-.pair-section button:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-.pair-section button:active:not(:disabled) {
-  filter: brightness(0.95);
+.pair-section .ctl {
+  width: 12rem;
 }
 .now-playing {
   flex: 1 1 0;
@@ -771,26 +716,13 @@ body {
 .profile-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-row.is-active .profile-name { font-weight: 700; }
 .profile-check { font-size: 22px; color: var(--huggins-orange); }
-.profile-row .icon-btn .material-symbol-icon { font-size: 24px; }
 /* Add Profile and Edit Profile: one dialog whose text tabs follow the shared tab rule, as the Filter tab's sections do.
    With its tabs it keeps one height, so switching tabs doesn't move its buttons, and only the tab's page scrolls. */
 .app-dialog.profile-dialog { width: min(520px, calc(100vw - 32px)); }
 .app-dialog.profile-dialog.has-tabs { height: min(620px, calc(100dvh - 32px)); overflow: hidden; }
 .profile-dialog.has-tabs .dialog-body { height: 100%; }
 .profile-dialog .profile-tabstrip { display: flex; gap: 0; flex: 0 0 auto; margin-bottom: 6px; overflow-x: auto; scrollbar-width: none; }
-/* Its tabs keep the shared tab rule's look over the dialog's own button style. */
-.app-dialog.profile-dialog .text-tab {
-  flex: 0 0 auto;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--page-fg);
-}
-.app-dialog.profile-dialog .text-tab:hover:not(:disabled) { background: rgba(127, 127, 127, 0.16); }
-.app-dialog.profile-dialog .text-tab[aria-selected="true"] { color: var(--huggins-orange); }
-body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
+.profile-dialog .text-tab { flex: 0 0 auto; padding: 0 10px; }
 .profile-pages { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -14px; padding: 2px 14px 6px; }
 .profile-page { display: flex; flex-direction: column; gap: 8px; }
 .profile-page[hidden] { display: none; }
@@ -798,7 +730,7 @@ body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
 .profile-field-label { font-weight: 600; margin-top: 6px; }
 .profile-page > .profile-field-label:first-child { margin-top: 0; }
 /* The color: a button showing the profile's circle and its hex value, which opens the color picker. */
-.app-dialog .profile-color-btn {
+.profile-color-btn {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -812,7 +744,7 @@ body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
   font: inherit;
   cursor: pointer;
 }
-.app-dialog .profile-color-btn:hover:not(:disabled) { background: var(--control-bg-hover); }
+.profile-color-btn:hover:not(:disabled) { background: var(--control-bg-hover); }
 .profile-color-btn .profile-circle { width: 38px; height: 38px; font-size: 1.1rem; }
 .profile-color-btn.is-open .profile-circle { box-shadow: 0 0 0 2px var(--control-bg), 0 0 0 4px var(--page-fg); }
 .profile-page .choice-stack label { min-height: 36px; }
@@ -824,8 +756,6 @@ body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
 /* A category's name, then its own Select all and Select none for its tags, a check and an X. */
 .profile-tag-head { display: flex; align-items: center; gap: 4px; }
 .profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
-.profile-tag-head .icon-btn { width: 36px; min-width: 36px; height: 36px; flex: 0 0 auto; }
-.profile-tag-head .icon-btn .material-symbol-icon { font-size: 20px; }
 .profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .profile-tag-grid:disabled { opacity: 0.45; }
@@ -931,7 +861,7 @@ html.theme-light .ambient canvas {
 }
 .overlay-btn,
 .overlay-seek-row,
-.overlay-seek-row input[type="range"] {
+.player-slider {
   pointer-events: auto;
 }
 .overlay-corner-btn {
@@ -993,17 +923,15 @@ html.theme-light .ambient canvas {
 @media (pointer: coarse) {
   .overlay-seek-row { --thumb-half: 14px; }
 }
-.overlay-seek-row input[type="range"] {
+.overlay-seek-row .player-slider {
   flex: 1;
   min-width: 0;
-  height: 24px;
   /* A browser's own margin on a range input, 2 px, would widen the row's gap. */
   margin: 0;
 }
 @media (pointer: coarse) {
-  .overlay-seek-row input[type="range"] { height: 32px; margin: -4px 0; }
+  .overlay-seek-row .player-slider { margin: -4px 0; }
 }
-.overlay-seek-row input[type="range"]:disabled { cursor: default; }
 .slider-wrap {
   position: relative;
   --track-h: var(--slider-track);
@@ -1039,11 +967,16 @@ html.theme-light .ambient canvas {
 }
 .player-slider {
   position: relative;
+  height: 24px;
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
 }
+@media (pointer: coarse) {
+  .player-slider { height: 32px; }
+}
+.player-slider:disabled { cursor: default; }
 .player-slider::-webkit-slider-runnable-track { height: var(--slider-track); background: transparent; }
 .player-slider::-moz-range-track { height: var(--slider-track); background: transparent; }
 .player-slider::-moz-range-progress { background: transparent; }
@@ -1094,7 +1027,7 @@ html.theme-light .ambient canvas {
    where the browser keeps a media element's volume read-only, as on iOS. */
 .volume { display: inline-flex; align-items: center; }
 .volume[hidden] { display: none; }
-.overlay-seek-row .volume input[type="range"] { flex: none; width: 84px; }
+.overlay-seek-row .volume .player-slider { flex: none; width: 84px; }
 /* The scrub bar's wrapper holds the stretch that repeats, shown faintly behind the bar's track: the one between the loop
    markers, or the one Timer mode repeats while Loop holds autoplay. It is drawn in a rounded box over the track's length, which clips it, so at the track's ends it rounds as the
    track does. */
@@ -1373,8 +1306,6 @@ html.theme-light .ambient canvas {
 .notify-list[hidden] { display: none; }
 .notify-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 14px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; }
 .notify-head h2 { margin: 0; font-size: 1.05rem; flex: 1 1 auto; }
-.notify-head .btn, .notify-foot .btn { min-height: 36px; padding: 4px 10px; font-size: 0.9rem; }
-.notify-foot .btn .material-symbol-icon { font-size: 20px; }
 /* Notification settings, at the list's foot. */
 .notify-foot { display: flex; justify-content: flex-end; padding: 6px 8px; border-top: 1px solid var(--surface-border); flex: 0 0 auto; }
 .notify-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -1439,8 +1370,6 @@ html.theme-light .ambient canvas {
 .toast.is-warning > .material-symbol-icon { color: var(--error); }
 .toast-text { flex: 1 1 auto; min-width: 0; padding: 6px 0; }
 .toast-detail { font-size: 0.84rem; color: var(--muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toast .icon-btn { width: 36px; min-width: 36px; height: 36px; flex: 0 0 auto; }
-.toast .icon-btn .material-symbol-icon { font-size: 20px; }
 .toast.is-leaving { opacity: 0; transform: scale(0.96); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes toast-in-top { from { opacity: 0; transform: translateY(-10px); } }
@@ -1652,10 +1581,9 @@ html.theme-light .autotag-overlay { background: rgba(248, 249, 252, 0.98); }
 .setting-sub[hidden] { display: none; }
 .setting-fields:disabled, .choice-row label:has(input:disabled) { opacity: 0.55; }
 .setting-fields:disabled .choice-row label:has(input:disabled) { opacity: 1; }
-#settings-popup-position { justify-self: start; min-width: 12rem; }
+#settings-popup-position { justify-self: start; }
 /* The Randomization tab's cycle card, under its heading, and Remember plays for, as wide as Popup position. */
 .cycle-body { padding-top: 4px; }
-#randomization-window { min-width: 12rem; }
 /* The Keyboard shortcuts section opens like Ambient mode settings, from its heading. */
 .setting-more.shortcuts-more { margin: 0; }
 .shortcuts-more summary h3 { margin: 0; }
@@ -1749,8 +1677,8 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .tag-chip.state-all { background: var(--lime-green); border-color: var(--lime-green-soft-border); box-shadow: 0 0 0 1px var(--lime-green-soft-inset) inset; }
 .tag-chip.state-some { background: var(--huggins-orange); border-color: var(--huggins-orange-soft-border); box-shadow: 0 0 0 1px var(--huggins-orange-soft-inset) inset; }
 .tag-chip-label { font-weight: 700; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); color: #fff; margin-right: 4px; }
-.tag-chip .icon-btn { color: #fff; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); }
-.tag-chip .icon-btn.is-selected { color: var(--huggins-orange); }
+.icon-btn-on-color { color: #fff; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); }
+.icon-btn-on-color.is-selected { color: var(--huggins-orange); }
 
 /* The Filter tab's sections are text tabs, as the profile dialog's pages are. Without a border to cover, a text tab's
    badge needs no disc. */
@@ -1791,7 +1719,7 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .grow { flex: 1 1 auto; min-width: 0; }
 /* Choose Preset's row never wraps: the dropdown takes the room Load and Update leave, shrinking as the panel narrows. */
 .filter-row.choose-preset-row { flex-wrap: nowrap; }
-.choose-preset-row > select { flex: 1 1 0; min-width: 0; }
+.choose-preset-row > .ctl { flex: 1 1 0; min-width: 0; }
 .duration-field { width: 14rem; max-width: 100%; }
 /* Date Filter: Added and Created, each a label and its choice, and while Custom range is chosen, From and To on rows of
    their own below it, as Duration Filter has Min and Max. The labels share a width, so the fields line up, and From
@@ -2172,21 +2100,7 @@ body.sorting * {
   gap: 8px;
 }
 /* The preset dropdown, search, Sort, and its direction are the Filters and Random lines' height, on a phone on its side
-   too: a height every browser keeps, rather than a minimum, which Safari ignores on a dropdown. Their text stays 16 px,
-   since Safari on iOS zooms the page into a field with smaller text when it is focused, and only their padding shrinks.
-   While the server fails the compatibility check, or the preset dropdown shows a message, they dim to half. */
-.library-overlay .library-controls .ctl,
-.library-overlay .library-controls .btn {
-  height: var(--library-line-height);
-  min-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-.library-overlay .library-controls .ctl:disabled,
-.library-overlay .library-controls .btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+   too, and dim while the server fails the compatibility check, or the preset dropdown shows a message. */
 .library-controls-sort .ctl {
   flex: 1 1 auto;
 }
@@ -2301,13 +2215,11 @@ body.sorting * {
     flex-wrap: nowrap;
     align-items: center;
   }
-  .pair-section input[type="text"],
-  .pair-section input:not([type]) {
+  .pair-section .ctl {
     flex: 1 1 auto;
-    min-width: 0;
     width: auto;
   }
-  .pair-section button {
+  .pair-section .btn {
     flex: 0 0 auto;
     align-self: center;
   }
@@ -2544,13 +2456,13 @@ body.short-screen .stats-tab-header h2,
 body.short-screen .settings-tab-header h2 {
   font-size: 1rem;
 }
-body.short-screen .app-dialog button,
-body.short-screen .app-dialog input[type="text"],
-body.short-screen .app-dialog input[type="password"],
-body.short-screen .app-dialog select,
 body.short-screen .btn,
 body.short-screen .ctl {
   min-height: 38px;
+}
+body.short-screen .btn-line,
+body.short-screen .ctl-line {
+  min-height: 0;
 }
 body.short-screen .text-tab {
   min-height: 38px;
@@ -2589,7 +2501,7 @@ body.short-screen .dialog-body {
 /* The color picker, drawn by the app so it looks the same on every device, in a popover under the color button: a
    square for saturation and brightness, big enough to aim with a finger, the hue slider beside it, the palette's colors
    as quick picks, and the hex field with the random button at its right. It is fixed, so the dialog's scrolling page
-   doesn't clip it. A drag on the square or the slider never scrolls. Its buttons keep their own look in a dialog. */
+   doesn't clip it. A drag on the square or the slider never scrolls. */
 .color-popover {
   position: fixed;
   z-index: 20;
@@ -2652,17 +2564,15 @@ body.short-screen .dialog-body {
   grid-template-columns: repeat(7, 1fr);
   gap: 6px;
 }
-.color-popover .color-quick button,
-.color-popover .color-quick button:hover:not(:disabled) {
+.color-swatch {
   aspect-ratio: 1;
-  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--swatch);
   cursor: pointer;
 }
-.color-popover .color-quick button.is-chosen {
+.color-swatch.is-chosen {
   box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--page-fg);
 }
 .color-hex-row {
@@ -2673,12 +2583,4 @@ body.short-screen .dialog-body {
 .color-popover .color-hex-row .vfield {
   flex: 1 1 auto;
   width: auto;
-}
-.color-popover .icon-btn,
-.color-popover .icon-btn:hover:not(:disabled) {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--icon);
 }

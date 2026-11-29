@@ -573,8 +573,8 @@ function TagChip({ chip }: { chip: FilterTagChip }) {
   return (
     <div class={`tag-chip${state}`}>
       <span class="tag-chip-label">{chip.name}</span>
-      <button type="button" class={chip.included ? "icon-btn is-selected" : "icon-btn"} title="Include" aria-label={`Include ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.name, "include")}><span class="material-symbol-icon">add</span></button>
-      <button type="button" class={chip.excluded ? "icon-btn is-selected" : "icon-btn"} title="Exclude" aria-label={`Exclude ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.name, "exclude")}><span class="material-symbol-icon">remove</span></button>
+      <button type="button" class={chip.included ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} title="Include" aria-label={`Include ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.name, "include")}><span class="material-symbol-icon">add</span></button>
+      <button type="button" class={chip.excluded ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} title="Exclude" aria-label={`Exclude ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.name, "exclude")}><span class="material-symbol-icon">remove</span></button>
     </div>
   );
 }

@@ -696,7 +696,7 @@ function NotificationSettings() {
           />
           <label class="setting-label" for="settings-popup-position">Position</label>
           <select
-            class="ctl"
+            class="ctl ctl-wide"
             id="settings-popup-position"
             value={current.position}
             disabled={off}

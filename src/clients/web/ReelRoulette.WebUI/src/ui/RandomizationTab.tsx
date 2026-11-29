@@ -64,7 +64,7 @@ export function RandomizationTab() {
               Remember plays for
             </label>
             <select
-              class="ctl"
+              class="ctl ctl-wide"
               id="randomization-window"
               value={windowValue(options.rememberPlaysForDays)}
               onChange={(event) => {
