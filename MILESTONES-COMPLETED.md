@@ -6,6 +6,103 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M12p - Server Settings Robustness
+
+- **Status**: ✅ Complete
+- **Goal**: A settings save changes only the fields it sends, a crash mid-write can't truncate the server's settings, and an unreadable settings file is kept aside and reported instead of being replaced with defaults.
+- **Depends on**: WebUI Admin Section, whose Web access save sends only the fields it shows, and WebUI Notifications, whose bell's Now list and popups report a settings file that could not be read.
+- **Design**: `docs/mockups/reelroulette/`.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ✅ Complete | Partial settings posts: nullable request fields for the refresh, backup, and web runtime settings, with an omitted field left unchanged. |
+| Settings file | ✅ Complete | An atomic settings write, and an unreadable settings file kept aside, logged, and reported in the bell's Now list with a popup. |
+
+#### Contract slice
+
+**Scope**
+
+- Make the request fields of the refresh, backup, and web runtime settings posts nullable, with an omitted field left unchanged, as `devChannelEnabled` already is.
+- The posts take request types of their own, `RefreshSettingsUpdateRequest`, `BackupSettingsUpdateRequest`, and `WebRuntimeSettingsUpdateRequest`, and their answers keep the snapshot schemas, so a GET answer stays non-nullable in the generated WebUI types.
+- A `sharedToken` left out or null keeps the token like every other field, and only a blank one clears it, so admin's Web access save and the Operator page send a blank value to clear it.
+- Clearing a forced rescan after its refresh stage sends only that flag.
+- Admin's Web access save stops sending Enable Web UI, which it doesn't show.
+- The change only relaxes what a request must send, so a post with every field saves as before, except that clearing the shared token takes a blank value.
+- OpenAPI and the generated WebUI types carry the nullable fields.
+- This makes Admin Refresh, Backup, and Duplicate Review's settings saves safe to send in part.
+
+**Traps**
+
+- `CoreSettingsService.UpdateRefreshSettings`, `UpdateBackupSettings`, and `UpdateWebRuntimeSettings` assign every field from the posted snapshot, and the contract fields are not nullable, so a post that leaves out a field writes its default (for example `fingerprintScanMaxDegreeOfParallelism` back to 4).
+- The web runtime's `sharedToken` is null for no token, and admin's Web access save and the Operator page both cleared it by sending null.
+
+**Acceptance**
+
+- A partial post to the refresh, backup, or web runtime settings changes only the fields it names, and leaves the other fields and the other settings sections unchanged on disk, in server tests that a partial post leaves the other fields and sections unchanged on disk.
+- A post with every field saves as it does today, except that clearing the shared token takes a blank value, in server tests that a full post saves as before.
+- The nullable request fields are in OpenAPI, and `npm run verify:contracts` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `CoreSettingsServiceTests`: a partial post to each section changes only the field it names and leaves the rest of `core-settings.json` unchanged, an empty post changes nothing, a full post saves every field clamped and normalized as before, and `sharedToken` is kept when left out or null and cleared only by a blank value.
+- An admin section UI test shows Web access sending an emptied shared token as a blank value.
+- `OpenApiRouteContractTests`: each request schema names its snapshot's fields, matches the server's request, and requires none.
+- With the old behavior put back, an omitted field written at its default, the five partial-post cases, the three empty-post cases, and the kept-token cases fail, and with `enabled` dropped from the backup request schema the contract test fails (measured).
+- `dotnet build ReelRoulette.sln` passes with no warnings, `dotnet test ReelRoulette.sln` passes 871 tests, and `npm run verify` passes 2890 tests, its contracts check included.
+- `docs/api.md` and `CONTEXT.md` describe the partial saves, and admin's Web access save.
+- The user's spot check on main at `de8cea06` passed: saving admin's Web access card once kept the server's other settings.
+
+#### Settings file slice
+
+**Scope**
+
+- `CoreSettingsService.PersistSettings` writes a temporary file in the same folder and renames it over `core-settings.json`.
+- When `CoreSettingsService.LoadSettings` can't read `core-settings.json`, it moves the file aside to `core-settings.json.unreadable`, or `.1`, `.2`, and so on, before anything is written, logs a warning naming it, and the server starts with default settings.
+- The server app loads its settings once, after `last.log` is reset, and its host serves that instance.
+- `/api/version` reports `settingsMessage` beside `libraryState` and `libraryMessage`, which the WebUI already reads, for that server run: a contract change that only adds, in OpenAPI and the generated WebUI types.
+- The WebUI shows it as Running with default settings, a lasting state in the bell's Now list with the server's message, off the player's indicator, since it doesn't keep the page from working and would hold the indicator for the whole server run.
+- A warning popup says the same when a version check first finds it, as the page connects, and not on later checks of that server run.
+- The report is added to the mockup, which doesn't show it yet, with its wording approved there.
+
+**Traps**
+
+- `CoreSettingsService.PersistSettings` writes `core-settings.json` in place with `File.WriteAllText`, so a crash mid-write leaves it truncated.
+- `CoreSettingsService.LoadSettings` ends in an empty `catch` and falls back to defaults, so an unreadable or corrupt `core-settings.json` looks like a fresh install and the next persist overwrites it.
+- `Program.cs` builds a `CoreSettingsService` before the host, for the listen URL, and `AddReelRouletteServer` registers a second one, so two instances load `core-settings.json` at startup.
+- The first runs before `ResetServerLastLog` empties `last.log`, so a warning it writes is lost, and the second finds the defaults the first saved, so it can't tell the file was unreadable.
+
+**Acceptance**
+
+- Killing the server during a settings write leaves the previous or the new file, never a truncated one, in server tests that an interrupted write leaves the previous or the new file.
+- An unreadable `core-settings.json` is moved aside before anything is written, a warning is logged, and `/api/version` reports it, in server tests that an unreadable file is kept aside, logged, and reported.
+- The bell's Now list holds Running with default settings with the server's message, off the player's indicator, and a warning popup says so once as the page connects, in WebUI tests for the lasting state and the popup.
+- `settingsMessage` is in OpenAPI, and `npm run verify:contracts` passes.
+- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `CoreSettingsServiceTests`: an interrupted write leaves the previous file whole, a write leaves no temporary file, an unreadable file (cut-short JSON, an empty file, `null`, or a wrongly typed value) is kept aside with its content, logged, and replaced with defaults, a second one goes to `.1`, a run that started that way neither adds nor prunes a settings backup, at its start or as it saves, a readable file leaves no message, and `AddReelRouletteServer` keeps the instance the host loaded.
+- `LibraryUnavailableServerTests`: `/api/version` reports `settingsMessage` after an unreadable file and null otherwise, matching the OpenAPI schema.
+- WebUI tests: Running with default settings is a list-only warning after Running without a library that the indicator skips, the bell's Now shows it with the server's message, and the page pops it up once as it connects, never on the indicator, and drops it once a restarted server reports none.
+- With the old behavior put back, the interrupted-write, unreadable-file, and host-instance tests fail (7), the backup test fails without its guard, the version route test fails without the field, the list-only test fails when the indicator takes the first state, and the popup test fails when every check pops up, 3 popups for 1 (measured).
+- The order in `Program.cs` that resets `last.log` before loading the settings has no test of its own, since `RunAsync` isn't unit-testable; the host-instance half is tested.
+- The user approved the mockup's report at `735fb5aa`, after dropping a first proposal, a Settings line in admin's Server card, which almost always said nothing; the shipped report matches it.
+- `dotnet build ReelRoulette.sln` passes with no warnings, `dotnet test ReelRoulette.sln` passes 886 tests, `npm run verify` passes 2916 tests, its contracts check included, and `node docs/mockups/reelroulette/build/check.mjs` passes, after merging main with Log Viewer Redesign.
+- `CONTEXT.md`, `docs/api.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and the changelog describe the atomic write, the kept-aside file, and the report.
+- The user's spot check on main at `de8cea06` passed: after a server restart, the settings saved from admin's Web access card were still there.
+
+#### Release checks
+
+- Manual: On the Linux desktop, saving admin's Web access card keeps the server's other settings, and they are still there after the server restarts.
+
+#### Not included
+
+- The server's other robustness findings, which is Server Robustness Findings, and its known bugs, which `ISSUES.md` lists.
+
 ### M12o2 - Log Viewer Redesign
 
 - **Status**: ✅ Complete
