@@ -574,6 +574,7 @@ Last milestone completed: M12r
 - The suite runs from the admin section.
 - Each scenario shows its expected message under it, labeled "Expected message:": the lasting state the player's indicator shows, or the popup the WebUI sends. The mockup leaves the messages to this milestone, which takes them from WebUI Notifications' per-event messages.
 - If the redesign changes the scenarios the testing routes under `/control` take, that is a contract change that doesn't only add, and OpenAPI and the admin section change together.
+- The testing suite's names that still say Operator become plain testing names, since the Operator page is gone: `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, the generated WebUI types, and their tests. That is a contract change too, made with the routes' other changes.
 
 **Traps**
 
@@ -586,6 +587,7 @@ Last milestone completed: M12r
 - SSE disconnect behaves the same way on every run, in automated tests that it closes and reconnects the same way on repeated runs.
 - Running and resetting each scenario leaves the WebUI connected and working, in automated tests that each scenario sets and resets the server state it describes.
 - If the scenarios change, contract tests cover the testing routes' new shape.
+- No testing suite type, schema, or service is named after the Operator, checked by searching `src/` and `shared/` for "OperatorTesting".
 - The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass, and one quick spot check of one scenario.
 
