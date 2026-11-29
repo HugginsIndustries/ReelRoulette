@@ -18,20 +18,6 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 ## Tags and presets
 
-### Deleting a tag or category added since the last save fails Save
-
-- **What goes wrong**: Save sends a delete for a tag or category the server never had. The server refuses it with 409, and the save stops there with 'Tag delete failed: There's no tag named "{name}".' or "Category delete failed: That category doesn't exist.": changes sent before it land, and the ones sent after it don't (inferred). A category's delete goes before new tags, renames, tag deletes, and the item's adds and removes, and a tag's delete before the item's adds and removes.
-- **How to make it happen**: In the Tags tab, add a new tag and delete it in Edit Tag or with Delete… in its menu, or add a new category and delete it in Edit Category or with Delete… in its menu, and press Save, alone or with other changes. Save stays enabled with only the add and delete, and posts `delete-tag` or `delete-category` for the new one (measured).
-- **How much it matters**: Moderate. It takes adding and deleting a tag or category before one Save, but then the rest of that save's changes after the delete are dropped, with an error that says only that the tag or category doesn't exist.
-- **Since**: v0.11.0, when the server began refusing a delete that changes nothing. The WebUI has sent the tag's delete since v0.9.0, and the category's since at least v0.11.0 (inferred).
-- **Where**:
-  - `deleteTag` and `deleteCategory` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts` drop the tag's or category's held add and queue a delete for it.
-  - Edit Tag's and Edit Category's Delete and the Delete… item in a tag's or category's menu (`src/clients/web/ReelRoulette.WebUI/src/tags/tagMenus.ts`) call them.
-  - A tag chip's `saved` tells a new tag from a saved one, and the menu's Filter by this tag is already disabled on a new tag with `SAVE_TAG_FIRST_REASON` (`tagMenus.ts`).
-  - `planTagEditorSave` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` sends category changes, category deletes, new tags, renames, tag deletes, and then the item's adds and removes, and `runTagEditorSave` stops at the first step the server refuses.
-  - `/api/tag-editor/delete-tag` and `/api/tag-editor/delete-category` in `src/core/ReelRoulette.Server/Hosting/ServerHostComposition.cs` answer 409 when `LibraryCatalogSession.DeleteTag` or `DeleteCategory` changes nothing.
-- **Intended fix**: The Tags tab blocks deleting a tag or category that isn't saved yet, with a clear reason, such as a disabled Delete with a tooltip, rather than sending the delete. The server's refusal stays.
-
 ### A new tag named after a just-renamed tag is lost
 
 - **What goes wrong**: Save sends the new tag before the rename, so the server takes it as the tag about to be renamed (inferred):
