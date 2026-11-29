@@ -2742,7 +2742,7 @@ Last milestone completed: M12r
 ### P65 - Server and WebUI Cleanup
 
 - **Status**: ⏳ Planned
-- **Goal**: The tag retarget rule is one rule in C# and the WebUI, locked to a shared fixture, the random route loses the preset id no client uses, and the helpers the server and the WebUI each repeat become one each.
+- **Goal**: The tag retarget rule is one rule in C# and the WebUI, locked to a shared fixture, the random route loses the preset id no client uses, the helpers the server and the WebUI each repeat become one each, and the WebUI no longer checks the server's API version, which the update notice makes unneeded.
 
 #### Slices
 
@@ -2752,6 +2752,7 @@ Last milestone completed: M12r
 | Random preset id | ⏳ Planned | `presetId` gone from the random and cycle requests, in the server, OpenAPI, the generated WebUI types, and `docs/api.md`. |
 | Server helpers | ⏳ Planned | One copy of each helper the server repeats. |
 | WebUI helpers | ⏳ Planned | One copy of each request and helper the WebUI repeats. |
+| Compatibility check | ⏳ Planned | The WebUI's server compatibility check gone, with the API version fields only it reads. |
 
 #### Tag retarget fixture slice
 
@@ -2850,6 +2851,25 @@ Last milestone completed: M12r
 - The stats load once per event while the Stats tab is open, in Stats screen tests.
 - A play goes through `sendRequest` once, in WebUI tests of the play request.
 - `npm run verify` passes, with the other helpers changing no behavior.
+
+#### Compatibility check slice
+
+**Scope**
+
+- The WebUI stops checking the server's API version, minimum compatible API version, and required capabilities: `serverCompatibilityError` in `src/state/serverCompatibility.ts` and its use in `serverConnection.ts` go, with their status messages, since the server always serves the WebUI it talks to and the update notice covers a page left open across an update.
+- Capabilities the WebUI reads to offer a feature, such as Show in File Manager's, stay.
+- `apiVersion` and `minimumCompatibleApiVersion` leave `/api/version` and the WebUI, with Diagnostics' "(API …)" and the "Ready (API …)" status relay, in the server, OpenAPI, the generated WebUI types, and `docs/api.md`, unless something else reads them when this is promoted.
+
+**Traps**
+
+- The installed app's service worker passes every request through and caches nothing, so every page comes from the server it then talks to (measured before promotion).
+- `serverCompatibilityError` runs in `serverConnection.ts`'s version check, and Diagnostics in `SettingsTab.tsx` and the status relay in `serverConnection.ts` show the API version (measured before promotion).
+
+**Acceptance**
+
+- The WebUI connects without an API version or capability check, in server connection tests.
+- `/api/version` has no `apiVersion` or `minimumCompatibleApiVersion`, in contract tests, and `npm run verify:contracts` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
 
 ### P66 - WebUI Typed Contract Reads
 
