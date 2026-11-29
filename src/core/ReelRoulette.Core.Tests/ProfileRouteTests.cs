@@ -52,8 +52,8 @@ public sealed class ProfileRouteTests : IDisposable
     public void ProfileRoutes_WriteAndPublish_AsTheirSchemasSay()
     {
         var revision = _state.GetCurrentRevision();
-        var created = ServerHostComposition.CreateProfile(
-            new CreateProfileRequest { Name = "Kids", Color = "#3E7BFA", FollowsAllSources = false, SourceIds = ["src-a"], ClientId = " client-a " },
+        var created = ServerHostComposition.AddProfile(
+            new AddProfileRequest { Name = "Kids", Color = "#3E7BFA", FollowsAllSources = false, SourceIds = ["src-a"], ClientId = " client-a " },
             _profiles);
 
         var profile = Assert.IsType<ProfileResponse>(Value(created));
@@ -81,8 +81,8 @@ public sealed class ProfileRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(json, "ProfilesChangedPayload");
         OpenApiSpec.AssertMatchesSchema(json.GetProperty("profiles")[1], "ProfileResponse");
         OpenApiSpec.AssertMatchesSchema(
-            OpenApiSpec.SerializeAsServer(new CreateProfileRequest { Name = "Kids", Color = "#3e7bfa", SourceIds = [], ClientId = "client-a" }),
-            "CreateProfileRequest");
+            OpenApiSpec.SerializeAsServer(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa", SourceIds = [], ClientId = "client-a" }),
+            "AddProfileRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new UpdateProfileRequest()), "UpdateProfileRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new DeleteProfileRequest()), "DeleteProfileRequest");
     }
@@ -90,17 +90,17 @@ public sealed class ProfileRouteTests : IDisposable
     [Fact]
     public void ProfileRoutes_AnswerARefusalWithItsStatusAndTheServersReason()
     {
-        var kids = Assert.IsType<ProfileResponse>(Value(ServerHostComposition.CreateProfile(new CreateProfileRequest { Name = "Kids", Color = "#3e7bfa" }, _profiles))).Id;
+        var kids = Assert.IsType<ProfileResponse>(Value(ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" }, _profiles))).Id;
 
         Assert.Equal(
             (StatusCodes.Status400BadRequest, "A profile needs a name."),
-            Refusal(ServerHostComposition.CreateProfile(new CreateProfileRequest { Name = " ", Color = "#3e7bfa" }, _profiles)));
+            Refusal(ServerHostComposition.AddProfile(new AddProfileRequest { Name = " ", Color = "#3e7bfa" }, _profiles)));
         Assert.Equal(
             (StatusCodes.Status400BadRequest, "A profile's color must be a hex color, such as #ef7f22."),
-            Refusal(ServerHostComposition.CreateProfile(new CreateProfileRequest { Name = "Travel", Color = "blue" }, _profiles)));
+            Refusal(ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Travel", Color = "blue" }, _profiles)));
         Assert.Equal(
             (StatusCodes.Status409Conflict, "Another profile is named \"Kids\"."),
-            Refusal(ServerHostComposition.CreateProfile(new CreateProfileRequest { Name = "KIDS", Color = "#3e7bfa" }, _profiles)));
+            Refusal(ServerHostComposition.AddProfile(new AddProfileRequest { Name = "KIDS", Color = "#3e7bfa" }, _profiles)));
         Assert.Equal(
             (StatusCodes.Status400BadRequest, "The default filter isn't a filter the server can read."),
             Refusal(ServerHostComposition.UpdateProfile(kids, new UpdateProfileRequest { DefaultFilter = Filter("[]") }, _profiles)));
@@ -198,8 +198,8 @@ public sealed class ProfileRouteTests : IDisposable
 
     private string OnlyA()
     {
-        var created = ServerHostComposition.CreateProfile(
-            new CreateProfileRequest { Name = "Only A", Color = "#3e7bfa", FollowsAllSources = false, SourceIds = ["src-a"] },
+        var created = ServerHostComposition.AddProfile(
+            new AddProfileRequest { Name = "Only A", Color = "#3e7bfa", FollowsAllSources = false, SourceIds = ["src-a"] },
             _profiles);
         return Assert.IsType<ProfileResponse>(Value(created)).Id;
     }

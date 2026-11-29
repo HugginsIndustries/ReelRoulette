@@ -25,7 +25,7 @@ public sealed class ServerStateService
         "api.random.filterState",
         "api.presets.byId",
         "api.webRuntime.settings",
-        "api.sources.import",
+        "api.sources.manage",
         "api.duplicates",
         "api.autotag",
         "api.playback.clearStats",
@@ -46,7 +46,6 @@ public sealed class ServerStateService
     private readonly object _eventLock = new();
     private readonly object _subscribersLock = new();
     private readonly object _filterSessionLock = new();
-    private readonly object _sourceLock = new();
     private readonly ILogger<ServerStateService> _logger;
     private readonly LibraryCatalogHost? _catalog;
     private readonly ServerLogService? _serverLog;
@@ -310,96 +309,6 @@ public sealed class ServerStateService
         return RevisePresetFilters("tag delete", root => FilterTagRevision.RemoveTag(root, tagName));
     }
 
-    public IReadOnlyList<SourceResponse> GetSourcesSnapshot()
-    {
-        if (_catalog == null)
-        {
-            return [];
-        }
-
-        IReadOnlyList<ReelRoulette.Core.Library.LibraryCatalogSource> stored;
-        try
-        {
-            stored = _catalog.Session.ReadSources();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to read sources from '{Path}'.", _catalog.Session.DatabasePath);
-            throw;
-        }
-
-        return stored
-            .Select(MapSource)
-            .OfType<SourceResponse>()
-            .OrderBy(source => source.DisplayName ?? source.RootPath, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    public bool TrySetSourceEnabled(string sourceId, bool isEnabled, out SourceResponse? source)
-    {
-        source = null;
-        if (_catalog == null || string.IsNullOrWhiteSpace(sourceId))
-        {
-            return false;
-        }
-
-        var id = sourceId.Trim();
-        SourceResponse updated;
-        bool changed;
-        lock (_sourceLock)
-        {
-            try
-            {
-                var stored = _catalog.Session.ReadSources()
-                    .FirstOrDefault(s => string.Equals(s.Id.Trim(), id, StringComparison.OrdinalIgnoreCase));
-                var mapped = stored == null ? null : MapSource(stored);
-                if (stored == null || mapped == null)
-                {
-                    return false;
-                }
-
-                changed = mapped.IsEnabled != isEnabled;
-                if (changed)
-                {
-                    _catalog.Session.SetSourceEnabled(stored.Id, isEnabled);
-                    mapped.IsEnabled = isEnabled;
-                }
-
-                updated = mapped;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to set source '{SourceId}' enabled to {IsEnabled} in '{Path}'.", id, isEnabled, _catalog.Session.DatabasePath);
-                throw;
-            }
-        }
-
-        if (changed)
-        {
-            Publish("sourceStateChanged", new SourceStateChangedPayload
-            {
-                SourceId = updated.Id,
-                IsEnabled = updated.IsEnabled
-            });
-        }
-
-        source = updated;
-        return true;
-    }
-
-    private static SourceResponse? MapSource(ReelRoulette.Core.Library.LibraryCatalogSource source)
-    {
-        var id = source.Id.Trim();
-        var rootPath = source.RootPath.Trim();
-        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(rootPath))
-        {
-            return null;
-        }
-
-        var displayName = string.IsNullOrWhiteSpace(source.DisplayName) ? null : source.DisplayName.Trim();
-        return ApiContractMapper.MapSource(id, rootPath, displayName, source.IsEnabled);
-    }
-
     internal int SubscriberCount
     {
         get
@@ -461,6 +370,18 @@ public sealed class ServerStateService
         }
 
         return PublishResyncInPlaceOf(eventType, 1, itemCount);
+    }
+
+    /// <summary>
+    /// Publishes <c>itemsRemoved</c> for the items delete files, duplicate apply, or a source's removal took out of the
+    /// library, when there are any, or <c>resyncRequired</c> in its place past <see cref="MaxEventItems"/> of them.
+    /// </summary>
+    public void PublishItemsRemoved(IReadOnlyList<string> removedItemIds)
+    {
+        if (removedItemIds.Count > 0)
+        {
+            PublishListingItems("itemsRemoved", removedItemIds.Count, () => new ItemsRemovedPayload { ItemIds = removedItemIds.ToList() });
+        }
     }
 
     /// <summary>

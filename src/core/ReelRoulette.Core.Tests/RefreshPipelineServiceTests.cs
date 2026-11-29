@@ -28,6 +28,7 @@ public sealed class RefreshPipelineServiceTests
 
         Assert.True(first.Accepted);
         Assert.False(second.Accepted);
+        Assert.Equal("A refresh is already running.", second.Message);
 
         await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
     }
@@ -106,6 +107,133 @@ public sealed class RefreshPipelineServiceTests
         Assert.False(final.Failed);
         Assert.Null(final.CompletedUtc);
         AssertForcedRescansStillPending(service);
+    }
+
+    [Fact]
+    public async Task SourceChange_DuringARun_CancelsItAndStartsANewRun_KeepingTheRowsItSaved()
+    {
+        using var scope = new DataFolderScope();
+        var sourceDir = await WriteSourceWithAPendingPhotoAsync(scope);
+        var state = new ServerStateService();
+        var service = CreateService(state, scope.RootPath);
+        service.SetMediaToolsAvailable();
+        // The fingerprint stage's write is held, after the source stage has added the new photos.
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.HoldNextFingerprintWrite(hold.Task);
+
+        var canceled = service.TryStartManual();
+        Assert.True(canceled.Accepted);
+        await service.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        var databasePath = Path.Combine(scope.RootPath, LibraryCatalogStore.DatabaseFileName);
+        var savedRows = CatalogSeed.ReadDatesAdded(databasePath);
+        Assert.Equal(3, savedRows.Count);
+
+        service.RestartForSourceChange("a source was added", startWhenIdle: true);
+        // A second change while the restart is pending cancels nothing more and starts no second run.
+        service.RestartForSourceChange("a source was removed", startWhenIdle: true);
+        hold.TrySetResult();
+
+        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        await WaitForRunLoopIdleAsync(service, TimeSpan.FromSeconds(10));
+        Assert.NotEqual(canceled.RunId, final.RunId);
+        Assert.False(final.Failed);
+        Assert.Equal("manual", final.Trigger);
+        // A row the new run added again would have a new id and a later date added.
+        Assert.Equal(savedRows, CatalogSeed.ReadDatesAdded(databasePath));
+        Assert.Equal(3, LoadCatalog(scope.RootPath).Items.Count(item => item.FullPath.StartsWith(sourceDir, StringComparison.Ordinal)));
+
+        var published = PublishedRefreshStatuses(state);
+        Assert.Equal([canceled.RunId, final.RunId], published.Select(status => status.RunId).Distinct());
+        var canceledEnd = published.Last(status => status.RunId == canceled.RunId);
+        Assert.False(canceledEnd.IsRunning);
+        Assert.Null(canceledEnd.CurrentStage);
+        Assert.Null(canceledEnd.CompletedUtc);
+        Assert.False(canceledEnd.Failed);
+        var newRun = published.Where(status => status.RunId == final.RunId).ToList();
+        Assert.All(newRun.SkipLast(1), status => Assert.True(status.IsRunning));
+        Assert.NotNull(newRun[^1].CompletedUtc);
+
+        var canceledLine = Assert.Single(ReadRefreshRunLogLines(scope.RootPath));
+        Assert.Contains("[info]", canceledLine, StringComparison.Ordinal);
+        Assert.EndsWith(
+            $"Library refresh run={canceled.RunId} canceled: a source was added. A new run starts once it stops.",
+            canceledLine,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SourceChange_WithNoRun_StartsARunOnlyWhenAskedTo()
+    {
+        using var scope = new DataFolderScope();
+        CatalogSeed.Write(scope.RootPath);
+        var state = new ServerStateService();
+        var service = CreateService(state, scope.RootPath);
+
+        service.RestartForSourceChange("a source was disabled", startWhenIdle: false);
+        Assert.Empty(PublishedRefreshStatuses(state));
+        Assert.Null(service.GetStatus().RunId);
+
+        service.RestartForSourceChange("a source was added", startWhenIdle: true);
+        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        Assert.NotNull(final.RunId);
+        Assert.Equal("manual", final.Trigger);
+        Assert.False(final.Failed);
+        Assert.Empty(ReadRefreshRunLogLines(scope.RootPath));
+    }
+
+    [Fact]
+    public async Task Shutdown_DuringAPendingRestart_StartsNoNewRun()
+    {
+        using var scope = new DataFolderScope();
+        await WriteSourceWithAPendingPhotoAsync(scope);
+        var state = new ServerStateService();
+        var service = CreateService(state, scope.RootPath);
+        service.SetMediaToolsAvailable();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.HoldNextFingerprintWrite(hold.Task);
+
+        var started = service.TryStartManual();
+        Assert.True(started.Accepted);
+        await service.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        service.RestartForSourceChange("a source was added", startWhenIdle: false);
+        service.CancelRunsForShutdown();
+        hold.TrySetResult();
+
+        await WaitForRunLoopIdleAsync(service, TimeSpan.FromSeconds(10));
+        var final = service.GetStatus();
+        Assert.Equal(started.RunId, final.RunId);
+        Assert.False(final.IsRunning);
+        Assert.False(final.Failed);
+        Assert.Null(final.CompletedUtc);
+        Assert.Equal([started.RunId], PublishedRefreshStatuses(state).Select(status => status.RunId).Distinct());
+    }
+
+    /// <summary>
+    /// A source folder with two photos the library doesn't hold yet and one it holds unhashed, so a refresh adds two
+    /// rows in its source stage and then writes a fingerprint in its fingerprint stage. Returns the folder.
+    /// </summary>
+    private static async Task<string> WriteSourceWithAPendingPhotoAsync(DataFolderScope scope)
+    {
+        var sourceDir = Path.Combine(scope.RootPath, "source-a");
+        var pendingPath = Path.Combine(sourceDir, "pending.png");
+        await WriteTinyPngAsync(pendingPath);
+        await WriteTinyPngAsync(Path.Combine(sourceDir, "new-a.png"));
+        await WriteTinyPngAsync(Path.Combine(sourceDir, "new-b.png"));
+        CatalogSeed.Write(
+            scope.RootPath,
+            sources: [new SeedSource("src-a", sourceDir)],
+            items:
+            [
+                new SeedItem("pending", pendingPath)
+                {
+                    SourceId = "src-a",
+                    RelativePath = "pending.png",
+                    FileName = "pending.png",
+                    MediaType = 1,
+                    FingerprintStatus = 0
+                }
+            ]);
+        return sourceDir;
     }
 
     [Fact]
@@ -2267,6 +2395,40 @@ public sealed class RefreshPipelineServiceTests
         }
 
         throw new TimeoutException(timeoutMessage);
+    }
+
+    private static List<RefreshStatusSnapshot> PublishedRefreshStatuses(ServerStateService state) =>
+        state.GetReplayAfter(0).Events
+            .Select(e => e.Payload)
+            .OfType<RefreshStatusChangedPayload>()
+            .Select(payload => payload.Snapshot)
+            .ToList();
+
+    /// <summary>Waits until no run is reserved, after which no restart can start a run.</summary>
+    private static async Task WaitForRunLoopIdleAsync(RefreshPipelineService service, TimeSpan timeout)
+    {
+        var field = typeof(RefreshPipelineService).GetField("_isRunLoopActive", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        var started = DateTime.UtcNow;
+        while (DateTime.UtcNow - started < timeout)
+        {
+            if (!(bool)field!.GetValue(service)!)
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("The refresh run loop did not go idle in time.");
+    }
+
+    private static string[] ReadRefreshRunLogLines(string appDataDirectory)
+    {
+        var logPath = Path.Combine(appDataDirectory, "last.log");
+        return File.Exists(logPath)
+            ? File.ReadAllLines(logPath).Where(line => line.Contains("Library refresh run=", StringComparison.Ordinal)).ToArray()
+            : [];
     }
 
     private static string[] ReadSourceRefreshLogLines(string appDataDirectory)

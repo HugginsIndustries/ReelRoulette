@@ -2260,7 +2260,7 @@ describe("saving", () => {
       setup: (fake) => {
         serveLibrary(fake);
         fake.on("GET", "/api/presets", () => json([BEACH_PRESET]));
-        fake.on("POST", "/api/presets/create", (call) => json({ id: "preset-mine", name: call.body.name, filterState: call.body.filterState }));
+        fake.on("POST", "/api/presets/add", (call) => json({ id: "preset-mine", name: call.body.name, filterState: call.body.filterState }));
       }
     });
     await pickPreset("preset-beach");
@@ -2283,7 +2283,7 @@ describe("saving", () => {
     // Beach days took the rename on the server, and its saved copy in the tab too, so Apply only creates Mine.
     const presetWrites = server.calls.filter((call) => call.method === "POST" && call.path.startsWith("/api/presets"));
     expect(presetWrites.map((call) => [call.path, call.body.name, call.body.filterState.selectedTags])).toEqual([
-      ["/api/presets/create", "Mine", ["Shore"]]
+      ["/api/presets/add", "Mine", ["Shore"]]
     ]);
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual(["Shore"]);

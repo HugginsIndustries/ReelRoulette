@@ -23,16 +23,16 @@ public sealed class PresetRouteTests : IDisposable
     {
         var state = SeededState(out var ids);
         var revision = state.GetCurrentRevision();
-        var create = Request<CreatePresetRequest>("""{"name":" Photos ","filterState":{"mediaTypeFilter":2},"clientId":"client-1"}""");
+        var create = Request<AddPresetRequest>("""{"name":" Photos ","filterState":{"mediaTypeFilter":2},"clientId":"client-1"}""");
         var update = Request<UpdatePresetFilterRequest>("""{"filterState":{"mediaTypeFilter":1},"clientId":"client-1"}""");
         var rename = Request<RenamePresetRequest>("""{"name":"Late","clientId":"client-1"}""");
         var delete = Request<DeletePresetRequest>("""{"clientId":"client-1"}""");
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(create), "CreatePresetRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(create), "AddPresetRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(update), "UpdatePresetFilterRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(rename), "RenamePresetRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(delete), "DeletePresetRequest");
 
-        var created = Written(ServerHostComposition.CreatePreset(create, state, Profiles(state)));
+        var created = Written(ServerHostComposition.AddPreset(create, state, Profiles(state)));
         Assert.DoesNotContain(created.Id, ids);
         Assert.Equal(("Photos", """{"mediaTypeFilter":2}"""), (created.Name, Compact(created.FilterState)));
         var updated = Written(ServerHostComposition.UpdatePreset(ids[1], update, state, Profiles(state)));
@@ -182,8 +182,8 @@ public sealed class PresetRouteTests : IDisposable
 
     private IResult Create(ServerStateService state, string name, string filterState)
     {
-        return ServerHostComposition.CreatePreset(
-            Request<CreatePresetRequest>(JsonSerializer.Serialize(new { name, filterState = JsonSerializer.Deserialize<JsonElement>(filterState) })),
+        return ServerHostComposition.AddPreset(
+            Request<AddPresetRequest>(JsonSerializer.Serialize(new { name, filterState = JsonSerializer.Deserialize<JsonElement>(filterState) })),
             state,
             Profiles(state));
     }

@@ -49,7 +49,7 @@ ReelRoulette is a thin-client, API-first system:
   - For the rest of that run it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
   - `/api/version` then reports `settingsMessage`, which says so and how to get the saved settings back, for that server run, and is null otherwise.
   - The refresh, backup, and web runtime settings posts save only the fields their body sends, and each field left out or null keeps its stored value; a blank `sharedToken` clears the web runtime's token.
-- `last.log` lines from the server and from `POST /api/logs/client` go through one writer under a process-wide lock, one line per entry. Relayed WebUI lines carry no file paths or file names; the server's own source import and backup lines still show paths, and a failed refresh's and a failed library upgrade's error lines their exception, whose message can name a file.
+- `last.log` lines from the server and from `POST /api/logs/client` go through one writer under a process-wide lock, one line per entry. Relayed WebUI lines carry no file paths or file names; the server's own source and backup lines still show paths, and a failed refresh's and a failed library upgrade's error lines their exception, whose message can name a file.
 - When the server starts stopping, it ends open event streams and cuts media responses still being sent, so stop, restart, and update apply do not wait for connected clients.
 - Host-UI abstraction keeps server runtime tray-agnostic:
   - Uses a cross-platform Avalonia tray host when available (lifecycle/refresh/operator shortcuts). The tray runs until the server shuts it down, always on the tray's UI thread. If the tray ends without that, `last.log` records it and the server keeps running.
@@ -64,7 +64,7 @@ ReelRoulette is a thin-client, API-first system:
 
 ### Domain execution (`src/core/ReelRoulette.Core` + server services)
 
-- API-authoritative library operations (import, duplicates, auto-tag, playback stats, refresh pipeline).
+- API-authoritative library operations (sources, duplicates, auto-tag, playback stats, refresh pipeline).
 - The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 11).
   - A catalog at an older version from 2 is upgraded in place on open in one transaction, one step per version, and `last.log` records it:
     - Version 2 to 3 adds the stored file name sort key and the sort indexes and drops the item tag index that duplicates its primary key and the file name fold index that no query uses.
@@ -143,10 +143,14 @@ ReelRoulette is a thin-client, API-first system:
   - The scan matches only the tags the request's profile shows.
   - Duplicate groups include only ready fingerprints.
   - Duplicate apply deletes the non-kept files and rows through the delete-files code, takes the same admin check, and publishes `itemsRemoved`.
-- Source import inserts new files and updates existing paths.
-  - The disk walk does not hold the catalog lock.
-  - An existing path keeps its id, tags, favorite, blacklist, and playback stats.
-  - Files missing on disk stay until refresh.
+- Sources: `GET /api/sources` lists them by name, and checking a typed folder, adding, renaming, enabling or disabling, and removing one are admin actions, accepted by the `/control` routes' check, so from another machine only with a control session or the control token, and any other caller gets 403 with `control_token_required`.
+  - `POST /api/sources/check-path` answers why a typed folder can't be added, as a sentence for the user, or nothing when it can: it must be a full path to a folder on the server that is not a source already, inside one, or holding one, compared ignoring case and trailing separators with `.` and `..` resolved, since a refresh compares a file only with its own source's files.
+  - `POST /api/sources/add` refuses such a folder with the same sentence, and otherwise adds the source, enabled and named after its folder, and starts a refresh, which is the only way its files enter the library; a new source joins only the profiles that follow all sources.
+  - `POST /api/sources/{sourceId}/rename` renames one, an empty name showing its folder's name again, and `POST /api/sources/{sourceId}/enabled` enables or disables one.
+  - `POST /api/sources/{sourceId}/remove` removes the source, its items with their tags, and the source from every profile's chosen sources in one write, leaving the files on disk.
+  - Each change publishes its event, `sourceAdded`, `sourceRenamed`, `sourceStateChanged`, or `sourceRemoved`, a change that sets what the source already has publishing nothing, and writes a `last.log` line; removing also publishes `itemsRemoved`, or `resyncRequired` in its place past 1,000 items, and `profilesChanged` when a chosen list named the source.
+  - Adding or removing a source cancels a running refresh and starts a new one once it has stopped, with a `last.log` line, since a run reads the source list at its start.
+  - The refresh inserts a file it found only while its source still exists, checked in the same statement, so a source removed during its source stage gets no item back.
 - Refresh removes items whose files are gone, except from a disabled source, a source whose folder is missing, or a source whose folder exists but lists no media files while the library holds items from it, such as a mount point whose drive or share isn't mounted: those items stay.
   - In that last case `last.log` gets a warning naming the folder, and the refresh status lists the source by id with its kept item count in `keptSources`, which each run starts empty.
 - Refresh writes the columns each stage owns as that work finishes.
@@ -163,7 +167,7 @@ ReelRoulette is a thin-client, API-first system:
 - A catalog backup for that refresh is taken after the refresh finishes and still follows the backup gap.
   - A shorter backup gap applies on the next catalog save.
 - Opening the catalog does not read it whole.
-- The source list and source enable and disable read catalog rows, so an imported source is listed and can be toggled without a restart.
+- The source list and source changes read and write catalog rows, so an added source is listed and can be changed without a restart.
 - The tag table is the catalog's tag list.
   - An item can still hold a tag name that is not in that table.
 - `POST /api/play/{itemId}` (persisted library **id** only): returns `PlaybackItemResponse`, the item a random pick carries, records playback server-side, and emits `playbackRecorded` on SSE, unless its body's `recordPlayback` is false, which answers the same without either; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
@@ -178,19 +182,19 @@ ReelRoulette is a thin-client, API-first system:
   - Core's preset comparison compares them by the choice, and the WebUI's Filter tab sets them.
   - The library query sorts by `DateAdded` and `DateCreated`, and library items carry `dateAddedUtc` and `dateCreatedUtc` when the catalog has them.
 - Presets: each has an id of its own, kept across renames, which `GET /api/presets` returns and the random request's `presetId` names.
-  - `POST /api/presets/create`, `POST /api/presets/{presetId}/update`, `POST /api/presets/{presetId}/rename`, `POST /api/presets/reorder`, and `POST /api/presets/{presetId}/delete` write one preset, or the order, and publish `presetCatalogChanged` with the preset's id, or none for a reorder, and the request's `clientId`.
+  - `POST /api/presets/add`, `POST /api/presets/{presetId}/update`, `POST /api/presets/{presetId}/rename`, `POST /api/presets/reorder`, and `POST /api/presets/{presetId}/delete` write one preset, or the order, and publish `presetCatalogChanged` with the preset's id, or none for a reorder, and the request's `clientId`.
   - A preset holding the default filter, another preset's filter, or another preset's name is refused.
   - A write the catalog doesn't take answers 500 and gets a `last.log` warning.
   - The WebUI's Filter tab saves each preset it changed through them, one at a time.
   - Every open WebUI reloads its presets on the event.
 - Profiles: each a named view of the library, with a color, every source, following newly added ones, or a chosen list, and its own default filter, null for the built-in one, kept in the catalog with the default profile first.
-  - `GET /api/profiles` lists them in the order they were added, each with what it hides, and what a profile added later would hide, and `POST /api/profiles/create`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with the same and the request's `clientId`.
+  - `GET /api/profiles` lists them in the order they were added, each with what it hides, and what a profile added later would hide, and `POST /api/profiles/add`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with the same and the request's `clientId`.
   - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, the default profile can't be deleted or given a chosen list or anything to hide, and a new profile takes the default profile's default filter.
   - A tag rename or delete rewrites each profile's default filter as it rewrites presets, and publishes one `profilesChanged` when that, or what a profile hides, changed.
   - The library query and both its counts, the ids-only query, random picks and their cycle numbers, library stats' totals, and Auto Tag's scan take an optional `profileId` and keep to its sources, outside the filter.
   - No profile, or an id the library doesn't have, sees every source, and each such id gets one `last.log` line the first time it comes.
 - Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
-  - A tag, category, or preset created with `onlyProfileId`, on `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/create`, for "Only this profile", shows only in that profile and the default one; created without one, such as a tag Auto Tag applies, it shows in every profile.
+  - A tag, category, or preset created with `onlyProfileId`, on `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/add`, for "Only this profile", shows only in that profile and the default one; created without one, such as a tag Auto Tag applies, it shows in every profile.
   - `POST /api/profiles/visibility` sets whether new profiles show a tag, category, or preset and which other profiles show it, and a profile's create and update take what it hides, `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
   - A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own.
   - Each visibility write, each creation with `onlyProfileId`, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
@@ -211,7 +215,8 @@ ReelRoulette is a thin-client, API-first system:
   - A duration probe that fails leaves the duration empty, so the next refresh probes that video again.
   - The duration and loudness stages scan only the videos they still have to scan, or every video in a forced rescan, and run ffprobe and ffmpeg only when they have a video to scan. While a tool isn't found, the stages that need it skip that work without counting failures, and the status says so once for the run.
   - The refresh status carries each stage's progress and counts as plain numbers, one typed object per stage, and the WebUI words them.
-  - Server shutdown cancels a manual or automatic refresh in progress and does not record that cancellation as a pipeline failure or a completed refresh.
+  - Each run has a cancellation of its own, linked to the server's shutdown.
+  - Server shutdown cancels a manual or automatic refresh in progress and does not record that cancellation as a pipeline failure or a completed refresh; a source change's cancel ends a run the same way, and the new run starts only after it has stopped, so its end never writes over the new run's status.
     - Catalog updates that stage has already written stay.
     - A forced duration or loudness rescan stays pending when shutdown cancels that stage, or when the stage's tool isn't found, so it runs once the tool is there.
   - Saving refresh settings schedules the next automatic refresh from the new interval, and clearing a forced rescan keeps the other refresh settings.
@@ -380,9 +385,10 @@ ReelRoulette is a thin-client, API-first system:
 - Add Profile and Edit Profile are one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`); Tags and Presets are as Profile visibility below describes.
   - General holds the name, flagged with "Use a name no other profile has." when another profile has it, ignoring case, and the color button, the profile's circle with its hex value, which opens the color picker (`src/ui/ColorPicker.tsx`).
   - Sources holds "All sources", with "Sources added later show too.", or "Only these sources", whose checkboxes list every source, one turned off on the server too, and are flagged with "Check at least one source." while none is checked.
+    - The list follows sources added, renamed, enabled or disabled, or removed on any device while the dialog is open, since the source list loads again once for a burst of source events or a resync.
   - A page holding a flagged field shows the red badge on its tab, and any problem disables Save.
   - The default profile's dialog has no tabs, says "The default profile always shows every source, tag, and preset.", saves only the name and color, and has no Delete; any other's Edit Profile has a red Delete that asks first.
-  - Save sends the write, `POST /api/profiles/create` or `POST /api/profiles/{id}/update`, and closes once the server takes it, popping up `Profile "{name}" added.` or `saved.`; a refusal shows "Adding the profile failed: {the server's reason}" or "Saving the profile failed: …" in the notice and keeps the dialog open.
+  - Save sends the write, `POST /api/profiles/add` or `POST /api/profiles/{id}/update`, and closes once the server takes it, popping up `Profile "{name}" added.` or `saved.`; a refusal shows "Adding the profile failed: {the server's reason}" or "Saving the profile failed: …" in the notice and keeps the dialog open.
   - Saving a new profile doesn't switch to it.
   - A delete pops up `Profile "{name}" deleted.`, and deleting the active profile moves this device to the default profile.
 - The color picker, in a fixed popover under the color button, or above it where the window has no room below, has a 200 px saturation and brightness square and a 32 px hue slider, each set by a press or a drag, which never scrolls, the 7 quick picks, the hex field, and a random button (`casino`).
@@ -747,6 +753,15 @@ ReelRoulette is a thin-client, API-first system:
   - Saving a changed token asks first, with a red Change Token, and an unchanged one asks nothing.
   - Launch Server on Startup is sent only when it changed, and it is disabled with the server's message where the server can't start with the system.
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
+- Sources (`folder`), a list card placed before the Testing suite, lists every source from the library's stats, in the order added, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", and Edit (`edit_note`, "Edit source").
+  - Refresh Sources starts a refresh of the whole library, which the player's indicator and the bell's list show, and is disabled with "A refresh is running." while one runs and with "Running without a library." without one.
+  - "Add a folder on the server" takes a path typed on the server machine, which the server checks 300 ms after typing stops, the field flagging the server's sentence; an answer for a path no longer typed is dropped, and an empty path isn't flagged.
+  - Add Source, beside the path, has no icon and is disabled while the path is empty, flagged, or still being checked; adding clears the path.
+  - Edit Source renames in the name dialog, flagging a name another source has, ignoring case, with "Use a name no other source has.", and its Remove asks `Remove the source "{name}"? Its items leave the library; its files stay on disk.` with a red Remove.
+  - A row's menu holds Enable or Disable, then Edit… and Remove…, as its switch, its Edit button, and Edit Source's Remove do.
+  - Each change pops up "Source added. Refreshing the library…", "Source renamed.", "{name} enabled." or "{name} disabled.", or "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open."
+  - The card reads the stats again after each change, when a refresh completes, and on each source event while admin shows.
+- A source route's 403 with `control_token_required`, as after the control token changed on another machine, asks for the token again, as a control route's 401 does.
 - The Testing suite's scenarios are disabled with "Turn on Testing mode first." until testing mode is on, and Apply sends them only with it, since the server refuses them without.
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
@@ -1051,7 +1066,7 @@ ReelRoulette is a thin-client, API-first system:
   - A duration counts as its field's text reads, empty being no limit, before the field is left too, and text that isn't valid, or a custom range with a flagged date, is a change, for the heading's star, the dots, Clear all filters, Load, and Add Preset and Update alike, while the heading keeps naming the working filter's preset, so text passed through while typing, such as an emptied field, doesn't change it.
   - Checking the sources the filter started with keeps its source list as it was, even after the tab shows again or loads again.
   - When it shows again without unsaved changes it starts over from the applied filter, and either way it loads sources, tags, and presets again.
-- While it shows, a `tagCatalogChanged` or `sourceStateChanged` event or a resync loads them again the same way, once for a burst, without starting over, so its working copy, a typed new preset name, Choose Preset's choice, and an open Edit Preset stay.
+- While it shows, a `tagCatalogChanged` event, any of the four source events, or a resync loads them again the same way, once for a burst, without starting over, so its working copy, a typed new preset name, Choose Preset's choice, and an open Edit Preset stay.
   - Such a load that fails keeps what the tab shows, shows no notice, and relays `filter=event-load-failed` with only the status or the error's type.
 - A preset picked in the Library tab starts it over from that preset's filter and the saved presets, dropping its unsaved changes, whether or not it shows.
 
@@ -1239,6 +1254,9 @@ ReelRoulette is a thin-client, API-first system:
 - Favorite, blacklist, playback, tag, and rating updates patch the loaded tiles or reload that window whether the tab is shown or hidden.
   - An update for many items at once, a bulk favorite, blacklist, or rating event, patches every loaded tile it names or reloads the window once.
   - `itemsRemoved` reloads the window once.
+  - A source added, renamed, enabled or disabled, or removed (`sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`) reloads the window, keeping its scroll position, and the check of the selected ids that follows drops a disabled or removed source's items from the selection.
+  - These, a finished refresh, and `itemsRemoved` reload the window through one coalesced reload: a burst shares one, only one is in flight at a time, and events during one get one more after it.
+  - `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled.
   - The WebUI matches them to loaded tiles, the playing item, and its pending tag saves by item id only, and names items by id in favorite, blacklist, record-playback, and tag-editor requests.
   - A favorite or blacklist on an item outside the loaded window reloads when the event's previous values show the item enters or leaves the filter.
   - A rating change under Only unrated or a minimum rating reloads when its rating takes a loaded tile out, or its rating and previous rating show an item outside the window comes in or goes out.

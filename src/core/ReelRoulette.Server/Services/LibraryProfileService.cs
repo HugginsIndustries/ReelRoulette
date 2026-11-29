@@ -248,10 +248,10 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
-    /// Runs a tag, category, or preset write, such as a rename or a delete, and publishes <c>profilesChanged</c> once
-    /// when it changed what a profile, or a profile added later, hides, or a profile's default filter, as
-    /// <see cref="ReviseDefaultFilters"/> run within it changes them. The write runs within the profile lock, so the
-    /// event follows the order of the writes.
+    /// Runs a tag, category, preset, or source write, such as a rename or a delete, and publishes <c>profilesChanged</c>
+    /// once when it changed what a profile, or a profile added later, hides, a profile's chosen sources, as removing a
+    /// source does, or a profile's default filter, as <see cref="ReviseDefaultFilters"/> run within it changes them. The
+    /// write runs within the profile lock, so the event follows the order of the writes.
     /// </summary>
     public T WriteTrackingVisibility<T>(Func<T> write, string? clientId)
     {
@@ -309,13 +309,13 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
-    /// What every profile, and a profile added later, hides, and each profile's default filter, as text that differs
-    /// whenever any of it does.
+    /// What every profile, and a profile added later, hides, each profile's chosen sources, and its default filter, as
+    /// text that differs whenever any of it does.
     /// </summary>
     private string DescribeProfiles()
     {
         var profiles = _catalog.Session.ReadProfiles()
-            .Select(profile => new { Owner = profile.Id, profile.Hidden.TagNames, profile.Hidden.CategoryIds, profile.Hidden.PresetIds, profile.DefaultFilterJson });
+            .Select(profile => new { Owner = profile.Id, profile.Hidden.TagNames, profile.Hidden.CategoryIds, profile.Hidden.PresetIds, profile.SourceIds, profile.DefaultFilterJson });
         var hiddenInNew = _catalog.Session.ReadHiddenInNewProfiles();
         return JsonSerializer.Serialize(new { profiles, hiddenInNew.TagNames, hiddenInNew.CategoryIds, hiddenInNew.PresetIds });
     }

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Services;
@@ -194,31 +193,6 @@ public sealed class LibraryProfileStoreTests : IDisposable
         Assert.Equal(2, unknown.Count);
         Assert.Contains("Profile id=gone is not in the library; using the default profile.", unknown[0], StringComparison.Ordinal);
         Assert.Contains("Profile id=also-gone", unknown[1], StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AProfileThatFollowsAllSources_ShowsASourceImportedLater_AndAChosenListDoesnt()
-    {
-        var mediaRoot = Path.Combine(_tempDir, "media-new");
-        Directory.CreateDirectory(mediaRoot);
-        CatalogSeed.Write(
-            _tempDir,
-            sources: [new SeedSource("src-a", "/media/a")],
-            items: [new SeedItem("a1", "/media/a/a1.mp4") { SourceId = "src-a" }]);
-        var host = CatalogOpen.Host(_tempDir);
-        var store = new LibraryProfileService(host, new ServerStateService());
-        var all = store.CreateProfile("Travel", "#f5c518", followsAllSources: true, null, null).Profile!.Id;
-        var chosen = store.CreateProfile("Kids", "#3e7bfa", followsAllSources: false, ["src-a"], null).Profile!.Id;
-        var operations = new LibraryOperationsService(
-            host,
-            NullLogger<LibraryOperationsService>.Instance,
-            _tempDir,
-            enumerateMediaFiles: root => [Path.Combine(root, "n1.mp4")]);
-
-        Assert.True(operations.ImportSource(new SourceImportRequest { RootPath = mediaRoot }).Accepted);
-
-        Assert.Equal(2, Listed(operations, store.ResolveView(all)).Count);
-        Assert.Equal(["a1"], Listed(operations, store.ResolveView(chosen)));
     }
 
     public void Dispose()

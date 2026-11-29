@@ -77,8 +77,60 @@ public static class LibrarySourcePath
         return GetFolderDisplayName(rootPath);
     }
 
-    public static bool RootPathsEqual(string? left, string? right)
+    /// <summary>
+    /// The folder a typed source path names, as a source stores it: trimmed, with <c>.</c> and <c>..</c> resolved and,
+    /// on Windows, one kind of separator, and without trailing separators except at a root. Null for a path that isn't
+    /// fully qualified, which would name a folder relative to wherever the server runs.
+    /// </summary>
+    public static string? ResolveTypedRootPath(string? path)
     {
-        return string.Equals(NormalizeRootPath(left), NormalizeRootPath(right), StringComparison.OrdinalIgnoreCase);
+        var trimmed = path?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || !Path.IsPathFullyQualified(trimmed))
+        {
+            return null;
+        }
+
+        return NormalizeRootPath(Path.GetFullPath(trimmed));
     }
+
+    /// <summary>
+    /// How <paramref name="folder"/> stands to a source's root: the same folder, inside it, holding it, or apart. Paths
+    /// compare ignoring case, as the catalog compares them, and ignoring trailing separators.
+    /// </summary>
+    public static SourceRootRelation Relate(string folder, string sourceRoot)
+    {
+        var path = Comparable(folder);
+        var root = Comparable(sourceRoot);
+        if (string.Equals(path, root, StringComparison.OrdinalIgnoreCase))
+        {
+            return SourceRootRelation.Same;
+        }
+
+        if (IsWithin(path, root))
+        {
+            return SourceRootRelation.Inside;
+        }
+
+        return IsWithin(root, path) ? SourceRootRelation.Holds : SourceRootRelation.Apart;
+    }
+
+    private static string Comparable(string path)
+    {
+        return ResolveTypedRootPath(path) ?? NormalizeRootPath(path);
+    }
+
+    private static bool IsWithin(string path, string root)
+    {
+        var prefix = EndsWithDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        return path.Length > prefix.Length && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>How a folder stands to a source's root folder.</summary>
+public enum SourceRootRelation
+{
+    Apart,
+    Same,
+    Inside,
+    Holds
 }

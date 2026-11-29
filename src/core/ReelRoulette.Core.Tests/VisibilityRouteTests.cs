@@ -35,8 +35,8 @@ public sealed class VisibilityRouteTests : IDisposable
         _state = new ServerStateService(catalog: host);
         _profiles = new LibraryProfileService(host, _state);
         _operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir);
-        _kids = CreatedProfile(new CreateProfileRequest { Name = "Kids", Color = "#3e7bfa" });
-        _travel = CreatedProfile(new CreateProfileRequest { Name = "Travel", Color = "#f5c518" });
+        _kids = CreatedProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" });
+        _travel = CreatedProfile(new AddProfileRequest { Name = "Travel", Color = "#f5c518" });
     }
 
     [Fact]
@@ -44,10 +44,10 @@ public sealed class VisibilityRouteTests : IDisposable
     {
         var tag = new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = _kids };
         var category = new UpsertCategoryRequest { Id = "pets", Name = "Pets", OnlyProfileId = _kids };
-        var preset = new CreatePresetRequest { Name = "Kids only", FilterState = Filter("""{"onlyUnrated":true}"""), OnlyProfileId = _kids, ClientId = "client-1" };
+        var preset = new AddPresetRequest { Name = "Kids only", FilterState = Filter("""{"onlyUnrated":true}"""), OnlyProfileId = _kids, ClientId = "client-1" };
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(tag), "UpsertTagRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(category), "UpsertCategoryRequest");
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(preset), "CreatePresetRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(preset), "AddPresetRequest");
 
         // Each create publishes its own profilesChanged, in which Travel already hides what it created.
         var tagEvent = PublishedBy(() => ServerHostComposition.UpsertTag(tag, _state, _operations, _profiles));
@@ -56,7 +56,7 @@ public sealed class VisibilityRouteTests : IDisposable
         var categoryEvent = PublishedBy(() => ServerHostComposition.UpsertCategory(category, _state, _operations, _profiles));
         Assert.Null(categoryEvent.ClientId);
         Assert.Equal(["pets"], categoryEvent.Profiles.Single(profile => profile.Id == _travel).HiddenCategoryIds);
-        var presetEvent = PublishedBy(() => ServerHostComposition.CreatePreset(preset, _state, _profiles));
+        var presetEvent = PublishedBy(() => ServerHostComposition.AddPreset(preset, _state, _profiles));
         Assert.Equal("client-1", presetEvent.ClientId);
         Assert.Equal([PresetId("Kids only")], presetEvent.Profiles.Single(profile => profile.Id == _travel).HiddenPresetIds);
 
@@ -72,7 +72,7 @@ public sealed class VisibilityRouteTests : IDisposable
 
         ServerHostComposition.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = " " }, _state, _operations, _profiles);
         ServerHostComposition.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets" }, _state, _operations, _profiles);
-        ServerHostComposition.CreatePreset(new CreatePresetRequest { Name = "All", FilterState = Filter("""{"onlyUnrated":true}""") }, _state, _profiles);
+        ServerHostComposition.AddPreset(new AddPresetRequest { Name = "All", FilterState = Filter("""{"onlyUnrated":true}""") }, _state, _profiles);
 
         Assert.Empty(Hides(_kids));
         Assert.Empty(Hides(_travel));
@@ -118,7 +118,7 @@ public sealed class VisibilityRouteTests : IDisposable
     [Fact]
     public void ProfileWrites_TakeWhatTheProfileHides()
     {
-        var create = new CreateProfileRequest
+        var create = new AddProfileRequest
         {
             Name = "Pets",
             Color = "#30a46c",
@@ -128,7 +128,7 @@ public sealed class VisibilityRouteTests : IDisposable
             ClientId = "client-1"
         };
         var update = new UpdateProfileRequest { HiddenTags = [], HiddenPresetIds = [PresetId("Night")] };
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(create), "CreateProfileRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(create), "AddProfileRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(update), "UpdateProfileRequest");
 
         var pets = CreatedProfile(create);
@@ -170,7 +170,7 @@ public sealed class VisibilityRouteTests : IDisposable
     [Fact]
     public void AProfileWrite_AnswersWithWhatTheProfileHides_AsTheCatalogNamesIt()
     {
-        var created = ServerHostComposition.CreateProfile(new CreateProfileRequest { Name = "Pets", Color = "#30a46c", HiddenTags = ["ann", "Gone"] }, _profiles);
+        var created = ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Pets", Color = "#30a46c", HiddenTags = ["ann", "Gone"] }, _profiles);
 
         Assert.Equal(["Ann"], Assert.IsType<ProfileResponse>(Value(created)).HiddenTags);
     }
@@ -207,8 +207,8 @@ public sealed class VisibilityRouteTests : IDisposable
         return Assert.Single(ProfileEvents(revision));
     }
 
-    private string CreatedProfile(CreateProfileRequest request) =>
-        Assert.IsType<ProfileResponse>(Value(ServerHostComposition.CreateProfile(request, _profiles))).Id;
+    private string CreatedProfile(AddProfileRequest request) =>
+        Assert.IsType<ProfileResponse>(Value(ServerHostComposition.AddProfile(request, _profiles))).Id;
 
     private string PresetId(string name) => _state.GetPresetCatalogSnapshot().Single(preset => preset.Name == name).Id;
 

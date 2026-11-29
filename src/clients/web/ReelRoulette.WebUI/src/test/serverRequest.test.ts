@@ -88,7 +88,7 @@ describe("createServerRequester", () => {
 describe("requestRoute", () => {
   it("names the method and route, without the server, a path before the API, the query, or an item id", () => {
     expect(requestRoute("http://server/api/presets")).toBe("GET /api/presets");
-    expect(requestRoute("http://server/api/presets/create", { method: "post" })).toBe("POST /api/presets/create");
+    expect(requestRoute("http://server/api/presets/add", { method: "post" })).toBe("POST /api/presets/add");
     expect(requestRoute("https://host/reelroulette/api/library/query?offset=200", { method: "POST" })).toBe(
       "POST /api/library/query"
     );
@@ -114,7 +114,7 @@ describe("requestRoute", () => {
     for (const action of ["update", "delete"]) {
       expect(requestRoute(`http://server/api/profiles/kids/${action}`, { method: "POST" })).toBe(`POST /api/profiles/{profileId}/${action}`);
     }
-    expect(requestRoute("http://server/api/profiles/create", { method: "POST" })).toBe("POST /api/profiles/create");
+    expect(requestRoute("http://server/api/profiles/add", { method: "POST" })).toBe("POST /api/profiles/add");
     expect(requestRoute("http://server/api/profiles")).toBe("GET /api/profiles");
   });
 

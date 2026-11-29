@@ -46,14 +46,80 @@ public sealed class LibrarySourcePathTests
         Assert.NotEqual("C:", LibrarySourcePath.NormalizeRootPath(@"C:\"));
     }
 
+    // Fully qualified on every OS, so the typed-path rule resolves these as it would a real folder on the server.
+    private static readonly string Root = Path.Combine(Path.GetTempPath(), "rr-source-path-tests");
+    private static readonly char Separator = Path.DirectorySeparatorChar;
+
     [Fact]
-    public void RootPathsEqual_IgnoresTrailingSeparators()
+    public void ResolveTypedRootPath_ResolvesDotSegmentsRepeatedAndTrailingSeparators()
     {
-        Assert.True(LibrarySourcePath.RootPathsEqual("/mnt/nas/multimedia/YouTube/", "/mnt/nas/multimedia/YouTube"));
-        Assert.True(LibrarySourcePath.RootPathsEqual("/a/b\\", "/a/b"));
-        Assert.True(LibrarySourcePath.RootPathsEqual(@"C:\", @"C:\\"));
-        Assert.False(LibrarySourcePath.RootPathsEqual("/a/b", "/a/c"));
-        Assert.False(LibrarySourcePath.RootPathsEqual(@"C:\", @"C:\media"));
+        var media = Path.Combine(Root, "media");
+        Assert.Equal(media, LibrarySourcePath.ResolveTypedRootPath(media + Separator));
+        Assert.Equal(media, LibrarySourcePath.ResolveTypedRootPath($"  {media}{Separator}{Separator}  "));
+        Assert.Equal(media, LibrarySourcePath.ResolveTypedRootPath(Path.Combine(Root, "other", "..", ".", "media")));
+        Assert.Equal(media, LibrarySourcePath.ResolveTypedRootPath($"{Root}{Separator}{Separator}media"));
+        // Windows also takes forward slashes, and the folder is stored with its own separator.
+        Assert.Equal(media, LibrarySourcePath.ResolveTypedRootPath($"{Root}{Path.AltDirectorySeparatorChar}media"));
+    }
+
+    [Fact]
+    public void ResolveTypedRootPath_KeepsTheFileSystemRoot()
+    {
+        var fileSystemRoot = Path.GetPathRoot(Root)!;
+        Assert.Equal(fileSystemRoot, LibrarySourcePath.ResolveTypedRootPath(fileSystemRoot));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("media")]
+    [InlineData("media/clips")]
+    [InlineData("./media")]
+    [InlineData("C:media")]
+    public void ResolveTypedRootPath_RefusesAPathThatIsNotFullyQualified(string? path)
+    {
+        Assert.Null(LibrarySourcePath.ResolveTypedRootPath(path));
+    }
+
+    [Fact]
+    public void Relate_TellsTheSameFolder_IgnoringCaseTrailingSeparatorsAndDotSegments()
+    {
+        var videos = Path.Combine(Root, "Videos");
+        Assert.Equal(SourceRootRelation.Same, LibrarySourcePath.Relate(videos, videos));
+        Assert.Equal(SourceRootRelation.Same, LibrarySourcePath.Relate(videos + Separator, videos));
+        Assert.Equal(SourceRootRelation.Same, LibrarySourcePath.Relate(videos, videos + Separator));
+        Assert.Equal(SourceRootRelation.Same, LibrarySourcePath.Relate(videos.ToUpperInvariant(), videos));
+        Assert.Equal(SourceRootRelation.Same, LibrarySourcePath.Relate(Path.Combine(videos, "..", "Videos"), videos));
+    }
+
+    [Fact]
+    public void Relate_TellsAFolderInsideASourceFromOneHoldingIt()
+    {
+        var videos = Path.Combine(Root, "Videos");
+        Assert.Equal(SourceRootRelation.Inside, LibrarySourcePath.Relate(Path.Combine(videos, "Clips"), videos));
+        Assert.Equal(SourceRootRelation.Inside, LibrarySourcePath.Relate(Path.Combine(videos, "clips", "2026") + Separator, videos + Separator));
+        Assert.Equal(SourceRootRelation.Inside, LibrarySourcePath.Relate(Path.Combine(Root, "VIDEOS", "Clips"), videos));
+        Assert.Equal(SourceRootRelation.Holds, LibrarySourcePath.Relate(Root, videos));
+        Assert.Equal(SourceRootRelation.Holds, LibrarySourcePath.Relate(Root + Separator, Path.Combine(videos, "Clips")));
+    }
+
+    [Fact]
+    public void Relate_KeepsASiblingThatSharesANamePrefixApart()
+    {
+        var videos = Path.Combine(Root, "Videos");
+        Assert.Equal(SourceRootRelation.Apart, LibrarySourcePath.Relate(Path.Combine(Root, "Videos2"), videos));
+        Assert.Equal(SourceRootRelation.Apart, LibrarySourcePath.Relate(Path.Combine(Root, "Vid"), videos));
+        Assert.Equal(SourceRootRelation.Apart, LibrarySourcePath.Relate(Path.Combine(Root, "Photos"), videos));
+    }
+
+    [Fact]
+    public void Relate_TheFileSystemRoot_HoldsEveryOtherFolder()
+    {
+        var fileSystemRoot = Path.GetPathRoot(Root)!;
+        Assert.Equal(SourceRootRelation.Holds, LibrarySourcePath.Relate(fileSystemRoot, Root));
+        Assert.Equal(SourceRootRelation.Inside, LibrarySourcePath.Relate(Root, fileSystemRoot));
+        Assert.Equal(SourceRootRelation.Same, LibrarySourcePath.Relate(fileSystemRoot, fileSystemRoot));
     }
 
     [Fact]

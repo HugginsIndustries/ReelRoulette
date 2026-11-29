@@ -10,7 +10,13 @@ export const HEIGHT_STEP = 20;
  * The Admin tab's cards in their default order, with the default height, in steps, of each card whose list grows. The
  * cards later milestones add take their places in this order, and in a saved layout their default ones.
  */
-export const ADMIN_CARDS: ReadonlyArray<{ key: string; height?: number }> = [{ key: "server" }, { key: "web" }, { key: "control" }, { key: "testing", height: 17 }];
+export const ADMIN_CARDS: ReadonlyArray<{ key: string; height?: number }> = [
+  { key: "server" },
+  { key: "web" },
+  { key: "control" },
+  { key: "sources", height: 25 },
+  { key: "testing", height: 17 }
+];
 export const ADMIN_CARD_ORDER = ADMIN_CARDS.map((card) => card.key);
 
 /** Where each device keeps its layout. Reset this device's settings clears it with the other settings. */

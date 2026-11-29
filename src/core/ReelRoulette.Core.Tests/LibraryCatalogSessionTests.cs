@@ -769,29 +769,62 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
-    public void ImportSource_CurrentBehavior_KeepsTheStoredFullPathWhenOnlyTheRelativePathAndFileNameChangeCase()
+    public void RemoveSource_RemovesItsItemsTagsAndChosenListPlaces_InOneWrite_AndKeepsTheRest()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.InsertSource("src-1", "/Media", "Media", true));
-        Assert.True(session.InsertItem(new LibraryCatalogItem
+        Assert.True(session.InsertSource("gone", "/gone", "Gone", true));
+        Assert.True(session.InsertSource("kept", "/kept", "Kept", true));
+        foreach (var (id, source) in new[] { ("gone-1", "gone"), ("gone-2", "GONE"), ("kept-1", "kept") })
         {
-            Id = "item-1",
-            SourceId = "src-1",
-            FullPath = "/Media/Clip.mp4",
-            RelativePath = "Clip.mp4",
-            FileName = "Clip.mp4"
-        }));
+            Assert.True(session.InsertItem(new LibraryCatalogItem
+            {
+                Id = id,
+                SourceId = source,
+                FullPath = $"/{source}/{id}.mp4",
+                FileName = $"{id}.mp4",
+                Tags = ["Night"]
+            }));
+        }
 
-        session.ImportSourceFolder(
-            "/media",
-            null,
-            [new CatalogSourceImportFile("/media/clip.mp4", "clip.mp4", "clip.mp4", 0)]);
+        // A chosen list can name a source in other casing, as a client sent it.
+        session.CreateProfile(new LibraryCatalogProfile { Id = "both", Name = "Both", Color = "#3e7bfa", FollowsAllSources = false, SourceIds = ["GONE", "kept"] });
+        session.CreateProfile(new LibraryCatalogProfile { Id = "only-gone", Name = "Only gone", Color = "#30a46c", FollowsAllSources = false, SourceIds = ["gone"] });
+        session.CreateProfile(new LibraryCatalogProfile { Id = "only-kept", Name = "Only kept", Color = "#e5484d", FollowsAllSources = false, SourceIds = ["kept"] });
+        var revision = session.Revision;
 
-        var item = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Items);
-        Assert.Equal("/Media/Clip.mp4", item.FullPath);
-        Assert.Equal("clip.mp4", item.RelativePath);
-        Assert.Equal("clip.mp4", item.FileName);
+        var removal = session.RemoveSource("gone");
+
+        Assert.NotNull(removal);
+        Assert.Equal(["gone-1", "gone-2"], removal.RemovedItemIds.Order(StringComparer.Ordinal));
+        Assert.Equal(2, removal.ProfilesChanged);
+        Assert.Equal(revision + 1, session.Revision);
+        var catalog = LibraryCatalogStore.Read(session.DatabasePath);
+        Assert.Equal("kept", Assert.Single(catalog.Sources).Id);
+        var item = Assert.Single(catalog.Items);
+        Assert.Equal("kept-1", item.Id);
+        Assert.Equal(["Night"], item.Tags);
+        var profiles = session.ReadProfiles().ToDictionary(profile => profile.Id, profile => profile.SourceIds);
+        Assert.Equal(["kept"], profiles["both"]);
+        Assert.Empty(profiles["only-gone"]);
+        Assert.Equal(["kept"], profiles["only-kept"]);
+    }
+
+    [Fact]
+    public void RemoveSource_ForAnIdNoSourceHas_RemovesNothing()
+    {
+        using var dir = new TempDirectory();
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        Assert.True(session.InsertSource("kept", "/kept", "Kept", true));
+        Assert.True(session.InsertItem(new LibraryCatalogItem { Id = "kept-1", SourceId = "kept", FullPath = "/kept/a.mp4", FileName = "a.mp4" }));
+        var revision = session.Revision;
+
+        Assert.Null(session.RemoveSource("missing"));
+
+        Assert.Equal(revision, session.Revision);
+        var catalog = LibraryCatalogStore.Read(session.DatabasePath);
+        Assert.Single(catalog.Sources);
+        Assert.Single(catalog.Items);
     }
 
     [Fact]

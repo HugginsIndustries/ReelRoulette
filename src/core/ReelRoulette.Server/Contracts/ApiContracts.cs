@@ -130,6 +130,25 @@ public sealed class UpdateSourceEnabledRequest
     public bool IsEnabled { get; set; }
 }
 
+/// <summary>A folder on the server machine, as the user typed it.</summary>
+public sealed class SourcePathRequest
+{
+    public string? RootPath { get; set; }
+}
+
+/// <summary>Whether a typed folder can be added as a source.</summary>
+public sealed class SourcePathCheckResponse
+{
+    /// <summary>Why the folder can't be added, as a sentence for the user, or null when it can.</summary>
+    public string? Message { get; set; }
+}
+
+public sealed class RenameSourceRequest
+{
+    /// <summary>The source's new name; empty clears it, so the source shows its folder's name.</summary>
+    public string? DisplayName { get; set; }
+}
+
 /// <summary>A random pick's body, which the cycle route takes too.</summary>
 public sealed class RandomRequest
 {
@@ -351,7 +370,7 @@ public sealed class PairRequest
     public string? Token { get; set; }
 }
 
-public sealed class CreatePresetRequest
+public sealed class AddPresetRequest
 {
     public string? Name { get; set; }
     public JsonElement? FilterState { get; set; }
@@ -390,7 +409,7 @@ public sealed class DeletePresetRequest
     public string? ClientId { get; set; }
 }
 
-public sealed class CreateProfileRequest
+public sealed class AddProfileRequest
 {
     public string? Name { get; set; }
 
@@ -968,6 +987,24 @@ public sealed class SourceStateChangedPayload
     public bool IsEnabled { get; set; }
 }
 
+/// <summary>A source was added, as the source list now shows it; a refresh brings in its files.</summary>
+public sealed class SourceAddedPayload
+{
+    public SourceResponse Source { get; set; } = new();
+}
+
+/// <summary>A source was renamed, as the source list now shows it.</summary>
+public sealed class SourceRenamedPayload
+{
+    public SourceResponse Source { get; set; } = new();
+}
+
+/// <summary>A source was removed, with its items; <c>itemsRemoved</c> names the items.</summary>
+public sealed class SourceRemovedPayload
+{
+    public string SourceId { get; set; } = string.Empty;
+}
+
 public sealed class TagCatalogChangedPayload
 {
     public string Reason { get; set; } = string.Empty;
@@ -1021,21 +1058,6 @@ public sealed class ResyncRequiredPayload
 
     /// <summary>For a revision gap, the server's revision when the gap was found; when published, this event's revision.</summary>
     public long CurrentRevision { get; set; }
-}
-
-public sealed class SourceImportRequest
-{
-    public string RootPath { get; set; } = string.Empty;
-    public string? DisplayName { get; set; }
-}
-
-public sealed class SourceImportResponse
-{
-    public bool Accepted { get; set; }
-    public string Message { get; set; } = string.Empty;
-    public string? SourceId { get; set; }
-    public int ImportedCount { get; set; }
-    public int UpdatedCount { get; set; }
 }
 
 public sealed class DuplicateScanRequest

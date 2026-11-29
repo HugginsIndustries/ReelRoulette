@@ -1,7 +1,7 @@
 namespace ReelRoulette.Server;
 
 /// <summary>
-/// The video and photo extensions the server supports: the files import and refresh add to the library, and the play
+/// The video and photo extensions the server supports: the files a refresh adds to the library, and the play
 /// route accepts. Not what a browser can play, which is BrowserPlayableContainers in ReelRoulette.Core.
 /// </summary>
 public static class SupportedMediaExtensions

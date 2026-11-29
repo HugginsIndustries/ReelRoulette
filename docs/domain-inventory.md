@@ -52,7 +52,7 @@ Core/server domain services own business rules and persisted state semantics.
   - The server keeps each device's random pick memory by client id and drops it once the device's last pick is past its window.
   - Direct play reads one item and its source.
   - Tag-editor model reads and tag-editor writes (item tags, categories, tags, and auto-tag apply) update those rows.
-  - The source list and source enable and disable read those rows.
+  - The source list reads those rows, and enabling, disabling, and renaming a source update its row.
   - The tag table is the catalog's tag list.
   - An item can still hold a tag name that is not in that table.
   - Favorite, blacklist, rating, record-playback, and clear-stats update those rows.
@@ -61,16 +61,15 @@ Core/server domain services own business rules and persisted state semantics.
   - A single-item read returns one row by its catalog id.
   - Auto-tag scan and duplicate scan read catalog rows.
   - Duplicate apply deletes the non-kept rows.
-  - Source import inserts and updates catalog rows.
+  - Adding a source inserts only its row; removing one deletes its row, its items with their tags, and its place in profiles' chosen sources in one write.
   - Refresh writes the columns each stage owns.
   - `GET /api/library/catalog-checkpoint` and server catalog backups write a standalone SQLite copy of `library.db`.
 - `src/core/ReelRoulette.Server/Services/LibraryOperationsService.cs`
-  - source import, library list/query (`POST /api/library/query`) and the ids of every match, or of the named ids that match (`POST /api/library/query-ids`), the named items' counts for the library menus (`POST /api/library/item-summary`), catalog checkpoint (`GET /api/library/catalog-checkpoint`), duplicate scan/apply, auto-tag scan/apply, playback-stats clear, tag-editor model and writes, and related command orchestration.
+  - library list/query (`POST /api/library/query`) and the ids of every match, or of the named ids that match (`POST /api/library/query-ids`), the named items' counts for the library menus (`POST /api/library/item-summary`), catalog checkpoint (`GET /api/library/catalog-checkpoint`), duplicate scan/apply, auto-tag scan/apply, playback-stats clear, tag-editor model and writes, and related command orchestration.
   - Tag-editor reads and writes, auto-tag apply, favorite, blacklist, and rating, one item or many in one write, record-playback, and clear-stats update catalog rows, finding items by their catalog id, matched exactly.
   - Delete files deletes the named items' files outside the operations lock and then their rows in one write.
   - Library stats, a single-item read, auto-tag scan, and duplicate scan are scoped SQL reads.
   - Duplicate apply deletes the files and catalog rows through the delete-files code.
-  - Source import inserts and updates rows.
   - Refresh writes its own columns.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
   - catalog backups. Server startup attaches them when it opens a catalog with a library, which takes a startup backup and then backs up after catalog writes. Backups write `library.db.backup.*` checkpoints under the server backup settings, and rotation trims only valid current-version backups, leaving other files in `backups/`. A refresh's checkpoint is taken after that refresh finishes, and a shorter backup gap applies on the next catalog save.
@@ -89,13 +88,17 @@ Core/server domain services own business rules and persisted state semantics.
   - a preset holding the default filter, another preset's filter by Core's `FilterStateComparison`, or another preset's name is refused, and a write that throws or changes no catalog row is not saved, changes nothing, answers 500, and gets a `last.log` warning.
   - Tag rename and delete update the presets that hold the tag, through `FilterTagRevision`, which profiles' default filters share, and are never refused for the filters they leave, and a failed preset write of theirs gets a `last.log` warning.
   - A preset update in a profile keeps the stored conditions on what the profile hides, through `ProfilePresetUpdate`, and the refusals above apply to the filter as it would be stored.
-  - Source reads and enable and disable use catalog rows.
+- `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`
+  - the source list, the typed folder check, and add, rename, enable and disable, and remove, read from and written to catalog rows on every call, each change publishing its event (`sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`) and writing a `last.log` line.
+  - The folder check takes a full path to a folder on the server that is not a source, inside one, or holding one, by Core's `LibrarySourcePath`, and words why not; add refuses with the same sentence.
+  - Adding or removing a source restarts a running refresh through `RefreshPipelineService.RestartForSourceChange`, and adding starts one when none runs, so a new source's files enter the library only through the refresh.
+  - Removing a source publishes `itemsRemoved` for its items and writes through `LibraryProfileService.WriteTrackingVisibility`, which publishes `profilesChanged` when a chosen list named it.
 - `src/core/ReelRoulette.Server/Services/LibraryProfileService.cs`
   - profile reads and writes, read from the catalog on every call, each write publishing `profilesChanged` with every profile.
   - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, and the default profile can't be deleted or given a chosen list of sources.
   - A new profile takes the default profile's default filter.
   - It resolves a request's profile to a `LibraryProfileView` of what it shows: every source and tag for no profile or an id the catalog doesn't have, which gets one `last.log` line the first time it comes, and every source for a profile that follows all sources.
-  - It writes visibility, a tag's, category's, or preset's and what a profile hides, refused on the default profile, and publishes `profilesChanged` once after a tag, category, or preset write that changed what a profile hides or a profile's default filter.
+  - It writes visibility, a tag's, category's, or preset's and what a profile hides, refused on the default profile, and publishes `profilesChanged` once after a tag, category, preset, or source write that changed what a profile hides, a profile's chosen sources, or a profile's default filter.
   - A tag rename or delete rewrites each profile's default filter as presets are rewritten (`ReviseDefaultFilters`).
 - `src/core/ReelRoulette.Server/Services/FilterTagRevision.cs`
   - a tag rename's or delete's rewrite of a stored filter's included and excluded tags, ignoring case, which presets and profiles' default filters take alike.
@@ -128,7 +131,7 @@ Boundary:
 - `src/core/ReelRoulette.Server/Hosting/IFileManagerLauncher.cs`
   - the hook ServerApp registers to open the server machine's file manager, whether it has a desktop to open one in, and how a try went; without one registered, Show in File Manager is unavailable.
 - `src/core/ReelRoulette.Server/SupportedMediaExtensions.cs`
-  - the video and photo extensions the scan and import add and the play route accepts (`415` otherwise). Which of them a browser can play is Core's `BrowserPlayableContainers`.
+  - the video and photo extensions the refresh adds and the play route accepts (`415` otherwise). Which of them a browser can play is Core's `BrowserPlayableContainers`.
 - `src/core/ReelRoulette.Server/MediaFileProbe.cs`
   - opens a media file to tell a missing one from one that is there but can't be read, for the media and play routes' `404` and `503`.
 - `src/core/ReelRoulette.Server/Contracts/ApiContracts.cs`

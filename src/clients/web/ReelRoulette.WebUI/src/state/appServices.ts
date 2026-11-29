@@ -154,7 +154,6 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     record: (message) => notifications.record(message)
   });
   const controlAccess = createControlAccess({ api, dialogs });
-  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device });
   const copyText = createCopyText({ dialogs, notifications });
   // Copy name, Copy path, and Show in File Manager, in the menus that act on a file.
   const fileLocation = createFileLocation({ api, dialogs, notifications, copyText, capabilities: store.serverCapabilities });
@@ -167,6 +166,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     notifications,
     pageBuild: webUiBuildOf(document)
   });
+  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection });
   const panel = createPanelHost({ device });
   const relay = (level: string, message: string) => void api.relayLog(level, message);
   // Automatic's target, the library's baseline, loaded from the library stats.
@@ -214,8 +214,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     })
   });
   const contextMenu = createContextMenu();
-  // The sources every screen that lists them loads through, sharing a load under way.
-  const sources = createSourceList({ store, api });
+  // The sources every screen that lists them loads through, sharing a load under way, which a source event loads again.
+  const sources = createSourceList({ store, api, connection });
   // After the player, so the player handles an item-state event before the library does.
   const library = createLibrary({
     config,

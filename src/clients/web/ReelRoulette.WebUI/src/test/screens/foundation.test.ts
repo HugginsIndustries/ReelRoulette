@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { renderStartupError } from "../../shell";
+import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import { refreshStatus } from "../refreshStatus";
 import {
   COMPATIBLE_VERSION,
@@ -324,6 +325,9 @@ describe("startup and connection", () => {
     const finished = refreshStatus({ runId: "run-1", completedUtc: "2026-10-07T00:00:00Z" });
     stream.emit("refreshStatusChanged", 4, { snapshot: finished });
     stream.emit("refreshStatusChanged", 5, { snapshot: finished });
+    // The library gathers a burst of events before it reloads, and the run's second status asks for no second reload.
+    await waitFor(() => expect(page.server.requests("POST", "/api/library/query")).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS));
     await settle();
     expect(page.server.requests("POST", "/api/library/query")).toHaveLength(2);
     // The finished summary goes to the log too.
@@ -360,6 +364,9 @@ describe("startup and connection", () => {
     stream.emit("refreshStatusChanged", 3, { snapshot: finished("run-2", "manual") });
     await settle();
     expect(toastTexts()).toEqual(["Library refresh finished"]);
+    // The library gathers a finished run's reload first; it goes out before the next test's page counts queries.
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS));
+    await settle();
   });
 
   it("reloads presets and the library when the server asks for a resync", async () => {

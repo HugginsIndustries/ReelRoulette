@@ -1,22 +1,27 @@
 import type { AppApi } from "../state/appApi";
 import { HttpStatusError, readJson, refusalError } from "./serverRequest";
 
+/** The code of an admin route's 403 from another machine without a control session, such as a source route's. */
+export const CONTROL_TOKEN_REQUIRED = "control_token_required";
+
 /**
- * A control route's 401: this device has no control session any more, as after the control token changed on another
- * machine, so admin asks for the token again rather than for pairing.
+ * This device has no control session any more, as after the control token changed on another machine, so admin asks
+ * for the token again rather than for pairing: a control route's 401, or an admin route's 403 with the code
+ * `control_token_required`.
  */
 export class ControlSessionEnded extends HttpStatusError {
-  constructor() {
-    super(401, null, null, "Control session ended");
+  constructor(status = 401) {
+    super(status, null, null, "Control session ended");
     this.name = "ControlSessionEnded";
   }
 }
 
 /**
  * JSON requests to the routes admin uses, around the pairing prompt, since a `/control` route's 401 means the control
- * token is needed. A 401 throws `ControlSessionEnded`; any other refusal an `HttpStatusError` with the server's reason,
- * from its `error`, or from its `message` where a route words its refusal there, as restart does; a request that
- * couldn't reach the server a `ServerUnreachableError`.
+ * token is needed. A 401, or a 403 with the code `control_token_required`, throws `ControlSessionEnded`; any other
+ * refusal an `HttpStatusError` with the server's reason, from its `error`, or from its `message` where a route words its
+ * refusal there, as restart does; a request that couldn't reach the server a `ServerUnreachableError`. A success with no
+ * body, as a source's removal answers, resolves to undefined.
  */
 export interface ControlRequests {
   get<T>(path: string): Promise<T>;
@@ -39,7 +44,12 @@ export function createControlRequests(api: Pick<AppApi, "requestAroundPairing">)
   async function send<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await api.requestAroundPairing(path, init);
     if (response.status === 401) throw new ControlSessionEnded();
-    if (!response.ok) throw await refusal(response);
+    if (!response.ok) {
+      const error = await refusal(response);
+      if (response.status === 403 && error.code === CONTROL_TOKEN_REQUIRED) throw new ControlSessionEnded(403);
+      throw error;
+    }
+    if (!(await response.clone().text()).trim()) return undefined as T;
     return readJson<T>(response);
   }
 

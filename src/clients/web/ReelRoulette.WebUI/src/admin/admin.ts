@@ -1,14 +1,15 @@
 import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import type { ControlAccess } from "../api/controlAccess";
 import { ControlSessionEnded, createControlRequests } from "../api/controlRequest";
-import { noticeRequestFailure } from "../api/serverRequest";
+import { HttpStatusError, noticeRequestFailure } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import type { AppApi } from "../state/appApi";
 import type { DeviceStore } from "../state/deviceStore";
+import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
-import { updateView, type TestingFlag } from "./adminModel";
+import { removeSourceMessage, sourceName, updateView, type TestingFlag } from "./adminModel";
 import { createLogViewer, type LogViewer } from "./logViewer";
 
 type Schemas = components["schemas"];
@@ -24,6 +25,9 @@ type OperatorTestingStateSnapshot = Schemas["OperatorTestingStateSnapshot"];
 type OperatorTestingActionResponse = Schemas["OperatorTestingActionResponse"];
 type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
 type RestartResponse = Schemas["RestartResponse"];
+type SourceStatsResponse = Schemas["SourceStatsResponse"];
+type SourceResponse = Schemas["SourceResponse"];
+type SourcePathCheckResponse = Schemas["SourcePathCheckResponse"];
 
 export type AdminPage = "admin" | "activity";
 
@@ -55,6 +59,9 @@ export interface ControlValues {
 }
 
 export type TestingValues = { testingModeEnabled: boolean } & Record<TestingFlag, boolean>;
+
+/** How adding a source went: added, refused with the sentence for the path field, or failed, as the notice said. */
+export type AddSourceResult = { added: true } | { added: false; problem: string | null };
 
 /**
  * The admin section: an overlay over the whole page, as Auto Tag is, that opens behind the control-token check, reads
@@ -97,6 +104,20 @@ export interface Admin {
   saveControl(values: ControlValues): Promise<boolean>;
   applyTesting(values: TestingValues): Promise<void>;
   resetTesting(): Promise<void>;
+  /**
+   * Asks the server whether the folder at `rootPath` can be added, and answers why not, as the sentence for the path
+   * field, or null when it can. A check that fails answers null, so Add Source, which the server checks again, decides.
+   */
+  checkSourcePath(rootPath: string): Promise<string | null>;
+  /** Adds the folder at `rootPath` as a source, which starts a refresh. */
+  addSource(rootPath: string): Promise<AddSourceResult>;
+  /** Renames a source, answering whether it was renamed, so Edit Source can close. */
+  renameSource(source: SourceStatsResponse, name: string): Promise<boolean>;
+  setSourceEnabled(source: SourceStatsResponse, enabled: boolean): Promise<void>;
+  /** Asks first, then removes a source, its files staying on disk, answering whether it was removed. */
+  removeSource(source: SourceStatsResponse): Promise<boolean>;
+  /** Refresh Sources: starts a refresh of every source, which the player's indicator and the bell show. */
+  refreshSources(): Promise<void>;
 }
 
 export interface AdminOptions {
@@ -105,6 +126,8 @@ export interface AdminOptions {
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
   device: DeviceStore;
+  /** The server connection, whose source events and finished refreshes read the library's totals again while admin shows. */
+  connection: Pick<ServerConnection, "on">;
 }
 
 /** How often admin reads the server's status while it shows: its clients, its API events, and its library state. */
@@ -113,9 +136,13 @@ export const STATUS_POLL_MS = 3000;
 export const UPDATE_POLL_MS = 15000;
 
 const OPEN_FAILED = "Opening admin failed";
+/** Changes to the sources, made here or by another admin, and finished refreshes, which change the sources' totals. */
+const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = ["sourceAdded", "sourceRenamed", "sourceStateChanged", "sourceRemoved", "refreshCompleted"];
+/** What enabling, disabling, and removing a source pop up after their acknowledgment. */
+const EVERYWHERE = "ReelRoulette updates the library everywhere it's open.";
 const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, testing: null, library: null };
 
-export function createAdmin({ api, controlAccess, dialogs, notifications, device }: AdminOptions): Admin {
+export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection }: AdminOptions): Admin {
   const control = createControlRequests(api);
   const layout = createAdminLayout({ device, dialogs });
   const open = signal(false);
@@ -194,6 +221,30 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     } catch (error) {
       // The Library line stays empty; the status says whether there is a library.
       failed(OPEN_FAILED, error, true);
+    }
+  }
+
+  // While admin shows with a library, the Sources card follows the sources' changes and finished refreshes.
+  for (const event of SOURCE_EVENTS) {
+    connection.on(event, () => {
+      if (open.peek() && data.peek().status?.libraryState === "ready") void loadLibrary();
+    });
+  }
+
+  /**
+   * Sends a change to a source and pops up `text`, answering whether it was made. Either way the library's totals are
+   * read again, so the Sources card shows the sources as the server has them, a switch a failure left included.
+   */
+  async function sourceChange(source: SourceStatsResponse, action: string, body: unknown, what: string, text: string): Promise<boolean> {
+    try {
+      await control.post<SourceResponse | undefined>(`/api/sources/${encodeURIComponent(source.sourceId)}/${action}`, body);
+      done(text);
+      return true;
+    } catch (error) {
+      failed(what, error);
+      return false;
+    } finally {
+      await loadLibrary();
     }
   }
 
@@ -446,6 +497,51 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         done("Scenario flags reset.");
       } catch (error) {
         failed("Resetting the scenario flags failed", error);
+      }
+    },
+
+    async checkSourcePath(rootPath) {
+      try {
+        const answer = await control.post<SourcePathCheckResponse>("/api/sources/check-path", { rootPath });
+        return answer.message?.trim() || null;
+      } catch (error) {
+        failed("Checking the path failed", error, true);
+        return null;
+      }
+    },
+
+    async addSource(rootPath) {
+      try {
+        await control.post<SourceResponse>("/api/sources/add", { rootPath });
+        done("Source added. Refreshing the library…");
+        return { added: true };
+      } catch (error) {
+        // The folder changed since the path was checked: its sentence goes on the path field.
+        if (error instanceof HttpStatusError && error.status === 400 && error.reason) return { added: false, problem: error.reason };
+        failed("Adding the source failed", error);
+        return { added: false, problem: null };
+      } finally {
+        await loadLibrary();
+      }
+    },
+
+    renameSource: (source, name) => sourceChange(source, "rename", { displayName: name.trim() }, "Renaming the source failed", "Source renamed."),
+
+    async setSourceEnabled(source, enabled) {
+      const what = enabled ? "Enabling the source failed" : "Disabling the source failed";
+      await sourceChange(source, "enabled", { isEnabled: enabled }, what, `${sourceName(source)} ${enabled ? "enabled" : "disabled"}. ${EVERYWHERE}`);
+    },
+
+    async removeSource(source) {
+      const confirmed = await dialogs.confirm({ message: removeSourceMessage(sourceName(source)), confirmLabel: "Remove", danger: true });
+      return confirmed && (await sourceChange(source, "remove", undefined, "Removing the source failed", `Source removed. ${EVERYWHERE}`));
+    },
+
+    async refreshSources() {
+      try {
+        await control.post("/api/refresh/start");
+      } catch (error) {
+        failed("Refreshing the library failed", error);
       }
     }
   };

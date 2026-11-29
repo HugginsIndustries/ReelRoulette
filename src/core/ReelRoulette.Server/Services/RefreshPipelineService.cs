@@ -53,6 +53,8 @@ public sealed class RefreshPipelineService : BackgroundService
     private readonly LibraryCatalogHost _catalog;
     private readonly object _catalogWriteLock = new();
     private Task? _fingerprintWriteHold;
+    private Task? _discoveredInsertHold;
+    private readonly TaskCompletionSource _discoveredInsertEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _fingerprintWriteEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _thumbnailWriteHold;
     private readonly TaskCompletionSource _thumbnailWriteEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -66,6 +68,10 @@ public sealed class RefreshPipelineService : BackgroundService
     private DateTimeOffset _nextAutoRunUtc;
     private bool _isRunLoopActive;
     private readonly CancellationTokenSource _shutdown = new();
+    // The running run's own cancellation, linked to _shutdown, so a source change can cancel one run alone.
+    private CancellationTokenSource? _runCancel;
+    // A source change canceled the running run, and a new run starts once it has stopped.
+    private bool _restartPending;
     private readonly TaskCompletionSource _toolCheckEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _toolCheckHold;
     private Func<DateTimeOffset> _progressClock = () => DateTimeOffset.UtcNow;
@@ -139,19 +145,51 @@ public sealed class RefreshPipelineService : BackgroundService
                 return new RefreshStartResponse
                 {
                     Accepted = false,
-                    Message = "already running",
+                    Message = "A refresh is already running.",
                     RunId = _status.RunId
                 };
             }
         }
 
-        _ = Task.Run(() => ExecuteReservedRunAsync(_shutdown.Token));
+        _ = Task.Run(RunReservedAsync);
         return new RefreshStartResponse
         {
             Accepted = true,
             Message = "started",
             RunId = runId
         };
+    }
+
+    /// <summary>
+    /// For a source change that changes what a refresh walks: cancels a running refresh and starts a new run once the
+    /// canceled one has fully stopped, or, with <paramref name="startWhenIdle"/>, starts a run when none runs.
+    /// <paramref name="change"/> words the change for last.log, such as "a source was added".
+    /// </summary>
+    public void RestartForSourceChange(string change, bool startWhenIdle)
+    {
+        lock (_runLock)
+        {
+            if (_isRunLoopActive)
+            {
+                if (_restartPending)
+                {
+                    // The run is already canceled, and the restart it waits for reads the sources at its start.
+                    return;
+                }
+
+                _restartPending = true;
+                // Cancel would continue the run's canceled awaits on this caller, inside the lock, so they go to the
+                // thread pool. The run sees the cancel at once either way.
+                _ = _runCancel!.CancelAsync();
+                _serverLog.Append("info", $"Library refresh run={_status.RunId} canceled: {change}. A new run starts once it stops.");
+                return;
+            }
+        }
+
+        if (startWhenIdle && !_shutdown.IsCancellationRequested)
+        {
+            TryStartManual();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -178,7 +216,7 @@ public sealed class RefreshPipelineService : BackgroundService
                 {
                     if (TryReserveRun("auto", out _))
                     {
-                        await ExecuteReservedRunAsync(_shutdown.Token);
+                        await RunReservedAsync();
                     }
                 }
 
@@ -254,6 +292,14 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     internal Task FingerprintWriteEntered => _fingerprintWriteEntered.Task;
+
+    /// <summary>The source stage's next insert of a file it found waits on <paramref name="hold"/>, past its cancel check.</summary>
+    internal void HoldNextDiscoveredInsert(Task hold)
+    {
+        _discoveredInsertHold = hold ?? throw new ArgumentNullException(nameof(hold));
+    }
+
+    internal Task DiscoveredInsertEntered => _discoveredInsertEntered.Task;
 
     internal void HoldNextThumbnailWrite(Task hold)
     {
@@ -338,17 +384,81 @@ public sealed class RefreshPipelineService : BackgroundService
             }
 
             _isRunLoopActive = true;
-            _status = new RefreshStatusSnapshot
-            {
-                IsRunning = true,
-                RunId = Guid.NewGuid().ToString("N"),
-                Trigger = trigger,
-                StartedUtc = DateTimeOffset.UtcNow
-            };
-            runId = _status.RunId;
-            PublishStatusLocked();
+            runId = StartRunLocked(trigger);
             return true;
         }
+    }
+
+    /// <summary>A fresh status and cancellation for a run reserved under <see cref="_runLock"/>.</summary>
+    private string StartRunLocked(string trigger)
+    {
+        _runCancel = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        _status = new RefreshStatusSnapshot
+        {
+            IsRunning = true,
+            RunId = Guid.NewGuid().ToString("N"),
+            Trigger = trigger,
+            StartedUtc = DateTimeOffset.UtcNow
+        };
+        PublishStatusLocked();
+        return _status.RunId;
+    }
+
+    /// <summary>
+    /// Runs the reserved run, then each run a source change asked for while it ran, on this one task, so a canceled
+    /// run's end never writes over its successor's status and no automatic run slips in between.
+    /// </summary>
+    private async Task RunReservedAsync()
+    {
+        var runAgain = true;
+        while (runAgain)
+        {
+            CancellationTokenSource runCancel;
+            lock (_runLock)
+            {
+                runCancel = _runCancel!;
+            }
+
+            var ended = false;
+            try
+            {
+                await ExecuteReservedRunAsync(runCancel.Token);
+                ended = true;
+            }
+            finally
+            {
+                lock (_runLock)
+                {
+                    _runCancel = null;
+                    runCancel.Dispose();
+                    runAgain = ended && TryStartRestartLocked();
+                    if (!runAgain)
+                    {
+                        _restartPending = false;
+                        ScheduleNextAutoRunFromNowLocked();
+                        _isRunLoopActive = false;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Starts the run a source change asked for, unless shutdown or a missing library stops it.</summary>
+    private bool TryStartRestartLocked()
+    {
+        if (!_restartPending)
+        {
+            return false;
+        }
+
+        _restartPending = false;
+        if (_shutdown.IsCancellationRequested || !_catalog.HasLibrary)
+        {
+            return false;
+        }
+
+        StartRunLocked("manual");
+        return true;
     }
 
     private async Task ExecuteReservedRunAsync(CancellationToken cancellationToken)
@@ -401,14 +511,6 @@ public sealed class RefreshPipelineService : BackgroundService
                 _status.Failed = true;
                 _status.CompletedUtc = DateTimeOffset.UtcNow;
                 PublishStatusLocked();
-            }
-        }
-        finally
-        {
-            lock (_runLock)
-            {
-                ScheduleNextAutoRunFromNowLocked();
-                _isRunLoopActive = false;
             }
         }
     }
@@ -689,7 +791,7 @@ public sealed class RefreshPipelineService : BackgroundService
                     continue;
                 }
 
-                InsertDiscoveredItem(
+                if (InsertDiscoveredItem(
                     items,
                     sourceId,
                     rootPath,
@@ -699,8 +801,10 @@ public sealed class RefreshPipelineService : BackgroundService
                     newPathSize,
                     newPathWrite,
                     candidateNewFingerprints,
-                    addedUtc);
-                added++;
+                    addedUtc))
+                {
+                    added++;
+                }
             }
 
             foreach (var missing in missingItems.ToList())
@@ -1459,7 +1563,8 @@ public sealed class RefreshPipelineService : BackgroundService
         item.FingerprintStatus = status;
     }
 
-    private void InsertDiscoveredItem(
+    /// <summary>Inserts a file the source stage found, answering false when its source was removed since the run started.</summary>
+    private bool InsertDiscoveredItem(
         List<CatalogRefreshItem> items,
         string sourceId,
         string rootPath,
@@ -1485,9 +1590,18 @@ public sealed class RefreshPipelineService : BackgroundService
             fingerprintLast = DateTime.UtcNow;
         }
 
+        var hold = Interlocked.Exchange(ref _discoveredInsertHold, null);
+        if (hold != null)
+        {
+            _discoveredInsertEntered.TrySetResult();
+            hold.GetAwaiter().GetResult();
+        }
+
+        // The run read its sources at its start, so a source removed since gets no item: the insert checks it still exists.
+        bool inserted;
         lock (_catalogWriteLock)
         {
-            _catalog.Session.InsertItem(new LibraryCatalogItem
+            inserted = _catalog.Session.InsertDiscoveredItem(new LibraryCatalogItem
             {
                 Id = id,
                 SourceId = sourceId,
@@ -1506,6 +1620,11 @@ public sealed class RefreshPipelineService : BackgroundService
             });
         }
 
+        if (!inserted)
+        {
+            return false;
+        }
+
         items.Add(new CatalogRefreshItem
         {
             Id = id,
@@ -1522,6 +1641,7 @@ public sealed class RefreshPipelineService : BackgroundService
             LastWriteTimeUtc = write,
             FingerprintLastUtc = fingerprintLast
         });
+        return true;
     }
 
     private void DeleteRefreshItem(CatalogRefreshItem item)

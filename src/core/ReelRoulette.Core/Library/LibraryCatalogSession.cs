@@ -1421,7 +1421,15 @@ public sealed class LibraryCatalogSession
                 ("$enabled", isEnabled ? 1 : 0)) > 0);
     }
 
-    public bool InsertItem(LibraryCatalogItem item)
+    public bool InsertItem(LibraryCatalogItem item) => InsertItem(item, requireSource: false);
+
+    /// <summary>
+    /// Inserts an item a refresh found, only while its source is still in the catalog, checked in the same statement, so
+    /// a source removed while the refresh runs gets no item back. False when it inserted nothing.
+    /// </summary>
+    public bool InsertDiscoveredItem(LibraryCatalogItem item) => InsertItem(item, requireSource: true);
+
+    private bool InsertItem(LibraryCatalogItem item, bool requireSource)
     {
         if (string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.FullPath))
         {
@@ -1442,13 +1450,24 @@ public sealed class LibraryCatalogSession
                     fingerprint_algorithm, fingerprint_version, file_size_bytes, last_write_time_utc,
                     fingerprint_last_utc, fingerprint_status, loudness_error,
                     thumbnail_revision, thumbnail_width, thumbnail_height, file_name_sort_key, rating, date_added_utc)
-                VALUES (
-                    $id, $position, $source, $full, $fullFold, $relative, $relativeFold,
-                    $file, $fileFold, $duration, $audio, $loudness, $peak,
-                    $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
-                    $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
-                    $thumbRevision, $thumbWidth, $thumbHeight, $fileKey, $rating, $added);
-                """,
+                """ + (requireSource
+                    ? """
+                      SELECT
+                          $id, $position, $source, $full, $fullFold, $relative, $relativeFold,
+                          $file, $fileFold, $duration, $audio, $loudness, $peak,
+                          $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
+                          $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
+                          $thumbRevision, $thumbWidth, $thumbHeight, $fileKey, $rating, $added
+                      WHERE EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE);
+                      """
+                    : """
+                      VALUES (
+                          $id, $position, $source, $full, $fullFold, $relative, $relativeFold,
+                          $file, $fileFold, $duration, $audio, $loudness, $peak,
+                          $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
+                          $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
+                          $thumbRevision, $thumbWidth, $thumbHeight, $fileKey, $rating, $added);
+                      """),
                 ("$id", item.Id),
                 ("$position", position),
                 ("$source", item.SourceId),
@@ -1521,88 +1540,6 @@ public sealed class LibraryCatalogSession
                 ("$media", mediaType)) > 0);
     }
 
-    public CatalogSourceImportResult ImportSourceFolder(string rootPath, string? displayName, IReadOnlyList<CatalogSourceImportFile> files)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
-        ArgumentNullException.ThrowIfNull(files);
-
-        var sourceId = string.Empty;
-        var imported = 0;
-        var updated = 0;
-        RunInTransaction(() =>
-        {
-            var source = FindSourceByRootPath(rootPath);
-            if (source == null)
-            {
-                sourceId = Guid.NewGuid().ToString();
-                if (!InsertSource(sourceId, rootPath, LibrarySourcePath.ResolveDisplayName(displayName, rootPath), true))
-                {
-                    throw new InvalidOperationException("Catalog import failed to insert a source.");
-                }
-            }
-            else
-            {
-                sourceId = source.Id;
-                var requestedName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
-                if (requestedName != null && !string.Equals(requestedName, source.DisplayName, StringComparison.Ordinal))
-                {
-                    SetSourceDisplayName(sourceId, requestedName);
-                }
-            }
-
-            foreach (var file in files)
-            {
-                if (string.IsNullOrWhiteSpace(file.FullPath))
-                {
-                    continue;
-                }
-
-                var existing = ReadItemIdentityByPath(file.FullPath);
-                if (existing == null)
-                {
-                    var fileName = string.IsNullOrWhiteSpace(file.FileName) ? Path.GetFileName(file.FullPath) : file.FileName;
-                    if (!InsertItem(new LibraryCatalogItem
-                    {
-                        Id = Guid.NewGuid().ToString(),
-                        SourceId = sourceId,
-                        FullPath = file.FullPath,
-                        RelativePath = file.RelativePath,
-                        FileName = fileName,
-                        MediaType = file.MediaType,
-                        FingerprintAlgorithm = "SHA-256",
-                        FingerprintVersion = 1,
-                        FingerprintStatus = 0
-                    }))
-                    {
-                        throw new InvalidOperationException("Catalog import failed to insert an item.");
-                    }
-
-                    imported++;
-                    continue;
-                }
-
-                updated++;
-                var nextFileName = string.IsNullOrWhiteSpace(file.FileName) ? Path.GetFileName(file.FullPath) : file.FileName;
-                if (!SourceImportIdentityDiffers(existing.Value, sourceId, file.RelativePath, nextFileName, file.MediaType))
-                {
-                    continue;
-                }
-
-                if (!UpdateItemIdentity(existing.Value.Id, sourceId, existing.Value.FullPath, file.RelativePath, nextFileName, file.MediaType))
-                {
-                    throw new InvalidOperationException("Catalog import failed to update an item.");
-                }
-            }
-        });
-
-        return new CatalogSourceImportResult
-        {
-            SourceId = sourceId,
-            ImportedCount = imported,
-            UpdatedCount = updated
-        };
-    }
-
     public bool DeleteItem(string id)
     {
         return DeleteItems([id]).Count > 0;
@@ -1631,11 +1568,68 @@ public sealed class LibraryCatalogSession
                 return false;
             }
 
-            ForEachIdChunk(connection, transaction, removed, "DELETE FROM item_tags WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
-            ForEachIdChunk(connection, transaction, removed, "DELETE FROM items WHERE id IN ({0});", command => command.ExecuteNonQuery());
+            DeleteItemRows(connection, transaction, removed);
             return true;
         });
         return removed;
+    }
+
+    /// <summary>
+    /// Removes the source with this id, its items with their tags, and its place in every profile's chosen sources, in
+    /// one write; the files stay on disk. Null when no source has the id.
+    /// </summary>
+    public CatalogSourceRemoval? RemoveSource(string id)
+    {
+        CatalogSourceRemoval? removal = null;
+        Commit((connection, transaction) =>
+        {
+            removal = null;
+            if (LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM sources WHERE id = $id;", ("$id", id)) == 0)
+            {
+                return false;
+            }
+
+            // Items and chosen lists match a source's id ignoring case, as a profile's sources and the refresh do; ids
+            // are ASCII, which NOCASE folds.
+            var itemIds = new List<string>();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT id FROM items WHERE source_id = $id COLLATE NOCASE;";
+                command.Parameters.AddWithValue("$id", id);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    itemIds.Add(reader.GetString(0));
+                }
+            }
+
+            DeleteItemRows(connection, transaction, itemIds);
+            int profiles;
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT COUNT(DISTINCT profile_id) FROM profile_sources WHERE source_id = $id COLLATE NOCASE;";
+                command.Parameters.AddWithValue("$id", id);
+                profiles = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "DELETE FROM profile_sources WHERE source_id = $id COLLATE NOCASE;",
+                ("$id", id));
+            removal = new CatalogSourceRemoval { RemovedItemIds = itemIds, ProfilesChanged = profiles };
+            return true;
+        });
+        return removal;
+    }
+
+    /// <summary>Deletes the items with these ids, which are distinct, and their tags.</summary>
+    private static void DeleteItemRows(SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<string> ids)
+    {
+        ForEachIdChunk(connection, transaction, ids, "DELETE FROM item_tags WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
+        ForEachIdChunk(connection, transaction, ids, "DELETE FROM items WHERE id IN ({0});", command => command.ExecuteNonQuery());
     }
 
     /// <summary>
@@ -2628,76 +2622,6 @@ public sealed class LibraryCatalogSession
             return command;
         }
     }
-
-    private LibraryCatalogSource? FindSourceByRootPath(string rootPath)
-    {
-        var scope = _writeScope.Value ?? throw new InvalidOperationException("Source lookup requires a catalog transaction.");
-        using var command = scope.Connection.CreateCommand();
-        command.Transaction = scope.Transaction;
-        command.CommandText = "SELECT id, root_path, root_path_fold, display_name, is_enabled FROM sources ORDER BY position;";
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            var source = new LibraryCatalogSource
-            {
-                Id = reader.GetString(0),
-                RootPath = reader.GetString(1),
-                RootPathFold = reader.GetString(2),
-                DisplayName = reader.IsDBNull(3) ? null : reader.GetString(3),
-                IsEnabled = reader.GetInt32(4) != 0
-            };
-            if (LibrarySourcePath.RootPathsEqual(source.RootPath, rootPath))
-            {
-                return source;
-            }
-        }
-
-        return null;
-    }
-
-    private SourceImportIdentity? ReadItemIdentityByPath(string fullPath)
-    {
-        var scope = _writeScope.Value ?? throw new InvalidOperationException("Item lookup requires a catalog transaction.");
-        using var command = scope.Connection.CreateCommand();
-        command.Transaction = scope.Transaction;
-        command.CommandText = """
-            SELECT id, source_id, full_path, relative_path, file_name, media_type
-            FROM items
-            WHERE full_path_fold = $fold
-            ORDER BY position
-            LIMIT 1;
-            """;
-        command.Parameters.AddWithValue("$fold", LibraryCatalogStore.Fold(fullPath.Trim()));
-        using var reader = command.ExecuteReader();
-        if (!reader.Read())
-        {
-            return null;
-        }
-
-        return new SourceImportIdentity(
-            reader.GetString(0),
-            reader.GetString(1),
-            reader.GetString(2),
-            reader.GetString(3),
-            reader.GetString(4),
-            reader.GetInt32(5));
-    }
-
-    private static bool SourceImportIdentityDiffers(SourceImportIdentity existing, string sourceId, string relativePath, string fileName, int mediaType)
-    {
-        return !string.Equals(existing.SourceId, sourceId, StringComparison.OrdinalIgnoreCase) ||
-               !string.Equals(existing.RelativePath, relativePath, StringComparison.Ordinal) ||
-               !string.Equals(existing.FileName, fileName, StringComparison.Ordinal) ||
-               existing.MediaType != mediaType;
-    }
-
-    private readonly record struct SourceImportIdentity(
-        string Id,
-        string SourceId,
-        string FullPath,
-        string RelativePath,
-        string FileName,
-        int MediaType);
 
     /// <summary>The named ids, trimmed, without blank ones, and each once, in request order.</summary>
     private static List<string> DistinctIds(IEnumerable<string>? identifiers)
@@ -3736,12 +3660,10 @@ public sealed class CatalogAutoTagApplyResult
     public List<CatalogAutoTagAppliedAssignment> Applied { get; init; } = [];
 }
 
-public readonly record struct CatalogSourceImportFile(string FullPath, string RelativePath, string FileName, int MediaType);
-
-public sealed class CatalogSourceImportResult
+/// <summary>What removing a source removed: the ids of its items, and how many profiles' chosen sources named it.</summary>
+public sealed class CatalogSourceRemoval
 {
-    public string SourceId { get; init; } = string.Empty;
-    public int ImportedCount { get; init; }
-    public int UpdatedCount { get; init; }
+    public IReadOnlyList<string> RemovedItemIds { get; init; } = [];
+    public int ProfilesChanged { get; init; }
 }
 

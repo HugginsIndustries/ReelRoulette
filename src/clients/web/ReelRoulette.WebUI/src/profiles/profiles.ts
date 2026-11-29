@@ -326,13 +326,13 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       let saved: Profile;
       try {
         saved = adding
-          ? ((await api.postJson("/api/profiles/create", {
+          ? ((await api.postJson("/api/profiles/add", {
               name: fields.name,
               color: fields.color,
               ...sources,
               ...hidden,
               clientId: store.identity.clientId
-            } satisfies Schemas["CreateProfileRequest"])) as Profile)
+            } satisfies Schemas["AddProfileRequest"])) as Profile)
           : ((await api.postJson(`/api/profiles/${encodeURIComponent(own!.id)}/update`, {
               name: fields.name,
               color: fields.color,

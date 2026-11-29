@@ -14,6 +14,7 @@ import { memoryStorage } from "./memoryStorage";
 import { NO_LIBRARY_PLAY_NOTICE, noLibraryText } from "../state/lastingStates";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import { createSourceList } from "../state/sourceList";
+import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createCopyText } from "../ui/copyText";
 import { createContextMenu } from "../ui/menuModel";
@@ -205,7 +206,7 @@ function setup(options: { storage?: DeviceStorage } = {}) {
     store,
     api,
     connection,
-    sources: createSourceList({ store, api }),
+    sources: createSourceList({ store, api, connection }),
     player,
     dialogs,
     notifications,
@@ -282,6 +283,16 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 5; i++) {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
+}
+
+/** Lets the one reload a burst of server events asks for gather the burst and arrive, with real or fake timers. */
+async function gathered(): Promise<void> {
+  if (vi.isFakeTimers()) {
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+  } else {
+    await new Promise<void>((resolve) => setTimeout(resolve, REFRESH_GATHER_MS));
+  }
+  await settle();
 }
 
 afterEach(() => {
@@ -396,7 +407,7 @@ describe("library window", () => {
     t.relayed.length = 0;
     t.fakeLibrary.failures.push(401);
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
     expect(t.notified).toEqual([]);
     expect(t.store.pairingRequired.peek()).toBe(true);
@@ -412,7 +423,7 @@ describe("library window", () => {
 
     t.replies.set("/api/library/query", () => json({ error: "The library is missing.", code: "library_missing" }, 503));
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
     // It relays its log text when it pops up, which leaves the server's reason out; the fake here relays nothing.
     expect(t.statuses).toEqual([]);
@@ -471,7 +482,7 @@ describe("library window", () => {
 
     t.fakeLibrary.items = libraryItems(2);
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(grid.contents.at(-1)).toEqual({ ids: ["item-1", "item-2"], resetScroll: false });
     expect(t.library.summary.peek()).toBe("2 / 2 shown");
 
@@ -503,7 +514,7 @@ describe("library window", () => {
     });
 
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(t.queries()).toHaveLength(2);
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
 
@@ -1030,6 +1041,49 @@ describe("without a library", () => {
 });
 
 describe("events", () => {
+  it("a resync loads a window whose first load failed, which other events leave", async () => {
+    const t = setup();
+    t.fakeLibrary.failures.push(500);
+    t.emit("serverReady");
+    await settle();
+    expect(t.queries()).toHaveLength(1);
+
+    t.emit("sourceAdded", { source: { id: "source-2", displayName: "Phone", rootPath: "/media/phone", isEnabled: true } });
+    t.emit("refreshCompleted");
+    await gathered();
+    expect(t.queries()).toHaveLength(1);
+
+    t.emit("resyncRequired", { reason: "gap" });
+    await settle();
+    expect(t.queries()).toHaveLength(2);
+    expect(t.queries()[1]).toMatchObject({ offset: 0, limit: 200 });
+    t.showTab();
+    expect(t.library.summary.peek()).toBe("3 / 3 shown");
+  });
+
+  it("a resync replaces an event reload whose query stalled, so a reconnect recovers", async () => {
+    const t = setup();
+    t.emit("serverReady");
+    await settle();
+    expect(t.queries()).toHaveLength(1);
+
+    // The event reload's query never answers, as when a phone wakes with the request still open.
+    t.replies.set("/api/library/query", () => {
+      t.replies.delete("/api/library/query");
+      return new Promise<Response>(() => {});
+    });
+    t.emit("sourceStateChanged", { sourceId: "source-1", isEnabled: false });
+    await gathered();
+    expect(t.queries()).toHaveLength(2);
+
+    t.fakeLibrary.items = libraryItems(4);
+    t.emit("resyncRequired", { reason: "gap" });
+    await settle();
+    expect(t.queries()).toHaveLength(3);
+    t.showTab();
+    expect(t.library.summary.peek()).toBe("4 / 4 shown");
+  });
+
   it("a preset pick and a resync start over or reload, and favorite and playback events update the window", async () => {
     const t = setup();
     t.emit("serverReady");
@@ -1052,7 +1106,7 @@ describe("events", () => {
     expect(t.queries()).toHaveLength(sent + 1);
 
     t.emit("resyncRequired", { reason: "gap" });
-    await settle();
+    await gathered();
     expect(t.queries()).toHaveLength(sent + 2);
     expect(t.queries().at(-1)).toMatchObject({ offset: 0, limit: 3 });
   });
@@ -1367,7 +1421,7 @@ describe("selection", () => {
     // The server no longer matches a loaded item and one past the loaded page.
     t.fakeLibrary.items = t.fakeLibrary.items.filter((item) => item.id !== "item-1" && item.id !== "item-250");
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
 
     const check = t.requests("/api/library/query-ids").at(-1)!.body;
     expect(Object.keys(check).sort()).toEqual(["filterState", "itemIds", "search"]);
@@ -1386,10 +1440,10 @@ describe("selection", () => {
     );
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     t.library.clickTile("item-2", PLAIN);
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(t.requests("/api/library/query-ids").map((request) => request.body.itemIds)).toEqual([["item-1"], ["item-1", "item-2"]]);
 
     // The first check's answer comes after the second was sent, so it is dropped.
@@ -1409,7 +1463,7 @@ describe("selection", () => {
     t.replies.set("/api/library/query-ids", () => new Promise<Response>((resolve) => (answer = () => resolve(json({ ids: [] })))));
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(t.requests("/api/library/query-ids")).toHaveLength(1);
 
     t.library.selection.clear();
@@ -1422,7 +1476,7 @@ describe("selection", () => {
   it("checks nothing after a reload while nothing is selected", async () => {
     const t = await shown();
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
     expect(t.queries()).toHaveLength(2);
     expect(t.requests("/api/library/query-ids")).toHaveLength(0);
   });
@@ -1433,7 +1487,7 @@ describe("selection", () => {
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
 
     t.emit("refreshCompleted");
-    await settle();
+    await gathered();
 
     expect(t.library.selection.ids()).toEqual(["item-1"]);
     expect([t.notices, t.notified]).toEqual([[], []]);
@@ -1582,12 +1636,12 @@ describe("menus", () => {
     await t.library.openTileMenu("item-2", POINT);
     t.fakeLibrary.items = libraryItems(2);
     t.emit("itemsRemoved", { itemIds: ["item-3"] });
-    await settle();
+    await gathered();
     expect(t.contextMenu.isOpen.peek()).toBe(true);
 
     t.fakeLibrary.items = libraryItems(1);
     t.emit("itemsRemoved", { itemIds: ["item-2"] });
-    await settle();
+    await gathered();
     expect([t.contextMenu.isOpen.peek(), t.grid.ringed.at(-1)]).toEqual([false, null]);
 
     await t.library.openTileMenu("item-1", POINT);

@@ -360,7 +360,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/presets/create": {
+    "/api/presets/add": {
         parameters: {
             query?: never;
             header?: never;
@@ -375,7 +375,7 @@ export interface paths {
          *     `onlyProfileId`, for "Only this profile", it shows only in that profile and the default one, and the route
          *     publishes `profilesChanged` too.
          */
-        post: operations["postPresetCreate"];
+        post: operations["postPresetAdd"];
         delete?: never;
         options?: never;
         head?: never;
@@ -488,7 +488,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/profiles/create": {
+    "/api/profiles/add": {
         parameters: {
             query?: never;
             header?: never;
@@ -502,7 +502,7 @@ export interface paths {
          * @description Gives the profile a new id and the default profile's default filter, and publishes `profilesChanged` with
          *     every profile and the request's `clientId`.
          */
-        post: operations["postProfileCreate"];
+        post: operations["postProfileAdd"];
         delete?: never;
         options?: never;
         head?: never;
@@ -590,7 +590,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sources/import": {
+    "/api/sources/check-path": {
         parameters: {
             query?: never;
             header?: never;
@@ -599,8 +599,80 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a media source folder into the SQLite catalog */
-        post: operations["postSourceImport"];
+        /**
+         * Check whether a typed folder can be added as a source
+         * @description An admin action, as the other source changes are. `message` says why the folder can't be added, as a sentence
+         *     for the user: it must be a full path to a folder on the server that is not a source already, inside one, or
+         *     holding one, since a refresh compares a file only with its own source's files. Without `message`, it can.
+         *     Paths compare ignoring case and trailing separators, with `.` and `..` resolved.
+         */
+        post: operations["postSourceCheckPath"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a folder on the server as a source and refresh the library
+         * @description An admin action. Checks the folder as `POST /api/sources/check-path` does, then adds it, enabled, named after
+         *     the folder, publishes `sourceAdded`, and starts a refresh, which brings in its files; a refresh that runs is
+         *     canceled and starts again once it has stopped. A new source joins only the profiles that follow all sources.
+         */
+        post: operations["postSourceAdd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{sourceId}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename a source
+         * @description An admin action. Publishes `sourceRenamed` when the name changed. An empty name clears the stored one, so the
+         *     source shows its folder's name.
+         */
+        post: operations["postSourceRename"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{sourceId}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a source and its items, leaving their files on disk
+         * @description An admin action. In one write, removes the source, its items with their tags, and the source from every
+         *     profile's chosen sources. Publishes `itemsRemoved` with the items (or `resyncRequired` in its place past 1,000),
+         *     `sourceRemoved`, and `profilesChanged` when a profile's chosen sources named it. A refresh that runs is canceled
+         *     and starts again once it has stopped, without the source.
+         */
+        post: operations["postSourceRemove"];
         delete?: never;
         options?: never;
         head?: never;
@@ -785,7 +857,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Update global enabled state for a source */
+        /**
+         * Update global enabled state for a source
+         * @description An admin action. Publishes `sourceStateChanged` when the state changed.
+         */
         post: operations["postSourceEnabled"];
         delete?: never;
         options?: never;
@@ -1810,18 +1885,17 @@ export interface components {
         UpdateSourceEnabledRequest: {
             isEnabled: boolean;
         };
-        SourceImportRequest: {
-            rootPath: string;
-            displayName?: string | null;
+        SourcePathRequest: {
+            /** @description A folder on the server machine, as the user typed it. */
+            rootPath?: string | null;
         };
-        SourceImportResponse: {
-            accepted: boolean;
-            message: string;
-            sourceId?: string | null;
-            /** Format: int32 */
-            importedCount: number;
-            /** Format: int32 */
-            updatedCount: number;
+        SourcePathCheckResponse: {
+            /** @description Why the folder can't be added, as a sentence for the user; absent or null when it can. */
+            message?: string | null;
+        };
+        RenameSourceRequest: {
+            /** @description The new name; empty clears it, so the source shows its folder's name. */
+            displayName?: string | null;
         };
         LibraryIdsQueryRequest: {
             /** @description As in `LibraryQueryRequest`. */
@@ -2250,7 +2324,7 @@ export interface components {
             eventType: string;
             /** Format: date-time */
             timestamp: string;
-            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
+            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceRenamedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
         };
         ItemStateChangedPayload: {
             itemId: string;
@@ -2328,7 +2402,7 @@ export interface components {
              */
             previousRating: number | null;
         };
-        /** @description Published by `POST /api/library/delete-files` and `POST /api/duplicates/apply` for the items they removed from the library, at most 1,000; past that, they publish `resyncRequired` in its place. */
+        /** @description Published by `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove` for the items they removed from the library, at most 1,000; past that, they publish `resyncRequired` in its place. */
         ItemsRemovedPayload: {
             itemIds: string[];
         };
@@ -2423,7 +2497,7 @@ export interface components {
              */
             revision: number;
         };
-        CreatePresetRequest: {
+        AddPresetRequest: {
             /** @description Trimmed before it is saved. */
             name: string;
             /** @description Stored as posted. Omitted or null is the default filter, which a preset can't hold. */
@@ -2491,7 +2565,7 @@ export interface components {
             hiddenCategoryIds: string[];
             hiddenPresetIds: string[];
         };
-        CreateProfileRequest: {
+        AddProfileRequest: {
             /** @description Trimmed. Refused when empty or another profile's, ignoring case. */
             name: string;
             /** @description The profile's color as `#rrggbb`, in either case. */
@@ -3051,11 +3125,32 @@ export interface components {
             sourceId: string;
             isEnabled: boolean;
         };
+        /** @description A source was added; a refresh brings in its files. */
+        SourceAddedPayload: {
+            source: components["schemas"]["SourceResponse"];
+        };
+        /** @description A source was renamed. */
+        SourceRenamedPayload: {
+            source: components["schemas"]["SourceResponse"];
+        };
+        /** @description A source was removed with its items, which `itemsRemoved` or a `resyncRequired` names. */
+        SourceRemovedPayload: {
+            sourceId: string;
+        };
         RefreshStatusChangedPayload: {
             snapshot: components["schemas"]["RefreshStatusSnapshot"];
         };
     };
     responses: {
+        /** @description The request came from another machine without a control session or the control token (code control_token_required), or from another device while remote connections are off. */
+        SourceManagementNeedsControlToken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
         /** @description The server is running without a library. `error` says why and what to do, and `code` is `library_newer`, `library_damaged`, `library_missing`, or `library_unreadable`. */
         LibraryUnavailable: {
             headers: {
@@ -3952,7 +4047,7 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
-    postPresetCreate: {
+    postPresetAdd: {
         parameters: {
             query?: never;
             header?: never;
@@ -3961,7 +4056,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePresetRequest"];
+                "application/json": components["schemas"]["AddPresetRequest"];
             };
         };
         responses: {
@@ -4289,7 +4384,7 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
-    postProfileCreate: {
+    postProfileAdd: {
         parameters: {
             query?: never;
             header?: never;
@@ -4298,7 +4393,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateProfileRequest"];
+                "application/json": components["schemas"]["AddProfileRequest"];
             };
         };
         responses: {
@@ -4572,7 +4667,7 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
-    postSourceImport: {
+    postSourceCheckPath: {
         parameters: {
             query?: never;
             header?: never;
@@ -4581,21 +4676,152 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SourceImportRequest"];
+                "application/json": components["schemas"]["SourcePathRequest"];
             };
         };
         responses: {
-            /** @description Source import completed */
+            /** @description Whether the folder can be added */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SourceImportResponse"];
+                    "application/json": components["schemas"]["SourcePathCheckResponse"];
                 };
             };
-            /** @description Invalid import request */
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["SourceManagementNeedsControlToken"];
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postSourceAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourcePathRequest"];
+            };
+        };
+        responses: {
+            /** @description The new source */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceResponse"];
+                };
+            };
+            /** @description The folder can't be added, and `error` says why, as the path check words it */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["SourceManagementNeedsControlToken"];
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postSourceRename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description The source as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["SourceManagementNeedsControlToken"];
+            /** @description No source has the id, and `error` says so */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postSourceRemove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The source and its items are removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["SourceManagementNeedsControlToken"];
+            /** @description No source has the id, and `error` says so */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4897,7 +5123,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Source not found */
+            403: components["responses"]["SourceManagementNeedsControlToken"];
+            /** @description No source has the id, and `error` says so */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5904,7 +6131,7 @@ export interface operations {
                     "application/json": components["schemas"]["RefreshStartResponse"];
                 };
             };
-            /** @description Refresh already running */
+            /** @description A refresh is running, and `error` says so, as a sentence for the user */
             409: {
                 headers: {
                     [name: string]: unknown;

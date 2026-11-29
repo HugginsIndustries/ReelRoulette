@@ -5,7 +5,7 @@ import { COLUMN_MIN_WIDTH, defaultColumns, dropInto, dropTarget, placeColumns, s
 import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } from "../admin/adminLayout";
 import { autoScrollStep, dragStarts, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
-import { ClientsCard, ControlCard, EventsCard, ServerCard, TestingCard, WebAccessCard, type CardRef } from "./AdminCards";
+import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, TestingCard, WebAccessCard, type CardRef } from "./AdminCards";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { LogViewer } from "./LogViewer";
@@ -99,6 +99,7 @@ function AdminTab({ shown }: { shown: boolean }) {
           <ServerCard cardRef={cardLayout.card("server")} />
           <WebAccessCard cardRef={cardLayout.card("web")} />
           <ControlCard cardRef={cardLayout.card("control")} />
+          <SourcesCard cardRef={cardLayout.card("sources")} resizable={editing} />
           <TestingCard cardRef={cardLayout.card("testing")} resizable={editing} />
           <div class="drop-spot" ref={cardLayout.dropSpot} hidden></div>
         </div>

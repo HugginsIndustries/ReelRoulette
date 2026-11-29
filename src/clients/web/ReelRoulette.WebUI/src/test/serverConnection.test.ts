@@ -165,7 +165,7 @@ describe("createServerConnection", () => {
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["None", "Favorites"]);
   });
 
-  it("passes item, bulk item, removal, playback, tag, tag catalog, and source state events on, and a finished refresh once per run", async () => {
+  it("passes item, bulk item, removal, playback, tag, tag catalog, and source events on, and a finished refresh once per run", async () => {
     const { connection, sources } = setup();
     const received: Array<[string, unknown]> = [];
     connection.on("itemStateChanged", (payload) => received.push(["itemStateChanged", payload]));
@@ -177,6 +177,9 @@ describe("createServerConnection", () => {
     connection.on("bulkItemStateChanged", (payload) => received.push(["bulkItemStateChanged", payload]));
     connection.on("bulkItemRatingChanged", (payload) => received.push(["bulkItemRatingChanged", payload]));
     connection.on("itemsRemoved", (payload) => received.push(["itemsRemoved", payload]));
+    connection.on("sourceAdded", (payload) => received.push(["sourceAdded", payload]));
+    connection.on("sourceRenamed", (payload) => received.push(["sourceRenamed", payload]));
+    connection.on("sourceRemoved", (payload) => received.push(["sourceRemoved", payload]));
     connection.start();
     await settle();
 
@@ -194,6 +197,11 @@ describe("createServerConnection", () => {
     stream.emit("bulkItemStateChanged", 8, bulkState);
     stream.emit("bulkItemRatingChanged", 9, bulkRating);
     stream.emit("itemsRemoved", 10, { itemIds: ["d"] });
+    const added = { source: { id: "source-2", rootPath: "/media/new", displayName: "new", isEnabled: true } };
+    const renamed = { source: { id: "source-2", rootPath: "/media/new", displayName: "New", isEnabled: true } };
+    stream.emit("sourceAdded", 11, added);
+    stream.emit("sourceRenamed", 12, renamed);
+    stream.emit("sourceRemoved", 13, { sourceId: "source-2" });
 
     expect(received).toEqual([
       ["itemStateChanged", { itemId: "a" }],
@@ -204,7 +212,10 @@ describe("createServerConnection", () => {
       ["refreshCompleted", null],
       ["bulkItemStateChanged", bulkState],
       ["bulkItemRatingChanged", bulkRating],
-      ["itemsRemoved", { itemIds: ["d"] }]
+      ["itemsRemoved", { itemIds: ["d"] }],
+      ["sourceAdded", added],
+      ["sourceRenamed", renamed],
+      ["sourceRemoved", { sourceId: "source-2" }]
     ]);
   });
 

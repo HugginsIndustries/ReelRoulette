@@ -23,6 +23,7 @@ import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { heldBackText, playRefusalNotice } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
+import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { RuntimeConfig } from "../types/runtimeConfig";
 import type { RefreshKeptSource } from "../types/serverContracts";
@@ -961,18 +962,28 @@ export function createLibrary(options: LibraryOptions): Library {
   connection.on("bulkItemRatingChanged", (payload) => {
     void session.applyRatings(shown(payload?.items ?? []));
   });
-  // A finished refresh can add items and rewrite thumbnails, so the loaded window reloads once per run.
-  connection.on("refreshCompleted", () => {
-    void session.reloadLoaded();
-  });
-  // Removed items leave the window, which reloads once for them, and the selection.
+  // Server events reload the loaded window keeping its scroll, one reload at a time, a burst of them sharing one, as a
+  // source's removal sends its items' removal and the source's together.
+  const eventReloads = createCoalescedRefresh(() => session.reloadLoaded());
+  const requestEventReload = () => void eventReloads.request();
+  // A finished refresh can add items and rewrite thumbnails.
+  connection.on("refreshCompleted", () => requestEventReload());
+  // Removed items leave the selection at once, and the window with its reload.
   connection.on("itemsRemoved", (payload) => {
     selection.remove(payload?.itemIds ?? []);
-    void session.reloadLoaded();
+    requestEventReload();
   });
+  // A resync reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled, as on a
+  // phone or tablet waking with one open; it also loads a window that never loaded.
   connection.on("resyncRequired", () => {
     void session.resync();
   });
+  // A source added, renamed, removed, enabled, or disabled changes which items match; the check of the selected items
+  // after the reload drops those a source took out.
+  connection.on("sourceAdded", () => requestEventReload());
+  connection.on("sourceRenamed", () => requestEventReload());
+  connection.on("sourceRemoved", () => requestEventReload());
+  connection.on("sourceStateChanged", () => requestEventReload());
   connection.on("refreshKeptSources", (keptSources) => {
     keptSourcesQueue = keptSourcesQueue.then(() => noticeKeptSources(keptSources));
   });

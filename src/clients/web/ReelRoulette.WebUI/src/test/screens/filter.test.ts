@@ -1427,7 +1427,7 @@ describe("Favorites and Blacklisted filters", () => {
       await showTab("Presets");
       await addPreset("Flags");
       await applyAndWait(server);
-      expect(presets.summaries()).toEqual(["create Flags"]);
+      expect(presets.summaries()).toEqual(["add Flags"]);
       expect(presets.writes[0]!.body).toMatchObject({ name: "Flags", filterState: expected });
     }
   );
@@ -2244,7 +2244,7 @@ describe("Presets tab", () => {
 
     const applied = await applyAndWait(server);
     expect(applied.onlyNeverPlayed).toBe(true);
-    expect(presets.summaries()).toEqual(["create Unplayed"]);
+    expect(presets.summaries()).toEqual(["add Unplayed"]);
     expect(presets.writes[0]!.body.filterState).toMatchObject({ onlyNeverPlayed: true, favoritesMode: "off" });
     expect(presets.list.map((preset) => preset.name)).toEqual(["Favorites", "Beach days", "Unplayed"]);
     await waitFor(() => expect(selectedPresetLabel()).toBe("Unplayed"));
@@ -2673,7 +2673,7 @@ describe("presets save answered with 401", () => {
     expect(isOpen()).toBe(true);
     expect(libraryQueries(server)).toHaveLength(queries);
     expect(presetRows()).toEqual(["Favorites", "Unplayed"]);
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/presets/create")));
+    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/presets/add")));
   });
 });
 
@@ -2730,6 +2730,32 @@ describe("preset dropdown, server events, and clear all", () => {
     expect(openNotices()).toEqual([]);
     expect(isOpen()).toBe(true);
     expect(presetRows()).toEqual(["Favorites", "Recent"]);
+  });
+
+  it("a source added, renamed, or removed lists the sources again and keeps the working filter", async () => {
+    let sources = SOURCES;
+    const { page } = await mountFilter([FAVORITES_PRESET], (server) => {
+      server.on("GET", "/api/sources", () => json(sources));
+    });
+    await openDialog();
+    await click(box("Only never played"));
+    const phone = { id: "source-4", displayName: "Phone", rootPath: "E:\\phone", isEnabled: true };
+
+    sources = [...SOURCES, phone];
+    page.stream().emit("sourceAdded", 40, { source: phone });
+    await waitFor(() => expect(box("Phone (E:\\phone)").checked).toBe(true));
+
+    const tablet = { ...phone, displayName: "Tablet" };
+    sources = [...SOURCES, tablet];
+    page.stream().emit("sourceRenamed", 41, { source: tablet });
+    await waitFor(() => expect(box("Tablet (E:\\phone)").checked).toBe(true));
+
+    sources = SOURCES;
+    page.stream().emit("sourceRemoved", 42, { sourceId: "source-4" });
+    await waitFor(() => expect(within(dialog()).queryByLabelText("Tablet (E:\\phone)")).toBeNull());
+    expect(box("Movies (C:\\media\\movies)").checked).toBe(true);
+    expect(box("Only never played").checked).toBe(true);
+    expect(applyShowsChanges()).toBe(true);
   });
 
   it("a tag catalog change's load keeps unsaved preset changes and Apply's changes, with a preset another device added at the end, and Apply then saves them", async () => {
@@ -3664,7 +3690,7 @@ describe("in a profile", () => {
     expect(findDialog('Which profiles show the new preset "Mine"?')).toBeNull();
     expect(presetRows()).toEqual(["Mine"]);
     await apply();
-    await waitFor(() => expect(presets.summaries()).toEqual(["create Mine"]));
+    await waitFor(() => expect(presets.summaries()).toEqual(["add Mine"]));
     expect(presets.writes[0]!.body).not.toHaveProperty("onlyProfileId");
   });
 
@@ -3698,7 +3724,7 @@ describe("in a profile", () => {
     expect(presetRows()).toEqual(["Mine", "Ours"]);
 
     await apply();
-    await waitFor(() => expect(presets.summaries()).toEqual(["create Mine only kids", "create Ours"]));
+    await waitFor(() => expect(presets.summaries()).toEqual(["add Mine only kids", "add Ours"]));
     expect(presets.writes[1]!.body).not.toHaveProperty("onlyProfileId");
   });
 
@@ -3739,7 +3765,7 @@ describe("in a profile", () => {
     await click(showInBox(edit, "Travel"));
     await press(byId("filter-preset-edit-save-btn"));
     await apply();
-    await waitFor(() => expect(presets.summaries().slice(1)).toEqual(["create Mine only default", "visibility preset-3 travel"]));
+    await waitFor(() => expect(presets.summaries().slice(1)).toEqual(["add Mine only default", "visibility preset-3 travel"]));
     expect(applyShowsChanges()).toBe(false);
   });
 

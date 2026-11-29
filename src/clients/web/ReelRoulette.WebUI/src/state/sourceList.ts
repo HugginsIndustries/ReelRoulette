@@ -1,6 +1,10 @@
+import { UnauthorizedError } from "../api/serverRequest";
 import type { FilterSource } from "../filter/filterDialogModel";
+import { failureLine } from "../logging/relayLogLines";
+import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { AppApi } from "./appApi";
 import type { AppStore } from "./appStore";
+import type { ServerConnection } from "./serverConnection";
 
 /**
  * The media sources, every one the server lists, those turned off included, which the Filter tab, the Library tab's
@@ -16,16 +20,24 @@ export interface SourceList {
   loading(): boolean;
 }
 
-export function createSourceList({ store, api }: { store: Pick<AppStore, "sources">; api: Pick<AppApi, "getJson"> }): SourceList {
+export function createSourceList({
+  store,
+  api,
+  connection
+}: {
+  store: Pick<AppStore, "sources">;
+  api: Pick<AppApi, "getJson" | "relayLog">;
+  connection: Pick<ServerConnection, "on">;
+}): SourceList {
   let load: Promise<FilterSource[]> | null = null;
-  return {
+  const list: SourceList = {
     load() {
       load ??= (async () => {
         try {
           const sources = await api.getJson("/api/sources");
-          const list: FilterSource[] = Array.isArray(sources) ? sources : [];
-          store.sources.value = list;
-          return list;
+          const listed: FilterSource[] = Array.isArray(sources) ? sources : [];
+          store.sources.value = listed;
+          return listed;
         } finally {
           load = null;
         }
@@ -36,4 +48,30 @@ export function createSourceList({ store, api }: { store: Pick<AppStore, "source
       return load !== null;
     }
   };
+
+  /** Loads the list again for a burst of events, once it has loaded or while it loads; until then a reader loads it. */
+  async function loadForEvents(): Promise<void> {
+    if (store.sources.peek() === null && load === null) {
+      return;
+    }
+    try {
+      await list.load();
+    } catch (error) {
+      // The store keeps the list it had; a 401's pairing prompt is its only signal.
+      if (!(error instanceof UnauthorizedError)) {
+        void api.relayLog("warn", failureLine("sources=event-load-failed", error));
+      }
+    }
+  }
+  const eventLoads = createCoalescedRefresh(loadForEvents);
+  const requestEventLoad = () => void eventLoads.request();
+  // A source added, renamed, removed, enabled, or disabled, or a resync, which may have missed one, changes the list, so
+  // whatever reads it, such as an open Edit Profile's Sources, follows.
+  connection.on("sourceAdded", requestEventLoad);
+  connection.on("sourceRenamed", requestEventLoad);
+  connection.on("sourceRemoved", requestEventLoad);
+  connection.on("sourceStateChanged", requestEventLoad);
+  connection.on("resyncRequired", requestEventLoad);
+
+  return list;
 }

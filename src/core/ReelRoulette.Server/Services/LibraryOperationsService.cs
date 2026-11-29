@@ -37,19 +37,16 @@ public sealed class LibraryOperationsService
     private readonly ServerLogService _serverLog;
     private readonly ILogger<LibraryOperationsService> _logger;
     private readonly LibraryCatalogHost _catalog;
-    private readonly Func<string, IReadOnlyList<string>> _enumerateFiles;
 
     public LibraryOperationsService(
         LibraryCatalogHost catalog,
         ILogger<LibraryOperationsService>? logger = null,
-        string? appDataPathOverride = null,
-        Func<string, IReadOnlyList<string>>? enumerateMediaFiles = null)
+        string? appDataPathOverride = null)
     {
         _logger = logger ?? NullLogger<LibraryOperationsService>.Instance;
         var appData = appDataPathOverride ?? ServerDataPaths.DataDirectory();
         _serverLog = new ServerLogService(appData, _logger);
         _catalog = catalog;
-        _enumerateFiles = enumerateMediaFiles ?? EnumerateAllFiles;
     }
 
     public void WriteCatalogCheckpoint(string destinationPath)
@@ -64,53 +61,6 @@ public sealed class LibraryOperationsService
             _serverLog.Append("error", "Catalog checkpoint failed: " + ex.Message);
             throw;
         }
-    }
-
-    public SourceImportResponse ImportSource(SourceImportRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.RootPath))
-        {
-            return new SourceImportResponse { Accepted = false, Message = "rootPath is required." };
-        }
-
-        var rootPath = LibrarySourcePath.NormalizeRootPath(request.RootPath);
-        if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
-        {
-            return new SourceImportResponse { Accepted = false, Message = $"Directory not found: {rootPath}" };
-        }
-
-        var files = new List<CatalogSourceImportFile>();
-        foreach (var filePath in _enumerateFiles(rootPath))
-        {
-            if (!SupportedMediaExtensions.IsSupportedExtension(Path.GetExtension(filePath)))
-            {
-                continue;
-            }
-
-            files.Add(new CatalogSourceImportFile(
-                filePath,
-                GetRelativePath(rootPath, filePath),
-                Path.GetFileName(filePath),
-                ResolveMediaType(filePath)));
-        }
-
-        CatalogSourceImportResult imported;
-        lock (_lock)
-        {
-            imported = _catalog.Session.ImportSourceFolder(rootPath, request.DisplayName, files);
-        }
-
-        _serverLog.Append(
-            "info",
-            $"Source import root={rootPath} imported={imported.ImportedCount} updated={imported.UpdatedCount}.");
-        return new SourceImportResponse
-        {
-            Accepted = true,
-            ImportedCount = imported.ImportedCount,
-            UpdatedCount = imported.UpdatedCount,
-            SourceId = imported.SourceId,
-            Message = "Import completed."
-        };
     }
 
     public JsonObject? ReadLibraryItem(string? identifier)
@@ -936,15 +886,6 @@ public sealed class LibraryOperationsService
         error = $"sortMode must be {string.Join(", ", names[..^1])}, or {names[^1]}";
         return false;
     }
-
-    private static IReadOnlyList<string> EnumerateAllFiles(string rootPath) =>
-        Directory.GetFiles(rootPath, "*", SearchOption.AllDirectories);
-
-    private static int ResolveMediaType(string filePath) =>
-        SupportedMediaExtensions.IsVideoExtension(Path.GetExtension(filePath)) ? 0 : 1;
-
-    private static string GetRelativePath(string rootPath, string fullPath) =>
-        ReelRoulette.Core.Storage.LibraryRelativePath.GetRelativePath(rootPath, fullPath);
 
     private static bool IsReadyFingerprint(CatalogDuplicateScanItem item) =>
         item.FingerprintStatus == 1 && !string.IsNullOrWhiteSpace(item.Fingerprint);

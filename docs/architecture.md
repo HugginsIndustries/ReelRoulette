@@ -141,7 +141,7 @@ Reconnect and recovery:
 - One check decides what counts as localhost: a direct connection from the server machine. A request through a reverse proxy never counts, even from a proxy on the server machine, and the server takes the client's address, scheme, and host only from a proxy that connects from loopback.
 - Pairing covers `/api` routes only, so the WebUI's files and runtime config load before a device is paired.
 - The control plane trusts localhost and requires the control token from every other address. The token is generated on first start and kept in `core-settings.json`. A control session also authorizes API requests, so the Operator works from another machine once the token is entered.
-- The two `/api` routes that delete files, `POST /api/library/delete-files` and `POST /api/duplicates/apply`, also take the control plane's check, after pairing. A caller it refuses gets 403 with `control_token_required`, not 401, since the WebUI reads every 401 as a device that needs pairing.
+- The `/api` routes for admin actions, the two that delete files, `POST /api/library/delete-files` and `POST /api/duplicates/apply`, and every source route but `GET /api/sources`, also take the control plane's check, after pairing. A caller it refuses gets 403 with `control_token_required`, not 401, since the WebUI reads every 401 as a device that needs pairing.
 - `GET /control/access` answers 204 to a caller the control check accepts, so the WebUI asks for the control token, in its control-token prompt on `POST /control/pair`, only when the server wants it, before an admin action such as Delete files…. Its requests to `/control` routes, and pairing's, go around the reading of a 401 as pairing (`requestAroundPairing` in `appApi.ts`).
 
 ## Control Plane and Operator Surface
@@ -155,7 +155,7 @@ Control-plane endpoints under `/control/*` provide:
 
 Operator UI is an operational surface and does not own domain logic.
 
-- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the same control routes for everything the Operator page does, its logs through the Log Viewer, and `GET /api/web-runtime/settings` for web access, and also owns no domain logic.
+- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the same control routes for everything the Operator page does, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, and the source routes and `POST /api/refresh/start` for its Sources card, and also owns no domain logic.
   - It opens behind `GET /control/access`, asking for the control token from another machine, and reads the server's status while it shows.
   - The Operator page stays until the recovery page replaces it.
 

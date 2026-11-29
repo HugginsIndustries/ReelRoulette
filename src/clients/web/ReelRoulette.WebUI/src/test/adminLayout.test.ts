@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ADMIN_LAYOUT_KEY, createAdminLayout, RESET_LAYOUT_MESSAGE } from "../admin/adminLayout";
+import { ADMIN_CARD_ORDER, ADMIN_LAYOUT_KEY, createAdminLayout, RESET_LAYOUT_MESSAGE } from "../admin/adminLayout";
 import { createSettings } from "../settings/settings";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
@@ -17,22 +17,33 @@ describe("admin layout", () => {
   it("starts as the default, with each list card's default height", () => {
     const { layout } = setup();
     expect(layout.columns.value).toBeNull();
-    expect(layout.heights.value).toEqual({ testing: 17 });
+    expect(layout.heights.value).toEqual({ sources: 25, testing: 17 });
     expect(layout.editing.value).toBe(false);
+  });
+
+  it("has Sources in its default order before the Testing suite", () => {
+    expect(ADMIN_CARD_ORDER.indexOf("sources")).toBeGreaterThan(-1);
+    expect(ADMIN_CARD_ORDER.indexOf("sources")).toBeLessThan(ADMIN_CARD_ORDER.indexOf("testing"));
+  });
+
+  it("places Sources, in a layout saved before it, after the card before it in the default order, at its default height", () => {
+    const { layout } = setup({ columns: [["server", "web"], ["control", "testing"]], heights: { testing: 22 } });
+    expect(layout.columns.value).toEqual([["server", "web"], ["control", "sources", "testing"]]);
+    expect(layout.heights.value).toEqual({ sources: 25, testing: 22 });
   });
 
   it("keeps the columns and heights it saves on the device, which the next page load reads", () => {
     const { storage, device, dialogs, layout } = setup();
-    layout.save([["web", "server"], ["control", "testing"]], { testing: 22 });
-    expect(JSON.parse(storage.values.get(KEY)!)).toEqual({ columns: [["web", "server"], ["control", "testing"]], heights: { testing: 22 } });
+    layout.save([["web", "server"], ["control", "sources", "testing"]], { sources: 25, testing: 22 });
+    expect(JSON.parse(storage.values.get(KEY)!)).toEqual({ columns: [["web", "server"], ["control", "sources", "testing"]], heights: { sources: 25, testing: 22 } });
 
     const again = createAdminLayout({ device, dialogs });
-    expect(again.columns.value).toEqual([["web", "server"], ["control", "testing"]]);
-    expect(again.heights.value).toEqual({ testing: 22 });
+    expect(again.columns.value).toEqual([["web", "server"], ["control", "sources", "testing"]]);
+    expect(again.heights.value).toEqual({ sources: 25, testing: 22 });
   });
 
   it("reads a height that isn't a whole number of steps as the default", () => {
-    expect(setup({ columns: [["server", "web", "control", "testing"]], heights: { testing: 2.5 } }).layout.heights.value).toEqual({ testing: 17 });
+    expect(setup({ columns: [["server", "web", "control", "testing"]], heights: { testing: 2.5 } }).layout.heights.value).toEqual({ sources: 25, testing: 17 });
   });
 
   it("asks before Reset Layout, and on Reset goes back to the default", async () => {
@@ -40,14 +51,14 @@ describe("admin layout", () => {
     await layout.reset();
     expect(dialogs.confirm).toHaveBeenCalledWith({ message: RESET_LAYOUT_MESSAGE, confirmLabel: "Reset", danger: true });
     expect(layout.columns.value).toBeNull();
-    expect(layout.heights.value).toEqual({ testing: 17 });
+    expect(layout.heights.value).toEqual({ sources: 25, testing: 17 });
     expect(storage.values.get(KEY)).toBe("null");
   });
 
   it("keeps the layout when Reset Layout is cancelled", async () => {
-    const { layout } = setup({ columns: [["server", "web", "control", "testing"]] }, false);
+    const { layout } = setup({ columns: [["server", "web", "control", "sources", "testing"]] }, false);
     await layout.reset();
-    expect(layout.columns.value).toEqual([["server", "web", "control", "testing"]]);
+    expect(layout.columns.value).toEqual([["server", "web", "control", "sources", "testing"]]);
   });
 
   it("goes with Reset this device's settings", async () => {

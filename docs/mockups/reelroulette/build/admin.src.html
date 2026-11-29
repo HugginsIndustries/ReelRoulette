@@ -65,7 +65,6 @@
 .admin-overlay .events.card-fill { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; overflow: hidden; }
 .admin-overlay .events > div { display: flex; flex-direction: column; min-height: 0; }
 .admin-overlay .events .logbox { flex: 1 1 0; min-height: 0; }
-.admin-overlay .switch { width: 40px; height: 22px; }
 
 /* Edit Layout: each card moves by dragging it, its contents dimmed and out of reach, and a card whose list grows
    resizes by its bottom edge. On a touch screen a card lifts after a short hold, so a swipe still scrolls. */
@@ -593,8 +592,11 @@ const adminOverlay = (() => {
     if (result === "none") showRefreshLine("No refresh since the server started.");
     else showRefreshLine(`Last refresh ${result} ${whenText(time)} · ${result === "failed" ? REFRESH_FAILED : refreshSummary()}`);
   }
+  // The Sources card's Refresh Sources starts the same refresh, so it waits the same way.
   function renderRefreshNow() {
-    setReason($("refresh-now"), noLibrary() ? "Running without a library." : refreshRunning ? "A refresh is running." : null);
+    const reason = noLibrary() ? "Running without a library." : refreshRunning ? "A refresh is running." : null;
+    setReason($("refresh-now"), reason);
+    setReason($("sources-refresh"), reason);
   }
   // The refresh is the main page's, which its Mockup tab's Lasting states starts too, and it ends as the Mockup tab
   // picks. The card follows each step and the end.
@@ -762,17 +764,15 @@ const adminOverlay = (() => {
     SOURCES.forEach((source) => {
       const row = document.createElement("div");
       row.className = "list-row";
+      row.dataset.path = source.path;
       const toggle = document.createElement("label");
       toggle.className = "check";
       toggle.title = source.enabled ? "Enabled" : "Disabled";
-      toggle.innerHTML = '<input type="checkbox" class="switch">';
+      toggle.innerHTML = '<input type="checkbox">';
       const box = toggle.querySelector("input");
       box.checked = source.enabled;
       box.setAttribute("aria-label", `Enable ${source.name}`);
-      box.addEventListener("change", () => {
-        source.enabled = box.checked;
-        status(`${source.name} ${source.enabled ? "enabled" : "disabled"}. ReelRoulette updates the library everywhere it's open.`);
-      });
+      box.addEventListener("change", () => setSourceEnabled(source, box.checked));
       const info = document.createElement("div");
       info.className = "grow";
       info.innerHTML = '<div class="name"></div><div class="sub"></div><div class="sub"></div>';
@@ -785,33 +785,58 @@ const adminOverlay = (() => {
       edit.title = "Edit source";
       edit.setAttribute("aria-label", `Edit source ${source.name}`);
       edit.append(iconSpan("edit_note"));
-      edit.addEventListener("click", () => nameDialog({
-        title: "Edit Source",
-        label: "Source Name",
-        value: source.name,
-        check: (value) => {
-          const name = value.trim();
-          if (!name) return { empty: true };
-          return SOURCES.some((other) => other !== source && other.name.toLowerCase() === name.toLowerCase()) ? { message: "Use a name no other source has." } : null;
-        },
-        onSave: (name) => {
-          source.name = name;
-          renderSources();
-          status("Source renamed.");
-        },
-        deleteLabel: "Remove",
-        deleteMessage: () => `Remove the source "${source.name}"? Its items leave the library; its files stay on disk.`,
-        onDelete: () => {
-          SOURCES.splice(SOURCES.indexOf(source), 1);
-          renderSources();
-          status("Source removed. ReelRoulette updates the library everywhere it's open.");
-        }
-      }));
+      edit.addEventListener("click", () => editSource(source));
       row.append(toggle, info, edit);
       list.append(row);
     });
     sourceField.update();
   }
+  function editSource(source) {
+    nameDialog({
+      title: "Edit Source",
+      label: "Source Name",
+      value: source.name,
+      check: (value) => {
+        const name = value.trim();
+        if (!name) return { empty: true };
+        return SOURCES.some((other) => other !== source && other.name.toLowerCase() === name.toLowerCase()) ? { message: "Use a name no other source has." } : null;
+      },
+      onSave: (name) => {
+        source.name = name;
+        renderSources();
+        status("Source renamed.");
+      },
+      deleteLabel: "Remove",
+      deleteMessage: () => sourceRemoveMessage(source),
+      onDelete: () => removeSource(source)
+    });
+  }
+  function setSourceEnabled(source, enabled) {
+    source.enabled = enabled;
+    renderSources();
+    status(`${source.name} ${enabled ? "enabled" : "disabled"}. ReelRoulette updates the library everywhere it's open.`);
+  }
+  const sourceRemoveMessage = (source) => `Remove the source "${source.name}"? Its items leave the library; its files stay on disk.`;
+  function removeSource(source) {
+    SOURCES.splice(SOURCES.indexOf(source), 1);
+    renderSources();
+    status("Source removed. ReelRoulette updates the library everywhere it's open.");
+  }
+  // A source row's menu, as a preset's and a profile's: Enable or Disable, as its switch does, then Edit… and Remove…, as
+  // its Edit button and Edit Source's Remove do, Remove asking the same question first.
+  contextMenu.add("#source-list .list-row", (row) => {
+    const source = SOURCES.find((entry) => entry.path === row.dataset.path);
+    if (!source) return null;
+    return [
+      [menuItem(source.enabled ? "visibility_off" : "visibility", source.enabled ? "Disable" : "Enable", () => setSourceEnabled(source, !source.enabled))],
+      [
+        menuItem("edit_note", "Edit…", () => editSource(source)),
+        menuItem("remove", "Remove…", async () => {
+          if (await confirmDialog({ message: sourceRemoveMessage(source), confirmLabel: "Remove", danger: true })) removeSource(source);
+        }, { danger: true })
+      ]
+    ];
+  });
   const sourceField = new ValidatedField($("source-path"), (value) => {
     const path = value.trim();
     if (!path) return { empty: true };
@@ -824,6 +849,8 @@ const adminOverlay = (() => {
     if (outer) return { message: `That folder is inside the source "${outer.name}".` };
     const inner = SOURCES.find((source) => source.path.startsWith(`${folder}/`));
     if (inner) return { message: `That folder contains the source "${inner.name}".` };
+    // The server then checks that the folder is there; the mockup's server has folders only under /media and /mnt.
+    if (!/^\/(media|mnt)(\/|$)/.test(folder)) return { message: "No folder on the server has that path." };
     return null;
   });
   // Add Source sits beside the path, so any problem in it disables Add Source, and the field's icon says why.

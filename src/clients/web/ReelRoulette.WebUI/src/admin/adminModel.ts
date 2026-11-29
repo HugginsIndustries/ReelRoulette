@@ -1,3 +1,4 @@
+import { countText } from "../text/countText";
 import { clockText, whenText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
@@ -7,6 +8,7 @@ type ServerUpdatePhase = components["schemas"]["ServerUpdatePhase"];
 type SseClientInfoSnapshot = components["schemas"]["SseClientInfoSnapshot"];
 type ApiEventTelemetryEntry = components["schemas"]["ApiEventTelemetryEntry"];
 type LibraryStatsResponse = components["schemas"]["LibraryStatsResponse"];
+type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
 type LibraryState = NonNullable<components["schemas"]["ControlStatusResponse"]["libraryState"]>;
 
 // ---- Updates ----
@@ -104,6 +106,44 @@ export function libraryLine(state: LibraryState, stats: LibraryStatsResponse | n
   if (!stats) return "";
   const sources = stats.sources.filter((source) => source.isEnabled).length;
   return `${stats.global.totalMedia.toLocaleString()} ${stats.global.totalMedia === 1 ? "item" : "items"} in ${sources} ${sources === 1 ? "source" : "sources"}`;
+}
+
+// ---- Sources ----
+
+/** How long the path typed in Add a folder on the server rests before the server checks it. */
+export const SOURCE_PATH_CHECK_MS = 300;
+
+/** Why Refresh Sources can't be used while a refresh runs, which it would only cancel and start again. */
+export const REFRESH_RUNNING_REASON = "A refresh is running.";
+
+/** A source's name: the one stored, or, as the server sends when none is, its folder's. */
+export function sourceName(source: Pick<SourceStatsResponse, "displayName" | "rootPath">): string {
+  return source.displayName?.trim() || source.rootPath;
+}
+
+/**
+ * A source row's statistics, as the desktop dialog showed them: its items, videos and photos, total duration in whole
+ * hours, and videos with and without audio, the numbers grouped as the device writes numbers.
+ */
+export function sourceStatsLine(source: SourceStatsResponse): string {
+  const hours = Math.round(source.totalDurationSeconds / 3600);
+  return (
+    `${source.totalMedia.toLocaleString()} media: ${countText(source.totalVideos, "video")}, ${countText(source.totalPhotos, "photo")}` +
+    ` · ${hours.toLocaleString()} h · ${source.videosWithAudio.toLocaleString()} with audio, ${source.videosWithoutAudio.toLocaleString()} without`
+  );
+}
+
+/** Edit Source's name: empty disables Save without a flag, and a name another source has, ignoring case, is flagged. */
+export function sourceNameProblem(name: string, sourceId: string, sources: readonly SourceStatsResponse[]): FieldProblem | null {
+  const text = name.trim();
+  if (!text) return EMPTY_FIELD;
+  const taken = sources.some((other) => other.sourceId !== sourceId && sourceName(other).toLowerCase() === text.toLowerCase());
+  return taken ? { message: "Use a name no other source has." } : null;
+}
+
+/** The question Edit Source's Remove and a row's Remove… ask first, since the source's files stay on disk. */
+export function removeSourceMessage(name: string): string {
+  return `Remove the source "${name}"? Its items leave the library; its files stay on disk.`;
 }
 
 // ---- Connected clients and API events ----

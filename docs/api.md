@@ -133,11 +133,11 @@ Reconnect/resync behavior:
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
 - WebUI player: on `resyncRequired`, it forgets the favorite and blacklist it kept for items and reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each play answer of a history step brings its item's flags and rating.
 - Each refresh stage publishes `refreshStatusChanged` as it starts, as the run's `currentStage`, then its progress at most every 500 ms, except the source stage, which publishes as it reaches each source and every 25 new files it fingerprints; each stage's completion event is always published.
-- WebUI Library tab: `resyncRequired` reloads the loaded list-query window whether the tab is shown or hidden. Favorite, blacklist, playback, tag, and rating updates patch that window or reload it the same way, and an event for many items, such as `bulkItemStateChanged`, patches every loaded tile it names or reloads the window once. `itemsRemoved` reloads the window once.
+- WebUI Library tab: `resyncRequired` and the four source events reload the loaded list-query window whether the tab is shown or hidden, keeping its scroll position. The source events', `refreshCompleted`'s, and `itemsRemoved`'s reloads go through one coalesced reload, one in flight at a time, and `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled. Favorite, blacklist, playback, tag, and rating updates patch that window or reload it the same way, and an event for many items, such as `bulkItemStateChanged`, patches every loaded tile it names or reloads the window once. `itemsRemoved` reloads the window once.
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
   - The WebUI tells another device's changes from its own by `clientId`, a missing one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
   - When another device changes the filter of the preset the page has applied unchanged, or a resync finds it changed, the page applies the new filter.
-- WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceStateChanged`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. `sourceStateChanged` is published only when a source is enabled or disabled.
+- WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
 - WebUI profiles: `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Stats tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
 - WebUI Stats tab and loudness baseline: `sourceStateChanged` loads the Stats tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
@@ -158,8 +158,9 @@ Reconnect/resync behavior:
 - `bulkItemRatingChanged`, from `POST /api/bulk/rating`, includes `rating`, the rating the request set in stars or null for none, `count`, `items`, the ones whose rating changed, each with `itemId`, `sourceId`, `rating`, and `previousRating`, and `clientId`, published once for the request when `count` is above 0.
   - The WebUI applies it as it applies `itemRatingChanged` to each item, and another client pops up one message for the batch, such as "Rated 3 items 3.5 stars on another device".
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
-- `profilesChanged`, from each profile create, update, and delete, each visibility write, and each tag, category, or preset write that changes what a profile hides, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
-- `itemsRemoved`, from `POST /api/library/delete-files` and `POST /api/duplicates/apply`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Stats tab, and the library's loudness baseline once.
+- `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
+- `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Stats tab, and the library's loudness baseline once.
+- `sourceAdded` and `sourceRenamed` include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
 - `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to. The WebUI matches tiles and its own saves by them.
 - The WebUI matches every item event to loaded tiles and the playing item by item id only, so two files whose paths differ only in case stay apart. It names items by id in favorite, blacklist, rating, record-playback, and tag-editor requests.
 
@@ -202,13 +203,13 @@ Reconnect/resync behavior:
 ### Library, playback, presets, sources
 
 - `GET /api/presets`
-- `POST /api/presets/create`
+- `POST /api/presets/add`
 - `POST /api/presets/{presetId}/update`
 - `POST /api/presets/{presetId}/rename`
 - `POST /api/presets/reorder`
 - `POST /api/presets/{presetId}/delete`
 - `GET /api/profiles`
-- `POST /api/profiles/create`
+- `POST /api/profiles/add`
 - `POST /api/profiles/{profileId}/update`
 - `POST /api/profiles/{profileId}/delete`
 - `POST /api/profiles/visibility`
@@ -218,18 +219,31 @@ Reconnect/resync behavior:
 - `POST /api/play/{itemId}`
 - `POST /api/show-in-file-manager/{itemId}`
 - `GET /api/sources`
-- `POST /api/sources/import`
+- `POST /api/sources/check-path`
+- `POST /api/sources/add`
+- `POST /api/sources/{sourceId}/rename`
 - `POST /api/sources/{sourceId}/enabled`
+- `POST /api/sources/{sourceId}/remove`
 
-#### Source import
+#### Sources
 
-- `POST /api/sources/import` trims trailing directory separators on `rootPath` before persist/match (Windows drive roots such as `D:\` stay a volume root, not `D:`), defaults `displayName` to the last path segment when the request name is blank, and treats slash-variants of the same folder as one source.
-- The import enumerates the folder before it takes the catalog lock, then inserts new items and updates existing ones in one transaction.
-- It matches an existing item by path and keeps that item's id, tags, favorite, blacklist, and playback stats.
-- It does not remove items that are missing on disk.
-- `GET /api/sources` and `GET /api/library/stats` return that derived folder name when stored `displayName` is empty; they do not write the derived name into the catalog.
-- `GET /api/sources` and `POST /api/sources/{sourceId}/enabled` read catalog rows, so a newly imported source is listed and can be enabled or disabled without a restart.
-- Setting the flag a source already has does not publish `sourceStateChanged`.
+- Every source route but `GET /api/sources` is an admin action, accepted by the `/control` routes' check, so from another machine only with a control session or the control token; any other caller gets **403** with `control_token_required` and "Managing sources is an admin action, which needs the server's control token.", and `last.log` a warning naming the action and the address.
+- `POST /api/sources/check-path` (`{ rootPath }`) answers `{ message }`, why the typed folder can't be added, as a sentence for the user, or no message when it can.
+  - The folder must be a full path, a folder on the server, and not a source already, inside one, or holding one, since a refresh compares a file only with its own source's files and would give a shared file a second item.
+  - Paths are trimmed and compared ignoring case and trailing separators, with `.` and `..` resolved, and on Windows either slash; Windows drive roots such as `D:\` stay a volume root.
+  - A source whose folder is missing, such as an unmounted share, is still named as a source.
+- `POST /api/sources/add` (`{ rootPath }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, named after its folder, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, folder, and name, and starts a refresh, which is how its files enter the library.
+  - A refresh that runs is canceled and starts again once it has stopped, as the refresh pipeline section describes.
+  - A new source joins only the profiles that follow all sources.
+- `POST /api/sources/{sourceId}/rename` (`{ displayName }`) answers with the source and publishes `sourceRenamed` when the name changed; an empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused, since the admin section's validation keeps it from being sent.
+- `POST /api/sources/{sourceId}/enabled` (`{ isEnabled }`) answers with the source and publishes `sourceStateChanged` when the state changed.
+- `POST /api/sources/{sourceId}/remove` removes the source, its items with their tags, and the source from every profile's chosen sources, in one write; the files stay on disk, and a removed item's JPEG goes when the next thumbnail stage completes.
+  - It publishes `itemsRemoved` for the items, or `resyncRequired` in its place past 1,000, `sourceRemoved`, and `profilesChanged` when a chosen list named the source, and writes a `last.log` line with the item and profile counts.
+  - A refresh that runs is canceled and starts again without the source, since it read the source list at its start and would otherwise walk the removed folder and add its files back.
+  - The refresh inserts a file it found only while its source still exists, checked in the same statement, so a file it was inserting as the source went gets no item.
+  - A filter or preset naming the removed source keeps the id, so one naming only removed sources finds nothing.
+- Rename, enable, and remove answer **404** with "That source is no longer in the library." for an id no source has, matched ignoring case; each change that succeeds writes a `last.log` line.
+- `GET /api/sources` and `GET /api/library/stats` return the folder name when the stored `displayName` is empty; they do not write it into the catalog.
 
 #### Random playback filter payload
 
@@ -301,7 +315,6 @@ Reconnect/resync behavior:
 
 - `addedRange` keeps items whose date added falls in a range, and `createdRange` items whose date created, the file's modified time, does; the two can be used together.
 - An item's date added is when the source stage of the refresh that found its file started, or its modified time for a file the library held before the catalog recorded dates added.
-- Items `POST /api/sources/import` inserts have none.
 - Each field is a preset, `last7Days`, `last30Days`, `last90Days`, or `thisYear`, read in any case, or a custom range, `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }`.
 - A filter holds the choice, never resolved dates, so a preset holding `last30Days` always means the last 30 days.
 - The server resolves a range each time it filters, in its own time zone and to whole days: `last7Days` is today and the 6 days before it, `last30Days` and `last90Days` likewise, `thisYear` is 1 January to 31 December, and a custom range covers its first and last days.
@@ -312,7 +325,7 @@ Reconnect/resync behavior:
 #### Presets
 
 - Each preset has an id of its own, kept across renames, which `GET /api/presets` returns, the per-preset routes take in their path, and `presetCatalogChanged` carries.
-- `POST /api/presets/create` (`{ name, filterState, clientId? }`) adds a preset after every other one, with a new id, `POST /api/presets/{presetId}/update` (`{ filterState, clientId? }`) replaces its filter, and `POST /api/presets/{presetId}/rename` (`{ name, clientId? }`) renames it, each answering with the preset as written (`PresetResponse`).
+- `POST /api/presets/add` (`{ name, filterState, clientId? }`) adds a preset after every other one, with a new id, `POST /api/presets/{presetId}/update` (`{ filterState, clientId? }`) replaces its filter, and `POST /api/presets/{presetId}/rename` (`{ name, clientId? }`) renames it, each answering with the preset as written (`PresetResponse`).
 - `POST /api/presets/reorder` (`{ presetIds, clientId? }`) takes every preset's id once, in the new order, and changes nothing else, and `POST /api/presets/{presetId}/delete` (an optional `{ clientId? }`) deletes one; both answer 200 with no body.
 - Names are trimmed.
 - No preset may hold the default filter (**400**), another preset's filter by the comparison above (**409**, with `error` naming that preset), or another preset's name, ignoring case (**409**); a preset keeps its own filter and may take its own name in another case.
@@ -321,7 +334,7 @@ Reconnect/resync behavior:
 - Each write publishes `presetCatalogChanged` with the preset's id, or a null `presetId` for a reorder, and the request's `clientId`, so a client can tell its own change from another device's.
 - The WebUI's Filter tab saves each preset it changed with these routes, one at a time: deletes, then renames, then filter updates, then new presets, then one reorder, with each rename after the one that frees its name and each update after the one that frees its filter, so none is refused for a name or filter another of its own changes gives up.
 - Changes that would have presets take each other's names or filters, in a loop, can't be sent in any order, so the tab doesn't send them.
-- `POST /api/presets/create` takes an optional `onlyProfileId`, for "Only this profile", as the visibility section below describes.
+- `POST /api/presets/add` takes an optional `onlyProfileId`, for "Only this profile", as the visibility section below describes.
 - `POST /api/presets/{presetId}/update` takes an optional `profileId`, the profile the update is made in: the preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source the profile hides, decided one at a time.
   - An empty source list, stored or posted, means every source, and a result naming every source in the catalog, turned on or off, is stored as an empty list; sources are stored as posted when the profile hides none.
   - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
@@ -336,7 +349,7 @@ Reconnect/resync behavior:
 - `GET /api/profiles` answers `ProfileListResponse`: `profiles`, each a `ProfileResponse`, in the order they were added, so the default profile comes first, and `newProfiles`, what a profile added later would hide (see Visibility below).
   - A `ProfileResponse` has `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, `defaultFilter`, a filter state, or null for the built-in default filter, and `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides.
 - The default profile, `"Main"` in `#ef7f22` in a new library, always shows every source and can't be deleted; its name, color, and default filter change like any profile's.
-- `POST /api/profiles/create` (`{ name, color, followsAllSources?, sourceIds?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
+- `POST /api/profiles/add` (`{ name, color, followsAllSources?, sourceIds?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
 - `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
 - `POST /api/profiles/{profileId}/delete` (an optional `{ clientId? }`) deletes the profile and its chosen list, answering 200 with no body.
 - Names are trimmed, a name another profile has, ignoring case, is **409** with `error` naming it, and a profile may take its own name in another case.
@@ -355,7 +368,7 @@ Reconnect/resync behavior:
 - Each tag, category, and preset shows either in every profile or only in some, and the default profile shows them all.
 - It is kept as whether new profiles show it and which profiles differ from that, so a profile added later shows what new profiles show, and hiding one that new profiles show in one profile leaves it shown in profiles added later.
 - A profile hides a tag in a category it hides, and its `hiddenTags` lists only the tags it hides by their own visibility.
-- `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/create` take an optional `onlyProfileId`, for "Only this profile": a new tag, category, or preset then shows only in that profile and the default one, and the route publishes `profilesChanged` too.
+- `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` take an optional `onlyProfileId`, for "Only this profile": a new tag, category, or preset then shows only in that profile and the default one, and the route publishes `profilesChanged` too.
   - The default profile's id, or one the library doesn't have, shows it only in the default profile.
   - Without one, as for a tag Auto Tag applies or a tag added to a file by a new name, it shows in every profile.
 - `POST /api/profiles/visibility` (`{ kind, id, showsInNewProfiles, profileIds?, clientId? }`) sets a tag's, category's, or preset's visibility: `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
@@ -555,7 +568,6 @@ Reconnect/resync behavior:
   - Source refresh still adds, removes, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
   - In that last case, `last.log` gets a warning naming the folder, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
   - The list starts empty with each run.
-  - Folder import still leaves missing files until refresh.
 - The loudness stage measures each video's integrated loudness and true peak with ffmpeg's `ebur128` filter, one video at a time, so a scan over a network share leaves room for playback from it.
   - A value the scan doesn't measure is stored as none, and a track it measures as digital silence, at the −70 LUFS floor with a `-inf` peak, counts as no audio, the same as a file without an audio track, in the audio filter, the library stats, and the baseline.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.
@@ -574,7 +586,11 @@ Reconnect/resync behavior:
   - JPEG files stay in the local thumbnail directory.
 - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap. A shorter backup gap applies on the next catalog save.
 - A run that fails sets `failed` and `completedUtc`, and keeps `currentStage` at the stage it stopped in, which the WebUI names in its failed line. The exception, which can name a file, goes only to `last.log`, as an error line with the stage. A cancelled run, such as one that shutdown stops, sets neither `failed` nor `completedUtc`.
-- `POST /api/refresh/start` rejects overlap (`409`).
+- Each run has a cancellation of its own, linked to the server's shutdown.
+  - Adding or removing a source cancels a running run and starts a `manual` run once the canceled one has stopped, on the same task, so the canceled run's end never writes over the new run's status; `last.log` gets "Library refresh run={runId} canceled: a source was added. A new run starts once it stops." (or removed).
+  - A canceled run keeps what it already wrote, and ends as shutdown's cancel does.
+  - A run notices a cancel between files and stages, so it can lag by a source's folder walk or one file's hash.
+- `POST /api/refresh/start` rejects overlap with `409` and "A refresh is already running."
 - `GET /api/refresh/status` + SSE events provide projection state.
 - The refresh status (`RefreshStatusSnapshot`) sends every field on every status:
   - `isRunning`, `runId`, `trigger` (`manual` or `auto`), `startedUtc`, `completedUtc`, `failed`, and `keptSources`.

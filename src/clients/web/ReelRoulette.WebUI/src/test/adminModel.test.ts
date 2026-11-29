@@ -8,8 +8,12 @@ import {
   libraryLine,
   osFromUserAgent,
   portProblem,
+  removeSourceMessage,
   runningForText,
   sharedTokenProblem,
+  sourceName,
+  sourceNameProblem,
+  sourceStatsLine,
   updateView
 } from "../admin/adminModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
@@ -140,5 +144,49 @@ describe("admin settings fields", () => {
     expect(sharedTokenProblem("b7e1", true)).toBeNull();
     expect(controlTokenProblem("  ")).toBe(EMPTY_FIELD);
     expect(controlTokenProblem("x")).toBeNull();
+  });
+});
+
+describe("admin sources", () => {
+  const source = (overrides: Record<string, unknown>) =>
+    ({
+      sourceId: "s1",
+      rootPath: "/media/videos",
+      displayName: "Videos",
+      isEnabled: true,
+      totalVideos: 0,
+      totalPhotos: 0,
+      totalMedia: 0,
+      videosWithAudio: 0,
+      videosWithoutAudio: 0,
+      totalDurationSeconds: 0,
+      averageDurationSeconds: null,
+      ...overrides
+    }) as never;
+
+  it("words a source's statistics, its numbers grouped as the device writes them and its duration in whole hours", () => {
+    const videos = source({ totalMedia: 17423, totalVideos: 17423, totalPhotos: 0, videosWithAudio: 16890, videosWithoutAudio: 533, totalDurationSeconds: 2140.4 * 3600 });
+    expect(sourceStatsLine(videos)).toBe(
+      `${(17423).toLocaleString()} media: ${(17423).toLocaleString()} videos, 0 photos · ${(2140).toLocaleString()} h · ${(16890).toLocaleString()} with audio, 533 without`
+    );
+    // Half an hour and more rounds up; one video or photo is counted in the singular.
+    expect(sourceStatsLine(source({ totalMedia: 2, totalVideos: 1, totalPhotos: 1, videosWithAudio: 1, totalDurationSeconds: 1800 }))).toBe("2 media: 1 video, 1 photo · 1 h · 1 with audio, 0 without");
+  });
+
+  it("names a source by its stored name, or its folder without one", () => {
+    expect(sourceName(source({}))).toBe("Videos");
+    expect(sourceName(source({ displayName: null }))).toBe("/media/videos");
+  });
+
+  it("flags an Edit Source name another source has, ignoring case, and leaves an empty name unflagged", () => {
+    const sources = [source({}), source({ sourceId: "s2", rootPath: "/media/phone", displayName: "Phone backup" })];
+    expect(sourceNameProblem(" phone BACKUP ", "s1", sources)).toEqual({ message: "Use a name no other source has." });
+    expect(sourceNameProblem("VIDEOS", "s1", sources)).toBeNull();
+    expect(sourceNameProblem("Films", "s1", sources)).toBeNull();
+    expect(sourceNameProblem("  ", "s1", sources)).toBe(EMPTY_FIELD);
+  });
+
+  it("asks before removing a source, saying its files stay on disk", () => {
+    expect(removeSourceMessage("Videos")).toBe('Remove the source "Videos"? Its items leave the library; its files stay on disk.');
   });
 });

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
+import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import type { RefreshKeptSource } from "../../types/serverContracts";
 import { refreshStatus } from "../refreshStatus";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
@@ -320,6 +321,16 @@ async function scrollGridTo(top: number): Promise<void> {
   const scroller = gridScroll();
   scroller.scrollTop = top;
   fireEvent.scroll(scroller);
+  await flush();
+}
+
+/** Lets the one reload a burst of server events asks for gather the burst and arrive, with real or fake timers. */
+async function gathered(): Promise<void> {
+  if (vi.isFakeTimers()) {
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+  } else {
+    await new Promise<void>((resolve) => setTimeout(resolve, REFRESH_GATHER_MS));
+  }
   await flush();
 }
 
@@ -852,7 +863,7 @@ describe("fill on scroll", () => {
 
     library.holding = true;
     page.stream().emit("refreshStatusChanged", 2, { snapshot: FINISHED_REFRESH });
-    await flush();
+    await gathered();
     expect(library.queries()).toHaveLength(5);
     expect(library.queries()[4]).toMatchObject({ offset: 0, limit: 400 });
     expect(within(overlay()).queryByText("Loading library…")).toBeNull();
@@ -919,6 +930,62 @@ describe("starting over", () => {
 });
 
 describe("live updates", () => {
+  const PHONE_SOURCE = { id: "source-2", displayName: "Phone", rootPath: "E:\\phone", isEnabled: true };
+  const SOURCE_EVENTS: Array<[string, Record<string, unknown>]> = [
+    ["sourceAdded", { source: PHONE_SOURCE }],
+    ["sourceRenamed", { source: { ...PHONE_SOURCE, displayName: "Tablet" } }],
+    ["sourceRemoved", { sourceId: "source-2" }],
+    ["sourceStateChanged", { sourceId: "source-2", isEnabled: false }]
+  ];
+
+  it.each(SOURCE_EVENTS)("%s reloads the loaded window, keeping the scroll position", async (event, payload) => {
+    const { page, library } = await mountLibrary(libraryItems(450));
+    await openLibrary();
+    await waitFor(() => expect(library.queries()).toHaveLength(2));
+    await flush();
+    await scrollGridTo(600);
+    const scroller = gridScroll();
+
+    library.items = library.items.slice(1);
+    page.stream().emit(event, 2, payload);
+    await gathered();
+
+    expect(library.queries()).toHaveLength(3);
+    expect(library.queries()[2]).toMatchObject({ offset: 0, limit: 400 });
+    expect(tile("item-1")).toBeNull();
+    expect(countLine()).toBe("449 / 449 shown");
+    expect(gridScroll()).toBe(scroller);
+    expect(gridScroll().scrollTop).toBe(600);
+  });
+
+  it("a source's removal, with its items' removal, reloads once, and events during that reload once more after it", async () => {
+    const { page, library } = await mountLibrary(libraryItems(4));
+    await openLibrary();
+    expect(library.queries()).toHaveLength(1);
+
+    library.holding = true;
+    page.stream().emit("itemsRemoved", 2, { itemIds: ["item-1"] });
+    page.stream().emit("sourceRemoved", 3, { sourceId: "source-2" });
+    await gathered();
+    expect(library.queries()).toHaveLength(2);
+
+    // While that reload is held, more events ask for one more, which waits for it.
+    page.stream().emit("sourceAdded", 5, { source: PHONE_SOURCE });
+    page.stream().emit("sourceStateChanged", 6, { sourceId: "source-2", isEnabled: true });
+    page.stream().emit("refreshStatusChanged", 7, { snapshot: FINISHED_REFRESH });
+    await gathered();
+    await gathered();
+    expect(library.queries()).toHaveLength(2);
+
+    library.items = library.items.slice(1);
+    await library.release();
+    await gathered();
+    expect(library.queries()).toHaveLength(3);
+    await gathered();
+    expect(library.queries()).toHaveLength(3);
+    expect(tileNames()).toEqual(["clip 2.mp4", "clip 3.mp4", "clip 4.mp4"]);
+  });
+
   it("a favorite event updates a loaded tile's badge without reloading, shown or hidden", async () => {
     const { page, library } = await mountLibrary(libraryItems(3));
     await openLibrary();
@@ -1087,7 +1154,7 @@ describe("live updates", () => {
 
     library.items = [library.items[1]!, library.items[3]!];
     page.stream().emit("itemsRemoved", 2, { itemIds: ["item-1", "item-3"] });
-    await flush();
+    await gathered();
 
     expect(library.queries()).toHaveLength(2);
     expect(library.queries()[1]).toMatchObject({ offset: 0, limit: 4 });
@@ -2134,12 +2201,12 @@ describe("selection", () => {
 
     library.items = [library.items[1]!, library.items[2]!];
     page.stream().emit("itemsRemoved", 2, { itemIds: ["item-1"] });
-    await flush();
+    await gathered();
     expect([selectedCountText(), selectedTiles()]).toEqual(["1 / 2 selected", ["item-2"]]);
 
     library.items = [library.items[1]!];
     page.stream().emit("itemsRemoved", 3, { itemIds: ["item-2"] });
-    await flush();
+    await gathered();
     expect(selecting()).toBe(false);
   });
 
@@ -2595,6 +2662,29 @@ describe("selection follows results", () => {
   function blacklisted(itemId: string) {
     return { itemId, isFavorite: false, isBlacklisted: true, previousIsFavorite: false, previousIsBlacklisted: false };
   }
+
+  it("a source disabled on the server takes its items out of the selection, loaded or not", async () => {
+    const { page, library } = await selectAllItems();
+    leaveResults(library, ["item-2", "item-1000"]);
+    page.stream().emit("sourceStateChanged", 2, { sourceId: "source-1", isEnabled: false });
+
+    const left = grouped(MATCHING - 2);
+    await waitFor(() => expect(selectedCountText()).toBe(`${left} / ${left} selected`));
+    expect(tile("item-2")).toBeNull();
+    expect(barButton("Select all").disabled).toBe(true);
+  });
+
+  it("a source removed on the server takes its items out of the selection with one reload, the removal past 1,000 items arriving as a resync", async () => {
+    const { page, library } = await selectAllItems();
+    const sent = library.queries().length;
+    leaveResults(library, Array.from({ length: 1100 }, (_, index) => `item-${index + 1}`));
+    page.stream().emit("resyncRequired", 2, { reason: "itemsRemoved", lastEventId: 1, currentRevision: 2 });
+    page.stream().emit("sourceRemoved", 3, { sourceId: "source-1" });
+
+    const left = grouped(MATCHING - 1100);
+    await waitFor(() => expect(selectedCountText()).toBe(`${left} / ${left} selected`));
+    expect(library.queries()).toHaveLength(sent + 1);
+  });
 
   it("items this device's bulk action takes out of the results leave the selection, which ends when none are left", async () => {
     const { page, library } = await mountLibrary(libraryItems(5), (server) => {

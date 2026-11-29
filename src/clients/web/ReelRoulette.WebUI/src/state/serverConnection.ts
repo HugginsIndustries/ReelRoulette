@@ -24,6 +24,10 @@ import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
 import { serverCapabilitiesOf, serverCompatibilityError, serverVersionOf } from "./serverCompatibility";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";
 
+type SourceAddedPayload = components["schemas"]["SourceAddedPayload"];
+type SourceRenamedPayload = components["schemas"]["SourceRenamedPayload"];
+type SourceRemovedPayload = components["schemas"]["SourceRemovedPayload"];
+
 /** A version check that gets no answer in this time counts as not reaching the server. */
 export const VERSION_CHECK_TIMEOUT_MS = 10_000;
 
@@ -65,6 +69,12 @@ export interface ServerConnectionEvents {
   tagCatalogChanged: (payload: any) => void;
   /** A source was enabled or disabled, which changes the sources the Filter tab lists. */
   sourceStateChanged: (payload: any) => void;
+  /** A source was added; a refresh brings in its files. */
+  sourceAdded: (payload: SourceAddedPayload) => void;
+  /** A source was renamed. */
+  sourceRenamed: (payload: SourceRenamedPayload) => void;
+  /** A source was removed with its items. */
+  sourceRemoved: (payload: SourceRemovedPayload) => void;
   /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
   profilesChanged: (payload: ProfilesChangedPayload) => void;
   /** A refresh run finished. Sent once per run. */
@@ -153,6 +163,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     itemTagsChanged: [],
     tagCatalogChanged: [],
     sourceStateChanged: [],
+    sourceAdded: [],
+    sourceRenamed: [],
+    sourceRemoved: [],
     profilesChanged: [],
     refreshCompleted: [],
     refreshKeptSources: [],
@@ -576,6 +589,15 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         sourceStateChanged(payload) {
           emit("sourceStateChanged", payload);
+        },
+        sourceAdded(payload: SourceAddedPayload) {
+          emit("sourceAdded", payload);
+        },
+        sourceRenamed(payload: SourceRenamedPayload) {
+          emit("sourceRenamed", payload);
+        },
+        sourceRemoved(payload: SourceRemovedPayload) {
+          emit("sourceRemoved", payload);
         },
         presetCatalogChanged(payload) {
           recordPresetEvent(payload);

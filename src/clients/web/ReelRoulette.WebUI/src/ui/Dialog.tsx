@@ -144,6 +144,8 @@ export interface NameDialogProps {
   onCancel: () => void;
   /** Shows a red Delete, which should ask first in a dialog stacked above. */
   onDelete?: () => void;
+  /** Delete's label, such as Remove for a source, whose files stay on disk. Defaults to Delete. */
+  deleteLabel?: string;
   /** Fields after the name, such as Edit Tag's category. */
   children?: ComponentChildren;
 }
@@ -153,7 +155,7 @@ export interface NameDialogProps {
  * and Cancel and Save. It opens with the name focused and selected.
  */
 export function NameDialog(props: NameDialogProps) {
-  const { title, label, fieldId, saveId, saveLabel = "Save", inputType = "text", value, problem, flagged } = props;
+  const { title, label, fieldId, saveId, saveLabel = "Save", deleteLabel = "Delete", inputType = "text", value, problem, flagged } = props;
   const { onInput, onSave, onCancel, onDelete, children } = props;
   const titleId = useId();
   const name = useRef<HTMLInputElement>(null);
@@ -190,7 +192,7 @@ export function NameDialog(props: NameDialogProps) {
         <div class="dialog-actions">
           {onDelete ? (
             <button type="button" class="btn btn-danger" onClick={onDelete}>
-              Delete
+              {deleteLabel}
             </button>
           ) : null}
           <span class="dialog-spacer" />

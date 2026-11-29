@@ -9,17 +9,27 @@ import {
   hostnameProblem,
   libraryLine,
   portProblem,
+  REFRESH_RUNNING_REASON,
   runningForText,
   sharedTokenProblem,
+  SOURCE_PATH_CHECK_MS,
+  sourceName,
+  sourceNameProblem,
+  sourceStatsLine,
   TESTING_MODE_FIRST,
   TESTING_SCENARIOS,
   updateView
 } from "../admin/adminModel";
 import { noLibraryText } from "../state/lastingStates";
-import { actionBlock, createFieldReveal, isFlagged, type FieldProblem } from "../validation/fieldValidation";
+import type { components } from "../types/openapi.generated";
+import { actionBlock, createFieldReveal, EMPTY_FIELD, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
+import { NameDialog } from "./Dialog";
 import { HeldButton, ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
+import { useMenuSurface } from "./Menu";
+
+type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
 
 // Admin's cards. Each always shows the same lines and controls: a state changes their text, or disables a control with
 // its reason as the tooltip, so a card's size changes only with the window.
@@ -303,6 +313,199 @@ export function ControlCard({ cardRef }: { cardRef: CardRef }) {
         </HeldButton>
       </div>
     </section>
+  );
+}
+
+// ---- Sources ----
+
+/** The server's answer for the path typed, for the sources as they were when it checked. */
+interface PathCheck {
+  path: string;
+  sources: string;
+  message: string | null;
+}
+
+/**
+ * The sources, each with its switch, name, path, statistics, and Edit, and its menu; one Refresh Sources for them all,
+ * since a refresh covers every source; and the path of a folder on the server to add, which the server checks as it is
+ * typed. Its list grows, so the card has a height of its own, which its bottom edge resizes in Edit Layout, `resizable`.
+ */
+export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; resizable?: boolean }) {
+  const { admin, store } = useApp();
+  const { status, library } = admin.data.value;
+  const sources = library?.sources ?? [];
+  const noLibrary = status !== null && status.libraryState !== "ready";
+  // Without a library, Refresh Sources, the path, and Add Source say so in their tooltips.
+  const noLibraryReason = noLibrary ? noLibraryText(null) : null;
+  const refreshReason = noLibraryReason ?? (store.refreshProgress.value ? REFRESH_RUNNING_REASON : null);
+  const [edit, setEdit] = useState<{ sourceId: string; name: string } | null>(null);
+  const editing = edit ? sources.find((source) => source.sourceId === edit.sourceId) : undefined;
+
+  const [text, setText] = useState("");
+  const [check, setCheck] = useState<PathCheck | null>(null);
+  const adding = useRef(false);
+  const path = text.trim();
+  // A source added or removed can change what the server says about the path, so the path is checked again.
+  const sourcesKey = sources.map((source) => `${source.sourceId}:${source.rootPath}`).join("\n");
+
+  // The server checks the path once typing rests. An answer for a path no longer in the field is dropped.
+  useEffect(() => {
+    if (!path || noLibrary) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void admin.checkSourcePath(path).then((message) => {
+        if (current) setCheck({ path, sources: sourcesKey, message });
+      });
+    }, SOURCE_PATH_CHECK_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [path, noLibrary, sourcesKey]);
+
+  // Empty, or waiting for the server's answer for the path as it is now, the path disables Add Source unflagged.
+  const answer = check !== null && check.path === path && check.sources === sourcesKey ? check : null;
+  const problem: FieldProblem | null = !path || !answer ? EMPTY_FIELD : answer.message ? { message: answer.message } : null;
+  // Add Source sits beside the path, so any problem in it disables Add Source, and the field's icon says why.
+  const block = actionBlock(["path"], { path: problem }, ["path"]);
+
+  async function add(): Promise<void> {
+    if (block.disabled || noLibrary || adding.current) return;
+    adding.current = true;
+    const result = await admin.addSource(path);
+    adding.current = false;
+    if (result.added) {
+      setText("");
+      setCheck(null);
+    } else if (result.problem) {
+      setCheck({ path, sources: sourcesKey, message: result.problem });
+    }
+  }
+
+  // Edit Source renders beside the card rather than in it, so the card's own styles, such as its heading's, stay off it.
+  return (
+    <>
+      <section class="card is-sized" id="admin-card-sources" ref={cardRef}>
+        <div class="card-head">
+          <h3>
+            <Icon name="folder" />
+            Sources
+          </h3>
+          <ReasonButton id="admin-sources-refresh" reason={refreshReason} onClick={() => void admin.refreshSources()}>
+            <Icon name="sync" />
+            Refresh Sources
+          </ReasonButton>
+        </div>
+        <div class="list card-fill themed-scrollbar" id="admin-source-list">
+          {sources.map((source) => (
+            <SourceRow key={source.sourceId} source={source} onEdit={() => setEdit({ sourceId: source.sourceId, name: sourceName(source) })} />
+          ))}
+        </div>
+        <div class="setting">
+          <label class="setting-label" for="admin-source-path">
+            Add a folder on the server
+          </label>
+          <div class="card-row card-row-tight">
+            <ValidatedField class="grow" problem={problem} flagged={isFlagged(problem)}>
+              {(control) => (
+                <input
+                  {...control}
+                  type="text"
+                  id="admin-source-path"
+                  class="ctl"
+                  placeholder="/media/new-folder"
+                  autocomplete="off"
+                  disabled={noLibrary}
+                  title={noLibraryReason ?? undefined}
+                  value={text}
+                  onInput={(event) => setText(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.isComposing) {
+                      event.preventDefault();
+                      void add();
+                    }
+                  }}
+                />
+              )}
+            </ValidatedField>
+            <HeldButton
+              id="admin-source-add"
+              class="btn"
+              disabled={block.disabled || noLibrary}
+              heldReason={null}
+              disabledReason={noLibraryReason}
+              onClick={() => void add()}
+            >
+              Add Source
+            </HeldButton>
+          </div>
+          <p class="setting-hint">The server checks the path as you type: a folder on the server that isn't a source yet.</p>
+        </div>
+        {resizable ? <div class="resize-handle" title="Drag to resize"></div> : null}
+      </section>
+      {edit && editing ? (
+        <EditSourceDialog source={editing} sources={sources} name={edit.name} onInput={(name) => setEdit({ ...edit, name })} onClose={() => setEdit(null)} />
+      ) : null}
+    </>
+  );
+}
+
+/** A source's row: its switch, name, path, and statistics, and Edit. Its menu acts as the switch, Edit, and Remove do. */
+function SourceRow({ source, onEdit }: { source: SourceStatsResponse; onEdit: () => void }) {
+  const { admin } = useApp();
+  const row = useRef<HTMLDivElement>(null);
+  const name = sourceName(source);
+  const enabled = source.isEnabled;
+  useMenuSurface(row, () => [
+    [{ label: enabled ? "Disable" : "Enable", icon: enabled ? "visibility_off" : "visibility", onPick: () => void admin.setSourceEnabled(source, !enabled) }],
+    [
+      { label: "Edit…", icon: "edit_note", onPick: onEdit },
+      { label: "Remove…", icon: "remove", danger: true, onPick: () => void admin.removeSource(source) }
+    ]
+  ]);
+  return (
+    <div class="list-row menu-surface" ref={row}>
+      <label title={enabled ? "Enabled" : "Disabled"}>
+        <input type="checkbox" aria-label={`Enable ${name}`} checked={enabled} onChange={(event) => void admin.setSourceEnabled(source, event.currentTarget.checked)} />
+      </label>
+      <div class="list-row-main">
+        <div class="list-row-name">{name}</div>
+        <div class="list-row-detail">{source.rootPath}</div>
+        <div class="list-row-detail">{sourceStatsLine(source)}</div>
+      </div>
+      <button type="button" class="icon-btn" aria-label={`Edit source ${name}`} title="Edit source" onClick={onEdit}>
+        <Icon name="edit_note" />
+      </button>
+    </div>
+  );
+}
+
+/** Edit Source: the source's name, which no other source may have, and Remove, since the source's files stay on disk. */
+function EditSourceDialog(props: {
+  source: SourceStatsResponse;
+  sources: readonly SourceStatsResponse[];
+  name: string;
+  onInput: (name: string) => void;
+  onClose: () => void;
+}) {
+  const { source, sources, name, onInput, onClose } = props;
+  const { admin } = useApp();
+  const problem = sourceNameProblem(name, source.sourceId, sources);
+  return (
+    <NameDialog
+      title="Edit Source"
+      label="Source Name"
+      fieldId="admin-source-edit-name"
+      saveId="admin-source-edit-save"
+      value={name}
+      problem={problem}
+      flagged={isFlagged(problem)}
+      onInput={onInput}
+      onSave={() => void admin.renameSource(source, name).then((renamed) => renamed && onClose())}
+      onCancel={onClose}
+      deleteLabel="Remove"
+      onDelete={() => void admin.removeSource(source).then((removed) => removed && onClose())}
+    />
   );
 }
 

@@ -22,6 +22,9 @@ public static class ServerHostComposition
 
     /// <summary>The reason a route that deletes files gives a caller the <c>/control</c> routes don't accept.</summary>
     internal const string FileDeletionNeedsControlToken = "Deleting files is an admin action, which needs the server's control token.";
+
+    /// <summary>The reason a route that changes or checks sources gives a caller the <c>/control</c> routes don't accept.</summary>
+    internal const string SourceManagementNeedsControlToken = "Managing sources is an admin action, which needs the server's control token.";
     internal const string BulkFlagFavorite = "favorite";
     internal const string BulkFlagBlacklist = "blacklist";
 
@@ -47,6 +50,7 @@ public static class ServerHostComposition
         services.AddSingleton<RefreshPipelineService>();
         services.AddSingleton<LibraryOperationsService>();
         services.AddSingleton<LibraryProfileService>();
+        services.AddSingleton<LibrarySourceService>();
         services.AddSingleton<ServerSessionStore>();
         services.AddSingleton<ApiTelemetryService>();
         services.AddSingleton<ConnectedClientTracker>();
@@ -241,21 +245,17 @@ public static class ServerHostComposition
             return Results.Ok(playback.GetPresets(state.GetPresetCatalogSnapshot()));
         });
 
-        app.MapGet("/api/sources", (ServerStateService state) =>
-        {
-            return Results.Ok(state.GetSourcesSnapshot());
-        });
+        app.MapGet("/api/sources", (LibrarySourceService sources) => Results.Ok(sources.GetSources()));
 
-        app.MapPost("/api/sources/import", (SourceImportRequest request, LibraryOperationsService operations) =>
-        {
-            var response = operations.ImportSource(request);
-            if (!response.Accepted)
-            {
-                return Results.BadRequest(new { error = response.Message });
-            }
+        app.MapPost("/api/sources/check-path", CheckSourcePath);
 
-            return Results.Ok(response);
-        });
+        app.MapPost("/api/sources/add", AddSource);
+
+        app.MapPost("/api/sources/{sourceId}/rename", RenameSource);
+
+        app.MapPost("/api/sources/{sourceId}/enabled", SetSourceEnabled);
+
+        app.MapPost("/api/sources/{sourceId}/remove", RemoveSource);
 
         app.MapPost("/api/library/item", ReadLibraryItem);
 
@@ -289,22 +289,7 @@ public static class ServerHostComposition
             }
         });
 
-        app.MapPost("/api/sources/{sourceId}/enabled", (string sourceId, UpdateSourceEnabledRequest request, ServerStateService state) =>
-        {
-            if (string.IsNullOrWhiteSpace(sourceId))
-            {
-                return Results.BadRequest(new { error = "sourceId is required" });
-            }
-
-            if (!state.TrySetSourceEnabled(sourceId, request.IsEnabled, out var source) || source == null)
-            {
-                return Results.NotFound(new { error = "source not found" });
-            }
-
-            return Results.Ok(source);
-        });
-
-        app.MapPost("/api/presets/create", CreatePreset);
+        app.MapPost("/api/presets/add", AddPreset);
 
         app.MapPost("/api/presets/{presetId}/update", UpdatePreset);
 
@@ -316,7 +301,7 @@ public static class ServerHostComposition
 
         app.MapGet("/api/profiles", (LibraryProfileService profiles) => Results.Ok(profiles.GetProfileList()));
 
-        app.MapPost("/api/profiles/create", CreateProfile);
+        app.MapPost("/api/profiles/add", AddProfile);
 
         app.MapPost("/api/profiles/{profileId}/update", UpdateProfile);
 
@@ -378,7 +363,7 @@ public static class ServerHostComposition
             var response = refresh.TryStartManual();
             if (!response.Accepted)
             {
-                return Results.Json(new { error = "already running", runId = response.RunId }, statusCode: StatusCodes.Status409Conflict);
+                return Results.Json(new { error = response.Message, runId = response.RunId }, statusCode: StatusCodes.Status409Conflict);
             }
 
             return Results.Ok(response);
@@ -559,7 +544,7 @@ public static class ServerHostComposition
     }
 
     /// <summary>Adds a preset, publishing <c>profilesChanged</c> too when it shows only in some profiles.</summary>
-    internal static IResult CreatePreset(CreatePresetRequest request, ServerStateService state, LibraryProfileService profiles)
+    internal static IResult AddPreset(AddPresetRequest request, ServerStateService state, LibraryProfileService profiles)
     {
         var clientId = NormalizeOptionalIdentity(request.ClientId);
         var result = profiles.WriteTrackingVisibility(
@@ -623,7 +608,7 @@ public static class ServerHostComposition
         return Results.Json(new { error = result.Error }, statusCode: statusCode);
     }
 
-    internal static IResult CreateProfile(CreateProfileRequest request, LibraryProfileService profiles)
+    internal static IResult AddProfile(AddProfileRequest request, LibraryProfileService profiles)
     {
         var result = profiles.CreateProfile(
             request.Name,
@@ -999,7 +984,7 @@ public static class ServerHostComposition
         ServerStateService state,
         LibraryOperationsService operations)
     {
-        if (RefuseFileDeletion(context, "Delete files", options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Delete files", FileDeletionNeedsControlToken, options, sessions, settings, logs) is { } refused)
         {
             return refused;
         }
@@ -1010,7 +995,7 @@ public static class ServerHostComposition
         }
 
         var response = operations.DeleteFiles(request.ItemIds!, out var removedItemIds);
-        PublishItemsRemoved(state, removedItemIds);
+        state.PublishItemsRemoved(removedItemIds);
         return Results.Ok(response);
     }
 
@@ -1028,24 +1013,26 @@ public static class ServerHostComposition
         ServerStateService state,
         LibraryOperationsService operations)
     {
-        if (RefuseFileDeletion(context, "Duplicate apply", options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Duplicate apply", FileDeletionNeedsControlToken, options, sessions, settings, logs) is { } refused)
         {
             return refused;
         }
 
         var response = operations.ApplyDuplicateSelection(request, out var removedItemIds);
-        PublishItemsRemoved(state, removedItemIds);
+        state.PublishItemsRemoved(removedItemIds);
         return Results.Ok(response);
     }
 
     /// <summary>
-    /// The 403 for a route that deletes files, when the caller isn't one the <c>/control</c> routes accept, with a
-    /// warning in <c>last.log</c>, or null for a caller they accept. It is 403, not 401, since the client reads every
-    /// 401 as a device that needs pairing.
+    /// The 403 for an admin action on an <c>/api</c> route, such as deleting files or managing sources, when the caller
+    /// isn't one the <c>/control</c> routes accept, with <paramref name="error"/> and a warning in <c>last.log</c>, or
+    /// null for a caller they accept. It is 403, not 401, since the client reads every 401 as a device that needs
+    /// pairing.
     /// </summary>
-    private static IResult? RefuseFileDeletion(
+    private static IResult? RefuseNonAdmin(
         HttpContext context,
         string action,
+        string error,
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
@@ -1059,20 +1046,99 @@ public static class ServerHostComposition
         var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         logs.Append("warn", $"{action} refused from {remote}: no control session or control token.");
         return Results.Json(
-            new { error = FileDeletionNeedsControlToken, code = ErrorControlTokenRequired },
+            new { error, code = ErrorControlTokenRequired },
             statusCode: StatusCodes.Status403Forbidden);
     }
 
-    /// <summary>
-    /// Publishes <c>itemsRemoved</c> when items were removed, or <c>resyncRequired</c> in its place past
-    /// <see cref="ServerStateService.MaxEventItems"/> of them.
-    /// </summary>
-    private static void PublishItemsRemoved(ServerStateService state, IReadOnlyList<string> removedItemIds)
+    /// <summary>Why a typed folder can't be added as a source, or no message when it can, for an admin caller.</summary>
+    internal static IResult CheckSourcePath(
+        HttpContext context,
+        SourcePathRequest? request,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibrarySourceService sources)
     {
-        if (removedItemIds.Count > 0)
+        return RefuseSourceManagement(context, "Source path check", options, sessions, settings, logs)
+            ?? Results.Ok(new SourcePathCheckResponse { Message = sources.CheckPath(request?.RootPath) });
+    }
+
+    /// <summary>Adds a folder on the server as a source and starts a refresh, for an admin caller.</summary>
+    internal static IResult AddSource(
+        HttpContext context,
+        SourcePathRequest? request,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibrarySourceService sources)
+    {
+        return RefuseSourceManagement(context, "Source add", options, sessions, settings, logs)
+            ?? SourceWritten(sources.Add(request?.RootPath));
+    }
+
+    /// <summary>Renames a source, for an admin caller.</summary>
+    internal static IResult RenameSource(
+        HttpContext context,
+        string sourceId,
+        RenameSourceRequest? request,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibrarySourceService sources)
+    {
+        return RefuseSourceManagement(context, "Source rename", options, sessions, settings, logs)
+            ?? SourceWritten(sources.Rename(sourceId, request?.DisplayName));
+    }
+
+    /// <summary>Enables or disables a source, for an admin caller.</summary>
+    internal static IResult SetSourceEnabled(
+        HttpContext context,
+        string sourceId,
+        UpdateSourceEnabledRequest request,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibrarySourceService sources)
+    {
+        return RefuseSourceManagement(context, "Source enable", options, sessions, settings, logs)
+            ?? SourceWritten(sources.SetEnabled(sourceId, request.IsEnabled));
+    }
+
+    /// <summary>Removes a source and its items, whose files stay on disk, for an admin caller.</summary>
+    internal static IResult RemoveSource(
+        HttpContext context,
+        string sourceId,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibrarySourceService sources)
+    {
+        return RefuseSourceManagement(context, "Source remove", options, sessions, settings, logs)
+            ?? SourceWritten(sources.Remove(sourceId));
+    }
+
+    private static IResult? RefuseSourceManagement(
+        HttpContext context,
+        string action,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs) =>
+        RefuseNonAdmin(context, action, SourceManagementNeedsControlToken, options, sessions, settings, logs);
+
+    private static IResult SourceWritten(SourceWriteResult result)
+    {
+        return result.Status switch
         {
-            state.PublishListingItems("itemsRemoved", removedItemIds.Count, () => new ItemsRemovedPayload { ItemIds = removedItemIds.ToList() });
-        }
+            SourceWriteStatus.Done => result.Source == null ? Results.Ok() : Results.Ok(result.Source),
+            SourceWriteStatus.NotFound => Results.NotFound(new { error = result.Error }),
+            _ => Results.BadRequest(new { error = result.Error })
+        };
     }
 
     /// <summary>One page of the library query, in the sources of the request's profile.</summary>

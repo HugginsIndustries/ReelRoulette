@@ -670,12 +670,12 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       case "create": {
         // "Only this profile" names the profile; "All profiles" sends none.
         const onlyProfileId = view.peek()!.onlyProfiles[write.id] ?? null;
-        return api.post("/api/presets/create", {
+        return api.post("/api/presets/add", {
           name: write.name,
           filterState: serializeFilterStateForApi(write.filterState),
           ...(onlyProfileId === null ? {} : { onlyProfileId }),
           clientId
-        } satisfies Schemas["CreatePresetRequest"]);
+        } satisfies Schemas["AddPresetRequest"]);
       }
       case "reorder":
         // After the creates, so each new preset has the id the server gave it.
@@ -956,9 +956,12 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     }
   }
 
-  // A tag catalog change, a source enabled or disabled, or a resync changes what the tab lists. While it shows it loads
-  // again; a hidden tab loads when it next shows.
+  // A tag catalog change, a source added, renamed, removed, enabled, or disabled, or a resync changes what the tab lists.
+  // While it shows it loads again; a hidden tab loads when it next shows.
   connection.on("tagCatalogChanged", requestEventLoad);
+  connection.on("sourceAdded", requestEventLoad);
+  connection.on("sourceRenamed", requestEventLoad);
+  connection.on("sourceRemoved", requestEventLoad);
   connection.on("sourceStateChanged", requestEventLoad);
   connection.on("resyncRequired", requestEventLoad);
 

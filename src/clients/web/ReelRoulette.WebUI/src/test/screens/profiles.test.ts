@@ -75,7 +75,7 @@ function serveProfiles(server: FakeServer, initial: Profile[], newProfiles: NewP
     profiles.list.some((profile) => profile.id !== ownId && profile.name.toLowerCase() === name.trim().toLowerCase());
   server.on("GET", "/api/profiles", () => json(profileList(profiles.list, profiles.newProfiles)));
   server.on("GET", "/api/sources", () => json(SOURCES));
-  server.on("POST", "/api/profiles/create", (call) => {
+  server.on("POST", "/api/profiles/add", (call) => {
     if (taken(call.body.name, null)) {
       return json({ error: `Another profile is already named "${call.body.name.trim()}".` }, 409);
     }
@@ -463,7 +463,7 @@ describe("Add Profile and Edit Profile", () => {
     await click(saveButton());
 
     await waitFor(() => expect(findDialog("Add Profile")).toBeNull());
-    const body = server.requests("POST", "/api/profiles/create")[0]!.body;
+    const body = server.requests("POST", "/api/profiles/add")[0]!.body;
     expect(body).toMatchObject({ name: "Clips", followsAllSources: false, sourceIds: ["videos"] });
     expect(body.color).toMatch(/^#[0-9a-f]{6}$/);
   });
@@ -506,6 +506,33 @@ describe("Add Profile and Edit Profile", () => {
     await click(sourceBox("Archive"));
     expect(tabFlagged("Sources")).toBe(false);
     expect(saveButton().disabled).toBe(false);
+  });
+
+  it("lists a source added, renamed, or removed on the server in an open dialog's Sources, keeping its checks", async () => {
+    let sources = SOURCES;
+    const { page } = await mountProfiles(undefined, (server) => {
+      server.on("GET", "/api/sources", () => json(sources));
+    });
+    await openPicker();
+    await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+    await click(dialogTab("Sources"));
+    await click(sourceBox("Photos"));
+    const phone = { id: "phone", displayName: "Phone", rootPath: "/media/phone", isEnabled: true };
+
+    sources = [...SOURCES, phone];
+    page.stream().emit("sourceAdded", 40, { source: phone });
+    await waitFor(() => expect(sourceBox("Phone").checked).toBe(false));
+
+    const renamed = { ...SOURCES[0]!, displayName: "Clips" };
+    sources = [renamed, ...SOURCES.slice(1), phone];
+    page.stream().emit("sourceRenamed", 41, { source: renamed });
+    await waitFor(() => expect(sourceBox("Clips").checked).toBe(true));
+    expect(within(profileDialog()).queryByLabelText(/^Videos \(/)).toBeNull();
+
+    sources = [renamed, SOURCES[1]!, phone];
+    page.stream().emit("sourceRemoved", 42, { sourceId: "archive" });
+    await waitFor(() => expect(within(profileDialog()).queryByLabelText(/^Archive \(/)).toBeNull());
+    expect([sourceBox("Clips").checked, sourceBox("Photos").checked, sourceBox("Phone").checked]).toEqual([true, true, false]);
   });
 
   it("changes a profile, refusing a write the server refuses with its reason and staying open", async () => {
@@ -823,7 +850,7 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
     await click(saveButton());
 
     await waitFor(() => expect(findDialog("Add Profile")).toBeNull());
-    expect(server.requests("POST", "/api/profiles/create")[0]!.body).toMatchObject({
+    expect(server.requests("POST", "/api/profiles/add")[0]!.body).toMatchObject({
       hiddenTags: ["Bob"],
       hiddenCategoryIds: ["places"],
       hiddenPresetIds: ["preset-cats"]

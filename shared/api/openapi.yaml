@@ -625,20 +625,20 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/presets/create:
+  /api/presets/add:
     post:
       summary: Add a preset after every other one
       description: |
         Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. With
         `onlyProfileId`, for "Only this profile", it shows only in that profile and the default one, and the route
         publishes `profilesChanged` too.
-      operationId: postPresetCreate
+      operationId: postPresetAdd
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CreatePresetRequest"
+              $ref: "#/components/schemas/AddPresetRequest"
       responses:
         "200":
           description: The new preset, with its id
@@ -896,19 +896,19 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/profiles/create:
+  /api/profiles/add:
     post:
       summary: Add a profile after every other one
       description: |
         Gives the profile a new id and the default profile's default filter, and publishes `profilesChanged` with
         every profile and the request's `clientId`.
-      operationId: postProfileCreate
+      operationId: postProfileAdd
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CreateProfileRequest"
+              $ref: "#/components/schemas/AddProfileRequest"
       responses:
         "200":
           description: The new profile, with its id
@@ -1117,25 +1117,148 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/sources/import:
+  /api/sources/check-path:
     post:
-      summary: Import a media source folder into the SQLite catalog
-      operationId: postSourceImport
+      summary: Check whether a typed folder can be added as a source
+      description: |
+        An admin action, as the other source changes are. `message` says why the folder can't be added, as a sentence
+        for the user: it must be a full path to a folder on the server that is not a source already, inside one, or
+        holding one, since a refresh compares a file only with its own source's files. Without `message`, it can.
+        Paths compare ignoring case and trailing separators, with `.` and `..` resolved.
+      operationId: postSourceCheckPath
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SourceImportRequest"
+              $ref: "#/components/schemas/SourcePathRequest"
       responses:
         "200":
-          description: Source import completed
+          description: Whether the folder can be added
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SourceImportResponse"
+                $ref: "#/components/schemas/SourcePathCheckResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/SourceManagementNeedsControlToken"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/sources/add:
+    post:
+      summary: Add a folder on the server as a source and refresh the library
+      description: |
+        An admin action. Checks the folder as `POST /api/sources/check-path` does, then adds it, enabled, named after
+        the folder, publishes `sourceAdded`, and starts a refresh, which brings in its files; a refresh that runs is
+        canceled and starts again once it has stopped. A new source joins only the profiles that follow all sources.
+      operationId: postSourceAdd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SourcePathRequest"
+      responses:
+        "200":
+          description: The new source
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceResponse"
         "400":
-          description: Invalid import request
+          description: The folder can't be added, and `error` says why, as the path check words it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/SourceManagementNeedsControlToken"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/sources/{sourceId}/rename:
+    post:
+      summary: Rename a source
+      description: |
+        An admin action. Publishes `sourceRenamed` when the name changed. An empty name clears the stored one, so the
+        source shows its folder's name.
+      operationId: postSourceRename
+      parameters:
+        - name: sourceId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameSourceRequest"
+      responses:
+        "200":
+          description: The source as it is now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/SourceManagementNeedsControlToken"
+        "404":
+          description: No source has the id, and `error` says so
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/sources/{sourceId}/remove:
+    post:
+      summary: Remove a source and its items, leaving their files on disk
+      description: |
+        An admin action. In one write, removes the source, its items with their tags, and the source from every
+        profile's chosen sources. Publishes `itemsRemoved` with the items (or `resyncRequired` in its place past 1,000),
+        `sourceRemoved`, and `profilesChanged` when a profile's chosen sources named it. A refresh that runs is canceled
+        and starts again once it has stopped, without the source.
+      operationId: postSourceRemove
+      parameters:
+        - name: sourceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The source and its items are removed
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/SourceManagementNeedsControlToken"
+        "404":
+          description: No source has the id, and `error` says so
           content:
             application/json:
               schema:
@@ -1390,6 +1513,8 @@ paths:
   /api/sources/{sourceId}/enabled:
     post:
       summary: Update global enabled state for a source
+      description: |
+        An admin action. Publishes `sourceStateChanged` when the state changed.
       operationId: postSourceEnabled
       parameters:
         - name: sourceId
@@ -1410,14 +1535,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SourceResponse"
-        "404":
-          description: Source not found
+        "401":
+          description: Unauthorized when auth is required and request is not paired
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "401":
-          description: Unauthorized when auth is required and request is not paired
+        "403":
+          $ref: "#/components/responses/SourceManagementNeedsControlToken"
+        "404":
+          description: No source has the id, and `error` says so
           content:
             application/json:
               schema:
@@ -2328,7 +2455,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RefreshStartResponse"
         "409":
-          description: Refresh already running
+          description: A refresh is running, and `error` says so, as a sentence for the user
           content:
             application/json:
               schema:
@@ -3435,33 +3562,29 @@ components:
         isEnabled:
           type: boolean
 
-    SourceImportRequest:
+    SourcePathRequest:
       type: object
-      required: [rootPath]
       properties:
         rootPath:
           type: string
+          nullable: true
+          description: A folder on the server machine, as the user typed it.
+
+    SourcePathCheckResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          nullable: true
+          description: Why the folder can't be added, as a sentence for the user; absent or null when it can.
+
+    RenameSourceRequest:
+      type: object
+      properties:
         displayName:
           type: string
           nullable: true
-
-    SourceImportResponse:
-      type: object
-      required: [accepted, message, importedCount, updatedCount]
-      properties:
-        accepted:
-          type: boolean
-        message:
-          type: string
-        sourceId:
-          type: string
-          nullable: true
-        importedCount:
-          type: integer
-          format: int32
-        updatedCount:
-          type: integer
-          format: int32
+          description: The new name; empty clears it, so the source shows its folder's name.
 
     LibraryIdsQueryRequest:
       type: object
@@ -4155,6 +4278,9 @@ components:
             - $ref: "#/components/schemas/PresetCatalogChangedPayload"
             - $ref: "#/components/schemas/ProfilesChangedPayload"
             - $ref: "#/components/schemas/SourceStateChangedPayload"
+            - $ref: "#/components/schemas/SourceAddedPayload"
+            - $ref: "#/components/schemas/SourceRenamedPayload"
+            - $ref: "#/components/schemas/SourceRemovedPayload"
             - $ref: "#/components/schemas/RefreshStatusChangedPayload"
             - $ref: "#/components/schemas/StreamOpenedPayload"
 
@@ -4307,8 +4433,9 @@ components:
     ItemsRemovedPayload:
       type: object
       description: >
-        Published by `POST /api/library/delete-files` and `POST /api/duplicates/apply` for the items they removed from
-        the library, at most 1,000; past that, they publish `resyncRequired` in its place.
+        Published by `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and
+        `POST /api/sources/{sourceId}/remove` for the items they removed from the library, at most 1,000; past that,
+        they publish `resyncRequired` in its place.
       required:
         - itemIds
       properties:
@@ -4459,7 +4586,7 @@ components:
           format: int64
           description: The revision of the `itemRatingChanged` event the change published, or the server's current revision when the rating was already this one.
 
-    CreatePresetRequest:
+    AddPresetRequest:
       type: object
       required:
         - name
@@ -4643,7 +4770,7 @@ components:
           items:
             type: string
 
-    CreateProfileRequest:
+    AddProfileRequest:
       type: object
       required:
         - name
@@ -5724,6 +5851,33 @@ components:
         isEnabled:
           type: boolean
 
+    SourceAddedPayload:
+      type: object
+      description: A source was added; a refresh brings in its files.
+      required:
+        - source
+      properties:
+        source:
+          $ref: "#/components/schemas/SourceResponse"
+
+    SourceRenamedPayload:
+      type: object
+      description: A source was renamed.
+      required:
+        - source
+      properties:
+        source:
+          $ref: "#/components/schemas/SourceResponse"
+
+    SourceRemovedPayload:
+      type: object
+      description: A source was removed with its items, which `itemsRemoved` or a `resyncRequired` names.
+      required:
+        - sourceId
+      properties:
+        sourceId:
+          type: string
+
     RefreshStatusChangedPayload:
       type: object
       required: [snapshot]
@@ -5732,6 +5886,19 @@ components:
           $ref: "#/components/schemas/RefreshStatusSnapshot"
 
   responses:
+    SourceManagementNeedsControlToken:
+      description: >
+        The request came from another machine without a control session or the control token (code
+        control_token_required), or from another device while remote connections are off.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            controlTokenRequired:
+              value:
+                error: Managing sources is an admin action, which needs the server's control token.
+                code: control_token_required
     LibraryUnavailable:
       description: >
         The server is running without a library. `error` says why and what to do, and `code` is

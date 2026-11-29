@@ -222,7 +222,8 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     dialogs: { confirm, notice, choose },
     notifications,
     tagCatalog,
-    sources: createSourceList({ store, api })
+    // The source list's own loads for source events are the source list's tests' concern; here only the tab's load does.
+    sources: createSourceList({ store, api, connection: { on: () => {} } })
   });
   const view = () => dialog.view.value!;
   /** The fields the dialog moved to, each with the section it showed as it did, as the fields' components move. */
@@ -1110,7 +1111,7 @@ describe("per-preset writes", () => {
       "delete preset-long",
       "rename preset-recent Fresh",
       "update preset-favorites",
-      "create Mine",
+      "add Mine",
       "reorder preset-4,preset-favorites,preset-recent"
     ]);
     expect(server.fakePresets.writes.every((write) => write.body.clientId === "client-1")).toBe(true);
@@ -1129,19 +1130,19 @@ describe("per-preset writes", () => {
     await deleted.dialog.deleteEditedPreset();
     await add(deleted.dialog, "Recent", { onlyKnownDuration: true });
     await deleted.dialog.apply();
-    expect(deleted.server.fakePresets.summaries()).toEqual(["delete preset-recent", "create Recent"]);
+    expect(deleted.server.fakePresets.summaries()).toEqual(["delete preset-recent", "add Recent"]);
 
     const renamedAway = await opened();
     rename(renamedAway.dialog, RECENT.id, "Fresh");
     await add(renamedAway.dialog, "Recent", { onlyKnownDuration: true });
     await renamedAway.dialog.apply();
-    expect(renamedAway.server.fakePresets.summaries()).toEqual(["rename preset-recent Fresh", "create Recent"]);
+    expect(renamedAway.server.fakePresets.summaries()).toEqual(["rename preset-recent Fresh", "add Recent"]);
 
     const moved = await opened();
     update(moved.dialog, FAVORITES.id, { onlyKnownDuration: true });
     await add(moved.dialog, "Mine", { favoritesOn: true });
     await moved.dialog.apply();
-    expect(moved.server.fakePresets.summaries()).toEqual(["update preset-favorites", "create Mine"]);
+    expect(moved.server.fakePresets.summaries()).toEqual(["update preset-favorites", "add Mine"]);
 
     expect([...deleted.notices, ...renamedAway.notices, ...moved.notices]).toEqual([]);
   });
@@ -1252,7 +1253,7 @@ describe("per-preset writes", () => {
 
     await dialog.apply();
 
-    expect(server.fakePresets.summaries()).toEqual(["create Mine", "reorder preset-4,preset-favorites,preset-recent,preset-long (409)"]);
+    expect(server.fakePresets.summaries()).toEqual(["add Mine", "reorder preset-4,preset-favorites,preset-recent,preset-long (409)"]);
     expect(notices).toEqual([`Saving presets failed: ${PRESETS_CHANGED}`]);
     expect(view().presets.map((preset) => preset.id)).toEqual(["preset-4", "preset-favorites", "preset-recent", "preset-long", "preset-other"]);
     expect(view().headingPreset).toBe("preset-4");
@@ -1276,7 +1277,7 @@ describe("per-preset writes", () => {
     const evented = serverEvents("tagCatalogChanged", "sourceStateChanged", "resyncRequired");
     await Promise.all([first, second, evented]);
 
-    expect(server.fakePresets.summaries()).toEqual(["delete preset-long", "create Mine"]);
+    expect(server.fakePresets.summaries()).toEqual(["delete preset-long", "add Mine"]);
     expect(notices).toEqual([]);
     expect(sourceLoads()).toBe(loadsBefore);
     expect(view().presets.map((preset) => preset.id)).toEqual(["preset-favorites", "preset-recent", "preset-4"]);
@@ -1316,7 +1317,7 @@ describe("applying", () => {
 
     await dialog.apply();
 
-    expect(server.fakePresets.summaries()).toEqual(["create Unplayed favorites"]);
+    expect(server.fakePresets.summaries()).toEqual(["add Unplayed favorites"]);
     expect(server.fakePresets.writes[0]!.body).toMatchObject({ clientId: "client-1", filterState: { favoritesMode: "only", onlyNeverPlayed: true } });
     expect(server.requests.some((request) => request.method === "POST" && request.path === "/api/presets")).toBe(false);
     expect(steps).toEqual(["loadPresets", "closeIfOverlay", "commitQuery favoritesMode=only"]);
@@ -1747,7 +1748,7 @@ describe("Only files this browser can play", () => {
     await dialog.addPreset();
     await dialog.apply();
 
-    expect(server.fakePresets.summaries()).toEqual(["create Playable"]);
+    expect(server.fakePresets.summaries()).toEqual(["add Playable"]);
     expect(server.fakePresets.writes[0]!.body).toMatchObject({ filterState: { onlyBrowserPlayable: true } });
     expect(store.appliedFilter.value.onlyBrowserPlayable).toBe(true);
   });
@@ -1981,7 +1982,7 @@ describe("server events", () => {
     { id: "source-3", displayName: "Archive" }
   ];
 
-  it.each(["tagCatalogChanged", "sourceStateChanged", "resyncRequired"])(
+  it.each(["tagCatalogChanged", "sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged", "resyncRequired"])(
     "%s loads the sources, tags, and presets again while it shows without unsaved changes, without starting over",
     async (event) => {
       const { dialog, view, server, notices, messages, serverEvents, loads } = setup([FAVORITES, RECENT]);
@@ -2008,7 +2009,7 @@ describe("server events", () => {
     }
   );
 
-  it.each(["tagCatalogChanged", "sourceStateChanged"])(
+  it.each(["tagCatalogChanged", "sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged"])(
     "%s loads them again while it has unsaved changes, keeping the working copy, a typed preset name, and an open Edit Preset",
     async (event) => {
       const { dialog, view, server, serverEvents, loads } = setup([FAVORITES, RECENT]);
@@ -2042,7 +2043,7 @@ describe("server events", () => {
     server.sources = THREE_SOURCES;
     const before = loads();
 
-    await serverEvents("tagCatalogChanged", "sourceStateChanged", "resyncRequired");
+    await serverEvents("tagCatalogChanged", "sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged", "resyncRequired");
     expect(loads()).toEqual(before);
     expect(view().sources).toHaveLength(2);
 
@@ -2056,7 +2057,7 @@ describe("server events", () => {
     await dialog.open();
     const before = loads();
 
-    await serverEvents("tagCatalogChanged", "sourceStateChanged", "tagCatalogChanged", "resyncRequired", "sourceStateChanged");
+    await serverEvents("itemsRemoved", "sourceRemoved", "tagCatalogChanged", "sourceAdded", "sourceRenamed", "resyncRequired", "sourceStateChanged");
 
     expect(loads()).toEqual({ sources: before.sources + 1, tags: before.tags + 1, presets: before.presets + 1 });
   });
@@ -2308,7 +2309,7 @@ describe("presets in a profile", () => {
     expect(view().presets.map((row) => row.name)).toEqual(["Favorites", "Mine", "Ours"]);
     expect(view().shownPresets.map((row) => row.name)).toEqual(["Favorites", "Mine", "Ours"]);
     await dialog.apply();
-    expect(server.fakePresets.summaries()).toEqual(["create Mine only kids", "create Ours"]);
+    expect(server.fakePresets.summaries()).toEqual(["add Mine only kids", "add Ours"]);
   });
 
   it("holds Edit Preset's Show in until Apply saves it, a choice put back holding nothing, and Discard changes and Clear all drop it", async () => {
@@ -2375,7 +2376,7 @@ describe("presets in a profile", () => {
     dialog.editPreset(ours!);
     dialog.savePresetEdit();
     await dialog.apply();
-    expect(server.fakePresets.summaries()).toEqual(["create Mine only kids", "create Ours only kids", "visibility preset-3 kids,travel"]);
+    expect(server.fakePresets.summaries()).toEqual(["add Mine only kids", "add Ours only kids", "visibility preset-3 kids,travel"]);
     expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
   });
 

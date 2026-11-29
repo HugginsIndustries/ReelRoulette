@@ -60,6 +60,23 @@ public sealed class OpenApiRouteContractTests : IDisposable
         Assert.DoesNotContain("POST /api/presets", specified);
     }
 
+    // Adding goes through one verb, and a source's files enter the library only through the refresh, so the routes
+    // they replaced are neither served nor specified.
+    [Theory]
+    [InlineData("POST /api/sources/import", "POST /api/sources/add")]
+    [InlineData("POST /api/presets/create", "POST /api/presets/add")]
+    [InlineData("POST /api/profiles/create", "POST /api/profiles/add")]
+    public void ReplacedAddRoutes_AreNeitherServedNorSpecified(string replaced, string replacement)
+    {
+        var mapped = ReadMappedRoutes();
+        var specified = OpenApiSpec.ReadOperations();
+        Assert.Contains(replacement, mapped);
+        Assert.Contains(replacement, specified);
+
+        Assert.DoesNotContain(replaced, mapped);
+        Assert.DoesNotContain(replaced, specified);
+    }
+
     [Fact]
     public void FilterStateSchema_NamesEveryFieldTheParserReads()
     {
