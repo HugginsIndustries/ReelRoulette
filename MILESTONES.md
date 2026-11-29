@@ -370,6 +370,7 @@ Last milestone completed: M12n6
 - The Library screen tests check the catalog's `needed` wiring through the app's services: a profile hiding a category loads it with nothing else asking, and one hiding none asks for nothing; the first fails with the wiring always false (measured).
 - Each second-review fix broken on its own failed its tests (measured): Update on None checking hidden presets, the applied filter set only on a follow, popups comparing raw filters, the Filter tab loading on its own, category ids compared exactly, and the catalog's wiring.
 - Each review fix broken on its own, restored from a copy under `artifacts/scratch/`, failed its tests (measured): the catalog's load while needed, the dropdown's rebuild, the follow's comparison, the Tags tab's redraw, the menu's per-row reason, and the hidden-preset check left out, run on every Update, or run on no Update into a saved preset.
+- The user's spot check on main after the merge passed once the Follow-ups slice landed: on the phone, the tags and presets left unchecked in a profile showed in no tab, and a tag created "Only this profile" didn't show in Main. The first spot check asked for the Follow-ups slice.
 
 #### Follow-ups slice
 
@@ -411,6 +412,7 @@ Last milestone completed: M12n6
 - New profile dialog screen test: a category's buttons set only its tags, leave its own box and the other categories as they are, show for no empty category, and are disabled while they would change nothing or the category is unchecked, and Save sends what they leave. It failed with each part broken, restored from a copy under `artifacts/scratch/`: the unchecked category ignored, every tag set, the category's own box set too, the disabled states dropped, and buttons on an empty category (measured).
 - `npm run verify` passes, 105 test files and 2820 tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
 - The user's spot check on main found a category's check and X drawn as boxed text buttons rather than the mockup's plain icons. `styles.css` styled every bare button, text field, and dropdown in a dialog with `.btn`'s and `.ctl`'s values, which outranked `.icon-btn`. Every dialog control now carries `.btn`, `.icon-btn`, or `.ctl`, and those rules are gone, with the overrides that undid them for the color picker and the profile dialog's tabs, so the check and X show as the shared small icon button. Every other dialog keeps its look. `npm run verify`, with its 2820 tests, and `check.mjs` pass again (measured).
+- The user's spot check on main after the merges passed: a category's check and X showed as plain icons and set only its tags, the Tags tab said "No tags yet." in a profile that hides every tag, and the other dialogs looked as before.
 
 #### Release checks
 
