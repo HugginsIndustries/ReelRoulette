@@ -2841,17 +2841,20 @@ Last milestone completed: M12r
 - One `trace` helper serves the player and the library.
 - `absolutizeMediaUrl` uses the API's URL building.
 - `requestVersion` uses `withTimeout` from `api/serverRequest.ts`.
+- The screen tests' page harness (`src/test/screens/pageHarness.ts`) settles or cancels a page's pending gathered reloads when a test resets the page, so no test's request reaches the next test's page through the shared fetch stub.
 
 **Traps**
 
 - `statsTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, and `resyncRequired`, and `src/test/screens/stats.test.ts` expects both loads.
 - `library.ts` shares a sources load already under way, while `filterDialog.ts` loads sources on its own, and its `loadRemote` loads sources, the tag model, and presets one after another.
 - The player, `statsTab.ts`, and `library.ts` each read `/api/library/item` with the same 404 and 401 handling.
+- A screen test whose page ended with a gathered reload pending leaked that query into the next test's page and failed a resync test that passed alone; one test was changed to wait for its reload, and the harness itself still allows it (measured before promotion).
 
 **Acceptance**
 
 - The stats load once per event while the Stats tab is open, in Stats screen tests.
 - A play goes through `sendRequest` once, in WebUI tests of the play request.
+- A test that ends with a gathered reload pending sends nothing to the next test's page, in a test of the harness.
 - `npm run verify` passes, with the other helpers changing no behavior.
 
 #### Compatibility check slice
