@@ -1,3 +1,4 @@
+import { createPortal } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { NotificationEntry, Popup } from "../notifications/notifications";
 import { activeLastingStates, lastingStateText } from "../state/lastingStates";
@@ -14,18 +15,26 @@ const SWIPE_CLOSE_PX = 64;
 const SWIPE_FADE_PX = 220;
 
 const BELL_CLASS = "overlay-btn icon-glyph-base icon-glyph-button overlay-corner-btn notify-btn";
+const BAR_BELL_CLASS = "icon-btn notify-btn";
+const ADMIN_BELL_ID = "admin-notify-btn";
 
-function bell(): HTMLElement | null {
-  return document.getElementById("notify-btn");
+/** The bell the list opens under: admin's while admin shows, and otherwise the player's. */
+function bell(adminOpen: boolean): HTMLElement | null {
+  return (adminOpen ? document.getElementById(ADMIN_BELL_ID) : null) ?? document.getElementById("notify-btn");
+}
+
+/** Whether `target` is on a bell, the player's or admin's. */
+function onBell(target: Node | null): boolean {
+  return !!(target instanceof Element && target.closest(".notify-btn"));
 }
 
 /**
- * The player's bell, at its top left with its other controls, so it shows and hides with them. Its badge counts the
- * one-off messages that didn't pop up since the list was last open, and the bell is orange while there are any, as it
- * is while its list is open. A press opens the list under it, or closes the list; the controls stop the press from
- * reaching the player, so it starts no random pick.
+ * The bell: the player's, at its top left with its other controls, so it shows and hides with them, or, `inBar`,
+ * admin's, at the end of its bar. Its badge counts the one-off messages that didn't pop up since the list was last
+ * open, and the bell is orange while there are any, as it is while its list is open. A press opens the list under it,
+ * or closes the list; the player's controls stop the press from reaching the player, so it starts no random pick.
  */
-export function NotifyButton() {
+export function NotifyButton({ inBar = false }: { inBar?: boolean }) {
   const { notifications } = useApp();
   const open = notifications.listOpen.value;
   const unread = notifications.unread.value;
@@ -41,24 +50,28 @@ export function NotifyButton() {
   }
 
   return (
-    <button id="notify-btn" type="button" class={[BELL_CLASS, open ? "is-open" : null, unread > 0 ? "has-unread" : null].filter(Boolean).join(" ")} aria-label={label} title={label} onClick={onClick}>
+    <button id={inBar ? ADMIN_BELL_ID : "notify-btn"} type="button" class={[inBar ? BAR_BELL_CLASS : BELL_CLASS, open ? "is-open" : null, unread > 0 ? "has-unread" : null].filter(Boolean).join(" ")} aria-label={label} title={label} onClick={onClick}>
       <span class="material-symbol-icon">notifications</span>
       <span class="notify-badge" hidden={unread === 0}>{unread > 9 ? "9+" : String(unread)}</span>
     </button>
   );
 }
 
+/** Where popups show: beside the player, or inside Auto Tag or admin, which each cover the page. */
+export type PopupHost = "player" | "autotag" | "admin";
+
 /**
  * The popups beside the player, at the edge and side the popup settings say, newest nearest the edge. They take no
  * focus, and only their own boxes take the pointer, so the player and the panel stay usable around them. Their host is
  * a sibling of the media area, so popups at the bottom rise above the player's controls while those show. While Auto
- * Tag is open they show inside it, at the window's edge, since it covers the page from the browser's top layer: the
- * host there renders them, `inAutoTag`, and the one beside the player renders nothing.
+ * Tag or admin is open they show inside it, at the window's edge, since it covers the page from the browser's top
+ * layer: the host there renders them, and the one beside the player renders nothing.
  */
-export function Popups({ inAutoTag = false }: { inAutoTag?: boolean }) {
-  const { notifications, tagEditor } = useApp();
+export function Popups({ host = "player" }: { host?: PopupHost }) {
+  const { notifications, tagEditor, admin } = useApp();
   const popups = notifications.popups.value;
-  if (tagEditor.autoTagOpen.value !== inAutoTag) {
+  const shown: PopupHost = tagEditor.autoTagOpen.value ? "autotag" : admin.open.value ? "admin" : "player";
+  if (shown !== host) {
     return null;
   }
   return (
@@ -212,19 +225,21 @@ function entryClass(entry: NotificationEntry): string {
  * The list under the bell, inside the fullscreen stage so it shows in fullscreen and pseudo-fullscreen. Now shows each
  * active lasting state with its full text, the update notice's row taking a tap that reloads the page, and Recent the
  * messages kept, newest first, with their times. Each row has a menu, with Copy text, and Dismiss on a message. It
- * lines up with the bell's left edge, or its right edge when the bell is in the right half of the window. It closes on
- * its Close, the bell, Escape, a press outside it, or the panel opening; a menu opened from it keeps it open while it
- * is used. Escape comes to it before anything else but that menu, except while an in-app dialog is open. Its
- * Notification settings opens the Settings tab at Show popups with Popup settings open.
+ * lines up with the bell's left edge, or its right edge when the bell is in the right half of the window. While admin
+ * shows, it opens under admin's bell, inside admin, since admin covers the page from the browser's top layer. It closes
+ * on its Close, the bell, Escape, a press outside it, or the panel opening; a menu opened from it keeps it open while
+ * it is used. Escape comes to it before anything else but that menu, except while an in-app dialog over it is open.
+ * Its Notification settings opens the Settings tab at Show popups with Popup settings open.
  */
 export function NotificationList() {
-  const { notifications, notificationMenus, store, panel, settings, reloadForUpdate } = useApp();
+  const { notifications, notificationMenus, store, panel, settings, reloadForUpdate, admin } = useApp();
   const list = useRef<HTMLElement>(null);
   const open = notifications.listOpen.value;
+  const adminOpen = admin.open.value;
 
   // Under the bell, lined up with its left edge in the window's left half and with its right edge otherwise.
   function place(): void {
-    const anchor = bell()?.getBoundingClientRect();
+    const anchor = bell(admin.open.peek())?.getBoundingClientRect();
     const element = list.current;
     if (!anchor || !element) return;
     const width = element.offsetWidth || Math.min(380, window.innerWidth - 16);
@@ -247,7 +262,8 @@ export function NotificationList() {
 
   useLightDismiss({
     open: notifications.listOpen,
-    keepsOpen: (target) => !!target && (!!list.current?.contains(target) || !!bell()?.contains(target) || inContextMenu(target)),
+    keepsOpen: (target) => !!target && (!!list.current?.contains(target) || onBell(target) || inContextMenu(target)),
+    element: () => list.current,
     onPressOutside: notifications.closeList,
     onEscape: notifications.closeList
   });
@@ -260,8 +276,10 @@ export function NotificationList() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  // Notification settings is in the Settings tab, under admin while it shows, so admin closes for it.
   async function openSettings(): Promise<void> {
     notifications.closeList();
+    admin.close();
     await panel.showTab("settings");
     settings.revealPopupSettings();
   }
@@ -298,7 +316,7 @@ export function NotificationList() {
       }))
     : [];
 
-  return (
+  const section = (
     <section id="notify-list" class="notify-list" hidden={!open} ref={list}>
       <div class="notify-head">
         <h2>Notifications</h2>
@@ -334,4 +352,6 @@ export function NotificationList() {
       </div>
     </section>
   );
+  const adminView = adminOpen ? document.getElementById("admin") : null;
+  return adminView ? createPortal(section, adminView) : section;
 }

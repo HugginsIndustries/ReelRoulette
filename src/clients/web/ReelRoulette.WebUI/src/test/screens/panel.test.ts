@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import {
+  click,
   closeNotices,
   COMPATIBLE_VERSION,
   FakeServer,
@@ -80,10 +81,6 @@ async function mount(server = panelServer()): Promise<MountedPage> {
   return page;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 /**
  * Sends a tag catalog change and a source enabled or disabled, which the Filter and Tags tabs load again for, and waits

@@ -6,6 +6,7 @@ import type { Profile } from "../../profiles/profileModel";
 import type { NewProfiles } from "../../profiles/profileVisibility";
 import { NOTHING_HIDDEN } from "../profileFixtures";
 import {
+  click,
   buttonIn,
   closeNotices,
   contextMenuShown,
@@ -156,10 +157,6 @@ async function mountProfiles(
   return { page, server, profiles };
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 /** A press outside everything open, on the player. */
 async function pressOutside(): Promise<void> {

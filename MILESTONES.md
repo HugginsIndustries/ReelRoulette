@@ -141,28 +141,49 @@ Last milestone completed: M12n7
 
 ### M12o1 - WebUI Admin Section
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: Everything the Operator page does, apart from its logs, moves into a full-page admin section of the WebUI.
-- **Depends on**: WebUI Responsive Layout and Panels, whose header the admin icon joins, and WebUI Auto-Pause and Photo Scrub Bar, whose Auto-Pause the admin view follows, and WebUI In-App Dialogs, whose confirmation the control token change uses, and WebUI Field Validation Pattern, whose pattern its settings fields use, and Catalog Open and Backup Safety, whose library state and message the admin section shows, and WebUI Notifications, whose bell and popups the admin view uses, and WebUI Multi-Select and Bulk Actions, whose control-token prompt its gate reuses, and WebUI Context Menus, whose menus the admin view shows over itself, and WebUI Update Notice, whose time formatters the connected clients' times use.
+- **Depends on**: WebUI Responsive Layout and Panels, whose header the admin icon joins, and WebUI Auto-Pause and Photo Scrub Bar, whose Auto-Pause the admin view follows, and WebUI In-App Dialogs, whose confirmation the control token change uses, and WebUI Field Validation Pattern, whose pattern its settings fields use, and Catalog Open and Backup Safety, whose library state and message the admin section shows, and WebUI Notifications, whose bell and popups the admin view uses, and WebUI Multi-Select and Bulk Actions, whose control-token prompt its gate reuses, and WebUI Context Menus, whose menus the admin view shows over itself, and WebUI Update Notice, whose time formatters the connected clients' times use, and WebUI Drag Reordering, whose drag reordering Edit Layout builds on.
 - **Design**: `docs/mockups/reelroulette/`.
+
+#### Decisions
+
+- Every admin card always shows the same lines and controls: a state changes their text, or disables a control with its reason as the tooltip, and no line, notice, or button appears or disappears, so a card's size changes only with the window.
+- The Manage page's cards stack in columns: as many columns of at least 360 px as the window fits, stretched equally to fill it with a 12 px gap between them, the first and last at the margins, and one column, the window's width, on a phone.
+- Every Manage card fills its column's width and takes its content's height, and a card too wide for 360 px is redesigned so its content fits or wraps rather than widening its column.
+- A card whose list grows, Sources, Backups, and the Testing suite, has a height of its own, in 20 px steps, and its list scrolls inside it.
+- Until the user edits the layout, it is worked out for the window: the cards in the default order, each into the shortest column, the leftmost of equals.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Admin section | ⏳ Planned | A full-page admin view with every Operator section but its Server Logs, as Preact screens on the same control routes. |
+| Admin section | ✅ Complete | A full-page admin view with every Operator section but its Server Logs, as Preact screens on the same control routes, with Manage's cards in columns and an Activity page. |
+| Layout | ✅ Complete | Edit Layout, which moves Manage's cards between columns and resizes its list cards, and the layout kept on the device. |
 
 #### Admin section slice
 
 **Scope**
 
-- Admin is a full-page view opened from the header's admin icon, not a panel tab. The icon is always visible.
+- Admin is a full-page view opened from the header's admin icon, not a panel tab. The icon shows outside admin, wherever the header does: where the header hides, in fullscreen and on a phone on its side, it has no second place, and the admin view keeps its own bar.
 - The admin icon sits after the profile button, at the end of the header's right-hand group.
 - The admin section ignores profiles: its header shows no profile button, and its requests name no profile, so it covers the whole library.
-- The view keeps the Operator page's responsive layout, restyled to match the rest of the WebUI.
-- Its layout: a bar with a back arrow ("Back to the player"), the title Admin, and at its right end the notifications bell; a row of jump links to its sections; and cards, each titled with its icon, in this order: Server (`dns`), Web access (`lan`), Control (`key`), Library refresh (`sync`), Library transfer (`swap_vert`), Backups (`storage`), Sources (`folder`), Duplicates (`content_paste`), Testing suite (`bug_report`), Connected clients (`group`), Log Viewer (`article`), and API events (`description`).
-- Sources, Duplicates, the Log Viewer, and API events take the full width, and on a wide screen the others take half.
+- Its bar holds a back arrow ("Back to the player"), the title Admin, the text tabs Manage and Activity, and at its right end the notifications bell; on a window narrower than 560 px the tabs take a line of their own under the title.
+- Manage has a row of jump links to its cards, in the cards' order, and its cards, each titled with its icon, in this default order: Server (`dns`), Web access (`lan`), Control (`key`), Library refresh (`sync`), Library transfer (`swap_vert`), Backups (`storage`), Sources (`folder`), Duplicates (`content_paste`), and Testing suite (`bug_report`).
+- Activity holds the Log Viewer (`article`), Connected clients (`group`), and API events (`description`).
+- On a window at least 900 px wide, the Log Viewer takes the left side, and Connected clients sits above API events in a right column 360 px wide, each filling the window's height and scrolling inside; narrower, they stack, the Log Viewer first, then Connected clients, then API events.
+- Until Log Viewer Redesign adds the Log Viewer, Connected clients sits above API events across the Activity page.
 - The cards for refresh, transfer, backups, sources, duplicates, and the Log Viewer arrive with the milestones that build them, in their places.
+- Manage's columns are worked out by a layout module of plain functions, how many columns fit and their positions, the default layout, and placing the columns, and a hook on the Manage grid measures each card's height, runs the module, and places the cards.
+- The Testing suite's scenario list scrolls inside the card's default height.
+- The Server card has Refresh Status beside its title, then Version, Running for, and Library, then Restart and Stop.
+- Under it, the Updates heading has Check for Updates beside it, then one update line and Download Update and Apply & Restart.
+- The update line reads "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", or "Restarting on {version}…".
+- Check for Updates, Download Update, and Apply & Restart always show, each disabled with its reason as the tooltip when it can't be used, such as "There's no update to download.", "Download an update first.", or "The update is already downloaded.".
+- While an update downloads, Check for Updates, Download Update, and Apply & Restart are disabled with "Wait for the download to finish.", until it finishes or fails.
+- On a server that wasn't installed by Velopack, the update line reads "Updates apply only to an installed server, not a dev run.", and the three update buttons are disabled with "Updates apply only to an installed server.".
+- While the server runs without a library, Server's Library line says so, and the bell's Now holds the server's message.
+- The view's controls follow the WebUI's shared control classes in `styles.css`, and none of the Operator page's own control styles carry over.
 - The admin view covers the player, so opening it pauses playback under the Always and Responsive Auto-Pause modes, and leaving it resumes playback only if Auto-Pause paused it, as WebUI Auto-Pause and Photo Scrub Bar describes.
 - Move every Operator section but its Server Logs into the admin section as Preact screens:
   - server updates;
@@ -172,18 +193,17 @@ Last milestone completed: M12n7
   - the testing suite;
   - connected clients;
   - incoming and outgoing API events.
-- The screens call the same control routes, so there is no contract change.
-- While an update downloads, Download Update is disabled and the update line says the download is under way, until it finishes or fails. The mockup shows this state before the slice is built.
+- The screens call the same control routes, and `GET /api/web-runtime/settings` for web access; the one contract change adds `startedUtc` to `GET /control/status`, which Running for needs.
 - The Operator page stays until Recovery Page and Operator Retirement retires it, so its Server Logs stay reachable until Log Viewer Redesign adds the Log Viewer.
 - The control token shows hidden, with Show and Copy beside it.
 - Saving a changed token asks first, "Change the control token? Other machines will be signed out and need the new token to open admin.", with Cancel focused and a red Change Token. Saving it unchanged asks nothing.
 - The control token's hint keeps today's warning: "Other machines need it to open admin. Changing it signs them out."
 - Settings fields that can hold a value that is not valid, such as the port, use the field validation pattern, and their Save can't proceed while one is not valid.
-- The values each field accepts are read from the server's checks when this slice starts.
+- The port takes a whole number from 1024 to 65535, the LAN hostname letters, digits, and hyphens, up to 63, not starting or ending with a hyphen, the shared token any text while authentication is on, and the control token any text but empty.
 - Connected clients show each client's id and, where its user agent names one, its operating system, then its type, address, and the time it connected, with counts of API sessions, control sessions, and event streams.
 - A client's connection time reads "HH:MM" for today and "MM-DD HH:MM" for another day, through the shared time formatters.
 - Connected clients leave out the session id, which the Operator page shows today.
-- On a phone on its side, where the app's header hides, the admin view keeps its own bar, with the back arrow, its title, and the bell.
+- On a phone on its side, where the app's header hides, the admin view keeps its own bar, with the back arrow, its title, its tabs, and the bell.
 - The admin view has no status line. Its acknowledgments, such as "Control settings saved.", pop up as Your actions popups, and its bell opens the same list as the player's, whose Now shows the lasting states, since the admin view has no player, as WebUI Notifications sets out.
 - Gating: opening admin asks `GET /control/access` first, as WebUI Multi-Select and Bulk Actions' delete action does (`ensure` in `src/api/controlAccess.ts`). On the server machine, which the merged localhost helper decides, or with a control session, it opens directly; from another machine without one, it asks for the control token in the control-token prompt that milestone builds on `POST /control/pair`, and shows nothing until it is accepted.
 - The admin view shows the app's context menus over itself, so the row menus the later admin milestones add show there.
@@ -195,21 +215,29 @@ Last milestone completed: M12n7
 - No test covers the Operator page's content; the only test that names `/operator` checks that the library route gate leaves it open (measured).
 - The sections listed in Scope match the Operator page (measured).
 - `verify-linux-packaged-server-smoke.sh` still requests `/operator` (measured).
-- The Operator page's responsive layout is a 12-column grid that changes at 620 and 980 px wide.
 - The Operator page shows the control token as plain text and saves a change without asking (`adminSharedToken` in `Program.cs`).
 - The Operator's update download looked like it needed two attempts, but the first Download and confirmation does download: nothing shows that it is under way, so the user pressed again before it finished (the user, 2026-11-28).
-- The admin mockup's Download Update goes straight to "downloaded and ready to apply", with no state while it downloads (`build/admin.src.html`).
+- The Operator page marks its download busy but doesn't redraw until the download request answers (`runUpdateDownload` in `Program.cs`).
+- The server answers `POST /control/update/download` only once the download finishes or fails, reports no progress during it, and refuses a check or a second download meanwhile with "A download is already in progress." (`UpdateService`).
+- The admin mockup shows the download under way: the update line reads "Downloading 0.15.1…", and Check for Updates, Download Update, and Apply & Restart are disabled until it finishes (`build/admin.src.html`).
 - The server keeps each event stream's client id, user agent, and connection time (`ConnectedClientTracker`), so connected clients need no contract change.
 - WebUI Context Menus renders its menus inside the fullscreen stage (`ContextMenuHost` in `src/ui/Stage.tsx`).
 - A full-page admin view may cover or replace the fullscreen stage, and the menus with it (inferred).
 - The admin mockup's jump links and back arrow are links (`build/admin.src.html`), which lose the browser's Open in new tab with its menu off.
+- The admin mockup's column functions, `slotsFor`, `defaultColumns`, and `placeColumns` in `build/admin.src.html`, were checked in Node against expected column counts, widths, and default layouts (measured).
+- No route reported when the server started, so Running for had no source (measured).
+- Web access is on `GET` and `POST /api/web-runtime/settings`, whose POST replaces every setting, Enable Web UI included (`CoreSettingsService`).
+- `POST /control/startup` refuses every value, an unchanged one included, from a server run with `dotnet` on Linux, and `POST /control/testing/update` refuses any scenario, even one set false, while testing mode is off (measured).
 
 **Acceptance**
 
-- The header's admin icon is always visible and opens the admin section as a full-page view, not a panel tab, in admin section UI tests of the admin icon opening the full-page view.
+- The header's admin icon shows outside admin, wherever the header does, and opens the admin section as a full-page view, not a panel tab, in admin section UI tests of the admin icon opening the full-page view.
 - Under Always and Responsive, opening the admin section pauses playback and leaving it resumes only playback Auto-Pause paused; under Never, playback keeps going, in admin section UI tests of Auto-Pause on opening and leaving it in each mode.
-- The admin section has the mockup's layout, on the Operator page's 12-column grid, at phone and desktop widths, and matches the rest of the WebUI's styling, checked in the spot check.
+- Manage shows as many columns of at least 360 px as fit, stretched to fill the width, with each card its column's width and the cards in the default order, each into the shortest column, in admin layout unit tests of column counts, widths, and the default layout.
+- The tabs switch between Manage and Activity, Activity shows Connected clients and API events, and the jump links take Manage to each card, in admin section UI tests.
+- The admin section looks as the approved mockup shows, at phone and desktop widths, and matches the rest of the WebUI's styling, checked in the spot check.
 - The admin section offers every action and setting the Operator page offers today, apart from its Server Logs and Enable Web UI, and calls the same routes, in admin section UI tests of loading status and settings, saving settings, and the testing panel.
+- Each card shows the same lines and controls in every state, its controls disabled with their reasons where they can't be used, in admin section UI tests of the update phases, a dev run, and a server without a library.
 - Connected clients show each client's id with its operating system where the user agent names one, its type, address, and connection time, and the three counts, without the session id, in admin section UI tests.
 - A connection time reads "HH:MM" for today and "MM-DD HH:MM" for another day, in admin section UI tests.
 - In the admin section, one Download click and one confirmation start the update download, and Download Update stays disabled, with the update line saying it's downloading, until the download finishes or fails, in admin section UI tests.
@@ -218,12 +246,71 @@ Last milestone completed: M12n7
 - An admin settings field with a value the server would not accept, such as the port, is flagged with the field validation pattern as it is typed, and its Save can't proceed until it is corrected, in admin section UI tests of settings fields with the field validation pattern.
 - From another machine, opening admin asks for the control token first, and nothing in the admin section is shown until a valid token is entered; on the server machine it opens without one, in admin section UI tests of control-token gating.
 - A context menu opened in the admin view shows over it, and a right-click outside its text fields opens no menu of the browser's own, in admin section UI tests.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes, and one quick spot check.
+
+**Evidence**
+
+- The user approved the admin mockup at `daeba727` in their review on their devices: stable cards, Manage's columns stretching from a 360 px minimum, Edit Layout, and the Activity page with the Log Viewer, Connected clients, and API events.
+- `node docs/mockups/reelroulette/build/check.mjs` passes on the approved mockup.
+- The admin view is `src/admin/admin.ts`, `adminModel.ts`, and `adminColumns.ts`, `src/api/controlRequest.ts`, and `src/ui/Admin.tsx` and `AdminCards.tsx`, mounted in the stage as an in-app dialog under the header, with the header's admin button in `src/ui/Header.tsx`.
+- Shared pieces were generalized rather than copied: the bell's bar variant and its list inside admin (`src/ui/Notifications.tsx`), the popups' host for Auto Tag or admin, light dismiss for a popover inside an open dialog (`src/ui/LightDismiss.ts`), Auto-Pause's view over the page (`src/state/appServices.ts`), and shared card, list, chip, and `.btn-pill` styles in `styles.css`.
+- `ControlStatusResponse.startedUtc`, the slice's one contract change, is in OpenAPI, the C# contract, and `/control/status`, whose handler is `GetControlStatus`: `ControlStatus_ResponseMatchesSpec` keeps the contract and the spec alike, and `ControlStatusTests` checks that the handler's response reports the process's start (measured: it fails with the handler's field removed).
+- `src/test/screens/admin.test.ts` (29 tests for this slice), `src/test/adminModel.test.ts` (11), and `src/test/adminColumns.test.ts` (5 for this slice) cover the criteria, polling, Apply & Restart, and each settings card keeping its unsaved edits while the other saves among them; each of eight key admin tests failed with its fix broken and passed once it was restored from `artifacts/scratch/`: the download state, Enable Web UI's round trip, the token confirmation, the gate, Auto-Pause, the testing body, the bell's list inside admin, and startup sent only when changed (measured).
+- `npm run verify` passed, 108 files and 2,861 tests; `dotnet test ReelRoulette.sln` passed, 828 Core and 19 ServerApp tests; `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
+- The mockup now matches what shipped where the app differs from the approved design: the gate is the shared control-token prompt, the control token needs only to be non-empty, the server's rule, the scenarios are disabled until testing mode is on, the jump links are buttons, and API events list incoming requests without a status.
+- `CONTEXT.md`, `README.md`, `docs/api.md`, `docs/architecture.md`, and `CHANGELOG.md` describe the admin section.
+
+#### Layout slice
+
+**Scope**
+
+- Edit Layout is an icon button with the `edit` icon and the tooltip "Edit layout", at the right of the admin bar before the bell on the Manage page, showing `check` with "Done" while editing.
+- While editing, a strip under the jump links says how to move and resize the cards, with Reset Layout.
+- While editing, each whole card is the drag target for moving it, with its contents dimmed and out of reach; outside editing nothing can be dragged or resized, so touch scrolling never moves a card.
+- A mouse starts a drag after moving 5 px; a touch lifts a card after holding still for 300 ms, and a touch that moves sooner scrolls.
+- A card dropped over a column's middle goes into that column, above the first card whose middle is below the pointer.
+- A card dropped within 48 px of a column's side, or past the last column, makes a new column there; a phone's single column has no sides to drop beside.
+- While a card is dragged, only the columns involved change: its own column closes up behind it, and the column it would land in opens a space outlined where it will land.
+- A new column shows as a bar between columns, or an outline in an empty slot, and appears only on the drop, as an emptied column goes away only on the drop.
+- The view scrolls near its top and bottom edges while a card is moved or resized.
+- A list card resizes by its bottom edge, in 20 px steps, no shorter than its other contents with 72 px of its list, and nothing changes width: the Testing suite here, and Sources and Backups once their milestones add them.
+- Any edit, a move or a resize, saves the columns as shown, with the list cards' heights, in the device store, so Reset this device's settings resets the layout too.
+- The saved columns are kept at every width: in a window too narrow for them, whole columns wrap to a new row under the tallest column above, and with fewer columns than the window fits, they fill its columns from the left.
+- A card the saved layout doesn't have, such as one a later milestone adds, takes its default place: right after the card before it in the default order, or at the top of the first column.
+- Reset Layout asks "Reset the layout? Your arrangement on this device will be replaced by the default.", with a red Reset, and is disabled with "The layout is already the default." while the layout is the default.
+- Manage's jump links follow the default order, or the saved columns one after another.
+- Edit Layout builds on the app's drag reordering (`src/reorder/`, `src/ui/Reorder.tsx`) rather than a library.
+
+**Traps**
+
+- The app's drag reordering moves a row only by its handle, so a drag elsewhere on a row still scrolls on a touch screen (`src/ui/Reorder.tsx`).
+- `dropIndex` in `src/reorder/reorder.ts` places a row by the midpoints of one list, so landing in one of several columns or in a new column needs a helper beside it (inferred).
+- The admin mockup's drop function, `dropTarget` in `build/admin.src.html`, was checked in Node against expected drop targets, including a phone's stacked columns and an empty slot past the last column (measured).
+
+**Acceptance**
+
+- In Edit Layout, a card moves within its column, into another column, and into a new column between two or past the last, an emptied column goes away on the drop, and only the columns involved change while it is dragged, in admin layout UI tests of moving cards.
+- Outside Edit Layout no card moves or resizes, and a touch that moves before it has held for 300 ms moves no card, in admin layout UI tests.
+- The Testing suite resizes by its bottom edge in 20 px steps, no shorter than its least height, in admin layout UI tests of resizing.
+- The layout is kept across reloads, Reset this device's settings resets it, and Reset Layout asks first and returns the default, in admin layout UI tests of saving and resetting.
+- Saved columns wrap whole to a new row in a narrower window, and a card the saved layout doesn't have takes its default place, in admin layout unit tests.
+- The jump links follow the saved columns' order, in admin layout UI tests.
+- The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `npm run verify` passes, and one quick spot check.
+
+**Evidence**
+
+- Edit Layout is `src/admin/adminLayout.ts`, this device's layout under `admin.layout`, the drop targets, the room for a dragged card, and the merging of a saved layout in `src/admin/adminColumns.ts`, and `useManageLayout` in `src/ui/Admin.tsx`, with the hold-to-lift constants beside `DRAG_START_DISTANCE` in `src/reorder/reorder.ts` and shared editing, drop-spot, resize-handle, and strip styles in `styles.css`.
+- The tests are the Edit Layout tests in `src/test/screens/admin.test.ts` (11), the 8 this slice added to `src/test/adminColumns.test.ts`, and `src/test/adminLayout.test.ts` (6); each of eight Layout tests failed with its fix broken and passed once it was restored from `artifacts/scratch/`: a new column near a side, an emptied column going on the drop, the touch hold, the least height, no drag outside editing, the layout kept, Reset Layout's question, and only the involved columns changing while a card moves (measured).
+- On the finished branch, `npm run verify` passed, 109 files and 2,890 tests, `dotnet test ReelRoulette.sln` passed, 829 Core and 19 ServerApp tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
+- The mockup already showed Edit Layout as approved; its Testing suite starts taller, 23 steps to the app's 17, since its scenarios carry Testing Suite Overhaul's placeholder lines.
+- The release checks are in the testing checklist's Release Specific section, and `CONTEXT.md` and `CHANGELOG.md` describe Edit Layout.
 
 #### Release checks
 
 - Manual: From another machine, the admin section asks for the control token and works after it is entered.
+- Manual: On the iPad, Edit Layout moves a card after a short hold, and a quick swipe over the cards scrolls.
 
 #### Not included
 
@@ -237,11 +324,13 @@ Last milestone completed: M12n7
 - The Log Viewer's move to structured entries, which is Admin Log Viewer.
 - Account administration, which is Account Administration.
 - Replacing the control token with admin accounts, which is Auth Cutover for API and Admin.
+- Arranging the Activity page, which keeps its own layout.
+- Resizing a card's width.
 
 ### M12o2 - Log Viewer Redesign
 
 - **Status**: ⏳ Planned
-- **Goal**: The admin section's Log Viewer filters today's log by time, source, level, and text, in the design Admin Log Viewer later moves to structured entries.
+- **Goal**: The Log Viewer on the admin section's Activity page filters today's log by time, source, level, and text, in the design Admin Log Viewer later moves to structured entries.
 - **Depends on**: WebUI Admin Section, WebUI Context Menus, whose menu and long press a log row's menu uses, and WebUI Update Notice, whose time formatters a log row's time uses.
 - **Design**: `docs/mockups/reelroulette/`.
 
@@ -255,7 +344,7 @@ Last milestone completed: M12n7
 | Slice | Status | Delivers |
 | --- | --- | --- |
 | Contract | ⏳ Planned | `GET /control/logs/server` takes several levels, several sources, and a time window, in OpenAPI and the generated WebUI types. |
-| Log Viewer | ⏳ Planned | The Operator's Server Logs redesigned as the admin section's Log Viewer, with filters, chips, a live indicator, and expanding rows. |
+| Log Viewer | ⏳ Planned | The Operator's Server Logs redesigned as the Log Viewer on the admin section's Activity page, with filters, chips, a live indicator, and expanding rows. |
 
 #### Contract slice
 
@@ -283,9 +372,11 @@ Last milestone completed: M12n7
 
 **Scope**
 
-- The Operator's Server Logs becomes the **Log Viewer** in the admin section, redesigned to its final design from Admin Log Viewer rather than moved as it is.
-- Its filters sit in a panel that starts collapsed, with chips for the active ones.
-- A live indicator pauses while the list is scrolled away from the newest lines, with a resume control.
+- The Operator's Server Logs becomes the **Log Viewer** on the admin section's Activity page, redesigned to its final design from Admin Log Viewer rather than moved as it is.
+- The Log Viewer is not one of Manage's cards: on a window at least 900 px wide it takes the Activity page's left side, beside Connected clients above API events, filling the window's height, and on a narrower window it comes first, above them, as WebUI Admin Section lays the page out.
+- Filters opens its filters over the Log Viewer, under its toolbar, and they close on Filters again, a press outside them, or Escape, so the Log Viewer keeps its size.
+- The toolbar always shows the same four chips, Levels, Source, Message, and Time, with "Message: any" while no text is entered.
+- A live indicator pauses while the list is scrolled away from the newest lines, and Resume, always shown, is disabled with "Already showing the newest lines." while it is live.
 - Rows expand to the full line.
 - A row shows its line's time of day, with "MM-DD" before it for a line from another day.
 - The Operator's Tail lines field goes.
@@ -300,7 +391,8 @@ Last milestone completed: M12n7
 **Acceptance**
 
 - The interface names the logs section Log Viewer in the admin section, and nowhere Server Logs; the route is still `GET /control/logs/server`, in admin section UI tests.
-- The Log Viewer filters by time window, by several sources and several levels, and by contained text, with its filters in a collapsed panel with chips, a live indicator that pauses away from the newest lines, and rows that expand to the full line, in admin section UI tests for the Log Viewer's filters, chips, and live indicator.
+- The Log Viewer filters by time window, by several sources and several levels, and by contained text, with its filters opening over it, the same four chips always shown, a live indicator that pauses away from the newest lines with Resume disabled while it is live, and rows that expand to the full line, in admin section UI tests for the Log Viewer's filters, chips, and live indicator.
+- The Log Viewer takes the Activity page's left side on a wide window and comes first on a narrower one, checked in the spot check.
 - The Log Viewer has no Tail lines field: it fetches the newest matching lines once, up to 5000, and shows older ones as the list scrolls without another request, in admin section UI tests for showing older lines.
 - A row shows its line's time of day, with "MM-DD" before it for a line from another day, in admin section UI tests for the Log Viewer.
 - A log row's context menu copies its full line, in admin section UI tests for the Log Viewer.
@@ -490,8 +582,10 @@ Last milestone completed: M12n7
 **Scope**
 
 - Refresh Now with the refresh status.
-- While a refresh runs, the Library refresh card shows its stage, its percent, and the progress line the bell's Now entry shows, as Library Refresh Progress and Summary words them.
-- Otherwise the card shows "Last refresh finished {time}" or "Last refresh failed {time}", with the time as the bell shows times, above the popup's second line, or "No refresh since the server started." before the server's first refresh.
+- The Library refresh card has one status line, which ends in an ellipsis where it doesn't fit, with the whole line as its tooltip.
+- While a refresh runs, the line shows its stage, its percent, and the progress line the bell's Now entry shows, as Library Refresh Progress and Summary words them, such as "Generating thumbnails (24%) · 12,000 of 49,455 files".
+- Otherwise the line reads "Last refresh finished {time} · {summary}" or "Last refresh failed {time} · {stage} failed.", with the time as the bell shows times, or "No refresh since the server started." before the server's first refresh.
+- Refresh Now is disabled with "A refresh is running." while one runs, and with "Running without a library." while the server runs without one.
 - A refresh's result pops up as WebUI Notifications' Library refresh popup, a warning when it fails.
 - The refresh settings: auto-refresh and its interval (5–1440 minutes), forced loudness and duration rescans on the next refresh, and fingerprint scan parallelism (1–16).
 - Clear playback stats for the whole library, which the desktop offered from its Playback menu through `POST /api/playback/clear-stats`. It is an admin action, in the admin view's library section: a red Clear All Playback Stats… button under Playback stats in the Library refresh card.
@@ -579,12 +673,13 @@ Last milestone completed: M12n7
 - Apply deletes the files not kept from disk after a plain confirmation that says so and names the groups and files to delete, as the desktop's did, without its step of typing DELETE.
 - Duplicate review opens within the admin section's full-page view, not as a panel tab.
 - The Duplicates card has the scan's scope (the whole library, all enabled sources, or one source), Scan, and the default, labeled "Each group starts at".
+- The Duplicates card has one status line: "No scan yet." until a scan, then "Found {n} groups with {n} files.", and Scan is disabled with "Running without a library." while the server runs without one.
 - Review replaces the admin view's contents and has its own bar, with a back arrow to admin, the title Duplicate review, and the group count.
 - Each group, headed "Group {n} of {total}" with Keep All beside it, shows its files as cards with a thumbnail, the file name, its folder and size, its rating, plays with Favorite or Blacklisted, tags, and "Keep this one".
 - The kept file's card is outlined green, and the others red with a dimmed thumbnail.
 - A footer sums up "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
 - The confirmation says "This permanently deletes the duplicate files you didn't keep from disk.", then "Groups to process: {n}" and "Files to delete: {n}", with a red Delete {n} Files.
-- Afterwards the card says "Deleted {n} files." and a Your actions popup "Deleted {n} duplicate files.".
+- Afterwards the card's status line says "Deleted {n} files." and a Your actions popup "Deleted {n} duplicate files.".
 - A count of one is singular, such as "Delete 1 File".
 - A file card's context menu holds Keep this one, Copy path, and Show in File Manager while the version check lists `api.showInFileManager`.
 - Duplicate apply skips any file to delete whose path is the kept file's, and skips a whole group whose kept file isn't on disk and readable (`MediaFileProbe`), so it never deletes the kept file or every copy.
@@ -837,7 +932,8 @@ Last milestone completed: M12n7
 - `verify-linux-packaged-server-smoke.sh` uploads a file larger than 30 MB that isn't a library and gets the not-a-library answer, not a refusal for its size.
 - Import keeps the source folder remap the desktop import offered, through `LibraryCatalogStore.RemapSources`. Each remap field checks for a folder on the server, through the path check Admin Source Management adds; left empty, it keeps the old path.
 - **Import Library…** in the admin section's library transfer card.
-- While an import uploads, a progress bar shows in the library transfer section, with "Uploading {file}: {n}%".
+- The library transfer card has one import line, "No import in progress." until an import starts.
+- While an import uploads, the import line reads "Uploading {file}: {n}%", and afterwards it says how the import ended: imported, with its time, canceled, or not a library.
 - The file uploads first; the server then reads its source folders for the remap dialog, or rejects a file that isn't a library with the notice "{file} isn't a ReelRoulette library. The library wasn't changed."
 - The remap dialog, titled "Import {file}", says "Its source folders were on another machine. Point each one at its folder on this server, or leave it to keep the path.", with one field per source folder labeled with its old path, using the field validation pattern, and Cancel and Import.
 - Import is disabled while a remap field is flagged, with no icon on it, as WebUI In-App Dialogs sets out for the fields of a dialog.
@@ -1650,7 +1746,7 @@ Last milestone completed: M12n7
 - **Status**: ⏳ Planned
 - **Goal**: The admin section can filter and page structured logs by field, text, and time without shell access.
 - **Depends on**: Structured Log Schema, Writer, and Ingestion, and Log Viewer Redesign.
-- **Design**: `docs/mockups/reelroulette/`, whose admin page has the Log Viewer as Log Viewer Redesign builds it on today's line format: collapsed filters for level, source, message, and time, active-filter chips, a live indicator with Resume, and rows that expand to the full line. The category, component, and other field filters, and rows that expand to raw JSON, aren't mocked yet.
+- **Design**: `docs/mockups/reelroulette/`, whose admin Activity page has the Log Viewer as Log Viewer Redesign builds it on today's line format: filters for level, source, message, and time that open over it, its filter chips, a live indicator with Resume, and rows that expand to the full line. The category, component, and other field filters, and rows that expand to raw JSON, aren't mocked yet.
 
 #### Scope
 
@@ -1667,7 +1763,7 @@ Last milestone completed: M12n7
   - The source multi-select takes one option per `svc` value (`server` and `webui`).
 - Newest first by `ts`, tie-broken by `ingestReqId` and then a stable row sequence, with a versioned cursor and defined `from` and `to` bounds, so paging never repeats or skips rows.
 - The route reads from the end of the file and across rotated archives instead of walking every line on each request.
-- The admin section view keeps the design Log Viewer Redesign gives it: controls collapsed by default with active-filter chips, and auto-refresh that pauses while scrolled away from the newest rows, with a resume control.
+- The admin section view keeps the design Log Viewer Redesign gives it: filters that open over it with chips that show them, and auto-refresh that pauses while scrolled away from the newest rows, with a resume control.
 - Its rows expand to raw JSON.
 
 #### Traps
@@ -1683,7 +1779,7 @@ Last milestone completed: M12n7
 - `/control/logs/server` is gone and `/control/log-viewer` is in OpenAPI and `docs/api.md`, checked by reading them.
 - The same filters and cursor return the same rows, and paging never repeats or skips a row, in replay tests for identical filters and paging tests across page and archive boundaries.
 - A request reads only as much of the log as its page needs, in a read-cost test on a large log.
-- Controls start collapsed and show active filters; rows expand to raw JSON; auto-refresh pauses and resumes as described, in admin section UI tests for the view.
+- Filters open over the view and its chips show them; rows expand to raw JSON; auto-refresh pauses and resumes as described, in admin section UI tests for the view.
 - The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes.
 

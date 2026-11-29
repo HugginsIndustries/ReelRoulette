@@ -24,10 +24,13 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 
 /* The admin view: a full page below the header, covering the player. */
 .admin { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--surface-border); border-radius: 8px; overflow: hidden; }
-.admin-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; }
-.admin-bar h2 { margin: 0; font-size: 1.15rem; }
+.admin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 4px 8px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; }
+.admin-bar h2 { margin: 0 8px 0 0; font-size: 1.15rem; }
+/* The two pages, Manage and Activity, are text tabs after the title, on a line of their own on a narrow window. */
+.admin-tabs { display: flex; gap: 4px; }
+@media (max-width: 559px) { .admin-tabs { order: 1; flex: 1 0 100%; } }
 .admin-nav { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; scrollbar-width: thin; }
-.admin-nav a {
+.admin-nav button {
   flex: 0 0 auto;
   padding: 6px 12px;
   border: 1px solid var(--control-border);
@@ -37,14 +40,28 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
   font-size: 0.9rem;
   white-space: nowrap;
 }
-.admin-nav a:hover { border-color: var(--huggins-orange); }
+.admin-nav button { background: transparent; font: inherit; font-size: 0.9rem; cursor: pointer; min-height: 36px; }
+.admin-nav button:hover { border-color: var(--huggins-orange); }
 .admin-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; scroll-behavior: smooth; }
+/* While editing, the view scrolls under a dragged card step by step, not smoothly. */
+.admin-body.is-editing { scroll-behavior: auto; }
+/* Edit Layout's strip, under the jump links while editing. */
+.edit-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; font-size: 0.9rem; color: var(--muted-fg); }
 
-/* The Operator page's 12-column grid, which changes at 620 and 980 px. */
-.admin-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
-.card { grid-column: span 12; border: 1px solid var(--surface-border); border-radius: 8px; padding: 12px; background: var(--surface-raised); min-width: 0; scroll-margin-top: 8px; }
-@media (min-width: 620px) { .card.half { grid-column: span 6; } }
-@media (min-width: 980px) { .card.third { grid-column: span 4; } }
+/* Manage's cards stack in columns, which the script places: as many columns of at least the cards' least width as the
+   window fits, stretched equally to fill it, and every card fills its column's width. */
+:root { --admin-card-min-width: 360px; }
+.admin-grid { position: relative; }
+.card { border: 1px solid var(--surface-border); border-radius: 8px; padding: 12px; background: var(--surface-raised); scroll-margin-top: 8px; }
+.admin-grid > .card { position: absolute; left: 0; top: 0; width: var(--admin-card-min-width); }
+/* A card whose list grows has a height of its own, and its list scrolls inside it. */
+.card.is-sized { display: flex; flex-direction: column; }
+.card.is-sized > * { flex: 0 0 auto; }
+.card.is-sized > .card-fill { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* While its least height is measured, its list shows only a little. */
+.admin-grid.is-measuring .card.is-sized { height: auto !important; }
+.admin-grid.is-measuring .card.is-sized > .card-fill { flex: none; height: 72px; }
+.status-line { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.92rem; }
 .card h3 { margin: 0 0 10px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
 .card h3 .material-symbol-icon { font-size: 22px; color: var(--huggins-orange); }
 .card h4 { margin: 14px 0 8px; font-size: 0.95rem; }
@@ -53,16 +70,13 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .field > label, .field > .field-label { font-weight: 600; font-size: 0.92rem; }
 .field .hint { font-size: 0.82rem; color: var(--muted-fg); margin: 0; }
-.field .vfield { width: 100%; max-width: 22rem; }
-.field .vfield.short { max-width: 9rem; }
+.field .vfield { width: 22rem; max-width: 100%; }
+.field .vfield.short { width: 9rem; }
+.field .vfield.token { width: 16rem; }
 .check { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.92rem; }
 .facts dt { color: var(--muted-fg); }
 .facts dd { margin: 0; }
-.notice-box { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--error); color: var(--page-fg); margin: 0 0 10px; display: flex; gap: 8px; align-items: flex-start; }
-.notice-box .material-symbol-icon { color: var(--error); font-size: 22px; }
-.progress { height: 6px; border-radius: 3px; background: var(--control-bg); overflow: hidden; margin: 6px 0; }
-.progress > span { display: block; height: 100%; width: 0; background: var(--huggins-orange); transition: width 0.3s; }
 .list { border: 1px solid var(--surface-border); border-radius: 8px; }
 .list-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--surface-border); flex-wrap: wrap; }
 .list-row:last-child { border-bottom: 0; }
@@ -70,10 +84,38 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 .list-row .name { font-weight: 600; }
 .list-row .sub { font-size: 0.82rem; color: var(--muted-fg); word-break: break-all; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
-.logbox { height: 220px; overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; padding: 8px; background: var(--surface); white-space: pre; }
-.events { display: grid; grid-template-columns: 1fr; gap: 12px; }
-@media (min-width: 620px) { .events { grid-template-columns: 1fr 1fr; } }
+.logbox { overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; padding: 8px; background: var(--surface); white-space: pre; }
+/* Activity: the Log Viewer on the left, taking the width the card column leaves, and Connected clients above API events
+   at the cards' least width, each filling the window's height. On a narrower window they stack, the Log Viewer first. */
+.activity-grid { display: flex; flex-direction: column; gap: 12px; }
+.activity-grid > .card { position: relative; flex: none; }
+.activity-grid > #logs { height: max(360px, 70dvh); }
+.activity-grid > #clients { height: 320px; }
+.activity-grid > #events { height: 400px; }
+@media (min-width: 900px) {
+  .activity-grid { display: grid; height: 100%; min-height: 480px; grid-template-columns: minmax(0, 1fr) var(--admin-card-min-width); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .activity-grid > .card { height: auto !important; }
+  .activity-grid > #logs { grid-row: 1 / 3; }
+}
+/* API events: Incoming and Outgoing side by side where the card is wide enough, each filling the card's height. */
+.events.card-fill { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; overflow: hidden; }
+.events > div { display: flex; flex-direction: column; min-height: 0; }
+.events .logbox { flex: 1 1 0; min-height: 0; }
 .switch { width: 40px; height: 22px; }
+
+/* Edit Layout: each card moves by dragging it, its contents dimmed and out of reach, and a card whose list grows
+   resizes by its bottom edge. On a touch screen a card lifts after a short hold, so a swipe still scrolls. */
+.admin-grid.is-editing .card { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border-style: dashed; border-color: var(--control-border); }
+.admin-grid.is-editing .card > :not(.resize-handle) { opacity: var(--disabled-opacity); pointer-events: none; }
+.admin-grid.is-editing .card:not(.is-dragging) { transition: left 0.18s ease, top 0.18s ease; }
+.card.is-dragging { z-index: 5; cursor: grabbing; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); border-color: var(--huggins-orange); }
+/* Where a dragged card lands: an outline in its column, or a bar between columns for a new column. */
+.drop-spot { position: absolute; border: 2px dashed var(--huggins-orange); border-radius: 8px; pointer-events: none; }
+.drop-spot.is-bar { border: 0; background: var(--huggins-orange); border-radius: 2px; }
+.resize-handle { display: none; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 16px; cursor: ns-resize; touch-action: none; }
+.admin-grid.is-editing .resize-handle { display: block; }
+.resize-handle::after { content: ""; position: absolute; bottom: 4px; left: calc(50% - 16px); width: 32px; height: 4px; border-radius: 2px; background: var(--huggins-orange); }
+@media (prefers-reduced-motion: reduce) { .admin-grid.is-editing .card { transition: none !important; } }
 
 /* Duplicate review, inside the admin view. */
 .dup-group { border: 1px solid var(--surface-border); border-radius: 8px; padding: 10px; margin-bottom: 12px; background: var(--surface-raised); }
@@ -89,14 +131,15 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 .dup-meta label { display: flex; gap: 6px; align-items: center; min-height: 32px; font-size: 0.9rem; }
 .dup-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--surface-border); flex: 0 0 auto; }
 
-/* The token gate, shown first from another machine. */
+/* The token gate, shown first from another machine: the control-token prompt every admin action shares. On the server
+   machine, admin opens directly. */
 .gate { margin: auto; width: min(380px, 100%); padding: 16px; border: 1px solid var(--surface-border); border-radius: 10px; background: var(--surface-raised); }
 .gate h2 { margin: 0 0 6px; font-size: 1.15rem; }
 .gate p { margin: 0 0 12px; color: var(--muted-fg); font-size: 0.92rem; }
 .gate .vfield { width: 100%; margin-bottom: 10px; }
 
 .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.card-head h3 { margin: 0; flex: 1 1 auto; }
+.card-head h3, .card-head h4 { margin: 0; flex: 1 1 auto; }
 
 /* The Log Viewer, as Log Viewer Redesign builds it on today's log format. */
 .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -105,7 +148,8 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 .live { font-size: 0.82rem; display: inline-flex; align-items: center; gap: 4px; color: var(--muted-fg); }
 .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--lime-green); }
 .live.is-paused::before { background: var(--muted-fg); }
-.log-filters { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-start; padding: 10px; border: 1px solid var(--surface-border); border-radius: 8px; margin-bottom: 8px; }
+/* The filters open over the card, under its toolbar, so the card keeps its size. */
+.log-filters { position: absolute; z-index: 10; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-start; padding: 10px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
 .log-filters fieldset { border: 0; margin: 0; padding: 0; }
 .log-filters legend { font-weight: 600; font-size: 0.85rem; padding: 0; margin-bottom: 2px; }
 .log-filters .opts { display: flex; flex-wrap: wrap; gap: 0 12px; }
@@ -115,7 +159,7 @@ body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; 
 .multi summary::-webkit-details-marker { display: none; }
 .multi-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 200px; padding: 6px 10px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
 .multi-list label { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 0.9rem; }
-.log-rows { height: 280px; overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; background: var(--surface); }
+.log-rows { overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; background: var(--surface); }
 .log-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; width: 100%; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--surface-border); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .log-line:hover { background: rgba(127, 127, 127, 0.1); }
 .log-line .ts { color: var(--muted-fg); }
@@ -163,13 +207,13 @@ body.short-screen .admin-nav { padding: 4px 8px; }
     <label>Last refresh <select id="mock-last-refresh"><option value="finished">finished earlier today</option><option value="failed">failed earlier today</option><option value="none">none since the server started</option></select></label>
     <button type="button" id="mock-bad-import">Import a file that isn't a library</button>
     <span>The admin view covers the player, so Always and Responsive Auto-Pause pause playback until it closes.</span>
+    <span>Edit Layout's arrangement is kept on this device, and the main page's Reset this device's settings resets it.</span>
   </div>
 
   <div id="gate" class="admin" hidden>
     <form class="gate" id="gate-form" novalidate>
-      <h2>Control token required</h2>
-      <p>Admin from another machine needs the server's control token. On the server machine, admin opens directly.</p>
-      <label class="field-label" for="gate-token">Control token</label>
+      <h2>Control token</h2>
+      <label class="field-label" for="gate-token">This is an admin action. Enter the server's control token.</label>
       <span class="vfield"><input class="ctl" type="password" id="gate-token" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
       <div class="row"><span class="grow"></span><a class="btn" href="layout.html">Cancel</a><button class="btn" type="submit" id="gate-continue"><span class="btn-label">Continue</span><span class="btn-problem material-symbol-icon">error</span></button></div>
     </form>
@@ -178,40 +222,50 @@ body.short-screen .admin-nav { padding: 4px 8px; }
   <div id="admin" class="admin" data-dialog-host>
     <div class="admin-bar">
       <a class="icon-btn" href="layout.html" aria-label="Back to the player" title="Back to the player"><span class="material-symbol-icon">arrow_back</span></a>
-      <h2 class="grow">Admin</h2>
+      <h2>Admin</h2>
+      <div class="filter-tabstrip admin-tabs" role="tablist" aria-label="Admin pages">
+        <button class="tab text-tab" type="button" role="tab" aria-selected="true" id="tab-manage" data-page="manage">Manage</button>
+        <button class="tab text-tab" type="button" role="tab" aria-selected="false" id="tab-activity" data-page="activity">Activity</button>
+      </div>
+      <span class="grow"></span>
+      <button class="icon-btn" type="button" id="layout-edit" aria-label="Edit layout" title="Edit layout"><span class="material-symbol-icon">edit</span></button>
       <button class="icon-btn notify-btn" type="button" id="notify-btn" aria-label="Notifications" title="Notifications"><span class="material-symbol-icon">notifications</span><span class="notify-badge" hidden></span></button>
     </div>
-    <nav class="admin-nav" aria-label="Admin sections">
-      <a href="#server">Server</a><a href="#web">Web access</a><a href="#control">Control</a><a href="#library">Library</a>
-      <a href="#transfer">Transfer</a><a href="#backups">Backups</a><a href="#sources">Sources</a><a href="#duplicates">Duplicates</a>
-      <a href="#testing">Testing</a><a href="#clients">Clients</a><a href="#logs">Log Viewer</a><a href="#events">Events</a>
-    </nav>
+    <!-- Manage's jump links follow its cards' order, which Edit Layout changes. -->
+    <nav class="admin-nav" id="admin-nav" aria-label="Admin sections"></nav>
+    <div class="edit-strip" id="edit-strip" hidden>
+      <span class="grow">Drag a card within its column or to another; drop it between columns for a new one. Drag a list's bottom edge to resize it. On a touch screen, hold a card first.</span>
+      <button class="btn btn-small" type="button" id="layout-reset">Reset Layout</button>
+    </div>
 
     <div class="admin-body themed-scrollbar" id="admin-body">
-      <div class="admin-grid">
-        <section class="card half" id="server">
-          <h3><span class="material-symbol-icon">dns</span>Server</h3>
-          <p class="notice-box" id="no-library" hidden><span class="material-symbol-icon">warning</span><span>Running without a library: the catalog was saved by a newer version of ReelRoulette and was left unchanged. Restore a backup or import a library, or update the server.</span></p>
+      <div class="admin-grid" id="admin-grid">
+        <section class="card" id="server">
+          <div class="card-head">
+            <h3><span class="material-symbol-icon">dns</span>Server</h3>
+            <button class="btn" type="button" id="refresh-status"><span class="material-symbol-icon">refresh</span>Refresh Status</button>
+          </div>
           <dl class="facts">
             <dt>Version</dt><dd id="running-version">0.15.0-dev.1</dd>
             <dt>Running for</dt><dd>3 days, 4 hours</dd>
             <dt>Library</dt><dd id="library-state">49,055 items in 3 sources</dd>
           </dl>
           <div class="row">
-            <button class="btn" type="button" id="refresh-status"><span class="material-symbol-icon">refresh</span>Refresh Status</button>
             <button class="btn" type="button" id="restart"><span class="material-symbol-icon">restart_alt</span>Restart</button>
             <button class="btn" type="button" id="stop"><span class="material-symbol-icon">power_settings_new</span>Stop</button>
           </div>
-          <h4>Updates</h4>
-          <p class="hint" id="update-state" style="margin:0 0 8px">Up to date: 0.15.0-dev.1.</p>
-          <div class="row">
+          <div class="card-head" style="margin:14px 0 6px">
+            <h4>Updates</h4>
             <button class="btn" type="button" id="update-check"><span class="material-symbol-icon">update</span>Check for Updates</button>
-            <button class="btn" type="button" id="update-download" hidden><span class="material-symbol-icon">download</span>Download Update</button>
-            <button class="btn" type="button" id="update-apply" hidden>Apply &amp; Restart</button>
+          </div>
+          <p class="status-line" id="update-state" style="margin:0 0 8px">Up to date.</p>
+          <div class="row">
+            <button class="btn" type="button" id="update-download"><span class="material-symbol-icon">download</span>Download Update</button>
+            <button class="btn" type="button" id="update-apply">Apply &amp; Restart</button>
           </div>
         </section>
 
-        <section class="card half" id="web">
+        <section class="card" id="web">
           <h3><span class="material-symbol-icon">lan</span>Web access</h3>
           <form id="web-form" novalidate>
             <label class="check"><input type="checkbox" id="web-remote" checked> Allow remote connections</label>
@@ -241,12 +295,12 @@ body.short-screen .admin-nav { padding: 4px 8px; }
           </form>
         </section>
 
-        <section class="card half" id="control">
+        <section class="card" id="control">
           <h3><span class="material-symbol-icon">key</span>Control</h3>
           <div class="field">
             <label for="control-token">Control token</label>
-            <div class="row">
-              <span class="vfield" style="flex:1 1 12rem"><input class="ctl" type="password" id="control-token" value="5c2f-81aa-9e04-77d1" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
+            <div class="row" style="flex-wrap:nowrap">
+              <span class="vfield token"><input class="ctl" type="password" id="control-token" value="5c2f-81aa-9e04-77d1" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
               <button class="icon-btn" type="button" id="control-show" aria-label="Show the token" title="Show"><span class="material-symbol-icon">visibility</span></button>
               <button class="icon-btn" type="button" id="control-copy" aria-label="Copy the token" title="Copy"><span class="material-symbol-icon">content_copy</span></button>
             </div>
@@ -257,11 +311,9 @@ body.short-screen .admin-nav { padding: 4px 8px; }
           <div class="row"><span class="grow"></span><button class="btn" type="button" id="control-save"><span class="btn-label">Save</span><span class="btn-problem material-symbol-icon">error</span></button></div>
         </section>
 
-        <section class="card half" id="library">
+        <section class="card" id="library">
           <h3><span class="material-symbol-icon">sync</span>Library refresh</h3>
-          <p class="hint" id="refresh-state" style="margin:0"></p>
-          <p class="hint" id="refresh-detail" style="margin:2px 0 0;color:var(--muted-fg)" hidden></p>
-          <div class="progress" id="refresh-progress" hidden><span></span></div>
+          <p class="status-line" id="refresh-state"></p>
           <div class="row" style="margin:8px 0 12px"><button class="btn" type="button" id="refresh-now"><span class="material-symbol-icon">sync</span>Refresh Now</button></div>
           <form id="refresh-form" novalidate>
             <label class="check"><input type="checkbox" id="refresh-auto" checked> Refresh sources automatically</label>
@@ -281,7 +333,7 @@ body.short-screen .admin-nav { padding: 4px 8px; }
           <button class="btn btn-danger" type="button" id="clear-all-stats"><span class="material-symbol-icon">history</span>Clear All Playback Stats…</button>
         </section>
 
-        <section class="card half" id="transfer">
+        <section class="card" id="transfer">
           <h3><span class="material-symbol-icon">swap_vert</span>Library transfer</h3>
           <p class="hint" style="margin:0 0 10px">Export saves the whole library: items, tags, presets, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens.</p>
           <div class="row">
@@ -289,13 +341,10 @@ body.short-screen .admin-nav { padding: 4px 8px; }
             <label class="btn" for="import-file"><span class="material-symbol-icon">upload</span>Import Library…</label>
             <input type="file" id="import-file" accept=".db" hidden>
           </div>
-          <div id="import-upload" hidden>
-            <p class="hint" id="import-state" style="margin:10px 0 0"></p>
-            <div class="progress" id="import-progress"><span></span></div>
-          </div>
+          <p class="status-line" id="import-state" style="margin:10px 0 0">No import in progress.</p>
         </section>
 
-        <section class="card half" id="backups">
+        <section class="card is-sized" id="backups">
           <h3><span class="material-symbol-icon">storage</span>Backups</h3>
           <form id="backup-form" novalidate>
             <label class="check"><input type="checkbox" id="backup-on" checked> Back up the library and server settings</label>
@@ -315,19 +364,19 @@ body.short-screen .admin-nav { padding: 4px 8px; }
             <div class="row"><span class="grow"></span><button class="btn" type="submit" id="backup-save"><span class="btn-label">Save</span><span class="btn-problem material-symbol-icon">error</span></button></div>
           </form>
           <h4>Restore</h4>
-          <div class="list" id="backup-list"></div>
+          <div class="list card-fill themed-scrollbar" id="backup-list"></div>
         </section>
 
-        <section class="card" id="sources">
+        <section class="card is-sized" id="sources">
           <div class="card-head">
             <h3><span class="material-symbol-icon">folder</span>Sources</h3>
             <button class="btn" type="button" id="sources-refresh"><span class="material-symbol-icon">sync</span>Refresh Sources</button>
           </div>
-          <div class="list" id="source-list"></div>
+          <div class="list card-fill themed-scrollbar" id="source-list"></div>
           <form class="field" id="source-add" novalidate style="margin:12px 0 0">
             <label for="source-path">Add a folder on the server</label>
             <div class="row">
-              <span class="vfield" style="flex:1 1 16rem;max-width:32rem"><input class="ctl" type="text" id="source-path" placeholder="/media/new-folder" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
+              <span class="vfield" style="flex:1 1 0;width:auto"><input class="ctl" type="text" id="source-path" placeholder="/media/new-folder" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
               <button class="btn" type="submit" id="source-add-btn"><span class="btn-label">Add Source</span><span class="btn-problem material-symbol-icon">error</span></button>
             </div>
             <p class="hint">The server checks the path as you type: a folder on the server that isn't a source yet.</p>
@@ -348,31 +397,31 @@ body.short-screen .admin-nav { padding: 4px 8px; }
               <label class="check"><input type="radio" name="dup-default" value="best"> Select Best</label>
             </div>
           </div>
-          <p class="hint" id="dup-state" style="margin:0"></p>
+          <p class="status-line" id="dup-state">No scan yet.</p>
         </section>
 
-        <section class="card half" id="testing">
+        <section class="card is-sized" id="testing">
           <h3><span class="material-symbol-icon">bug_report</span>Testing suite</h3>
           <label class="check"><input type="checkbox" id="testing-mode"> Testing mode</label>
-          <div id="scenarios"></div>
+          <div class="card-fill themed-scrollbar" id="scenarios"></div>
           <div class="row" style="margin-top:8px"><button class="btn" type="button" id="testing-apply">Apply</button><button class="btn" type="button" id="testing-reset">Reset</button></div>
         </section>
 
-        <section class="card half" id="clients">
-          <h3><span class="material-symbol-icon">group</span>Connected clients</h3>
-          <div class="client-counts" id="client-counts"></div>
-          <div class="list mono" id="client-list"></div>
-          <div class="row" style="margin-top:8px"><button class="btn" type="button" id="clients-copy"><span class="material-symbol-icon">content_copy</span>Copy</button></div>
-        </section>
+        <div class="drop-spot" id="drop-spot" hidden></div>
+      </div>
+    </div>
 
-        <section class="card" id="logs">
+    <!-- Activity: what the server and its clients are doing. -->
+    <div class="admin-body themed-scrollbar" id="activity-body" hidden>
+      <div class="activity-grid">
+        <section class="card is-sized" id="logs">
           <h3><span class="material-symbol-icon">article</span>Log Viewer</h3>
-          <div class="log-toolbar">
+          <div class="log-toolbar" id="log-toolbar">
             <button class="btn" type="button" id="log-filters-toggle"><span class="material-symbol-icon">tune</span>Filters</button>
             <div class="chips" id="log-chips"></div>
             <span class="grow"></span>
             <span class="live" id="log-live">Live</span>
-            <button class="btn" type="button" id="log-resume" hidden>Resume</button>
+            <button class="btn" type="button" id="log-resume">Resume</button>
             <button class="btn" type="button" id="logs-copy"><span class="material-symbol-icon">content_copy</span>Copy</button>
           </div>
           <div class="log-filters" id="log-filters" hidden>
@@ -381,15 +430,22 @@ body.short-screen .admin-nav { padding: 4px 8px; }
             <div><label class="field-label" for="log-text" style="display:block;font-size:.85rem;margin-bottom:2px">Message</label><input class="ctl" type="search" id="log-text" placeholder="Contains…"></div>
             <div><label class="field-label" for="log-time" style="display:block;font-size:.85rem;margin-bottom:2px">Time</label><select class="ctl" id="log-time"><option>Last hour</option><option selected>Last 24 hours</option><option>Last 7 days</option><option>All</option></select></div>
           </div>
-          <div class="log-rows mono themed-scrollbar" id="log-rows"></div>
+          <div class="log-rows mono themed-scrollbar card-fill" id="log-rows"></div>
           <p class="mock-note mock-inline" style="margin:8px 0 0">Admin Log Viewer later moves this view to structured entries: it adds category and component filters, and rows expand to their raw JSON. The route keeps its name, <code>/control/logs/server</code>, until then.</p>
         </section>
 
-        <section class="card" id="events">
+        <section class="card is-sized" id="clients">
+          <h3><span class="material-symbol-icon">group</span>Connected clients</h3>
+          <div class="client-counts" id="client-counts"></div>
+          <div class="list mono card-fill themed-scrollbar" id="client-list"></div>
+          <div class="row" style="margin-top:8px"><button class="btn" type="button" id="clients-copy"><span class="material-symbol-icon">content_copy</span>Copy</button></div>
+        </section>
+
+        <section class="card is-sized" id="events">
           <h3><span class="material-symbol-icon">description</span>API events</h3>
-          <div class="events">
-            <div><h4 style="margin-top:0">Incoming</h4><div class="logbox mono themed-scrollbar" id="events-in" style="height:160px"></div></div>
-            <div><h4 style="margin-top:0">Outgoing</h4><div class="logbox mono themed-scrollbar" id="events-out" style="height:160px"></div></div>
+          <div class="events card-fill">
+            <div><h4 style="margin-top:0">Incoming</h4><div class="logbox mono themed-scrollbar" id="events-in"></div></div>
+            <div><h4 style="margin-top:0">Outgoing</h4><div class="logbox mono themed-scrollbar" id="events-out"></div></div>
           </div>
         </section>
       </div>
@@ -436,19 +492,25 @@ const state = {
 };
 
 // ---- Mockup options and the token gate ----
+// A control that can't be used now is disabled, with the reason as its tooltip.
+function setReason(control, reason) {
+  control.disabled = Boolean(reason);
+  if (reason) control.title = reason;
+  else control.removeAttribute("title");
+}
+// Running without a library: Server's Library line says so, and the bell's Now holds the server's whole message.
+const NO_LIBRARY_MESSAGE = "The catalog was saved by a newer version of ReelRoulette and was left unchanged. Restore a backup or import a library, or update the server.";
 function applyGate() {
   const gated = state.remote && !state.unlocked;
   $("gate").hidden = !gated;
   $("admin").hidden = gated || !$("review").hidden;
-  $("no-library").hidden = !state.noLibrary;
   $("library-state").textContent = state.noLibrary ? "None (newer catalog version)" : "49,055 items in 3 sources";
-  // Today's wording for a server that wasn't installed by Velopack, such as one run from the repository.
-  $("running-version").textContent = state.devRun ? "0.15.0-dev.1 (dev run — not a Velopack install)" : "0.15.0-dev.1";
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   document.body.classList.toggle("short-screen", state.mockShort || (coarse && window.innerHeight < 500));
-  $("refresh-now").disabled = state.noLibrary;
-  notes.setLasting("nolibrary", state.noLibrary ? { icon: "warning", warning: true, title: "Running without a library", detail: "The catalog was saved by a newer version of ReelRoulette and was left unchanged." } : null);
-  $("dup-scan").disabled = state.noLibrary;
+  notes.setLasting("nolibrary", state.noLibrary ? { icon: "warning", warning: true, title: "Running without a library", detail: NO_LIBRARY_MESSAGE } : null);
+  renderUpdates();
+  renderRefreshNow();
+  setReason($("dup-scan"), state.noLibrary ? "Running without a library." : null);
   placeAllTips();
 }
 [["mock-remote", "remote", "mock.adminRemote"], ["mock-no-library", "noLibrary", "mock.adminNoLibrary"], ["mock-dev-run", "devRun", "mock.adminDevRun"], ["mock-short", "mockShort", "mock.adminShort"]].forEach(([id, key, storeKey]) => {
@@ -500,7 +562,7 @@ form("web-form", "web-save", [
 // warns today.
 let savedControlToken = $("control-token").value;
 form("control", "control-save", [
-  ["control-token", (value) => (value.trim().length >= 8 ? null : { message: "Use at least 8 characters." })]
+  ["control-token", (value) => (value.trim() ? null : { empty: true })]
 ], "Control settings saved.", async () => {
   if ($("control-token").value === savedControlToken) return true;
   const yes = await confirmDialog({ message: "Change the control token? Other machines will be signed out and need the new token to open admin.", confirmLabel: "Change Token", danger: true });
@@ -526,63 +588,96 @@ $("control-copy").addEventListener("click", () => {
   status("Control token copied.");
 });
 
-// ---- Server and updates; download and apply ask first, as the Operator page does ----
+// ---- Server and updates; download and apply ask first, as the Operator page does. The card keeps its lines and
+// buttons: the update line says where the update is, and a button that can't be used now is disabled with the reason.
 // Refresh Status reads the server's status again, as the Operator page's button does.
 $("refresh-status").addEventListener("click", applyGate);
 window.addEventListener("resize", applyGate);
 $("restart").addEventListener("click", () => status("Restarting the server…"));
 $("stop").addEventListener("click", () => status("Stopping the server…"));
+const UPDATE_VERSION = "0.15.1";
+const UPDATE_LINES = {
+  upToDate: "Up to date.",
+  available: `${UPDATE_VERSION} is available.`,
+  downloading: `Downloading ${UPDATE_VERSION}…`,
+  ready: `${UPDATE_VERSION} is ready to apply.`,
+  restarting: `Restarting on ${UPDATE_VERSION}…`
+};
+let updatePhase = "upToDate";
+// The server answers a download once it finishes or fails and reports no progress, so until then the line says it's
+// under way, and the server refuses a check and a second download meanwhile. A dev run, a server that wasn't installed
+// by Velopack such as one run from the repository, can't update at all.
+function updateReason(button) {
+  if (state.devRun) return "Updates apply only to an installed server.";
+  if (updatePhase === "restarting") return "The server is restarting.";
+  if (updatePhase === "downloading") return "Wait for the download to finish.";
+  if (button === "download") return updatePhase === "available" ? null : updatePhase === "ready" ? "The update is already downloaded." : "There's no update to download.";
+  if (button === "apply") return updatePhase === "ready" ? null : "Download an update first.";
+  return null;
+}
+function renderUpdates() {
+  $("update-state").textContent = state.devRun ? "Updates apply only to an installed server, not a dev run." : UPDATE_LINES[updatePhase];
+  setReason($("update-check"), updateReason("check"));
+  setReason($("update-download"), updateReason("download"));
+  setReason($("update-apply"), updateReason("apply"));
+}
+function setUpdatePhase(phase) {
+  updatePhase = phase;
+  renderUpdates();
+}
 $("update-check").addEventListener("click", () => {
-  $("update-state").textContent = "0.15.1 is available.";
-  $("update-download").hidden = false;
+  if ($("running-version").textContent === UPDATE_VERSION) setUpdatePhase("upToDate");
+  else if (updatePhase === "upToDate") setUpdatePhase("available");
 });
 $("update-download").addEventListener("click", async () => {
-  if (!(await confirmDialog({ message: "Download update 0.15.1 now? The server will not restart until you choose Apply & Restart.", confirmLabel: "Download" }))) return;
-  $("update-state").textContent = "0.15.1 is downloaded and ready to apply.";
-  $("update-download").hidden = true;
-  $("update-apply").hidden = false;
+  if (!(await confirmDialog({ message: `Download update ${UPDATE_VERSION} now? The server will not restart until you choose Apply & Restart.`, confirmLabel: "Download" }))) return;
+  setUpdatePhase("downloading");
+  setTimeout(() => setUpdatePhase("ready"), 4000);
 });
 // The server restarts on 0.15.1: Reconnecting… while it is away, then "Reconnected." and the update notice, since it now
 // serves a newer build than the page's. A tap on the notice's Now row reloads the page.
 const RECONNECTING = { icon: "sync", spin: true, title: "Reconnecting…", detail: "The connection to the server was lost. ReelRoulette keeps trying." };
 const UPDATE_NOTICE = { icon: "refresh", title: "ReelRoulette updated · Tap to reload", detail: "The server has a newer version. Reloading the page loads it.", onTap: () => location.reload() };
 $("update-apply").addEventListener("click", async () => {
-  if (!(await confirmDialog({ message: "Apply 0.15.1 and restart the server now? Admin will disconnect while the server restarts.", confirmLabel: "Apply & Restart" }))) return;
+  if (!(await confirmDialog({ message: `Apply ${UPDATE_VERSION} and restart the server now? Admin will disconnect while the server restarts.`, confirmLabel: "Apply & Restart" }))) return;
   status("Applying the update and restarting…");
-  $("update-apply").hidden = true;
+  setUpdatePhase("restarting");
   setTimeout(() => notes.setLasting("reconnecting", RECONNECTING), 1000);
   setTimeout(() => {
     notes.setLasting("reconnecting", null);
     notes.notify({ kind: "connection", text: "Reconnected.", key: "connection" });
     notes.setLasting("update", UPDATE_NOTICE);
-    $("running-version").textContent = "0.15.1";
-    $("update-state").textContent = "Up to date: 0.15.1.";
+    $("running-version").textContent = UPDATE_VERSION;
+    setUpdatePhase("upToDate");
   }, 4000);
 });
 
-// ---- Refresh: its card shows the stage, percent, and progress line, then the last refresh, and its result pops up ----
-// The card's two lines read as a popup's do: what is happening or happened, then the progress line or the summary.
-function showRefreshCard(text, line = "", percent = null) {
+// ---- Refresh: its card's one line shows the stage, percent, and progress line, then the last refresh with its summary,
+// and its result pops up. The line ends in an ellipsis where it doesn't fit; its tooltip, the bell's Now while it runs,
+// and the bell's list once it ends hold it whole. ----
+let refreshRunning = false;
+function showRefreshLine(text) {
   $("refresh-state").textContent = text;
-  $("refresh-detail").textContent = line;
-  $("refresh-detail").hidden = !line;
-  $("refresh-progress").hidden = percent === null;
-  if (percent !== null) $("refresh-progress").firstElementChild.style.width = `${percent}%`;
+  $("refresh-state").title = text;
 }
 // The last refresh, with its time as the bell shows times, until the server's first refresh since it started.
 function showLastRefresh(result, time) {
-  if (result === "none") showRefreshCard("No refresh since the server started.");
-  else showRefreshCard(`Last refresh ${result} ${whenText(time)}`, result === "failed" ? REFRESH_FAILED : refreshSummary());
+  if (result === "none") showRefreshLine("No refresh since the server started.");
+  else showRefreshLine(`Last refresh ${result} ${whenText(time)} · ${result === "failed" ? REFRESH_FAILED : refreshSummary()}`);
+}
+function renderRefreshNow() {
+  setReason($("refresh-now"), state.noLibrary ? "Running without a library." : refreshRunning ? "A refresh is running." : null);
 }
 // It runs as the main page's does, a little faster, and ends as the main page's Mockup tab picks.
 const refreshRun = refreshRunner({
   wait: 800,
   onStep: (step) => {
-    showRefreshCard(`${step.stage} (${step.percent}%)`, step.line, step.percent);
+    showRefreshLine(`${step.stage} (${step.percent}%)${step.line ? ` · ${step.line}` : ""}`);
     notes.setLasting("refresh", refreshLasting(step));
   },
   onEnd: () => {
-    $("refresh-now").disabled = state.noLibrary;
+    refreshRunning = false;
+    renderRefreshNow();
     showLastRefresh("finished", Date.now());
     notes.setLasting("refresh", null);
     notes.notify(refreshFinished());
@@ -590,7 +685,8 @@ const refreshRun = refreshRunner({
 });
 // Adding a source starts a refresh too, canceling one that runs, which ends without a report.
 function startRefresh() {
-  $("refresh-now").disabled = true;
+  refreshRunning = true;
+  renderRefreshNow();
   refreshRun.start();
 }
 $("refresh-now").addEventListener("click", startRefresh);
@@ -616,20 +712,21 @@ $("import-file").addEventListener("change", () => {
   $("import-file").value = "";
 });
 $("mock-bad-import").addEventListener("click", () => uploadLibrary("notes.db", false));
-// The file uploads first, with a progress bar in this section. The server then reads its source folders, or rejects
-// a file that isn't a library and leaves the library as it is.
+// The file uploads first, its progress on the card's import line. The server then reads its source folders, or rejects
+// a file that isn't a library and leaves the library as it is. The line keeps how the last import ended.
+const importLine = (text) => ($("import-state").textContent = text);
 function uploadLibrary(fileName, isLibrary) {
-  const box = $("import-upload");
-  const bar = $("import-progress");
   let percent = 0;
-  box.hidden = false;
   const step = () => {
-    $("import-state").textContent = `Uploading ${fileName}: ${percent}%`;
-    bar.firstElementChild.style.width = `${percent}%`;
+    importLine(`Uploading ${fileName}: ${percent}%`);
     if (percent >= 100) {
-      box.hidden = true;
-      if (isLibrary) importLibrary(fileName);
-      else noticeDialog({ message: `${fileName} isn't a ReelRoulette library. The library wasn't changed.` });
+      if (isLibrary) {
+        importLine(`Uploaded ${fileName}. Choose its source folders to import it.`);
+        importLibrary(fileName);
+      } else {
+        importLine(`${fileName} isn't a ReelRoulette library. The library wasn't changed.`);
+        noticeDialog({ message: `${fileName} isn't a ReelRoulette library. The library wasn't changed.` });
+      }
       return;
     }
     percent += 20;
@@ -664,7 +761,14 @@ function importLibrary(fileName) {
   actions.append(spacer, cancel, go);
   body.append(actions);
   const validated = fields.map((input) => new ValidatedField(input, (value) => (value.trim().startsWith("/") ? null : { message: "Use a full path on the server, starting with /." })));
-  const { close } = openDialog({ content: body, labelledBy: "import-title", onClose: () => validated.forEach((field) => field.dispose()) });
+  const { close } = openDialog({
+    content: body,
+    labelledBy: "import-title",
+    onClose: (imported) => {
+      validated.forEach((field) => field.dispose());
+      if (!imported) importLine(`Import of ${fileName} canceled. The library wasn't changed.`);
+    }
+  });
   validated.forEach((field) => field.update());
   // The dialog has the user's attention, so a path that is not valid disables Import, and the field's icon says why.
   holdAction(go, () => validated, { beside: () => validated });
@@ -675,6 +779,7 @@ function importLibrary(fileName) {
     if (!(await confirmDialog({ message: `Replace the library with ${fileName}? The current library is kept aside until the new one opens.`, confirmLabel: "Replace", danger: true }))) return;
     close(true);
     addSafetyBackup("import");
+    importLine(`Imported ${fileName} at ${whenText(Date.now())}.`);
     status(`Imported ${fileName}. Connected clients reload the library.`);
   });
 }
@@ -925,6 +1030,17 @@ SCENARIOS.forEach((name, i) => {
   row.innerHTML = `<label class="check"><input type="checkbox" id="scenario-${i}"> ${name}</label><p class="hint" style="margin:0 0 0 28px;font-size:.82rem;color:var(--muted-fg)">Expected message: <span class="mock-label">set by Testing Suite Overhaul</span></p>`;
   $("scenarios").append(row);
 });
+// The scenarios are disabled, saying why, until testing mode is on, and turning it off clears them, as the server does.
+function renderScenarios() {
+  const on = $("testing-mode").checked;
+  $("scenarios").querySelectorAll("input").forEach((box) => {
+    box.disabled = !on;
+    if (!on) box.checked = false;
+    box.closest("label").title = on ? "" : "Turn on Testing mode first.";
+  });
+}
+$("testing-mode").addEventListener("change", renderScenarios);
+renderScenarios();
 $("testing-apply").addEventListener("click", () => status("Testing state applied."));
 $("testing-reset").addEventListener("click", () => {
   $("scenarios").querySelectorAll("input").forEach((box) => (box.checked = false));
@@ -1034,10 +1150,13 @@ function checkboxes(host, values, set, onChange) {
 const allOr = (set, values) => (set.size === values.length ? "All" : set.size === 0 ? "None" : [...set].join(", "));
 function renderLog() {
   $("log-svc").querySelector("summary").textContent = `${allOr(logFilter.svcs, SOURCES_SVC)} ▾`;
-  const chips = [`Levels: ${allOr(logFilter.levels, LEVELS)}`];
-  if (logFilter.svcs.size < SOURCES_SVC.length) chips.push(`Source: ${allOr(logFilter.svcs, SOURCES_SVC)}`);
-  if ($("log-text").value) chips.push(`Message: “${$("log-text").value}”`);
-  chips.push($("log-time").value);
+  // The same four chips always show, so the toolbar keeps its size as the filters change.
+  const chips = [
+    `Levels: ${allOr(logFilter.levels, LEVELS)}`,
+    `Source: ${allOr(logFilter.svcs, SOURCES_SVC)}`,
+    $("log-text").value ? `Message: “${$("log-text").value}”` : "Message: any",
+    $("log-time").value
+  ];
   $("log-chips").textContent = "";
   chips.forEach((text) => {
     const chip = document.createElement("span");
@@ -1086,11 +1205,19 @@ checkboxes($("log-levels"), LEVELS, logFilter.levels, resetLogPaging);
 checkboxes($("log-svc").querySelector(".multi-list"), SOURCES_SVC, logFilter.svcs, resetLogPaging);
 $("log-text").addEventListener("input", resetLogPaging);
 $("log-time").addEventListener("change", resetLogPaging);
-$("log-filters-toggle").addEventListener("click", () => {
-  const open = $("log-filters").hidden;
+// The filters open over the card, under its toolbar, and close on Filters again, a press outside them, or Escape.
+function showLogFilters(open) {
   $("log-filters").hidden = !open;
+  if (open) $("log-filters").style.top = `${$("log-toolbar").offsetTop + $("log-toolbar").offsetHeight + 4}px`;
+}
+$("log-filters-toggle").addEventListener("click", () => showLogFilters($("log-filters").hidden));
+document.addEventListener("pointerdown", (event) => {
+  if (!$("log-filters").hidden && !event.target.closest("#log-filters, #log-filters-toggle")) showLogFilters(false);
 });
-// The live indicator pauses while scrolled away from the newest lines, with a control to resume.
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("log-filters").hidden) showLogFilters(false);
+});
+// The live indicator pauses while scrolled away from the newest lines; Resume, disabled while it's live, goes back.
 $("log-rows").addEventListener("scroll", () => {
   const rows = $("log-rows");
   if (rows.scrollTop + rows.clientHeight >= rows.scrollHeight - 40 && rows.querySelector(".log-more")?.textContent.startsWith("Loading")) {
@@ -1100,7 +1227,7 @@ $("log-rows").addEventListener("scroll", () => {
   const away = $("log-rows").scrollTop > 24;
   $("log-live").textContent = away ? "Paused" : "Live";
   $("log-live").classList.toggle("is-paused", away);
-  $("log-resume").hidden = !away;
+  setReason($("log-resume"), away ? null : "Already showing the newest lines.");
 });
 $("log-resume").addEventListener("click", () => {
   $("log-rows").scrollTop = 0;
@@ -1108,10 +1235,412 @@ $("log-resume").addEventListener("click", () => {
 });
 $("logs-copy").addEventListener("click", () => status("Logs copied."));
 renderLog();
-$("events-in").textContent = "10:20:01 GET /api/library/stats 200\n10:20:03 POST /api/random 200\n10:20:05 GET /api/media/… 404";
-$("events-out").textContent = "10:20:03 itemStateChanged\n10:20:04 playbackRecorded\n10:16:30 refreshStatusChanged";
+setReason($("log-resume"), "Already showing the newest lines.");
+$("events-in").textContent = "10:20:05 GET /api/media/…\n10:20:03 POST /api/random\n10:20:01 GET /api/library/stats";
+$("events-out").textContent = "10:20:05 GET /api/media/… 404\n10:20:04 playbackRecorded\n10:20:03 itemStateChanged\n10:20:03 POST /api/random 200\n10:20:01 GET /api/library/stats 200";
+
+// ---- Manage's layout: cards in columns ----
+// The window holds as many columns of at least COLUMN_MIN_WIDTH as fit, stretched equally to fill it, with a gap between
+// them, the first at the left margin and the last at the right; a window narrower than that has one column of its
+// width. Every card fills its column's width and takes its content's height; a card whose list grows has a height of
+// its own, in 20 px steps, which Edit Layout changes. Until the user edits the layout, it is worked out for the window: the cards in the default
+// order, each into the shortest column. Once edited, the user's columns are kept, and in a window too narrow for them,
+// whole columns wrap to a new row below, under the tallest column above. A phone has one column, so the columns stack
+// in order. The layout is kept on this device.
+const COLUMN_MIN_WIDTH = 360;
+const GAP = 12;
+const STEP = 20;
+// Manage's cards in their default order, each with its jump link and, for a card whose list grows, its default height
+// in steps. Its least height is its other contents with a little of its list, measured.
+const CARDS = {
+  server: { link: "Server" },
+  web: { link: "Web access" },
+  control: { link: "Control" },
+  library: { link: "Library" },
+  transfer: { link: "Transfer" },
+  backups: { link: "Backups", height: 31 },
+  sources: { link: "Sources", height: 25 },
+  duplicates: { link: "Duplicates" },
+  testing: { link: "Testing", height: 23 }
+};
+const DEFAULT_ORDER = Object.keys(CARDS);
+const LIST_CARDS = DEFAULT_ORDER.filter((id) => CARDS[id].height);
+const grid = $("admin-grid");
+const cardEls = Object.fromEntries(DEFAULT_ORDER.map((id) => [id, $(id)]));
+
+// The saved layout: the user's columns, or null for the default, and the list cards' heights. A card the saved columns
+// don't have, such as one a later version adds, takes its default place: right after the card before it in the default
+// order, or at the top of the first column.
+function readLayout(useDefault = false) {
+  const saved = useDefault ? null : store.get("adminLayout", null);
+  const heights = {};
+  LIST_CARDS.forEach((id) => {
+    const kept = saved?.heights?.[id];
+    heights[id] = Number.isInteger(kept) ? kept : CARDS[id].height;
+  });
+  if (!Array.isArray(saved?.columns) || !saved.columns.every(Array.isArray)) return { columns: null, heights };
+  const seen = new Set();
+  const columns = saved.columns.map((column) => column.filter((id) => CARDS[id] && !seen.has(id) && seen.add(id))).filter((column) => column.length);
+  DEFAULT_ORDER.forEach((id, i) => {
+    if (seen.has(id)) return;
+    const before = DEFAULT_ORDER.slice(0, i).reverse().find((other) => seen.has(other));
+    const column = before ? columns.find((ids) => ids.includes(before)) : columns[0];
+    if (!column) columns.push([id]);
+    else column.splice(before ? column.indexOf(before) + 1 : 0, 0, id);
+    seen.add(id);
+  });
+  return { columns, heights };
+}
+let layout = readLayout();
+// Kept with the device's settings, so the main page's Reset this device's settings resets it too.
+function saveLayout() {
+  if (layout.columns) store.set("adminLayout", layout);
+  else store.remove("adminLayout");
+}
+
+// Each card's size in pixels, at its column's width.
+let sizes = {};
+function measure(w) {
+  const out = {};
+  DEFAULT_ORDER.forEach((id) => {
+    cardEls[id].style.width = `${w}px`;
+    out[id] = { w };
+  });
+  grid.classList.add("is-measuring");
+  LIST_CARDS.forEach((id) => (out[id].least = Math.ceil(cardEls[id].offsetHeight / STEP)));
+  grid.classList.remove("is-measuring");
+  DEFAULT_ORDER.forEach((id) => {
+    if (!CARDS[id].height) return void (out[id].h = cardEls[id].offsetHeight);
+    out[id].h = Math.max(layout.heights[id], out[id].least) * STEP;
+    cardEls[id].style.height = `${out[id].h}px`;
+  });
+  return out;
+}
+
+// The columns at this width: as many of at least the least width as fit, each as wide as the width shared equally among
+// them allows, and their left edges.
+function slotsFor(width) {
+  const count = Math.max(1, Math.floor((width + GAP) / (COLUMN_MIN_WIDTH + GAP)));
+  const w = (width - (count - 1) * GAP) / count;
+  return { w, xs: Array.from({ length: count }, (_, i) => i * (w + GAP)) };
+}
+// The default layout for this many columns: the cards in the default order, each into the shortest column, the
+// leftmost of equals.
+function defaultColumns(count) {
+  const columns = Array.from({ length: Math.min(count, DEFAULT_ORDER.length) }, () => ({ ids: [], height: 0 }));
+  DEFAULT_ORDER.forEach((id) => {
+    const shortest = columns.reduce((best, column) => (column.height < best.height ? column : best));
+    shortest.ids.push(id);
+    shortest.height += sizes[id].h + GAP;
+  });
+  return columns.map((column) => column.ids);
+}
+// Places the columns in the slots in order, a column that doesn't fit wrapping to a new row under the tallest column
+// above. `space`, while a card is dragged, leaves room for it in one column at one place.
+function placeColumns(columns, slots, space) {
+  const spots = new Map();
+  const rows = [];
+  let top = 0;
+  for (let first = 0; first < columns.length; first += slots.xs.length) {
+    const row = { top, bottom: top, columns: [] };
+    columns.slice(first, first + slots.xs.length).forEach((ids, j) => {
+      const column = { index: first + j, x: slots.xs[j], cards: [] };
+      let y = top;
+      const leaveSpace = (k) => {
+        if (space?.column !== column.index || space.index !== k) return;
+        column.space = { x: column.x, y, w: slots.w, h: space.h };
+        y += space.h + GAP;
+      };
+      ids.forEach((id, k) => {
+        leaveSpace(k);
+        spots.set(id, { x: column.x, y, w: slots.w, h: sizes[id].h });
+        column.cards.push({ id, y, h: sizes[id].h });
+        y += sizes[id].h + GAP;
+      });
+      leaveSpace(ids.length);
+      row.bottom = Math.max(row.bottom, y - GAP);
+      row.columns.push(column);
+    });
+    rows.push(row);
+    top = row.bottom + GAP;
+  }
+  return { spots, rows, height: rows.length ? rows[rows.length - 1].bottom : 0 };
+}
+
+// While a card is dragged or resized, the columns it works on, frozen from the layout shown when it started.
+let working = null;
+let drag = null;
+let shown = null;
+function layoutCards() {
+  const width = grid.clientWidth;
+  if (!width) return;
+  const slots = slotsFor(width);
+  sizes = measure(slots.w);
+  const columns = working || layout.columns || defaultColumns(slots.xs.length);
+  const target = drag?.target;
+  const placed = placeColumns(columns, slots, target?.kind === "into" ? { column: target.column, index: target.index, h: sizes[drag.id].h } : null);
+  placed.spots.forEach((spot, id) => Object.assign(cardEls[id].style, { left: `${spot.x}px`, top: `${spot.y}px` }));
+  shown = { slots, columns, rows: placeColumns(columns, slots, null).rows };
+  showDropSpot(placed, slots);
+  grid.style.height = `${placed.height}px`;
+}
+// Laid out again as the window resizes and as a card's text changes; a card's own lines and controls never come or go.
+let layoutFrame = 0;
+function queueLayout() {
+  if (!layoutFrame) layoutFrame = requestAnimationFrame(() => {
+    layoutFrame = 0;
+    layoutCards();
+  });
+}
+if (window.ResizeObserver) new ResizeObserver(queueLayout).observe($("admin-body"));
+new MutationObserver(queueLayout).observe(grid, { childList: true, characterData: true, subtree: true });
+document.fonts?.ready?.then(queueLayout);
+
+// The jump links follow the cards' order: the default order, or the user's columns, one after another.
+function renderNav() {
+  const order = layout.columns ? layout.columns.flat() : DEFAULT_ORDER;
+  $("admin-nav").replaceChildren(...order.map((id) => {
+    const link = document.createElement("button");
+    link.type = "button";
+    link.textContent = CARDS[id].link;
+    link.addEventListener("click", () => $(id).scrollIntoView({ block: "start" }));
+    return link;
+  }));
+}
+
+// ---- Manage and Activity: Edit Layout and the jump links belong to Manage ----
+function showPage(page) {
+  const manage = page === "manage";
+  if (!manage) setEditing(false);
+  $("tab-manage").setAttribute("aria-selected", String(manage));
+  $("tab-activity").setAttribute("aria-selected", String(!manage));
+  $("admin-nav").hidden = !manage;
+  $("admin-body").hidden = !manage;
+  $("activity-body").hidden = manage;
+  $("layout-edit").hidden = !manage;
+}
+$("tab-manage").addEventListener("click", () => showPage("manage"));
+$("tab-activity").addEventListener("click", () => showPage("activity"));
+
+// ---- Edit Layout: drag a card within its column, to another, or between columns for a new one, and a list card's
+// bottom edge to resize it, in steps ----
+let editing = false;
+let resizing = null;
+function renderLayoutReset() {
+  setReason($("layout-reset"), layout.columns ? null : "The layout is already the default.");
+}
+function setEditing(on) {
+  editing = on;
+  grid.classList.toggle("is-editing", on);
+  scroller.classList.toggle("is-editing", on);
+  $("edit-strip").hidden = !on;
+  $("layout-edit").title = on ? "Done" : "Edit layout";
+  $("layout-edit").setAttribute("aria-label", on ? "Done" : "Edit layout");
+  setIcon($("layout-edit").querySelector(".material-symbol-icon"), on ? "check" : "edit");
+  renderLayoutReset();
+}
+$("layout-edit").addEventListener("click", () => setEditing(!editing));
+$("layout-reset").addEventListener("click", async () => {
+  if (!(await confirmDialog({ message: "Reset the layout? Your arrangement on this device will be replaced by the default.", confirmLabel: "Reset", danger: true }))) return;
+  layout = readLayout(true);
+  saveLayout();
+  renderNav();
+  renderLayoutReset();
+  layoutCards();
+});
+LIST_CARDS.forEach((id) => {
+  const handle = document.createElement("div");
+  handle.className = "resize-handle";
+  cardEls[id].append(handle);
+});
+
+const DRAG_START_DISTANCE = 5;
+// A touch lifts a card after it holds still this long, in ms, so a swipe across the cards still scrolls.
+const HOLD_TIME = 300;
+const HOLD_SLOP = 8;
+const scroller = $("admin-body");
+let pointer = { x: 0, y: 0 };
+// The admin view scrolls under the pointer near its top and bottom edges, as a list does under a dragged row.
+function autoScroll() {
+  const box = scroller.getBoundingClientRect();
+  if (pointer.y < box.top + 40) scroller.scrollTop -= Math.ceil((box.top + 40 - pointer.y) / 4);
+  else if (pointer.y > box.bottom - 40) scroller.scrollTop += Math.ceil((pointer.y - box.bottom + 40) / 4);
+}
+// Follows one pointer until it lifts: `onMove` for each move, `onFrame` each frame while `framing()`, `onEnd` at the end.
+function track(start, { onMove, onFrame, framing, onEnd }) {
+  let frame = 0;
+  const tick = () => {
+    if (framing()) onFrame();
+    frame = requestAnimationFrame(tick);
+  };
+  const move = (event) => {
+    if (event.pointerId !== start.pointerId) return;
+    pointer = { x: event.clientX, y: event.clientY };
+    onMove(event);
+  };
+  const end = (event) => {
+    if (event && event.pointerId !== start.pointerId) return;
+    cancelAnimationFrame(frame);
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", end);
+    document.removeEventListener("pointercancel", end);
+    onEnd();
+  };
+  pointer = { x: start.clientX, y: start.clientY };
+  frame = requestAnimationFrame(tick);
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", end);
+  document.addEventListener("pointercancel", end);
+  return end;
+}
+grid.addEventListener("pointerdown", (start) => {
+  const card = start.target.closest(".card");
+  if (!editing || start.button !== 0 || !card || drag || resizing) return;
+  if (start.target.closest(".resize-handle")) resizeCard(start, card.id);
+  else moveCard(start, card.id);
+});
+// While a card moves or resizes, a touch drags it rather than scrolling the page.
+grid.addEventListener("touchmove", (event) => {
+  if (drag || resizing) event.preventDefault();
+}, { passive: false });
+
+// Where a card dragged to this point lands, among the columns as shown without it: into the column under the pointer,
+// above the first card whose middle is below the pointer, or, near a column's side or past the last column, into a new
+// column there. A phone's single column has no sides to drop beside.
+function dropTarget(px, py) {
+  const { rows, slots } = shown;
+  const row = rows.find((candidate) => py < candidate.bottom + GAP) || rows[rows.length - 1];
+  const into = (column) => ({ kind: "into", column: column.index, index: column.cards.filter((card) => card.y + card.h / 2 < py).length });
+  if (slots.xs.length === 1) return into(row.columns[0]);
+  const side = Math.min(48, slots.w / 4);
+  for (const [j, column] of row.columns.entries()) {
+    if (px < column.x + side) return { kind: "new", at: column.index, row, j };
+    if (px <= column.x + slots.w - side) return into(column);
+  }
+  const last = row.columns[row.columns.length - 1];
+  return { kind: "new", at: last.index + 1, row, j: row.columns.length };
+}
+// The landing spot: an outline where the card would go in its column, an outline in an empty slot for a new column at
+// the end of a row, or a bar between columns for a new column there.
+function showDropSpot(placed, slots) {
+  const spot = $("drop-spot");
+  const target = drag?.target;
+  spot.hidden = !target;
+  if (!target) return;
+  let box;
+  if (target.kind === "into") {
+    const column = placed.rows.flatMap((row) => row.columns).find((candidate) => candidate.index === target.column);
+    box = column.space;
+  } else if (target.j < slots.xs.length && target.j === target.row.columns.length) {
+    box = { x: slots.xs[target.j], y: target.row.top, w: slots.w, h: sizes[drag.id].h };
+  } else {
+    const columns = target.row.columns;
+    const x = target.j === 0 ? columns[0].x - 8 : target.j === columns.length ? columns[target.j - 1].x + slots.w + 4 : (columns[target.j - 1].x + slots.w + columns[target.j].x) / 2 - 2;
+    box = { x, y: target.row.top, w: 4, h: Math.max(120, target.row.bottom - target.row.top), bar: true };
+  }
+  spot.classList.toggle("is-bar", Boolean(box.bar));
+  Object.assign(spot.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+}
+
+// The card follows the pointer. Only the columns involved change while it moves: its own closes up behind it, and the
+// one it would land in opens a space for it; a new column shows as a bar, and appears, like an emptied column going
+// away, only on the drop.
+function moveCard(start, id) {
+  const card = cardEls[id];
+  const box = card.getBoundingClientRect();
+  const grab = { x: start.clientX - box.left, y: start.clientY - box.top };
+  const touch = start.pointerType === "touch";
+  if (!touch) start.preventDefault();
+  let before = null;
+  const begin = () => {
+    before = shown.columns.map((ids) => [...ids]);
+    working = before.map((ids) => ids.filter((other) => other !== id));
+    drag = { id, target: null };
+    card.classList.add("is-dragging");
+    layoutCards();
+  };
+  const hold = touch ? setTimeout(begin, HOLD_TIME) : 0;
+  const end = track(start, {
+    onMove: (event) => {
+      if (drag) return;
+      const moved = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
+      // A touch that moves before it lifts the card is a swipe, which scrolls.
+      if (touch && moved > HOLD_SLOP) end();
+      else if (!touch && moved > DRAG_START_DISTANCE) begin();
+    },
+    framing: () => Boolean(drag),
+    onFrame: () => {
+      autoScroll();
+      const area = grid.getBoundingClientRect();
+      Object.assign(card.style, { left: `${pointer.x - grab.x - area.left}px`, top: `${pointer.y - grab.y - area.top}px` });
+      const target = dropTarget(pointer.x - area.left, pointer.y - area.top);
+      const same = (a, b) => a && b && a.kind === b.kind && a.column === b.column && a.index === b.index && a.at === b.at;
+      if (same(target, drag.target)) return;
+      drag.target = target;
+      layoutCards();
+    },
+    onEnd: () => {
+      clearTimeout(hold);
+      if (!drag) return;
+      const { target } = drag;
+      const columns = working.map((ids) => [...ids]);
+      if (target?.kind === "into") columns[target.column].splice(target.index, 0, id);
+      else if (target) columns.splice(target.at, 0, [id]);
+      const next = target ? columns.filter((ids) => ids.length) : before;
+      card.classList.remove("is-dragging");
+      drag = null;
+      working = null;
+      if (JSON.stringify(next) !== JSON.stringify(before)) {
+        layout.columns = next;
+        saveLayout();
+        renderNav();
+        renderLayoutReset();
+      }
+      layoutCards();
+    }
+  });
+}
+
+// The bottom edge sets the height, in whole steps, no shorter than the card's other contents with a little of its list.
+// The columns stay as they were shown while it resizes, and become the saved layout once the height changes.
+function resizeCard(start, id) {
+  start.preventDefault();
+  resizing = id;
+  const base = Math.round(sizes[id].h / STEP);
+  const from = layout.heights[id];
+  const scrolledFrom = scroller.scrollTop;
+  working = shown.columns.map((ids) => [...ids]);
+  const resize = () => {
+    const h = Math.max(Math.round(base + (pointer.y - start.clientY + scroller.scrollTop - scrolledFrom) / STEP), sizes[id].least);
+    if (h === layout.heights[id]) return;
+    layout.heights[id] = h;
+    layoutCards();
+  };
+  track(start, {
+    onMove: resize,
+    framing: () => true,
+    onFrame: () => {
+      autoScroll();
+      resize();
+    },
+    onEnd: () => {
+      resizing = null;
+      if (layout.heights[id] !== from) {
+        layout.columns = working;
+        saveLayout();
+        renderNav();
+        renderLayoutReset();
+      }
+      working = null;
+      layoutCards();
+    }
+  });
+}
+
+renderNav();
 
 applyGate();
+layoutCards();
 </script>
 </body>
 </html>

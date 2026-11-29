@@ -1,0 +1,438 @@
+import { batch, signal, type ReadonlySignal } from "@preact/signals";
+import type { ControlAccess } from "../api/controlAccess";
+import { ControlSessionEnded, createControlRequests } from "../api/controlRequest";
+import { noticeRequestFailure } from "../api/serverRequest";
+import type { Dialogs } from "../dialogs/dialogs";
+import type { Notifications } from "../notifications/notifications";
+import type { AppApi } from "../state/appApi";
+import type { DeviceStore } from "../state/deviceStore";
+import type { components } from "../types/openapi.generated";
+import { createAdminLayout, type AdminLayout } from "./adminLayout";
+import { updateView, type TestingFlag } from "./adminModel";
+
+type Schemas = components["schemas"];
+type ControlStatusResponse = Schemas["ControlStatusResponse"];
+type ServerUpdateStatusResponse = Schemas["ServerUpdateStatusResponse"];
+type ServerUpdateActionResponse = Schemas["ServerUpdateActionResponse"];
+type WebRuntimeSettingsSnapshot = Schemas["WebRuntimeSettingsSnapshot"];
+type ControlRuntimeSettingsSnapshot = Schemas["ControlRuntimeSettingsSnapshot"];
+type ControlSettingsApplyResponse = Schemas["ControlSettingsApplyResponse"];
+type StartupLaunchStatus = Schemas["StartupLaunchStatus"];
+type StartupLaunchResult = Schemas["StartupLaunchResult"];
+type OperatorTestingStateSnapshot = Schemas["OperatorTestingStateSnapshot"];
+type OperatorTestingActionResponse = Schemas["OperatorTestingActionResponse"];
+type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
+type RestartResponse = Schemas["RestartResponse"];
+
+export type AdminPage = "manage" | "activity";
+
+/** What admin has read from the server, each null until it has been read. */
+export interface AdminData {
+  status: ControlStatusResponse | null;
+  update: ServerUpdateStatusResponse | null;
+  web: WebRuntimeSettingsSnapshot | null;
+  control: ControlRuntimeSettingsSnapshot | null;
+  startup: StartupLaunchStatus | null;
+  testing: OperatorTestingStateSnapshot | null;
+  /** The library's totals, which name no profile, so they cover every source; null without a library. */
+  library: LibraryStatsResponse | null;
+}
+
+export interface WebAccessValues {
+  bindOnLan: boolean;
+  port: number;
+  mdnsEnabled: boolean;
+  lanHostname: string;
+  tokenRequired: boolean;
+  sharedToken: string;
+}
+
+export interface ControlValues {
+  token: string;
+  devChannel: boolean;
+  launchOnStartup: boolean;
+}
+
+export type TestingValues = { testingModeEnabled: boolean } & Record<TestingFlag, boolean>;
+
+/**
+ * The admin section: a full-page view over the player that opens behind the control-token check, reads the server's
+ * status and settings through the control routes while it shows, and saves them back. It asks no profile, so it covers
+ * the whole library.
+ */
+export interface Admin {
+  readonly open: ReadonlySignal<boolean>;
+  readonly page: ReadonlySignal<AdminPage>;
+  readonly data: ReadonlySignal<AdminData>;
+  /** True while this page's update download is under way. */
+  readonly downloading: ReadonlySignal<boolean>;
+  /**
+   * Count each load of a card's settings, so its fields take the server's values: both settings cards' as admin opens,
+   * and each card's own as it saves, which leaves the other card's unsaved edits alone.
+   */
+  readonly webRevision: ReadonlySignal<number>;
+  readonly controlRevision: ReadonlySignal<number>;
+  readonly testingRevision: ReadonlySignal<number>;
+  /** Manage's layout on this device, which Edit Layout changes. */
+  readonly layout: AdminLayout;
+  /**
+   * Opens admin: on the server machine or with a control session at once, and otherwise once the control-token prompt
+   * accepts the token; nothing shows before.
+   */
+  show(): Promise<void>;
+  /** Back to the player, ending Edit Layout. A download under way goes on. */
+  close(): void;
+  showPage(page: AdminPage): void;
+  /** Refresh Status: reads the server's status, its update status, and the library's totals again. */
+  refreshStatus(): Promise<void>;
+  restart(): Promise<void>;
+  stop(): Promise<void>;
+  checkForUpdates(): Promise<void>;
+  downloadUpdate(): Promise<void>;
+  applyUpdate(): Promise<void>;
+  saveWebAccess(values: WebAccessValues): Promise<boolean>;
+  saveControl(values: ControlValues): Promise<boolean>;
+  applyTesting(values: TestingValues): Promise<void>;
+  resetTesting(): Promise<void>;
+}
+
+export interface AdminOptions {
+  api: Pick<AppApi, "requestAroundPairing">;
+  controlAccess: Pick<ControlAccess, "ensure">;
+  dialogs: Pick<Dialogs, "notice" | "confirm">;
+  notifications: Pick<Notifications, "notify">;
+  device: DeviceStore;
+}
+
+/** How often admin reads the server's status while it shows: its clients, its API events, and its library state. */
+export const STATUS_POLL_MS = 3000;
+/** How often admin reads the update status while it shows, as the server's own check runs in the background. */
+export const UPDATE_POLL_MS = 15000;
+
+const OPEN_FAILED = "Opening admin failed";
+const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, testing: null, library: null };
+
+export function createAdmin({ api, controlAccess, dialogs, notifications, device }: AdminOptions): Admin {
+  const control = createControlRequests(api);
+  const layout = createAdminLayout({ device, dialogs });
+  const open = signal(false);
+  const page = signal<AdminPage>("manage");
+  const data = signal<AdminData>(EMPTY_DATA);
+  const downloading = signal(false);
+  const webRevision = signal(0);
+  const controlRevision = signal(0);
+  const testingRevision = signal(0);
+  let timers: ReturnType<typeof setInterval>[] = [];
+  let regaining = false;
+
+  function set(patch: Partial<AdminData>): void {
+    data.value = { ...data.peek(), ...patch };
+  }
+
+  /** An acknowledgment, as a Your actions popup, since admin has no status line. */
+  function done(text: string): void {
+    notifications.notify({ kind: "actions", text });
+  }
+
+  /**
+   * A failure: a lost control session asks for the token again, and anything else shows in the notice, worded with
+   * what failed, unless `quiet`, as for the reads admin repeats while it shows.
+   */
+  function failed(what: string, error: unknown, quiet = false): void {
+    if (error instanceof ControlSessionEnded) {
+      void regainSession();
+      return;
+    }
+    if (!quiet) noticeRequestFailure(dialogs, what, error);
+  }
+
+  /** The control session ended, as when the token changed on another machine: the token again, or back to the player. */
+  async function regainSession(): Promise<void> {
+    if (regaining || !open.peek()) return;
+    regaining = true;
+    stopPolling();
+    const allowed = await controlAccess.ensure(OPEN_FAILED);
+    regaining = false;
+    if (!open.peek()) return;
+    if (allowed) {
+      startPolling();
+      void loadAll();
+    } else {
+      close();
+    }
+  }
+
+  async function loadStatus(quiet: boolean): Promise<void> {
+    try {
+      const status = await control.get<ControlStatusResponse>("/control/status");
+      const hadLibrary = data.peek().status?.libraryState === "ready";
+      set({ status });
+      if (status.libraryState !== "ready") {
+        set({ library: null });
+      } else if (!hadLibrary || !quiet) {
+        await loadLibrary();
+      }
+    } catch (error) {
+      failed(OPEN_FAILED, error, quiet);
+    }
+  }
+
+  async function loadLibrary(): Promise<void> {
+    try {
+      set({ library: await control.get<LibraryStatsResponse>("/api/library/stats") });
+    } catch (error) {
+      // The Library line stays empty; the status says whether there is a library.
+      failed(OPEN_FAILED, error, true);
+    }
+  }
+
+  async function loadUpdate(quiet: boolean): Promise<void> {
+    try {
+      set({ update: await control.get<ServerUpdateStatusResponse>("/control/update/status") });
+    } catch (error) {
+      failed(OPEN_FAILED, error, quiet);
+    }
+  }
+
+  async function loadSettings(): Promise<void> {
+    try {
+      const [web, settings, startup] = await Promise.all([
+        control.get<WebRuntimeSettingsSnapshot>("/api/web-runtime/settings"),
+        control.get<ControlRuntimeSettingsSnapshot>("/control/settings"),
+        control.get<StartupLaunchStatus>("/control/startup")
+      ]);
+      batch(() => {
+        set({ web, control: settings, startup });
+        webRevision.value++;
+        controlRevision.value++;
+      });
+    } catch (error) {
+      failed(OPEN_FAILED, error);
+    }
+  }
+
+  async function loadTesting(): Promise<void> {
+    try {
+      const testing = await control.get<OperatorTestingStateSnapshot>("/control/testing");
+      batch(() => {
+        set({ testing });
+        testingRevision.value++;
+      });
+    } catch (error) {
+      failed(OPEN_FAILED, error);
+    }
+  }
+
+  async function loadAll(): Promise<void> {
+    await Promise.all([loadStatus(false), loadUpdate(false), loadSettings(), loadTesting()]);
+  }
+
+  function startPolling(): void {
+    stopPolling();
+    timers = [setInterval(() => void loadStatus(true), STATUS_POLL_MS), setInterval(() => void loadUpdate(true), UPDATE_POLL_MS)];
+  }
+
+  function stopPolling(): void {
+    timers.forEach((timer) => clearInterval(timer));
+    timers = [];
+  }
+
+  function close(): void {
+    if (!open.peek()) return;
+    stopPolling();
+    batch(() => {
+      layout.setEditing(false);
+      open.value = false;
+    });
+  }
+
+  /** Sends an update action and takes the update status it answers; a refused action shows its reason. */
+  async function updateAction(path: string, what: string): Promise<ServerUpdateActionResponse | null> {
+    try {
+      const answer = await control.post<ServerUpdateActionResponse>(path);
+      set({ update: answer });
+      if (!answer.accepted) void dialogs.notice(`${what}: ${answer.message}`, `${what}.`);
+      return answer;
+    } catch (error) {
+      failed(what, error);
+      return null;
+    }
+  }
+
+  async function lifecycle(path: string, what: string, text: string): Promise<void> {
+    try {
+      await control.post<RestartResponse>(path);
+      done(text);
+    } catch (error) {
+      failed(what, error);
+    }
+  }
+
+  return {
+    open,
+    page,
+    data,
+    downloading,
+    webRevision,
+    controlRevision,
+    testingRevision,
+    layout,
+
+    async show() {
+      if (open.peek()) return;
+      if (!(await controlAccess.ensure(OPEN_FAILED))) return;
+      open.value = true;
+      startPolling();
+      await loadAll();
+    },
+
+    close,
+
+    // Edit Layout belongs to Manage, so another page ends it.
+    showPage(next) {
+      batch(() => {
+        if (next !== "manage") layout.setEditing(false);
+        page.value = next;
+      });
+    },
+
+    async refreshStatus() {
+      await Promise.all([loadStatus(false), loadUpdate(false)]);
+    },
+
+    restart: () => lifecycle("/control/restart", "Restarting the server failed", "Restarting the server…"),
+
+    stop: () => lifecycle("/control/stop", "Stopping the server failed", "Stopping the server…"),
+
+    async checkForUpdates() {
+      await updateAction("/control/update/check", "Checking for updates failed");
+    },
+
+    async downloadUpdate() {
+      const { target } = updateView(data.peek().update, false);
+      const confirmed = await dialogs.confirm({
+        message: `Download update ${target} now? The server will not restart until you choose Apply & Restart.`,
+        confirmLabel: "Download"
+      });
+      if (!confirmed || downloading.peek()) return;
+      // The server answers once the download finishes or fails. The request goes on if admin closes meanwhile, since
+      // ending it would cancel the download.
+      downloading.value = true;
+      try {
+        await updateAction("/control/update/download", "Downloading the update failed");
+      } finally {
+        downloading.value = false;
+      }
+    },
+
+    async applyUpdate() {
+      const { target } = updateView(data.peek().update, false);
+      const confirmed = await dialogs.confirm({
+        message: `Apply ${target} and restart the server now? Admin will disconnect while the server restarts.`,
+        confirmLabel: "Apply & Restart"
+      });
+      if (!confirmed) return;
+      const answer = await updateAction("/control/update/apply", "Applying the update failed");
+      if (answer?.accepted) done("Applying the update and restarting…");
+    },
+
+    async saveWebAccess(values) {
+      const loaded = data.peek().web;
+      if (!loaded) return false;
+      try {
+        // The route replaces every setting, so Enable Web UI, which admin doesn't show, goes back as it was read.
+        const web = await control.post<WebRuntimeSettingsSnapshot>("/api/web-runtime/settings", {
+          enabled: loaded.enabled,
+          port: values.port,
+          bindOnLan: values.bindOnLan,
+          mdnsEnabled: values.mdnsEnabled,
+          lanHostname: values.lanHostname.trim(),
+          authMode: values.tokenRequired ? "TokenRequired" : "Off",
+          sharedToken: values.sharedToken.trim() || null
+        });
+        batch(() => {
+          set({ web });
+          webRevision.value++;
+        });
+        done("Web access settings saved. Port and remote connection changes apply at the server's next start.");
+        return true;
+      } catch (error) {
+        failed("Saving web access settings failed", error);
+        return false;
+      }
+    },
+
+    async saveControl(values) {
+      const { control: loaded, startup } = data.peek();
+      if (!loaded) return false;
+      const token = values.token.trim();
+      if (token !== (loaded.adminSharedToken ?? "")) {
+        const confirmed = await dialogs.confirm({
+          message: "Change the control token? Other machines will be signed out and need the new token to open admin.",
+          confirmLabel: "Change Token",
+          danger: true
+        });
+        if (!confirmed) return false;
+      }
+      try {
+        const answer = await control.post<ControlSettingsApplyResponse>("/control/settings", {
+          adminAuthMode: "TokenRequired",
+          adminSharedToken: token,
+          devChannelEnabled: values.devChannel
+        });
+        if (!answer.result.accepted) {
+          const why = (answer.result.errors ?? []).join(" ") || answer.result.message;
+          void dialogs.notice(`Saving control settings failed: ${why}`, "Saving control settings failed.");
+          return false;
+        }
+        set({ control: answer.settings });
+      } catch (error) {
+        failed("Saving control settings failed", error);
+        return false;
+      }
+      // Launch Server on Startup is its own route, sent only when it changed, since a server that can't register itself
+      // refuses even an unchanged value.
+      let saved = true;
+      if (startup?.supported && values.launchOnStartup !== startup.launchServerOnStartup) {
+        try {
+          const result = await control.post<StartupLaunchResult>("/control/startup", { launchServerOnStartup: values.launchOnStartup });
+          set({ startup: { supported: result.supported, launchServerOnStartup: result.launchServerOnStartup, message: result.message } });
+        } catch (error) {
+          failed("Saving Launch Server on Startup failed", error);
+          saved = false;
+        }
+      }
+      controlRevision.value++;
+      if (saved) done("Control settings saved.");
+      return saved;
+    },
+
+    async applyTesting(values) {
+      // The server refuses any scenario while testing mode is off, so turning it off sends only that, which clears them.
+      const body = values.testingModeEnabled ? values : { testingModeEnabled: false };
+      try {
+        const answer = await control.post<OperatorTestingActionResponse>("/control/testing/update", body);
+        batch(() => {
+          set({ testing: answer.state });
+          testingRevision.value++;
+        });
+        done("Testing state applied.");
+      } catch (error) {
+        failed("Applying the testing state failed", error);
+      }
+    },
+
+    async resetTesting() {
+      try {
+        const answer = await control.post<OperatorTestingActionResponse>("/control/testing/reset");
+        batch(() => {
+          set({ testing: answer.state });
+          testingRevision.value++;
+        });
+        done("Scenario flags reset.");
+      } catch (error) {
+        failed("Resetting the scenario flags failed", error);
+      }
+    }
+  };
+}

@@ -9,6 +9,7 @@ import type { RefreshKeptSource } from "../../types/serverContracts";
 import { refreshStatus } from "../refreshStatus";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
+  click,
   API_BASE_URL,
   buttonIn,
   COMPATIBLE_VERSION,
@@ -17,6 +18,7 @@ import {
   FakeServer,
   findDialog,
   closeNotices,
+  continueButton,
   contextMenuPlace,
   contextMenuShown,
   currentStyle,
@@ -55,6 +57,9 @@ import {
   stubStarLayout,
   stylesheetText,
   tapStars,
+  tokenField,
+  tokenPrompt,
+  typeToken,
   unauthorizedLogLine,
   useStylesheet,
   WRONG_TOKEN_REASON,
@@ -217,10 +222,6 @@ async function mountLibrary(
   return { page, server, library };
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await flush();
-}
 
 function overlay(): HTMLElement {
   return document.getElementById("library-overlay") as HTMLElement;
@@ -2358,23 +2359,6 @@ async function pickAction(label: string): Promise<void> {
 /** The popups of other devices' changes showing. */
 function otherDevicePopups(): string[] {
   return popupsShown().filter((text) => text.includes("another device"));
-}
-
-function tokenPrompt(): HTMLDialogElement | null {
-  return findDialog("Control token");
-}
-
-function tokenField(): HTMLInputElement {
-  return document.getElementById("control-token-input") as HTMLInputElement;
-}
-
-function continueButton(): HTMLButtonElement {
-  return document.getElementById("control-token-continue") as HTMLButtonElement;
-}
-
-async function typeToken(text: string): Promise<void> {
-  fireEvent.input(tokenField(), { target: { value: text } });
-  await flush();
 }
 
 describe("bulk actions", () => {

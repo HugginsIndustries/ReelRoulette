@@ -12,8 +12,8 @@ ReelRoulette is a server-first media randomizer, used in the browser on any devi
   - WebUI static assets
   - Operator UI (`/operator`)
 - Control-plane/admin operations are exposed under `/control/*` (status, settings, pair, restart, stop, testing, logs).
-- The Operator opens directly on the server machine, and the WebUI's Delete files… needs no control token there.
-  - From another machine, each first asks for the control token, which is shown under Control Settings in the Operator on the server machine.
+- The WebUI's admin section, opened with the header's Admin button, and the Operator open directly on the server machine, and the WebUI's Delete files… needs no control token there.
+  - From another machine, each first asks for the control token, which is shown under Control in the admin section, or Control Settings in the Operator, on the server machine.
   - On a server with no browser, the token is `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder (see [docs/dev-setup.md](docs/dev-setup.md#user-data-locations)).
   - Requests through a reverse proxy count as another machine, even when the proxy runs on the server machine.
 - The WebUI is the only client, over the API and SSE; server/core owns authoritative domain state.
@@ -32,7 +32,7 @@ ReelRoulette is a server-first media randomizer, used in the browser on any devi
 These paths are for **people who want to run packaged builds**. If you are changing code, skip to [Developing from source](#developing-from-source).
 
 - Official **installers** for stable tags are on **[GitHub Releases](https://github.com/HugginsIndustries/ReelRoulette/releases)** (Velopack **`Setup.exe`** on Windows, **`.AppImage`** on Linux).
-- The release pipeline also publishes **Velopack update feeds** to Backblaze B2. A **Velopack-installed** server can check, download, and apply updates from Operator (stable or preview/dev channel).
+- The release pipeline also publishes **Velopack update feeds** to Backblaze B2. A **Velopack-installed** server can check, download, and apply updates from the WebUI's admin section or Operator (stable or preview/dev channel).
 - The **server** is the only download: it hosts your library, API, WebUI, and Operator, and serves the **WebUI** at the root URL once it is running.
 
 ### Windows
@@ -40,7 +40,7 @@ These paths are for **people who want to run packaged builds**. If you are chang
 1. From the latest **stable** GitHub release (or your dev feed URL), download the **server** **`Setup.exe`** installer produced by Velopack.
 2. Run the installer. Installs are **per-user** under `%LocalAppData%` (no elevation, no MSI, no Program Files layout). Desktop and Start Menu shortcuts are created when the installer offers them.
 3. Start the **server**. Open **[http://localhost:45123/operator](http://localhost:45123/operator)** in a browser for the Operator UI, or **[http://localhost:45123](http://localhost:45123)** for the WebUI. The tray icon (when available) can open Operator, refresh the library, and toggle “launch on startup.”
-4. **Upgrades:** On a Velopack-installed server, use **Check for Updates** in Operator.
+4. **Upgrades:** On a Velopack-installed server, use **Check for Updates** in the WebUI's admin section or in Operator.
    - Download and Apply are separate confirmed steps; the app does not restart until you apply.
    - You can also install a newer **`Setup.exe`** from GitHub Releases.
    - **v0.11.0** Inno/portable installs use a different layout — replace them with the Velopack **`Setup.exe`** (per-user under `%LocalAppData%`).
@@ -63,7 +63,7 @@ These paths are for **people who want to run packaged builds**. If you are chang
    **AppImage runtime:** most builds need **FUSE 2** on the host (`libfuse2`, or **`libfuse2t64`** on newer Ubuntu-based releases). If the AppImage will not start, install that package or run with **`--appimage-extract-and-run`**.
 
 3. Install **FFmpeg** (with **`ffprobe`**) from your distribution before relying on library refresh—Linux packages do not bundle it.
-4. **Upgrades:** On a Velopack AppImage, use **Check for Updates** in Operator.
+4. **Upgrades:** On a Velopack AppImage, use **Check for Updates** in the WebUI's admin section or in Operator.
    - Download and Apply are separate confirmed steps; the app does not restart until you apply.
    - You can also download a newer **`.AppImage`** from GitHub Releases and run it.
    - **v0.11.0** portable tarballs / legacy AppImages are a different packaging path — replace them with the Velopack **`.AppImage`**.

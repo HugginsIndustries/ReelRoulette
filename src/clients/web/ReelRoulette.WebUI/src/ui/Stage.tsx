@@ -1,6 +1,7 @@
 import { effect } from "@preact/signals";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { blurDropdownsAfterPick, listenForShortcuts } from "../keyboard/shortcuts";
+import { Admin } from "./Admin";
 import { useApp } from "./appContext";
 import { AutoTag } from "./AutoTag";
 import { DialogHost } from "./Dialog";
@@ -15,7 +16,7 @@ import { blockWheelPageZoom } from "./wheel";
 
 /**
  * The part of the page that goes fullscreen: the player with its popups beside it, the side panel with its tabs, Auto
- * Tag, the list behind the player's bell, the context menu, the in-app dialogs, and Show layout measurements' figures,
+ * Tag, admin, the list behind the player's bell, the context menu, the in-app dialogs, and Show layout measurements' figures,
  * which stay inside it so they show in fullscreen too.
  * The panel's side, where it goes, its width, whether the overlay panel covers the player, and pseudo-fullscreen are set
  * on the stage as they change, and whether the player is narrow on the player column, without rendering them again, so
@@ -100,6 +101,9 @@ export function Stage() {
       </ScreenBoundary>
       <ScreenBoundary screen="autotag" relay={api.relayLog}>
         <AutoTag />
+      </ScreenBoundary>
+      <ScreenBoundary screen="admin" relay={api.relayLog}>
+        <Admin />
       </ScreenBoundary>
       <ScreenBoundary screen="profiles" relay={api.relayLog}>
         <ProfileDialogHost />

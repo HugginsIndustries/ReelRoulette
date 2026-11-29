@@ -2,16 +2,19 @@ import { useRef, useState } from "preact/hooks";
 import { nowPlayingView } from "../playback/nowPlaying";
 import { useApp } from "./appContext";
 import { HeldButton } from "./FieldValidation";
+import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
 import { ProfileButton, ProfilePicker } from "./ProfilePicker";
 
 /**
  * The top bar: logo, the playing file, which fills the space after it, the pairing prompt, and at the right the profile
- * button, with its picker. The stylesheet shows one of the logo's images, by theme and width, and each carries the name
- * "ReelRoulette" for the heading. On a phone on its side it shows only while the server asks for pairing.
+ * button, with its picker, and the admin button. While admin shows, it shows the logo and "Admin", since admin asks no
+ * profile. The stylesheet shows one of the logo's images, by theme and width, and each carries the name "ReelRoulette"
+ * for the heading. On a phone on its side it shows only while the server asks for pairing.
  */
 export function Header() {
-  const { store } = useApp();
+  const { store, admin } = useApp();
+  const adminOpen = admin.open.value;
   return (
     <header class={store.pairingRequired.value ? "top-bar is-pairing" : "top-bar"}>
       <h1 class="brand">
@@ -19,13 +22,28 @@ export function Header() {
         <img class="brand-on-light" src="/icons/logo-lockup-dark.svg" alt="ReelRoulette" />
         <img class="brand-icon" src="/icons/logo-icon.svg" alt="ReelRoulette" />
       </h1>
-      <NowPlaying />
+      {adminOpen ? <span class="top-bar-page">Admin</span> : <NowPlaying />}
       <PairingPrompt />
       <div class="top-bar-end">
-        <ProfileButton />
+        {adminOpen ? null : (
+          <>
+            <ProfileButton />
+            <AdminButton />
+          </>
+        )}
       </div>
       <ProfilePicker />
     </header>
+  );
+}
+
+/** Opens admin, from the server machine at once, and from another machine once the control token is accepted. */
+function AdminButton() {
+  const { admin } = useApp();
+  return (
+    <button id="admin-btn" type="button" class="icon-btn" aria-label="Admin" title="Admin" onClick={() => void admin.show()}>
+      <Icon name="admin_panel_settings" />
+    </button>
   );
 }
 

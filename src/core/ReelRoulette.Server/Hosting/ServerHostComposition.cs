@@ -216,37 +216,7 @@ public static class ServerHostComposition
 
         app.MapGet("/api/capabilities", GetCapabilities);
 
-        app.MapGet("/control/status", (ServerRuntimeOptions runtime, CoreSettingsService settings, ServerSessionStore sessions, ServerStateService state, ApiTelemetryService telemetry, ConnectedClientTracker clients, OperatorTestingService testingService, LibraryCatalogHost catalog) =>
-        {
-            var webSettings = settings.GetWebRuntimeSettings();
-            var nowUtc = DateTimeOffset.UtcNow;
-            var apiSessions = sessions.GetActiveSessions(ServerSessionStore.ApiScope, nowUtc);
-            var controlSessions = sessions.GetActiveSessions(ServerSessionStore.ControlScope, nowUtc);
-            var activeSseClients = clients.GetActiveSseClients();
-            var connected = new ConnectedClientsSnapshot
-            {
-                ApiPairedSessions = apiSessions.Count,
-                ControlPairedSessions = controlSessions.Count,
-                SseSubscribers = activeSseClients.Count,
-                ApiSessions = apiSessions.Select(MapSessionSnapshot).ToList(),
-                ControlSessions = controlSessions.Select(MapSessionSnapshot).ToList(),
-                ActiveSseClients = activeSseClients.ToList()
-            };
-
-            return Results.Ok(new ControlStatusResponse
-            {
-                ServerTimeUtc = nowUtc,
-                IsHealthy = true,
-                ListenUrl = runtime.ListenUrl,
-                LanExposed = webSettings.BindOnLan,
-                ConnectedClients = connected,
-                IncomingApiEvents = telemetry.GetIncoming(100),
-                OutgoingApiEvents = telemetry.GetOutgoing(100),
-                Testing = testingService.GetSnapshot(),
-                LibraryState = catalog.StateName,
-                LibraryMessage = catalog.UnavailableMessage
-            });
-        });
+        app.MapGet("/control/status", GetControlStatus);
 
         app.MapGet("/control/settings", (CoreSettingsService settings) =>
         {
@@ -475,6 +445,68 @@ public static class ServerHostComposition
 
         app.MapGet("/api/events", (HttpContext context, ServerStateService state, ConnectedClientTracker clients, OperatorTestingService testingService, IHostApplicationLifetime lifetime) =>
             StreamEventsAsync(context, state, clients, testingService, lifetime.ApplicationStopping));
+    }
+
+    /// <summary>
+    /// The server's status for admin and the Operator page: its clients, its API events, its testing state, its library
+    /// state, and when it started.
+    /// </summary>
+    internal static IResult GetControlStatus(
+        ServerRuntimeOptions runtime,
+        CoreSettingsService settings,
+        ServerSessionStore sessions,
+        ApiTelemetryService telemetry,
+        ConnectedClientTracker clients,
+        OperatorTestingService testingService,
+        LibraryCatalogHost catalog)
+    {
+        var webSettings = settings.GetWebRuntimeSettings();
+        var nowUtc = DateTimeOffset.UtcNow;
+        var apiSessions = sessions.GetActiveSessions(ServerSessionStore.ApiScope, nowUtc);
+        var controlSessions = sessions.GetActiveSessions(ServerSessionStore.ControlScope, nowUtc);
+        var activeSseClients = clients.GetActiveSseClients();
+        var connected = new ConnectedClientsSnapshot
+        {
+            ApiPairedSessions = apiSessions.Count,
+            ControlPairedSessions = controlSessions.Count,
+            SseSubscribers = activeSseClients.Count,
+            ApiSessions = apiSessions.Select(MapSessionSnapshot).ToList(),
+            ControlSessions = controlSessions.Select(MapSessionSnapshot).ToList(),
+            ActiveSseClients = activeSseClients.ToList()
+        };
+
+        return Results.Ok(new ControlStatusResponse
+        {
+            ServerTimeUtc = nowUtc,
+            StartedUtc = ServerStartedUtc,
+            IsHealthy = true,
+            ListenUrl = runtime.ListenUrl,
+            LanExposed = webSettings.BindOnLan,
+            ConnectedClients = connected,
+            IncomingApiEvents = telemetry.GetIncoming(100),
+            OutgoingApiEvents = telemetry.GetOutgoing(100),
+            Testing = testingService.GetSnapshot(),
+            LibraryState = catalog.StateName,
+            LibraryMessage = catalog.UnavailableMessage
+        });
+    }
+
+    /// <summary>
+    /// When this server process started, which `/control/status` reports so admin can show how long it has been running.
+    /// A restart, including one that applies an update, starts a new process.
+    /// </summary>
+    internal static readonly DateTimeOffset ServerStartedUtc = ProcessStartedUtc();
+
+    private static DateTimeOffset ProcessStartedUtc()
+    {
+        try
+        {
+            return new DateTimeOffset(System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime(), TimeSpan.Zero);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            return DateTimeOffset.UtcNow;
+        }
     }
 
     internal static IResult PlayItem(

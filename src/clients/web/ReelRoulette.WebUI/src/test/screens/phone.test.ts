@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  click,
   COMPATIBLE_VERSION,
   currentStyle,
   FakeServer,
@@ -36,10 +37,6 @@ async function mount(server = new FakeServer()): Promise<MountedPage> {
   return page;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 function app(): HTMLElement {
   return document.getElementById("app")!;

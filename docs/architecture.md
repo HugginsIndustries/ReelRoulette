@@ -155,6 +155,10 @@ Control-plane endpoints under `/control/*` provide:
 
 Operator UI is an operational surface and does not own domain logic.
 
+- The WebUI's admin section, a full-page view opened from the header's admin button, calls the same control routes for everything the Operator page does but its logs, and `GET /api/web-runtime/settings` for web access, and also owns no domain logic.
+  - It opens behind `GET /control/access`, asking for the control token from another machine, and reads the server's status while it shows.
+  - The Operator page stays until the recovery page replaces it.
+
 ## Media, Playback, and Missing Media Behavior
 
 - Clients request random/playback targets through server-authoritative APIs.

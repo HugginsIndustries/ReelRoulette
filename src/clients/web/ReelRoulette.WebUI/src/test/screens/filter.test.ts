@@ -7,6 +7,7 @@ import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "../fakePresetServer";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
+  click,
   CLEAR_EDGE_X,
   closeNotices,
   COMPATIBLE_VERSION,
@@ -140,10 +141,6 @@ async function mountFilter(
   return { page, server, presets };
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 /** Types `text` and leaves the field, as a user does before pressing a button. */
 async function type(element: Element, text: string): Promise<void> {

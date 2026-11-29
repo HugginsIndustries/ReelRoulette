@@ -42,7 +42,7 @@ Core/server domain services own business rules and persisted state semantics.
   - A catalog that a newer version saved, including a replace file beside it, or one that cannot be opened or read at the moment, is left unchanged.
   - A file that is not a database, is corrupt, or has another schema, including a schema version before 2, is moved aside to `library.db.refused`.
   - An empty catalog is created only when there is no `library.db`, refused file, or catalog backup.
-  - In any of those other cases the server runs without a library: library routes answer 503 with the reason, `/api/version`, `/control/status`, and the Operator page show it, and neither backups nor refresh run.
+  - In any of those other cases the server runs without a library: library routes answer 503 with the reason, `/api/version` and `/control/status` report it, the Operator page shows it, the WebUI's admin section names it on its Library line, and neither backups nor refresh run.
   - `LibraryCatalogSession.QueryList` is the browse query (enabled sources, search, the profile's sources, filter, sort, paging), with one index per sort mode and direction and both counts cached by catalog revision, search, profile's sources, and filter.
   - The ids-only query, random candidates, library stats' totals, and Auto Tag's scan take the profile too, as a `LibraryProfileView` of its sources and the tags and categories it hides, or none for everything.
   - `LibraryCatalogListSql.BuildWhere` reads a filter through `ProfileFilterProjection` (`ReelRoulette.Core/Filtering`), which leaves out its conditions on the tags the profile hides, the rule `shared/fixtures/profile-filter-projection.json` locks; random candidates carry only the tags the profile shows, and Auto Tag matches only those.
@@ -202,7 +202,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - starts the server connection right after the first render, puts the `short-screen` class on the body while the panel host says the window is a phone on its side, for the stylesheet's layout of it, and, while the page is mounted, follows the Settings tab's theme and opens the app's context menus in place of the browser's (`menuOpener.ts`).
   - Also the startup error page, which shows its message as text.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Header.tsx`
-  - the logo, now playing, which fills the space after it, and whose file name, whole for the stylesheet's ellipsis to cut, opens the panel on the Stats tab with a click, with the full name, then "Show stats", as its tooltip, and its menu, through the playing item's menus, with a right-click or a long press, then the pairing prompt, labeled "Pairing token", whose Pair is disabled while the token is empty, and at the right the profile button with its picker; its `is-pairing` class while the server asks for pairing keeps it showing on a phone on its side.
+  - the logo, now playing, which fills the space after it, and whose file name, whole for the stylesheet's ellipsis to cut, opens the panel on the Stats tab with a click, with the full name, then "Show stats", as its tooltip, and its menu, through the playing item's menus, with a right-click or a long press, then the pairing prompt, labeled "Pairing token", whose Pair is disabled while the token is empty, and at the right the profile button with its picker and the Admin button, which opens admin; while admin shows, it shows "Admin" in place of now playing, without the profile or Admin button; its `is-pairing` class while the server asks for pairing keeps it showing on a phone on its side.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfilePicker.tsx`
   - the profile button, the active profile's circle, shown once the profile list has loaded and ringed while the picker is open, and the picker under it, styled like the bell's list, whose rows, default profile first and the others alphabetically, switch profiles, each with its edit icon and its menu from the profiles service, with Add Profile at its foot; it takes Escape and a press outside it through `useLightDismiss`, which a press in the context menu or a dialog isn't, and leaves focus on the page as it closes.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfileCircle.tsx`
@@ -216,15 +216,15 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/TextTabs.tsx`
   - a row of text tabs, the shared tab rule the Filter tab's sections and the profile dialog's pages follow, each with the red badge and its tooltip while a field it holds is flagged.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Notifications.tsx`
-  - the player's bell, with its badge and its accessible name counting what didn't pop up, orange while it has unread messages or its list is open, which opens the list under it or closes it.
-  - the popups, at the edge and side the popup settings say, each a card with its icon, message, second line, and Dismiss, paused while a mouse or pen points at it or its menu is open, and closed by a swipe past 64 px on a touch screen; while Auto Tag is open, the host inside it renders them and the one beside the player renders nothing.
-  - the list, lined up with the bell, showing Now from `src/state/lastingStates.ts`, whose update notice's row takes a tap that asks the services to reload for the update, and Recent with their times, worked out against the day each time it renders and with seconds while Show seconds is on, with Clear and Close, which takes Escape before the stage except while an in-app dialog is open, and closes on a press outside it, which a press in the context menu isn't, and Notification settings at its foot, which closes it, opens the Settings tab, and asks the settings service to show the popup settings.
+  - the bell, the player's and, in a bar variant, admin's, with its badge and its accessible name counting what didn't pop up, orange while it has unread messages or its list is open, which opens the list under it or closes it.
+  - the popups, at the edge and side the popup settings say, each a card with its icon, message, second line, and Dismiss, paused while a mouse or pen points at it or its menu is open, and closed by a swipe past 64 px on a touch screen; while Auto Tag or admin is open, the host inside it renders them and the one beside the player renders nothing.
+  - the list, lined up with the bell that opened it, inside admin while admin shows, showing Now from `src/state/lastingStates.ts`, whose update notice's row takes a tap that asks the services to reload for the update, and Recent with their times, worked out against the day each time it renders and with seconds while Show seconds is on, with Clear and Close, which takes Escape before the stage and admin except while an in-app dialog over it is open, and closes on a press outside it, which a press in the context menu isn't, and Notification settings at its foot, which closes it, opens the Settings tab, and asks the settings service to show the popup settings.
   - However the list closes, focus inside it goes to the page.
   - Each list row and popup has a menu from `src/notifications/notificationMenus.ts`.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Stage.tsx`
-  - the fullscreen stage, holding the player with its popups, the side panel, the list behind the bell, the context menu, Auto Tag, Add Profile and Edit Profile, the in-app dialogs' host, and Show layout measurements' figures, each in its error boundary, which stay inside the stage so they show in fullscreen.
+  - the fullscreen stage, holding the player with its popups, the side panel, the list behind the bell, the context menu, Auto Tag, admin, Add Profile and Edit Profile, the in-app dialogs' host, and Show layout measurements' figures, each in its error boundary, which stay inside the stage so they show in fullscreen.
   - The panel's side, where it goes (`data-side` and `data-panel-mode`), its width (`--panel-width`), `covers-player` while the overlay panel is open, and the pseudo-fullscreen class are set on the stage, and `is-narrow` on the player column while the player is narrower than 600 px, as they change, without rendering the stage again.
-  - Escape ends the Library tab's selection while that tab shows, then closes the panel when it is open, leaving focus on the page, and otherwise leaves pseudo-fullscreen, except while a dialog or Auto Tag is open, when Escape is theirs.
+  - Escape ends the Library tab's selection while that tab shows, then closes the panel when it is open, leaving focus on the page, and otherwise leaves pseudo-fullscreen, except while a dialog, Auto Tag, or admin is open, when Escape is theirs.
   - It runs the keyboard shortcuts from `src/keyboard/shortcuts.ts` on the page's key presses, has a dropdown give up focus after a pick, and keeps Ctrl+scroll from zooming the page.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LayoutMeasurements.tsx`
   - Show layout measurements' figures, in the developer style over the page, letting taps through, rendered and observing only while the setting is on:
@@ -487,16 +487,23 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a Material Symbols icon by its name, with any classes of its own, for Auto Tag, the tag editor, the selection bar, and the Library tab's Filters and Random lines' chevrons.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/touch.ts`
   - a finger's place on the screen, for the player's touch gestures and the library grid's pinch.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/Admin.tsx`
+  - admin, over the whole page below the header: the in-app dialog with its own class and no outside to click, rendered in the stage, its top edge kept under the header, or at the window's top where the header hides; its bar with the back arrow, the title, the Manage and Activity text tabs, Manage's Edit Layout, and the bell; and its popups.
+  - Escape or the browser's cancel or close goes back to the player, as the back arrow does.
+  - Manage's jump links, in the cards' order, Edit Layout's strip, and the cards in columns, which `useManageLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag, which starts after a few pixels with a mouse and after a hold with a finger, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
+  - Activity's Connected clients above API events.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
+  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, the Testing suite, Connected clients, and API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/reducedMotion.ts`
   - whether the system asks for reduced motion, for the field validation pattern's fades and the library grid's tile moves.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LightDismiss.ts`
-  - closing a popover, the profile picker, the bell's list, the rating's popover, or the Selection actions menu, on a press outside it, which still does what it does, and on Escape, which it takes before the stage except while an in-app dialog is open, both heard from the page in the capture phase.
+  - closing a popover, the profile picker, the bell's list, the rating's popover, or the Selection actions menu, on a press outside it, which still does what it does, and on Escape, which it takes before the stage and before an in-app dialog it is inside, such as the bell's list inside admin, yielding Escape only to an in-app dialog it isn't inside, both heard from the page in the capture phase.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Reorder.tsx`
   - reordering by drag handle, which the tag editor's categories and the Filter tab's presets use: a drag starts on the handle only, once the pointer has moved a few pixels, and the dragged row shows lifted, follows the pointer within the list, and is measured after it shows lifted, so a dragged category's tags are already hidden.
   - The rows it passes slide out of its way by transforms, the rows stay where they are in the page until the drop, whatever scrolls the list scrolls near its edges, the dragged row is placed again whenever the list scrolls, and the move is set on the drop.
   - After a drop, the list keeps where it was scrolled to once the rows render in their new order.
 - `src/clients/web/ReelRoulette.WebUI/src/reorder/reorder.ts`
-  - the reordering rules: when a drag starts, where a dragged row lands (past each row whose midpoint its center has crossed), where it shows (no higher than the first row and no lower than the last), how far the rows it passes slide, and how fast the list scrolls near its edges.
+  - the reordering rules: when a drag starts, where a dragged row lands (past each row whose midpoint its center has crossed), where it shows (no higher than the first row and no lower than the last), how far the rows it passes slide, and how fast the list scrolls near its edges, and how long a finger holds still before something dragged by its whole body, such as an admin card in Edit Layout, lifts (`HOLD_TO_LIFT_MS`).
 - `src/clients/web/ReelRoulette.WebUI/src/validation/fieldValidation.ts`
   - the field validation pattern's rules:
     - a field's problem, when it is flagged (never while a field that may sit empty, such as a name typed for an action, is empty; a field that must always hold a value, such as Advance after, is flagged when emptied), whether an action is disabled, by such an empty field or a problem in a field right next to it, or held by the first field elsewhere with a problem, and moving to a field, which runs at once the move its component attached.
@@ -574,10 +581,11 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - player, the ratings this device sets and shows, the player's rating on them, the playing item, and the audio stage, the player's controls on whether playback waits for the user and on the bell's list or the rating's popover.
     - the file items for the menus that act on a file, ambient mode on the settings, the playing item, and the player's media failure, the context menu, which a library tile's menu opens in.
     - library, the tag catalog the Filter, Tags, Stats, and Randomization tabs and the Library tab's Random line share, filter dialog, tag editor, the profiles, stats tab, the playing item's menus, the menus on tags, the menus on the Filter tab, and randomization tab, which shows normalization's adjustment with Enhanced audio and sets ratings through them.
+    - admin, on the control access, the in-app dialogs, the notifications, and the device store, which keeps its layout.
     - from the runtime config and a page reload when one is given, or the browser's own, for the settings' reset and the update notice.
   - connects:
     - the panel's tabs to the library, tag editor, stats tab, filter dialog, randomization tab, the last two of which open as their tab shows and close as it hides, and Settings tab.
-    - Auto-Pause to the panel, Auto Tag, and the player, in the mode the Settings tab sets.
+    - Auto-Pause to the panel, Auto Tag, admin, and the player, in the mode the Settings tab sets.
   - the panel opening closing the bell's list and the rating's popover.
   - starting a tab remembered open once the server has passed or failed the compatibility check or turned out to have no library.
   - whether the Filter and Tags tabs hold unsaved changes, which both the tabs' dots and the panel button's dot read.
@@ -928,6 +936,16 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - `withTimeout` cancels a request that doesn't settle in time and never uses its late answer, with the 10 s limit a random pick, the range request about a file whose media failed, and every play request, the library's tile play included, wait for.
 - `src/clients/web/ReelRoulette.WebUI/src/api/controlAccess.ts`
   - whether this device may do an admin action, from `GET /control/access`, and on its 401 the control-token prompt: the token typed, empty disabling Continue quietly, `POST /control/pair` on Continue, an accepted token allowing the action, and a wrong one keeping the prompt open with the server's reason in the field until the token changes.
+- `src/clients/web/ReelRoulette.WebUI/src/api/controlRequest.ts`
+  - admin's JSON requests to the control routes, and `/api/web-runtime/settings` and `/api/library/stats`, around the pairing prompt: a 401 throws `ControlSessionEnded`, and a refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there.
+- `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
+  - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, and testing settings, and the library's totals), reading the status every 3 seconds and the update status every 15 while it shows, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, and the saves, each card's fields reset by its own revision.
+- `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
+  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the operating system a user agent names, the connected clients' rows, API event lines, the values each settings field accepts, and the testing scenarios.
+- `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`
+  - Manage's columns: how many fit and where, the default columns, each card into the shortest, a saved layout merged with the cards there are, placing the columns with room for a dragged card and wrapping whole columns to new rows, where a dragged card lands, and the columns after the drop.
+- `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`
+  - Manage's cards and their default order, and this device's layout under `admin.layout`: the user's columns or the default, the list cards' heights in steps, whether Edit Layout is on, saving, and Reset Layout, which asks first.
 - `src/clients/web/ReelRoulette.WebUI/src/events/sseClient.ts`
   - the WebUI's one event stream: resume with the last event ID after an error, revision tracking, which it reports after each event, and handler dispatch for each event type.
 - `src/clients/web/ReelRoulette.WebUI/src/events/eventEnvelope.ts`

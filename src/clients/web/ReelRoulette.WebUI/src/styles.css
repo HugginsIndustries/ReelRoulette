@@ -616,7 +616,8 @@ body {
   object-fit: contain;
 }
 /* The header: the logo, then the playing file, which fills the space before the right-hand group, the pairing prompt
-   while the server asks for it, and at the right the profile button. */
+   while the server asks for it, and at the right the profile button and the Admin button. While admin shows, the
+   playing file and the right-hand group give way to "Admin". */
 .top-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2370,6 +2371,109 @@ html.theme-light .panel {
     height: 56px;
   }
 }
+
+/* Cards: titled boxes that each hold one part of a page, such as admin's. A card whose list grows has a height of its
+   own, and its list scrolls inside it. */
+.card { border: 1px solid var(--surface-border); border-radius: 8px; padding: 12px; background: var(--surface-raised); min-width: 0; scroll-margin-top: 8px; }
+.card h3 { margin: 0 0 10px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+.card h3 .material-symbol-icon { font-size: 22px; color: var(--huggins-orange); }
+.card h4 { margin: 0 0 8px; font-size: 0.95rem; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.card-head h3, .card-head h4 { margin: 0; flex: 1 1 auto; }
+.card-subhead { margin: 14px 0 6px; }
+.card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.card-row + .card-row, .card-status + .card-row, .card-fill + .card-row { margin-top: 8px; }
+.card-row-tight { flex-wrap: nowrap; gap: 4px; }
+.card-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.card.is-sized { display: flex; flex-direction: column; }
+.card.is-sized > * { flex: 0 0 auto; }
+.card.is-sized > .card-fill { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* Facts as labels and values, such as the server's version. */
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.92rem; }
+.facts dt { color: var(--muted-fg); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* A card's status: one line, ending in an ellipsis where it doesn't fit, so the card keeps its size. */
+.card-status { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.92rem; }
+.list { border: 1px solid var(--surface-border); border-radius: 8px; }
+.list-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--surface-border); }
+.list-row:last-child { border-bottom: 0; }
+.list-row-main { flex: 1 1 auto; min-width: 0; }
+.list-row-name { font-weight: 600; overflow-wrap: anywhere; }
+.list-row-detail { font-size: 0.82rem; color: var(--muted-fg); overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+.chip { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--control-border); font-size: 0.8rem; white-space: nowrap; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
+.logbox { overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; padding: 8px; background: var(--surface); white-space: pre; }
+/* A text field as wide as its card allows, up to a comfortable width. */
+.text-field { width: 100%; max-width: 22rem; }
+/* A smaller, pill-shaped text button, such as admin's jump links. */
+.btn-pill { min-height: 36px; padding: 4px 12px; border-radius: 999px; font-size: 0.9rem; }
+
+/* Admin: a full-page in-app dialog under the header, which shows the logo and "Admin" while it shows, or at the
+   window's top where the header hides, as on a phone on its side. Its bar has the back arrow, the title, the Manage and
+   Activity tabs, and the bell. */
+.top-bar-page { flex: 1 1 0; min-width: 0; color: var(--muted-fg); font-size: 0.95rem; }
+.admin-view {
+  position: fixed;
+  inset: var(--admin-top, 0px) calc(max(12px, var(--safe-area-right))) calc(max(12px, var(--safe-area-bottom))) calc(max(12px, var(--safe-area-left)));
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--surface-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--page-fg);
+  overflow: hidden;
+  flex-direction: column;
+}
+.admin-view[open] { display: flex; }
+.admin-view::backdrop { background: transparent; }
+.admin-view.is-full { inset: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left); border: 0; border-radius: 0; }
+.admin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 4px 8px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; }
+.admin-bar h2 { margin: 0 8px 0 0; font-size: 1.15rem; }
+.admin-tabs { display: flex; gap: 4px; }
+.admin-bar-space { flex: 1 1 auto; }
+.admin-bar .notify-btn { position: relative; }
+/* On a narrow window the tabs take a line of their own under the title, and popups at the top sit below them. */
+@media (max-width: 559px) {
+  .admin-tabs { order: 1; flex: 1 0 100%; }
+  .admin-view > .toasts[data-pos^="top"] { top: 104px; }
+}
+.admin-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.admin-page[hidden] { display: none; }
+.admin-nav { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; scrollbar-width: thin; }
+.admin-nav > .btn { flex: 0 0 auto; }
+.admin-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+/* Manage's cards in columns, which the page places as their sizes change. */
+.admin-grid { position: relative; }
+.admin-grid > .card { position: absolute; left: 0; top: 0; width: 100%; }
+.admin-grid.is-measuring > .card.is-sized { height: auto !important; }
+.admin-grid.is-measuring > .card.is-sized > .card-fill { flex: none; height: 72px; }
+/* Edit Layout: a strip under the jump links says how, with Reset Layout. Each card moves by dragging it, with its
+   contents dimmed and out of reach, and a list card resizes by its bottom edge. On a touch screen a card lifts after a
+   short hold, so a swipe still scrolls; the cards' own touch handling stays the browser's until it does. */
+.edit-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; font-size: 0.9rem; color: var(--muted-fg); }
+.edit-strip-hint { flex: 1 1 16rem; min-width: 0; }
+.admin-grid.is-editing > .card { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border-style: dashed; border-color: var(--control-border); }
+.admin-grid.is-editing > .card > :not(.resize-handle) { opacity: var(--disabled-opacity); pointer-events: none; }
+.admin-grid.is-editing > .card:not(.is-dragging) { transition: left 0.18s ease, top 0.18s ease; }
+.admin-grid > .card.is-dragging { z-index: 5; cursor: grabbing; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); border-color: var(--huggins-orange); }
+/* Where a dragged card lands: an outline in its column, or a bar between columns for a new column. */
+.drop-spot { position: absolute; border: 2px dashed var(--huggins-orange); border-radius: 8px; pointer-events: none; }
+.drop-spot.is-bar { border: 0; background: var(--huggins-orange); border-radius: 2px; }
+.resize-handle { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 16px; cursor: ns-resize; touch-action: none; }
+.resize-handle::after { content: ""; position: absolute; bottom: 4px; left: calc(50% - 16px); width: 32px; height: 4px; border-radius: 2px; background: var(--huggins-orange); }
+@media (prefers-reduced-motion: reduce) {
+  .admin-grid.is-editing > .card { transition: none; }
+}
+/* Activity: Connected clients above API events, each filling half the page. */
+.activity-grid { display: grid; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; height: 100%; min-height: 480px; }
+.events.card-fill { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; }
+.events > div { display: flex; flex-direction: column; min-height: 0; }
+.events .logbox { flex: 1 1 0; min-height: 0; }
 
 /* A phone on its side (a touch screen below 500 px of viewport height): the header hides and the player fills the
    screen, as in fullscreen without the browser's fullscreen mode. The header shows while the server asks for pairing,

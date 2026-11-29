@@ -2,6 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  click,
   contextMenuShown,
   FakeServer,
   json,
@@ -109,10 +110,6 @@ async function pressFocused(key: string, init: KeyboardEventInit = {}): Promise<
   return allowed;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 function video(): HTMLVideoElement {
   return document.getElementById("video") as HTMLVideoElement;

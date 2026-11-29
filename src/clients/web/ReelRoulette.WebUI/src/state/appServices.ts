@@ -1,4 +1,5 @@
 import { computed, type ReadonlySignal } from "@preact/signals";
+import { createAdmin, type Admin } from "../admin/admin";
 import { createControlAccess, type ControlAccess } from "../api/controlAccess";
 import { getClientId, getClientType, getDeviceName, getSessionId } from "../api/coreApi";
 import { unauthorizedLogText } from "../api/serverRequest";
@@ -59,6 +60,8 @@ export interface AppServices {
   dialogs: Dialogs;
   /** Whether this device may do admin actions, and the control-token prompt that asks when it may not. */
   controlAccess: ControlAccess;
+  /** The admin section, a full-page view over the player. */
+  admin: Admin;
   connection: ServerConnection;
   player: Player;
   /** Whether the player's controls show, as Hide player controls and its settings say. */
@@ -151,6 +154,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     record: (message) => notifications.record(message)
   });
   const controlAccess = createControlAccess({ api, dialogs });
+  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device });
   const copyText = createCopyText({ dialogs, notifications });
   // Copy name, Copy path, and Show in File Manager, in the menus that act on a file.
   const fileLocation = createFileLocation({ api, dialogs, notifications, copyText, capabilities: store.serverCapabilities });
@@ -280,7 +284,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     attemptId: store.playAttemptId,
     failed: player.mediaFailed
   });
-  createAutoPause({ mode: settings.autoPauseMode, panel, overPage: tagEditor.autoTagOpen, player });
+  // Auto Tag and admin each cover the whole page, the player with it.
+  createAutoPause({ mode: settings.autoPauseMode, panel, overPage: computed(() => tagEditor.autoTagOpen.value || admin.open.value), player });
   panel.connectTabs({
     library: {
       enter: () => library.open(),
@@ -342,6 +347,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     api,
     dialogs,
     controlAccess,
+    admin,
     connection,
     player,
     playerControls,

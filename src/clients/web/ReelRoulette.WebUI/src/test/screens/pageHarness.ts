@@ -830,6 +830,25 @@ export function buttonIn(dialog: HTMLElement, label: string): HTMLButtonElement 
 export const CONTROL_TOKEN = "control-secret";
 export const WRONG_TOKEN_REASON = "The control token is wrong.";
 
+/** The control-token prompt an admin action shows from another machine, or null while it doesn't show. */
+export function tokenPrompt(): HTMLDialogElement | null {
+  return findDialog("Control token");
+}
+
+export function tokenField(): HTMLInputElement {
+  return document.getElementById("control-token-input") as HTMLInputElement;
+}
+
+export function continueButton(): HTMLButtonElement {
+  return document.getElementById("control-token-continue") as HTMLButtonElement;
+}
+
+/** Types `text` into the control-token prompt's field. */
+export async function typeToken(text: string): Promise<void> {
+  fireEvent.input(tokenField(), { target: { value: text } });
+  await flush();
+}
+
 /**
  * Answers the control routes as the server answers another machine: `GET /control/access` with 401 until the control
  * token is paired, and `POST /control/pair` with 401 and its reason for a wrong token.
@@ -1269,6 +1288,12 @@ export async function settle(rounds = 5): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
+}
+
+/** A click on `element`, as a user's, and the fetch replies and renders it causes, with real or fake timers. */
+export async function click(element: Element): Promise<void> {
+  fireEvent.click(element);
+  await flush();
 }
 
 /** Lets fetch replies and the renders they cause finish, with real or fake timers. */

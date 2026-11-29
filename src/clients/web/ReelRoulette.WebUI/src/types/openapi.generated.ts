@@ -1593,6 +1593,11 @@ export interface components {
         ControlStatusResponse: {
             /** Format: date-time */
             serverTimeUtc: string;
+            /**
+             * Format: date-time
+             * @description When the server process started; a restart, including one that applies an update, starts a new one.
+             */
+            startedUtc: string;
             isHealthy: boolean;
             listenUrl: string;
             /** @description Whether remote connections are allowed (the web runtime setting `bindOnLan`). */

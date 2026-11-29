@@ -10,9 +10,13 @@ import { Stage } from "./Stage";
 
 /** The page. The server connection starts right after the first render, once the player has its elements. */
 export function App({ services }: { services: AppServices }) {
+  // Unmounting stops admin's reads too, which run while it shows.
   useLayoutEffect(() => {
     services.connection.start();
-    return () => services.connection.stop();
+    return () => {
+      services.connection.stop();
+      services.admin.close();
+    };
   }, []);
 
   // The app's own context menus, in place of the browser's, which shows only in text fields.
@@ -48,7 +52,7 @@ export function StartupError({ message }: { message: string }) {
   return (
     <main>
       <h1>ReelRoulette</h1>
-      <section class="card error">
+      <section class="startup-error">
         <h2>Runtime Configuration Error</h2>
         <p>{message}</p>
         <p>Reload the page, or check that the ReelRoulette server is running.</p>

@@ -7,6 +7,7 @@ import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import type { AppServices } from "../../state/appServices";
 import { RECONNECTING_DETAIL } from "../../state/lastingStates";
 import {
+  click,
   FakeServer,
   IPHONE_USER_AGENT,
   buttonIn,
@@ -58,10 +59,6 @@ async function wait(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await flush();
-}
 
 async function notify(services: AppServices, request: NotifyRequest): Promise<void> {
   services.notifications.notify(request);

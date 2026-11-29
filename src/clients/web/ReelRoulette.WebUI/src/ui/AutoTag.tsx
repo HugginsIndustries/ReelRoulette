@@ -76,7 +76,7 @@ function AutoTagDialog({ view }: { view: TagEditorView | null }) {
         <button class="btn" type="button" id="autotag-cancel" disabled={scanning} onClick={() => tagEditor.cancelAutoTag()}>Cancel</button>
         <button class="btn" type="button" id="autotag-apply" disabled={!view?.autoTagApplyPending} onClick={() => tagEditor.applyAutoTag()}>Apply</button>
       </div>
-      <Popups inAutoTag />
+      <Popups host="autotag" />
     </Dialog>
   );
 }

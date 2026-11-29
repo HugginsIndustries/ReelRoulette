@@ -7,6 +7,7 @@ import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import { SEEK_INDICATOR_MS } from "../../playback/seekIndicator";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "../serverReasons";
 import {
+  click,
   API_BASE_URL,
   CLEAR_EDGE_X,
   COMPATIBLE_VERSION,
@@ -60,7 +61,9 @@ import {
   type FakeGain,
   type MountedPage,
   flush,
-  mountWithServices
+  mountWithServices,
+  continueButton,
+  typeToken
 } from "./pageHarness";
 
 const VIDEO_ITEM = {
@@ -115,10 +118,6 @@ function serverPicking(...items: unknown[]): FakeServer {
   return server;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await flush();
-}
 
 async function mount(server: FakeServer): Promise<MountedPage> {
   const page = mountPage({ server });
@@ -4619,9 +4618,8 @@ describe("the player's menu", () => {
     await pick("Delete file…");
     expect(findDialog("Control token")).not.toBeNull();
     expect(findDialog(DELETE_ONE)).toBeNull();
-    fireEvent.input(document.getElementById("control-token-input")!, { target: { value: CONTROL_TOKEN } });
-    await flush();
-    await click(document.getElementById("control-token-continue")!);
+    await typeToken(CONTROL_TOKEN);
+    await click(continueButton());
     expect(server.requests("POST", "/control/pair").map((call) => call.body)).toEqual([{ token: CONTROL_TOKEN }]);
     expect(server.requests("POST", "/api/library/delete-files")).toEqual([]);
     expect(video().src).toBe(VIDEO_URL);

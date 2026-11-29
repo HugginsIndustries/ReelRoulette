@@ -2,6 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  click,
   COMPATIBLE_VERSION,
   FakeServer,
   json,
@@ -71,10 +72,6 @@ async function mount(server: FakeServer): Promise<MountedPage> {
   return page;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 /** Opens the panel on the Randomization tab from the tab row. */
 async function openTab(): Promise<void> {

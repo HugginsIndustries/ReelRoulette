@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { fireEvent, screen, waitFor } from "@testing-library/preact";
+import { screen, waitFor } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  click,
   FakeServer,
   mountPage,
   nextFrame,
@@ -39,10 +40,6 @@ async function mount(options: { on?: boolean } = {}): Promise<MountedPage> {
   return page;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 /** A figure's text and where its code places it, in px, or null while it doesn't show. */
 function placed(id: string): { text: string; left: number; top: number } | null {

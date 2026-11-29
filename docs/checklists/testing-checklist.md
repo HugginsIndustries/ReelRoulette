@@ -149,6 +149,8 @@ These need a person, real devices, or the Windows VM.
 - [ ] On two devices on two profiles, each one's library, random picks, and Stats tab show only its profile's sources, and an Other devices popup for an item in a source one profile hides doesn't show there.
 - [ ] On the iPad and an Android phone, the picker opens, switches profiles, and adds and edits a profile.
 - [ ] In a profile that hides a tag and a preset, neither shows in any tab, a preset updated there keeps its condition on the hidden tag in the default profile, and a tag created "Only this profile" doesn't show in another profile.
+- [ ] From another machine, the admin section asks for the control token and works after it is entered.
+- [ ] On the iPad, Edit Layout moves a card after a short hold, and a quick swipe over the cards scrolls.
 
 ## Release Flow
 

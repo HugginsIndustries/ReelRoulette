@@ -2998,6 +2998,7 @@ components:
       type: object
       required:
         - serverTimeUtc
+        - startedUtc
         - isHealthy
         - listenUrl
         - lanExposed
@@ -3006,6 +3007,10 @@ components:
         serverTimeUtc:
           type: string
           format: date-time
+        startedUtc:
+          type: string
+          format: date-time
+          description: When the server process started; a restart, including one that applies an update, starts a new one.
         isHealthy:
           type: boolean
         listenUrl:

@@ -17,6 +17,7 @@ ReelRoulette is a thin-client, API-first system:
 
 - Default single-process runtime serving API, SSE, media, WebUI assets, and Operator UI.
 - Control-plane surfaces under `/control/*` for runtime status/settings/pairing/lifecycle/testing/logs.
+  - `/control/status` reports `startedUtc`, when the server process started, which admin shows as Running for; a restart, including one that applies an update, starts a new process.
 - Localhost means a direct connection from the server machine, decided by one check: from loopback, or to the server's own address from that address.
   - A request through a reverse proxy is never localhost, even when the proxy runs on the server machine, and neither is one with no remote address.
   - Forwarded headers are applied only from loopback, one hop, so behind a proxy on the server machine the request takes the client's address, scheme, and host; cookies are `Secure` over the proxy's HTTPS, and `/runtime-config.json` returns its `https://` URLs.
@@ -225,7 +226,7 @@ ReelRoulette is a thin-client, API-first system:
   - Presets, the library, and a panel remembered open load when a check first finds the server compatible with a library, and not again while later checks find it still so.
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
 - The page is a Preact root with `@preact/signals` shared state.
-  - The header (logo, now playing, pairing prompt, and the profile button with its picker), the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Stats, Filter, Randomization, and Settings tabs (the library, the tag editor, the stats, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
+  - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Stats, Filter, Randomization, and Settings tabs (the library, the tag editor, the stats, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
   - A screen that fails to render stops showing, relays `ui-error screen=<name> error=<type>` to `last.log`, and leaves the others working.
   - A startup error shows its message as text.
 - Session-aware identity propagation (`clientId`/`sessionId`) through API + SSE paths.
@@ -297,7 +298,7 @@ ReelRoulette is a thin-client, API-first system:
   - A mouse or pen over a popup pauses its time, and so does its menu while it is open, a paused popup keeping at least 0.8 seconds.
   - A touch doesn't pause it, and a swipe past 64 px to either side closes it.
   - Popups show over the overlay panel and in fullscreen while Show in fullscreen is on, take no focus, take the pointer only on their own boxes, and don't move under reduced motion.
-  - While Auto Tag is open they show inside it, over it, at the window's edge, clear of the home indicator at the bottom.
+  - While Auto Tag or admin is open they show inside it, over it, at its edge, clear of the home indicator at the bottom.
   - Their settings, whether popups show, for which kinds, at which of six positions, whether in fullscreen, and for 3, 5, or 10 seconds, are read per device from `notifications.popups`, each falling back to its default (on, every kind, bottom center, in fullscreen, 5 seconds).
   - The Settings tab's Notifications section sets them, each applying at once to the next message, and the position to the popups showing too.
   - Changing the position or the time shows a sample popup, "Popups show here." with "For {n} seconds, unless you point at one or close it.", which a second one replaces, and which the list never keeps, the badge never counts, and `last.log` never gets.
@@ -325,6 +326,7 @@ ReelRoulette is a thin-client, API-first system:
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
   - Connection ("Reconnected." when Reconnecting… ends, unless the server comes back failing the compatibility check, and a further library page that fails).
 - The bell (`notifications`), at the player's top left, shows and hides with its corner buttons.
+  - Admin's bar ends with the same bell, whose list opens under it, inside admin.
   - Its badge counts the one-off messages in the list that didn't pop up since the list was last open, except an automatic refresh with no library changes, "9+" past nine, which its accessible name gives as "Notifications, {n} unread".
   - It is orange while it has unread messages and while its list is open.
   - A press opens the list under it, lined up with the bell's left edge in the window's left half and its right edge otherwise, starts no random pick, and keeps the player's controls shown while the list is open.
@@ -340,7 +342,7 @@ ReelRoulette is a thin-client, API-first system:
   - Messages that didn't pop up show marked, except an automatic refresh with no library changes, and in-app notices show unmarked with the `error` icon and aren't counted.
   - Clear empties Recent, and a message's menu dismisses only it.
   - While the list is open nothing pops up, and a popup showing with a new message's key closes.
-  - The list closes on its Close, the bell, Escape, which comes to it before the stage except while an in-app dialog is open, a press outside it, which a press in a menu opened from it isn't, and the panel opening.
+  - The list closes on its Close, the bell, Escape, which comes to it before the stage and before admin, except while an in-app dialog over it is open, a press outside it, which a press in a menu opened from it isn't, and the panel opening.
   - A menu opened from it takes Escape first.
   - However it closes, focus inside it goes to the page.
   - Notification settings, at its foot, closes it and opens the Settings tab at Show popups, with Popup settings open.
@@ -685,19 +687,61 @@ ReelRoulette is a thin-client, API-first system:
 #### Auto-Pause
 
 - Auto-Pause pauses playback in the mode the Settings tab's Auto-Pause sets per device (`panel.autoPause`).
-  - Responsive, the default, pauses while the panel or Auto Tag covers the player:
+  - Responsive, the default, pauses while the panel, Auto Tag, or admin covers the player:
     - The panel beside the player pauses nothing on any tab.
     - The full-screen overlay pauses on every tab.
-    - Auto Tag pauses at every width.
+    - Auto Tag and admin pause at every width.
     - An open panel that crosses a breakpoint pauses or resumes as it comes to cover the player or moves beside it.
-  - Always pauses whenever the panel opens, and Auto Tag too.
-  - Never pauses for neither.
+  - Always pauses whenever the panel opens, and for Auto Tag and admin too.
+  - Never pauses for any of them.
   - A mode change acts at once while the panel is open.
 - It pauses the video, or holds a photo's timer, Autoplay's or Loop's, keeping the time it had left, and resumes only what it paused, a photo's timer with that time, without loading the photo again or recording its play again.
 - It holds playback until it resumes, so an item that starts meanwhile, as a random pick or a history step answers after it paused or a file is skipped, starts paused, or with its photo's timer held, for the resume to play.
 - Playback the user paused stays paused.
 - A play or pause made while the panel is open, or an item the user starts then, stands and ends the hold.
 - Each pause and resume that acts, and each item that starts paused, relays a `playback=auto-pause` or `playback=auto-resume` line to `last.log`.
+
+#### Admin section (`src/admin/`, `src/ui/Admin.tsx`, `src/ui/AdminCards.tsx`)
+
+- The header's admin button (`admin_panel_settings`, "Admin") sits after the profile button and opens admin, a full-page in-app dialog under the header, not a panel tab.
+  - It asks `GET /control/access` first: on the server machine or with a control session it opens at once, and from another machine it shows nothing until the control-token prompt accepts the token.
+  - A control route's 401 while it shows, as after the token changed on another machine, asks for the token again, and Cancel goes back to the player.
+  - While it shows, the header shows the logo and "Admin", without now playing, the profile button, or the admin button, and on a phone on its side, where the header hides, admin fills the window and keeps its own bar.
+  - It covers the player and the panel, so the player's shortcuts and the stage's Escape are off, and the in-app dialogs, the context menus, the bell's list, and the popups show over it.
+  - Escape and Android's back gesture go back to the player, as the back arrow does.
+  - It asks no profile, so it covers the whole library.
+- Its bar has the back arrow ("Back to the player"), the title Admin, the text tabs Manage and Activity, which take a line of their own on a window narrower than 560 px, and the bell.
+- It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, and testing settings as it opens; each save takes the server's answer to it.
+- Its cards always show the same lines and controls: a state changes their text, or disables a control with its reason as the tooltip.
+  - Its acknowledgments pop up as Your actions popups, and it has no status line.
+- Manage has jump links to its cards, which scroll to them, in the default order or the saved columns' one after another, and the cards in columns (`src/admin/adminColumns.ts`):
+  - As many columns of at least 360 px as fit, stretched equally to fill the width with a 12 px gap, and one on a phone.
+  - Each card fills its column's width and takes its content's height, and a card whose list grows, such as the Testing suite, has a height of its own in 20 px steps, at least its other contents with 72 px of its list, its list scrolling inside it.
+  - Until the user arranges them, the cards go in their default order, each into the shortest column, the leftmost of equals.
+  - Once arranged, the user's columns are kept: in a window too narrow for them, whole columns wrap to a new row under the tallest column above, and a card the saved layout doesn't have takes its default place, right after the card before it in the default order.
+- Edit Layout (`src/admin/adminLayout.ts`), Manage's icon button before the bell, `edit` with "Edit layout" and `check` with "Done" while editing, shows a strip under the jump links that says how to move and resize, with Reset Layout, and ends on Activity and on leaving admin.
+  - While editing, a card moves by dragging it, its contents dimmed and out of reach: with a mouse once it moves 5 px, and with a finger once it has held still for 300 ms, so a swipe still scrolls.
+  - It lands in the column under the pointer, above the first card whose middle is below it, or in a new column within 48 px of a column's side or past the last; a phone's single column has no sides.
+  - Only the columns it involves change while it moves: its own closes up, and the one it would land in opens a space with a dashed orange outline; a new column shows as an orange bar, or an outline in an empty slot, and appears, as an emptied column goes, only on the drop.
+  - A list card resizes by its bottom edge in 20 px steps, no shorter than its least height, and nothing changes width.
+  - Any move or resize keeps the columns as shown, with the list cards' heights, on the device as `admin.layout`, which Reset this device's settings clears.
+  - Reset Layout asks "Reset the layout? Your arrangement on this device will be replaced by the default." with a red Reset, and is disabled with "The layout is already the default." until something is arranged.
+- Server shows Version (`runningVersion`), Running for (from `startedUtc` to the server's time, in its two largest units, such as "3 days, 4 hours"), and Library, the library's items in its enabled sources from `/api/library/stats`, or "None ({reason})" while the server runs without one.
+  - Refresh Status reads the status, the update status, and the library's totals again; Restart and Stop ask nothing and pop up "Restarting the server…" or "Stopping the server…".
+  - Updates has one line, "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", or "Restarting on {version}…", with Check for Updates, Download Update, and Apply & Restart always shown, each disabled with its reason.
+  - Download and Apply & Restart ask first; while this page's download runs, which the server answers only once it finishes or fails, every update button is disabled with "Wait for the download to finish.", and a download goes on if admin closes.
+  - A refused update action shows in the notice as "{action} failed: {the server's message}".
+  - A server that wasn't installed by Velopack says "Updates apply only to an installed server, not a dev run." with the three buttons disabled.
+- Web access holds Allow remote connections, the port (1024–65535), mDNS, the LAN hostname (letters, digits, and hyphens, up to 63, not starting or ending with a hyphen), and authentication with its shared token, which is required while authentication is on.
+  - Save sends the whole snapshot to `POST /api/web-runtime/settings`, Enable Web UI as it was read, since the route replaces every setting.
+- Control holds the control token, hidden with Show and Copy, which the server needs non-empty, the dev update channel, and Launch Server on Startup.
+  - Saving a changed token asks first, with a red Change Token, and an unchanged one asks nothing.
+  - Launch Server on Startup is sent only when it changed, and it is disabled with the server's message where the server can't start with the system.
+- The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
+- The Testing suite's scenarios are disabled with "Turn on Testing mode first." until testing mode is on, and Apply sends them only with it, since the server refuses them without.
+- Activity shows Connected clients above API events, each filling half the page.
+  - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
+  - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event.
 
 #### Stats tab (the panel's, same shell as the Settings tab)
 
@@ -1280,7 +1324,7 @@ ReelRoulette is a thin-client, API-first system:
 - Pre-release testing checklist at `docs/checklists/testing-checklist.md`: automated checks, a short smoke test, release-specific agent and manual checks, and the release flow.
 - CI and release: `ci.yml` (build/test + WebUI verify) and `release.yml` (tag + `workflow_dispatch`, Velopack publish to Backblaze B2—Windows per-user `Setup.exe`, Linux AppImage-style bundles, no MSI or portable zip; stable builds also mirror those installers onto the existing GitHub release).
   - B2 **update feeds** are published for in-app updates.
-  - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the operator UI).
+  - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the WebUI's admin section or the operator UI).
   - Only the server is built and published.
   - CI and release install the .NET SDK from `global.json` and run Node 24.
   - The Windows server release bundles a pinned, hash-checked BtbN FFmpeg build with its GPL-3.0 license text, and fails unless its `ffprobe -version` names that build.

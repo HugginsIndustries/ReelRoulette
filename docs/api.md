@@ -73,7 +73,7 @@ Control-plane auth (`/control/*`):
 
 - Localhost requests are trusted on every control route, including the testing routes. A request to the server's own LAN address from the server machine counts as localhost. A request through a reverse proxy does not, even when the proxy runs on the server machine.
 - A non-localhost request returns `403` while remote connections are off. Otherwise it needs a control session cookie (`rr_admin`) from `POST /control/pair`, or the control token as a `Bearer` header when legacy token auth is allowed, and returns `401` without one. A `token` query parameter is never accepted on control routes, so the control token stays out of URLs and request logs. There is no setting that turns this off.
-- The server generates a control token on start when none is set and saves it as `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder. The Operator shows it under Control Settings.
+- The server generates a control token on start when none is set and saves it as `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder. The WebUI's admin section shows it under Control, and the Operator under Control Settings.
 - `POST /control/pair` with the token in its JSON body returns `200` and sets the admin cookie; there is no `GET` form. A wrong or missing token returns `401` with the reason "The control token is wrong." and logs a warning with the remote address to `last.log`, never the token.
 - `GET /control/access` returns `204` with no body to a caller the control routes accept, and the control gate's `401` otherwise. It reads nothing, so the WebUI asks it before an admin action, such as Delete files…, and asks for the control token only on its `401`. Its requests to `/control` routes, and pairing's, go around its reading of a `401` as a device that needs pairing.
 - Changing the token through `POST /control/settings` ends every control session. A non-localhost caller gets a fresh admin cookie in the same response, so the rest of its save goes through.
@@ -628,10 +628,11 @@ Reconnect/resync behavior:
 - `GET /control/update/status` — current Velopack self-update phase (`notInstalled`, `idle`, `noReleases`, `checkFailed`, `upToDate`, `updateAvailable`, `downloading`, `updateReady`, `restarting`), running/target versions when relevant, and `velopackInstalled`.
 - `POST /control/update/check` — query the configured feed; does not download or apply.
 - `POST /control/update/download` — download the update from the last successful check; does not apply.
-- `POST /control/update/apply` — apply a downloaded update and restart the server process (operator UI disconnects).
+- `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section and the operator UI disconnect).
 - A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which the Operator's log panel shows.
 
-- `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The Operator page shows that message. `isHealthy` does not change with the library state.
+- `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The Operator page shows that message, and the WebUI's admin section names the state on its Library line. `isHealthy` does not change with the library state.
+  - `startedUtc` is when the server process started, which the admin section shows as Running for; a restart, including one that applies an update, starts a new process.
 - `GET /control/settings`
 - `POST /control/settings`
 - `GET /control/startup`

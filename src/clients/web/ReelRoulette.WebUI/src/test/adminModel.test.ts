@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import {
+  clientRows,
+  clientsText,
+  controlTokenProblem,
+  eventLine,
+  hostnameProblem,
+  libraryLine,
+  osFromUserAgent,
+  portProblem,
+  runningForText,
+  sharedTokenProblem,
+  updateView
+} from "../admin/adminModel";
+import { EMPTY_FIELD } from "../validation/fieldValidation";
+
+const installed = (phase: string, targetVersion: string | null = "0.15.1") =>
+  ({ phase, runningVersion: "0.15.0", targetVersion, message: "", velopackInstalled: true }) as never;
+
+describe("admin update wording", () => {
+  it("says where the update is, with each button disabled for its reason while it can't be used", () => {
+    expect(updateView(installed("upToDate", null), false)).toMatchObject({
+      line: "Up to date.",
+      reasons: { check: null, download: "There's no update to download.", apply: "Download an update first." }
+    });
+    expect(updateView(installed("updateAvailable"), false)).toMatchObject({
+      line: "0.15.1 is available.",
+      reasons: { check: null, download: null, apply: "Download an update first." }
+    });
+    expect(updateView(installed("updateReady"), false)).toMatchObject({
+      line: "0.15.1 is ready to apply.",
+      reasons: { check: null, download: "The update is already downloaded.", apply: null }
+    });
+    expect(updateView(installed("restarting"), false)).toMatchObject({
+      line: "Restarting on 0.15.1…",
+      reasons: { check: "The server is restarting.", download: "The server is restarting.", apply: "The server is restarting." }
+    });
+    expect(updateView(installed("idle", null), false).line).toBe("Check for updates to see whether one is available.");
+    expect(updateView(installed("noReleases", null), false).line).toBe("No releases on this channel.");
+    expect(updateView(installed("checkFailed", null), false).line).toBe("The last update check failed.");
+  });
+
+  it("disables the buttons with Wait for the download to finish while this page's download is under way, or the server's", () => {
+    const waiting = { check: "Wait for the download to finish.", download: "Wait for the download to finish.", apply: "Wait for the download to finish." };
+    expect(updateView(installed("updateAvailable"), true)).toMatchObject({ line: "Downloading 0.15.1…", reasons: waiting });
+    expect(updateView(installed("downloading"), false)).toMatchObject({ line: "Downloading 0.15.1…", reasons: waiting });
+  });
+
+  it("says a server that wasn't installed can't update, with every button disabled", () => {
+    const view = updateView({ phase: "notInstalled", runningVersion: "0.15.0-dev.1", targetVersion: null, message: "", velopackInstalled: false }, false);
+    expect(view.line).toBe("Updates apply only to an installed server, not a dev run.");
+    expect(Object.values(view.reasons)).toEqual(Array(3).fill("Updates apply only to an installed server."));
+  });
+});
+
+describe("admin server facts", () => {
+  it("says how long the server has been running in its two largest units", () => {
+    const now = Date.parse("2026-11-28T12:00:00Z");
+    const ago = (minutes: number) => now - minutes * 60_000;
+    expect(runningForText(ago(0.5), now)).toBe("Less than a minute");
+    expect(runningForText(ago(1), now)).toBe("1 minute");
+    expect(runningForText(ago(12), now)).toBe("12 minutes");
+    expect(runningForText(ago(60), now)).toBe("1 hour");
+    expect(runningForText(ago(4 * 60 + 12), now)).toBe("4 hours, 12 minutes");
+    expect(runningForText(ago(24 * 60), now)).toBe("1 day");
+    expect(runningForText(ago(3 * 24 * 60 + 4 * 60 + 30), now)).toBe("3 days, 4 hours");
+  });
+
+  it("counts the library's items in its enabled sources, or says why there is none", () => {
+    const source = (isEnabled: boolean) => ({ sourceId: "s", isEnabled }) as never;
+    const stats = { global: { totalMedia: 49055 }, sources: [source(true), source(true), source(false), source(true)] } as never;
+    expect(libraryLine("ready", stats)).toBe(`${(49055).toLocaleString()} items in 3 sources`);
+    expect(libraryLine("ready", { global: { totalMedia: 1 }, sources: [source(true)] } as never)).toBe("1 item in 1 source");
+    expect(libraryLine("newer", null)).toBe("None (newer catalog version)");
+    expect(libraryLine("damaged", null)).toBe("None (catalog damaged)");
+    expect(libraryLine("missing", null)).toBe("None (catalog missing)");
+    expect(libraryLine("unreadable", null)).toBe("None (catalog unreadable)");
+  });
+});
+
+describe("admin connected clients and API events", () => {
+  it("reads the operating system a user agent names", () => {
+    expect(osFromUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0")).toBe("Windows");
+    expect(osFromUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)")).toBe("iOS");
+    expect(osFromUserAgent("Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X)")).toBe("iPadOS");
+    expect(osFromUserAgent("Mozilla/5.0 (Linux; Android 15; Pixel 8)")).toBe("Android");
+    expect(osFromUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("macOS");
+    expect(osFromUserAgent("Mozilla/5.0 (X11; Linux x86_64)")).toBe("Linux");
+    expect(osFromUserAgent("curl/8.0")).toBeNull();
+    expect(osFromUserAgent(null)).toBeNull();
+  });
+
+  it("shows each client's id with its operating system, its type, address, and connection time, and no session id", () => {
+    const now = new Date(2026, 10, 28, 15, 0).getTime();
+    const rows = clientRows(
+      [
+        { connectionId: "c1", clientId: "web-3f9c2e81", sessionId: "secret-session", clientType: "web", userAgent: "Mozilla/5.0 (Windows NT 10.0)", remoteAddress: "192.168.1.20", connectedUtc: new Date(2026, 10, 28, 9, 5).toISOString() },
+        { connectionId: "c2", clientId: null, sessionId: null, clientType: "mobile-web", userAgent: "curl/8.0", remoteAddress: "192.168.1.31", connectedUtc: new Date(2026, 10, 27, 22, 41).toISOString() }
+      ] as never,
+      now
+    );
+    expect(rows).toEqual([
+      { key: "c1", name: "web-3f9c2e81 · Windows", detail: "web · 192.168.1.20 · connected 09:05" },
+      { key: "c2", name: "c2 · OS not reported", detail: "mobile-web · 192.168.1.31 · connected 11-27 22:41" }
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("secret-session");
+    expect(clientsText(rows)).toBe("web-3f9c2e81 · Windows — web · 192.168.1.20 · connected 09:05\nc2 · OS not reported — mobile-web · 192.168.1.31 · connected 11-27 22:41");
+  });
+
+  it("words an API event with its time, then its stream event, or its method, path, and response status", () => {
+    const at = new Date(2026, 10, 28, 10, 20, 3).toISOString();
+    expect(eventLine({ timestampUtc: at, direction: "incoming", method: "GET", path: "/api/library/stats" })).toBe("10:20:03 GET /api/library/stats");
+    expect(eventLine({ timestampUtc: at, direction: "outgoing", method: "POST", path: "/api/random", statusCode: 200 })).toBe("10:20:03 POST /api/random 200");
+    expect(eventLine({ timestampUtc: at, direction: "outgoing", method: "SSE", path: "/api/events", eventType: "itemStateChanged" })).toBe("10:20:03 itemStateChanged");
+  });
+});
+
+describe("admin settings fields", () => {
+  it("accepts a port from 1024 to 65535", () => {
+    expect(portProblem("45123")).toBeNull();
+    expect(portProblem(" 1024 ")).toBeNull();
+    expect(portProblem("65535")).toBeNull();
+    for (const value of ["80", "1023", "65536", "4512a", "45.1", "-1"]) {
+      expect([value, portProblem(value)]).toEqual([value, { message: "Use a whole number from 1024 to 65535." }]);
+    }
+    expect(portProblem("  ")).toBe(EMPTY_FIELD);
+  });
+
+  it("accepts a LAN hostname of letters, digits, and hyphens that neither starts nor ends with a hyphen", () => {
+    for (const value of ["reel", "Reel-Server", "a", "x".repeat(63)]) expect(hostnameProblem(value)).toBeNull();
+    for (const value of ["my reel", "-reel", "reel-", "reel.local", "x".repeat(64)]) {
+      expect([value, hostnameProblem(value)]).toEqual([value, { message: "Use letters, digits, and hyphens, without spaces." }]);
+    }
+    expect(hostnameProblem("")).toBe(EMPTY_FIELD);
+  });
+
+  it("needs a shared token only while authentication is on, and always a control token", () => {
+    expect(sharedTokenProblem("", false)).toBeNull();
+    expect(sharedTokenProblem(" ", true)).toBe(EMPTY_FIELD);
+    expect(sharedTokenProblem("b7e1", true)).toBeNull();
+    expect(controlTokenProblem("  ")).toBe(EMPTY_FIELD);
+    expect(controlTokenProblem("x")).toBeNull();
+  });
+});

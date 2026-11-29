@@ -6,6 +6,12 @@
 /** How far the pointer moves on a handle before a drag starts, in pixels, so a tap on the handle changes nothing. */
 export const DRAG_START_DISTANCE = 5;
 
+/**
+ * How long a finger holds still on something dragged by its whole body, such as an admin card in Edit Layout, before it
+ * lifts, in ms, so a swipe across it still scrolls. It may drift as far as a long press may (`LONG_PRESS_MOVE_PX`).
+ */
+export const HOLD_TO_LIFT_MS = 300;
+
 /** How near the scroller's top or bottom edge the pointer comes before the list scrolls under it, in pixels. */
 export const AUTO_SCROLL_EDGE = 40;
 

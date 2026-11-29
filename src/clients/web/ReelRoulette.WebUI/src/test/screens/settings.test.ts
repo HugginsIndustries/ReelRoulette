@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  click,
   API_BASE_URL,
   COMPATIBLE_VERSION,
   contextMenuShown,
@@ -83,10 +84,6 @@ async function mount(server = new FakeServer()): Promise<MountedPage> {
   return page;
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 function tab(name: string): HTMLElement {
   return screen.getByRole("tab", { name, hidden: true });

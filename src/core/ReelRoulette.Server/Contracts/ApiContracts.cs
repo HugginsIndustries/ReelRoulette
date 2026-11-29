@@ -627,6 +627,7 @@ public sealed class ConnectedClientsSnapshot
 public sealed class ControlStatusResponse
 {
     public DateTimeOffset ServerTimeUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset StartedUtc { get; set; }
     public bool IsHealthy { get; set; } = true;
     public string ListenUrl { get; set; } = string.Empty;
     public bool LanExposed { get; set; }

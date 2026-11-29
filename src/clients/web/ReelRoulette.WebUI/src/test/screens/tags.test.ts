@@ -6,6 +6,7 @@ import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import { noTagNamed } from "../serverReasons";
 import {
+  click,
   closeNotices,
   COMPATIBLE_VERSION,
   contextMenuShown,
@@ -271,10 +272,6 @@ async function mountTags(
   return { page, server, tags };
 }
 
-async function click(element: Element): Promise<void> {
-  fireEvent.click(element);
-  await settle();
-}
 
 /** Presses a button the way a browser does: it takes focus, then it is clicked. */
 async function press(button: HTMLElement): Promise<void> {
