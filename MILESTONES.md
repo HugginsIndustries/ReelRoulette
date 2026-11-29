@@ -174,7 +174,7 @@ Last milestone completed: M12n6
 | Server | ✅ Complete | Visibility in a new catalog schema step, kept through tag, category, preset, and profile writes, hidden tags left out of the library query, its counts, random picks, and Auto Tag's scan, and a preset update that keeps its conditions on what the profile hides. |
 | Contract | ✅ Complete | The creation choice, the visibility writes, each profile's visibility in the profile list, and `profileId` on the preset update, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
 | WebUI | ✅ Complete | Add and Edit Profile's Tags and Presets tabs, the creation question, Show in, hiding in every tab, the modified marker, and reordering in a profile. |
-| Follow-ups | ✅ Complete | The spot check's follow-ups: a delete Save sent for a category or tag deleted before it was saved, checking or unchecking everything in Add and Edit Profile's Tags and Presets tabs, and a "No tags yet." placeholder in the Tags tab. |
+| Follow-ups | ✅ Complete | The spot check's follow-ups: a delete Save sent for a category or tag deleted before it was saved, checking or unchecking everything in Add and Edit Profile's Tags and Presets tabs, and in each category there, and a "No tags yet." placeholder in the Tags tab. |
 
 #### Server slice
 
@@ -377,6 +377,8 @@ Last milestone completed: M12n6
 
 - Add and Edit Profile's Tags and Presets tabs get Select all and Select none buttons over their boxes, each disabled while it would change nothing (`src/ui/ProfileDialog.tsx`).
 - On the Tags tab they act on the categories and the tags alike, and a category's tags keep their checks while it is off, as they do now.
+- Each category with tags on Add and Edit Profile's Tags tab gets its own Select all and Select none, a check and an X icon button after its name with those tooltips, which act on its tags only, not on its own box (`src/ui/ProfileDialog.tsx`).
+- A category's Select all and Select none are each disabled while they would change nothing, and both are disabled with its tags while the category is unchecked.
 - The Tags tab says "No tags yet." when it has no tag to show, in an empty library or a profile that hides every tag, over any categories it shows, and Uncategorized shows only while it has a tag to show, as now (`src/ui/TagEditor.tsx`).
 - Add and Edit Profile's Tags tab says "No tags yet." when the catalog has no tags, as its Presets tab says "No presets".
 
@@ -388,6 +390,7 @@ Last milestone completed: M12n6
 **Acceptance**
 
 - Select all and Select none check and uncheck every tag, category, and preset, and Save sends what it leaves unchecked as what the profile hides, in profile dialog screen tests.
+- A category's Select all and Select none check and uncheck only its tags, leaving its own box and the other categories as they are, and are disabled while they would change nothing or the category is unchecked, in profile dialog screen tests.
 - The Tags tab shows "No tags yet." with no tag to show, in an empty library and in a profile that hides every tag, in Tags screen tests, and the profile dialog's Tags tab with no tags, in profile dialog screen tests.
 - The mockup matches what shipped, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes.
@@ -403,6 +406,10 @@ Last milestone completed: M12n6
 - New tests: the profile dialog's Select all and Select none, their disabled states, and the hidden lists Save sends, and its "No tags yet."; the Tags tab's "No tags yet." in an empty library and in a profile that hides every tag, going once another device shows a tag. Each failed with its part broken, restored from a copy under `artifacts/scratch/` (measured).
 - `npm run verify` passes, 105 test files and 2819 tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
 - `CONTEXT.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`'s Profiles bullet describe them.
+- The user's spot check asked for Select all and Select none in each category, since checking a category's box doesn't check its tags. The user chose a check and an X icon button after each category's name, with the tooltips "Select all" and "Select none", and approved the mockup on 2026-11-28 ("Approved"). A category with no tags gets neither.
+- `ProfileDialog.tsx`'s `CategoryCheckAll` gives each category with tags the two buttons, named "Select all in {category}" and "Select none in {category}" beside their tooltips, as the Filter tab's Include and Exclude are; they set only the category's tags through the dialog's `setAll`. The mockup's buttons carry the same names.
+- New profile dialog screen test: a category's buttons set only its tags, leave its own box and the other categories as they are, show for no empty category, and are disabled while they would change nothing or the category is unchecked, and Save sends what they leave. It failed with each part broken, restored from a copy under `artifacts/scratch/`: the unchecked category ignored, every tag set, the category's own box set too, the disabled states dropped, and buttons on an empty category (measured).
+- `npm run verify` passes, 105 test files and 2820 tests, and `node docs/mockups/reelroulette/build/check.mjs` passes (measured).
 
 #### Release checks
 

@@ -857,7 +857,11 @@ body { height: var(--page-height); overflow: hidden; display: flex; flex-directi
 .profile-sources .setting-sub { margin: 0 0 0 26px; gap: 0; }
 .profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .profile-sources:disabled label { opacity: 0.55; }
-.profile-tag-category > label { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; }
+/* A category's name, then its own Select all and Select none for its tags, a check and an X. */
+.profile-tag-head { display: flex; align-items: center; gap: 4px; }
+.profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
+.profile-tag-head .icon-btn { width: 36px; min-width: 36px; height: 36px; flex: 0 0 auto; }
+.profile-tag-head .icon-btn .material-symbol-icon { font-size: 20px; }
 .profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .profile-tag-grid:disabled { opacity: 0.45; }
@@ -8586,7 +8590,8 @@ function openProfileDialog(profile) {
     syncSources();
 
     // Tags: each category with its tags, in the catalog's order. A category's tags are greyed while it is off, and keep
-    // their checks. With no tags at all, as in an empty library, it says "No tags yet.", as Presets says "No presets".
+    // their checks, and a category with tags has its own Select all and Select none for them. With no tags at all, as
+    // in an empty library, it says "No tags yet.", as Presets says "No presets".
     const tagsPage = part('[data-page="tags"]');
     const anyTag = state.situation !== "empty" && savedTags.some((category) => category.chips.length);
     if (!anyTag) {
@@ -8595,20 +8600,24 @@ function openProfileDialog(profile) {
     }
     (anyTag ? savedTags : []).forEach((category) => {
       const block = Object.assign(document.createElement("div"), { className: "profile-tag-category" });
-      const head = document.createElement("label");
+      const head = Object.assign(document.createElement("div"), { className: "profile-tag-head" });
+      const name = document.createElement("label");
       const categoryBox = Object.assign(document.createElement("input"), { type: "checkbox", checked: shows(category) });
-      head.append(categoryBox, ` ${category.name}`);
+      name.append(categoryBox, ` ${category.name}`);
+      head.append(name);
       const grid = Object.assign(document.createElement("fieldset"), { className: "profile-tag-grid" });
-      category.chips.forEach((chip) => {
+      const chipBoxes = category.chips.map((chip) => {
         const label = document.createElement("label");
         const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: shows(chip) });
         label.append(box, ` ${chip.name}`);
         grid.append(label);
         tagBoxes.push({ key: chip.key, box });
+        return box;
       });
       const syncCategory = () => (grid.disabled = !categoryBox.checked);
       categoryBox.addEventListener("change", syncCategory);
       syncCategory();
+      if (chipBoxes.length) categoryCheckAll(head, categoryBox, chipBoxes);
       block.append(head, grid);
       tagsPage.append(block);
       tagBoxes.push({ key: category.id, box: categoryBox, category: true });
@@ -8732,8 +8741,40 @@ function openProfileDialog(profile) {
 }
 
 // Select all and Select none, above the boxes on Add and Edit Profile's Tags or Presets page, `boxes`, set above
-// `before`, each disabled while it would change nothing. On Tags they act on the categories and the tags alike.
+// `before`. On Tags they act on the categories and the tags alike.
 function checkAllControl(page, boxes, before) {
+  const control = Object.assign(document.createElement("div"), { className: "profile-check-all" });
+  const selectAll = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Select all" });
+  const selectNone = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Select none" });
+  control.append(selectAll, selectNone);
+  page.insertBefore(control, before);
+  wireCheckAll(selectAll, selectNone, boxes);
+}
+
+// A category's own Select all and Select none on the Tags page, a check and an X after its name in `head`. They act
+// on its tags' boxes, `boxes`, not its own, and are disabled with them while the category is unchecked.
+function categoryCheckAll(head, categoryBox, boxes) {
+  const name = head.textContent.trim();
+  const button = (icon, label) => {
+    const each = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn", title: label });
+    each.setAttribute("aria-label", `${label} in ${name}`);
+    each.append(iconSpan(icon));
+    return each;
+  };
+  const selectAll = button("check", "Select all");
+  const selectNone = button("close", "Select none");
+  head.append(selectAll, selectNone);
+  wireCheckAll(selectAll, selectNone, boxes, categoryBox);
+}
+
+// Select all and Select none set every one of `boxes`, each disabled while it would change nothing, or while `owner`,
+// when given, is unchecked.
+function wireCheckAll(selectAll, selectNone, boxes, owner) {
+  const sync = () => {
+    const off = !!owner && !owner.checked;
+    selectAll.disabled = off || boxes.every((box) => box.checked);
+    selectNone.disabled = off || boxes.every((box) => !box.checked);
+  };
   const setAll = (on) => {
     boxes.forEach((box) => {
       if (box.checked !== on) {
@@ -8743,18 +8784,9 @@ function checkAllControl(page, boxes, before) {
     });
     sync();
   };
-  const control = Object.assign(document.createElement("div"), { className: "profile-check-all" });
-  const selectAll = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Select all" });
-  const selectNone = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Select none" });
   selectAll.addEventListener("click", () => setAll(true));
   selectNone.addEventListener("click", () => setAll(false));
-  control.append(selectAll, selectNone);
-  const sync = () => {
-    selectAll.disabled = boxes.every((box) => box.checked);
-    selectNone.disabled = boxes.every((box) => !box.checked);
-  };
-  page.insertBefore(control, before);
-  boxes.forEach((box) => box.addEventListener("change", sync));
+  (owner ? [...boxes, owner] : boxes).forEach((box) => box.addEventListener("change", sync));
   sync();
 }
 

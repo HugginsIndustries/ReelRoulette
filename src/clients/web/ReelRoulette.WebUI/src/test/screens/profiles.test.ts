@@ -643,7 +643,7 @@ function tagsPage(): HTMLElement {
 
 /** The Tags tab's categories, in its order. */
 function tagCategoryNames(): string[] {
-  return Array.from(tagsPage().querySelectorAll(".profile-tag-category > label")).map((label) => label.textContent?.trim() ?? "");
+  return Array.from(tagsPage().querySelectorAll(".profile-tag-head > label")).map((label) => label.textContent?.trim() ?? "");
 }
 
 /** The Tags tab's checkbox for the category or tag `name`. */
@@ -738,6 +738,54 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
     await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
     const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
     expect([body.hiddenTags, body.hiddenCategoryIds, [...body.hiddenPresetIds].sort()]).toEqual([[], [], ["preset-cats", "preset-dogs"]]);
+  });
+
+  it("check or uncheck one category's tags with its own Select all and Select none, each disabled while it would change nothing or the category is unchecked", async () => {
+    const kids = { ...KIDS_PROFILE, hiddenTags: ["Beach"] };
+    const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
+    await openPicker();
+    await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+    await click(dialogTab("Tags"));
+    await waitFor(() => expect(tagCategoryNames()).toEqual(["Places", "People", "Weather", "Uncategorized"]));
+    const button = (name: string) => within(tagsPage()).getByRole("button", { name }) as HTMLButtonElement;
+    const disabled = (category: string) => [button(`Select all in ${category}`).disabled, button(`Select none in ${category}`).disabled];
+    expect(disabled("Places")).toEqual([false, false]);
+    expect(disabled("People")).toEqual([true, false]);
+    expect(within(tagsPage()).queryByRole("button", { name: "Select all in Weather" })).toBeNull();
+
+    // Unchecking a category disables both, though its tags keep their checks.
+    await click(tagCheck("Places"));
+    expect(disabled("Places")).toEqual([true, true]);
+    await click(tagCheck("Places"));
+
+    // After the page's Select none, a category's Select all checks only its tags, not its own box or another category.
+    await click(button("Select none"));
+    await click(tagCheck("People"));
+    expect(disabled("People")).toEqual([false, true]);
+    await click(button("Select all in People"));
+    expect(tagChecks(["People", "Alice", "Bob", "Places", "Beach", "Mountains", "Uncategorized", "Loose"])).toEqual({
+      People: true,
+      Alice: true,
+      Bob: true,
+      Places: false,
+      Beach: false,
+      Mountains: false,
+      Uncategorized: false,
+      Loose: false
+    });
+    expect([disabled("People"), button("Select none").disabled]).toEqual([[true, false], false]);
+    await click(button("Select none in People"));
+    expect(tagChecks(["People", "Alice", "Bob"])).toEqual({ People: true, Alice: false, Bob: false });
+    expect(disabled("People")).toEqual([false, true]);
+    await click(button("Select all in People"));
+    await click(saveButton());
+
+    await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+    const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
+    expect([[...body.hiddenTags].sort(), body.hiddenCategoryIds]).toEqual([
+      ["Beach", "Loose", "Mountains"],
+      ["places", "weather", "uncategorized"]
+    ]);
   });
 
   it("say \"No tags yet.\" on the Tags tab while the catalog has no tags", async () => {

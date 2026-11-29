@@ -11,6 +11,7 @@ import { useApp } from "./appContext";
 import { ColorPicker } from "./ColorPicker";
 import { Dialog } from "./Dialog";
 import { HeldButton, useFieldValidation, ValidatedField } from "./FieldValidation";
+import { Icon } from "./Icon";
 import { ProfileCircle } from "./ProfileCircle";
 import { TextTabs } from "./TextTabs";
 
@@ -68,7 +69,8 @@ function tagCategories(catalog: TagCatalogSnapshot): { category: TagCategory; na
  * the color, from the color picker its color button opens, which starts Add Profile on a random color clearly different
  * from the other profiles'. Sources holds all of them, following newly added ones, or a chosen list, of every source,
  * those turned off on the server too. Tags checks every category and its tags, a category's tags disabled while it is
- * unchecked and keeping their checks, and Presets each saved preset; what they leave unchecked the profile hides. A page
+ * unchecked and keeping their checks, with Select all and Select none for the page and for each category's tags, and
+ * Presets each saved preset; what they leave unchecked the profile hides. A page
  * holding a flagged field shows the tab's badge, and any problem disables Save. Edit Profile has a red Delete that asks
  * first. The default profile's has only the General fields, and no Delete.
  */
@@ -273,16 +275,28 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
               ) : null}
               {(anyTag ? categories : []).map(({ category, names }) => {
                 const shown = !unchecked.categories.has(categoryFold(category.id));
+                const keys = names.map(tagFold);
                 return (
                   <div key={category.id} class="profile-tag-category">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={shown}
-                        onChange={(event) => setShown("categories", categoryFold(category.id), event.currentTarget.checked)}
-                      />{" "}
-                      {category.name}
-                    </label>
+                    <div class="profile-tag-head">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={shown}
+                          onChange={(event) => setShown("categories", categoryFold(category.id), event.currentTarget.checked)}
+                        />{" "}
+                        {category.name}
+                      </label>
+                      {keys.length > 0 ? (
+                        <CategoryCheckAll
+                          name={category.name}
+                          off={!shown}
+                          allChecked={keys.every((key) => !unchecked.tags.has(key))}
+                          noneChecked={keys.every((key) => unchecked.tags.has(key))}
+                          onSet={(on) => setAll("tags", keys, on)}
+                        />
+                      ) : null}
+                    </div>
                     <fieldset class="profile-tag-grid" disabled={!shown}>
                       {names.map((tag) => (
                         <label key={tag}>
@@ -398,5 +412,22 @@ function CheckAll({ allChecked, noneChecked, onSet }: { allChecked: boolean; non
         Select none
       </button>
     </div>
+  );
+}
+
+/**
+ * A category's own Select all and Select none on the Tags page, a check and an X after its name. They set its tags only,
+ * not its own box, each disabled while it would change nothing, and both with its tags while the category is off.
+ */
+function CategoryCheckAll({ name, off, allChecked, noneChecked, onSet }: { name: string; off: boolean; allChecked: boolean; noneChecked: boolean; onSet: (on: boolean) => void }) {
+  return (
+    <>
+      <button type="button" class="icon-btn" title="Select all" aria-label={`Select all in ${name}`} disabled={off || allChecked} onClick={() => onSet(true)}>
+        <Icon name="check" />
+      </button>
+      <button type="button" class="icon-btn" title="Select none" aria-label={`Select none in ${name}`} disabled={off || noneChecked} onClick={() => onSet(false)}>
+        <Icon name="close" />
+      </button>
+    </>
   );
 }

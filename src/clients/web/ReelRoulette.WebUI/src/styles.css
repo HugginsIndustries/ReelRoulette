@@ -821,7 +821,11 @@ body.short-screen .app-dialog.profile-dialog .text-tab { font-size: 1rem; }
 .profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .profile-sources:disabled label { opacity: 0.55; }
 /* Tags: each category, its tags greyed while it is off, and Presets: one checkbox each. */
-.profile-tag-category > label { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; }
+/* A category's name, then its own Select all and Select none for its tags, a check and an X. */
+.profile-tag-head { display: flex; align-items: center; gap: 4px; }
+.profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
+.profile-tag-head .icon-btn { width: 36px; min-width: 36px; height: 36px; flex: 0 0 auto; }
+.profile-tag-head .icon-btn .material-symbol-icon { font-size: 20px; }
 .profile-tag-grid { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 4px 26px; padding: 0; border: 0; min-width: 0; }
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .profile-tag-grid:disabled { opacity: 0.45; }
