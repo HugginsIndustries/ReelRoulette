@@ -1398,13 +1398,16 @@ public static class LibraryCatalogStore
         Newer
     }
 
-    /// <summary>An uploaded file as an import reads it: what it is, and a library's source folders.</summary>
+    /// <summary>A source of an uploaded library: its name, as the admin section names sources, and its folder on the machine it came from.</summary>
+    public sealed record UploadSource(string Name, string RootPath);
+
+    /// <summary>An uploaded file as an import reads it: what it is, and a library's sources.</summary>
     public sealed class UploadRead
     {
         public UploadInspection Inspection { get; init; }
 
-        /// <summary>A library's source folders, as their paths on the machine it came from, sorted.</summary>
-        public IReadOnlyList<string> SourceRoots { get; init; } = [];
+        /// <summary>A library's sources, one per folder, ordered by name ignoring case, as the sources list orders them.</summary>
+        public IReadOnlyList<UploadSource> Sources { get; init; } = [];
     }
 
     /// <summary>
@@ -1426,12 +1429,41 @@ public static class LibraryCatalogStore
         switch (InspectCatalogFile(path))
         {
             case CatalogFileInspection.Usable or CatalogFileInspection.Older:
-                return new UploadRead { Inspection = UploadInspection.Library, SourceRoots = ReadSourceRootPaths(path) };
+                return new UploadRead { Inspection = UploadInspection.Library, Sources = ReadUploadSources(path) };
             case CatalogFileInspection.Newer:
                 return new UploadRead { Inspection = UploadInspection.Newer };
             default:
                 return new UploadRead { Inspection = UploadInspection.NotALibrary };
         }
+    }
+
+    /// <summary>
+    /// An uploaded library's sources: each folder once, named by its stored name or, without one, its folder's name, so
+    /// each has a name, and ordered by name ignoring case, then by folder.
+    /// </summary>
+    private static IReadOnlyList<UploadSource> ReadUploadSources(string databasePath)
+    {
+        using var connection = OpenReadOnly(databasePath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT root_path, display_name FROM sources ORDER BY position;";
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sources = new List<UploadSource>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                var root = reader.IsDBNull(0) ? string.Empty : reader.GetString(0).Trim();
+                if (root.Length == 0 || !seen.Add(root))
+                {
+                    continue;
+                }
+
+                var name = LibrarySourcePath.ResolveDisplayName(reader.IsDBNull(1) ? null : reader.GetString(1), root);
+                sources.Add(new UploadSource(name.Length > 0 ? name : root, root));
+            }
+        }
+
+        return [.. sources.OrderBy(source => source.Name, StringComparer.OrdinalIgnoreCase).ThenBy(source => source.RootPath, StringComparer.Ordinal)];
     }
 
     /// <summary>Whether this build may change the catalog files, and if not, why.</summary>

@@ -168,7 +168,7 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /api/backup/settings": () => json(BACKUP_SETTINGS),
     // The route keeps each setting a save leaves out.
     "POST /api/backup/settings": (call) => json({ ...BACKUP_SETTINGS, ...call.body }),
-    "POST /api/library/import/upload": () => json({ sourceFolders: [] }),
+    "POST /api/library/import/upload": () => json({ sources: [] }),
     "POST /api/library/import": () => status(204),
     "POST /api/library/import/cancel": () => status(204),
     "GET /api/library/backups": () => json({ backups: [] })
@@ -997,7 +997,11 @@ describe("admin Library transfer", () => {
   });
 
   const IMPORT_NAME = "travel-library.db";
-  const FOLDERS = ["/Volumes/Media/videos", "D:\\Phone"];
+  /** The upload's sources, by name, each with its folder on the machine the library came from. */
+  const SOURCES = [
+    { name: "Videos", rootPath: "/Volumes/Media/videos" },
+    { name: "Phone", rootPath: "D:\\Phone" }
+  ];
   const REMAP_MESSAGE = "Its source folders were on another machine. Point each one at its folder on this server, or leave it to keep the path.";
   const REPLACE_QUESTION = `Replace the library with ${IMPORT_NAME}? The current library is kept aside until the new one opens.`;
 
@@ -1019,8 +1023,9 @@ describe("admin Library transfer", () => {
     return findDialog(`Import ${IMPORT_NAME}`);
   }
 
-  function folderField(dialog: HTMLElement, folder: string): HTMLInputElement {
-    return within(dialog).getByLabelText(folder) as HTMLInputElement;
+  /** A source's field, found by its label, the source's name. */
+  function folderField(dialog: HTMLElement, source: { name: string }): HTMLInputElement {
+    return within(dialog).getByLabelText(source.name) as HTMLInputElement;
   }
 
   /** Types in a source folder's field, then waits for typing to rest and the server's check to answer. */
@@ -1050,7 +1055,7 @@ describe("admin Library transfer", () => {
     const refused = "Use a full path on the server, starting with /.";
     let finish!: (response: Response) => void;
     const server = serveAdmin(new FakeServer(), {
-      "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }),
+      "POST /api/library/import/upload": () => json({ sources: SOURCES }),
       "POST /api/sources/check-path": (call) => json({ message: call.body.rootPath.startsWith("/") ? null : refused }),
       "POST /api/library/import": () => new Promise<Response>((resolve) => (finish = resolve))
     });
@@ -1069,8 +1074,10 @@ describe("admin Library transfer", () => {
 
     const dialog = importDialog()!;
     expect(dialog.querySelector(".dialog-message")?.textContent).toBe(REMAP_MESSAGE);
-    const [videos, phone] = FOLDERS.map((folder) => folderField(dialog, folder)) as [HTMLInputElement, HTMLInputElement];
+    // Each field is under its source's name, empty, with the old folder, which an empty field keeps, as its hint.
+    const [videos, phone] = SOURCES.map((source) => folderField(dialog, source)) as [HTMLInputElement, HTMLInputElement];
     expect([videos.value, phone.value]).toEqual(["", ""]);
+    expect([videos.placeholder, phone.placeholder]).toEqual(["/Volumes/Media/videos", "D:\\Phone"]);
     const importButton = buttonIn(dialog, "Import");
     expect(importButton.disabled).toBe(false);
 
@@ -1122,7 +1129,7 @@ describe("admin Library transfer", () => {
   it("disables Import while a path typed waits for the server's check, and leaves an empty field unchecked", async () => {
     let answer!: (response: Response) => void;
     const server = serveAdmin(new FakeServer(), {
-      "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }),
+      "POST /api/library/import/upload": () => json({ sources: SOURCES }),
       "POST /api/sources/check-path": () => new Promise<Response>((resolve) => (answer = resolve))
     });
     stubUploads();
@@ -1131,7 +1138,7 @@ describe("admin Library transfer", () => {
     await chooseFile();
     await waitFor(() => expect(importDialog()).not.toBeNull());
     const dialog = importDialog()!;
-    const videos = folderField(dialog, FOLDERS[0]!);
+    const videos = folderField(dialog, SOURCES[0]!);
     const importButton = buttonIn(dialog, "Import");
 
     await typeFolder(videos, "   ");
@@ -1148,20 +1155,20 @@ describe("admin Library transfer", () => {
   });
 
   it("goes back to the import dialog, its fields as typed, on Cancel at the question, and cancels the import from the dialog's Cancel", async () => {
-    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sources: SOURCES }) });
     stubUploads();
     await mountAdmin(server);
     await openAdmin();
     await chooseFile();
     await waitFor(() => expect(importDialog()).not.toBeNull());
     const dialog = importDialog()!;
-    await typeFolder(folderField(dialog, FOLDERS[1]!), "/media/phone");
+    await typeFolder(folderField(dialog, SOURCES[1]!), "/media/phone");
 
     await click(buttonIn(dialog, "Import"));
     await click(buttonIn(dialogWith(REPLACE_QUESTION), "Cancel"));
     expect(findDialog(REPLACE_QUESTION)).toBeNull();
     expect(importDialog()).toBe(dialog);
-    expect(folderField(dialog, FOLDERS[1]!).value).toBe("/media/phone");
+    expect(folderField(dialog, SOURCES[1]!).value).toBe("/media/phone");
     expect(server.requests("POST", "/api/library/import")).toEqual([]);
 
     await click(buttonIn(dialog, "Cancel"));
@@ -1268,7 +1275,7 @@ describe("admin Library transfer", () => {
   });
 
   it("shows the import dialog over admin when the upload finishes while the Activity tab shows, its fields ready to type in", async () => {
-    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sources: SOURCES }) });
     const uploads = stubUploads();
     await mountAdmin(server);
     await openAdmin();
@@ -1281,14 +1288,14 @@ describe("admin Library transfer", () => {
 
     const dialog = importDialog()!;
     expect(dialog.closest("[hidden]")).toBeNull();
-    const videos = folderField(dialog, FOLDERS[0]!);
+    const videos = folderField(dialog, SOURCES[0]!);
     await typeFolder(videos, "/media/videos");
     expect([videos.value, problemOf(videos)]).toEqual(["/media/videos", null]);
     await click(buttonIn(dialog, "Cancel"));
   });
 
   it("cancels the import when admin closes during its upload: the server drops the file, and admin opens again with Import Library… enabled and no dialog", async () => {
-    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sources: SOURCES }) });
     const uploads = stubUploads();
     await mountAdmin(server);
     await openAdmin();
@@ -1309,7 +1316,7 @@ describe("admin Library transfer", () => {
   });
 
   it("cancels the import when admin closes while the import dialog asks for its source folders", async () => {
-    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sources: SOURCES }) });
     stubUploads();
     await mountAdmin(server);
     await openAdmin();

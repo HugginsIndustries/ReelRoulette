@@ -8,6 +8,8 @@ import { saveFile } from "../ui/saveFile";
 import { REFRESH_RUNNING_REASON } from "./adminModel";
 
 type LibraryImportUploadResponse = components["schemas"]["LibraryImportUploadResponse"];
+/** A source of an uploaded library: its name, and its folder on the machine the library came from. */
+export type ImportSource = components["schemas"]["LibraryImportSource"];
 type LibraryImportRequest = components["schemas"]["LibraryImportRequest"];
 type LibraryBackupListResponse = components["schemas"]["LibraryBackupListResponse"];
 export type LibraryBackup = components["schemas"]["LibraryBackupResponse"];
@@ -102,13 +104,13 @@ export function uploadPercent(fraction: number): number {
 }
 
 /**
- * The remap an import sends: each source folder whose field holds a path, pointed at it, trimmed. A field left empty
- * keeps its folder's path, so it isn't sent.
+ * The remap an import sends: each source whose field holds a path, its old folder pointed at that path, trimmed. A field
+ * left empty keeps its source's folder, so it isn't sent.
  */
-export function remapEntries(folders: readonly string[], typed: readonly string[]): SourceRemap[] {
-  return folders.flatMap((from, index) => {
+export function remapEntries(sources: readonly ImportSource[], typed: readonly string[]): SourceRemap[] {
+  return sources.flatMap((source, index) => {
     const to = (typed[index] ?? "").trim();
-    return to ? [{ from, to }] : [];
+    return to ? [{ from: source.rootPath, to }] : [];
   });
 }
 
@@ -133,11 +135,11 @@ export function importReason(refreshRunning: boolean, busy: TransferBusy): strin
   return null;
 }
 
-/** An uploaded library waiting for its source folders to be pointed at folders on this server. */
+/** An uploaded library waiting for its sources to be pointed at folders on this server. */
 export interface RemapRequest {
   file: string;
-  /** Its source folders, as their paths on the machine it came from, in order. */
-  folders: readonly string[];
+  /** Its sources, ordered by name as the server lists them. */
+  sources: readonly ImportSource[];
 }
 
 /** The library transfer card's Export Library and Import Library…, and the Backups card's restore list. */
@@ -240,14 +242,14 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
   }
 
   /**
-   * Uploads `file`, answering its source folders, or null once a file that isn't a library has shown in a notice, or
+   * Uploads `file`, answering its sources, or null once a file that isn't a library has shown in a notice, or
    * once an upload `cancelImport` ended has been canceled.
    */
-  async function upload(file: File): Promise<readonly string[] | null> {
+  async function upload(file: File): Promise<readonly ImportSource[] | null> {
     const name = file.name;
     const abort = new AbortController();
     uploading = abort;
-    let folders: readonly string[] = [];
+    let sources: readonly ImportSource[] = [];
     try {
       const answer = await control.upload<LibraryImportUploadResponse>(
         IMPORT_UPLOAD_PATH,
@@ -257,7 +259,7 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
         },
         abort.signal
       );
-      folders = answer?.sourceFolders ?? [];
+      sources = answer?.sources ?? [];
     } catch (error) {
       if (!abort.signal.aborted) {
         if (!(error instanceof HttpStatusError) || error.code !== NOT_A_LIBRARY) throw error;
@@ -273,14 +275,14 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
       await canceled(name);
       return null;
     }
-    return folders;
+    return sources;
   }
 
-  /** Asks for the source folders in the import dialog, or with none to choose, only whether to replace the library. */
-  async function chooseRemap(name: string, folders: readonly string[]): Promise<SourceRemap[] | null> {
-    if (folders.length > 0) {
+  /** Asks for the sources' folders in the import dialog, or with none to choose, only whether to replace the library. */
+  async function chooseRemap(name: string, sources: readonly ImportSource[]): Promise<SourceRemap[] | null> {
+    if (sources.length > 0) {
       line.value = { kind: "uploaded", file: name };
-      return askRemap({ file: name, folders });
+      return askRemap({ file: name, sources });
     }
     // The line keeps the upload's last state while the question shows, since there is nothing to choose.
     line.value = { kind: "uploading", file: name, percent: 100 };
@@ -291,9 +293,9 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
     const name = file.name;
     try {
       line.value = { kind: "uploading", file: name, percent: 0 };
-      const folders = await upload(file);
-      if (folders === null) return;
-      const chosen = await chooseRemap(name, folders);
+      const sources = await upload(file);
+      if (sources === null) return;
+      const chosen = await chooseRemap(name, sources);
       if (chosen === null) {
         await canceled(name);
         return;

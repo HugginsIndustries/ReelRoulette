@@ -11710,11 +11710,13 @@ const adminOverlay = (() => {
     body.innerHTML = `<h3 id="import-title"></h3>
       <p class="dialog-message">Its source folders were on another machine. Point each one at its folder on this server, or leave it to keep the path.</p>`;
     body.querySelector("h3").textContent = `Import ${fileName}`;
-    const fields = ["/Volumes/Media/videos", "D:\\Phone"].map((from, i) => {
+    // Each source's field is under its name, with its old folder as the field's hint, which an empty field keeps.
+    const fields = [["Videos", "/Volumes/Media/videos"], ["Phone", "D:\\Phone"]].map(([name, from], i) => {
       const wrap = document.createElement("div");
       wrap.className = "field";
       wrap.innerHTML = `<label for="remap-${i}"></label><span class="vfield"><input class="ctl" type="text" id="remap-${i}" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>`;
-      wrap.querySelector("label").textContent = from;
+      wrap.querySelector("label").textContent = name;
+      wrap.querySelector("input").placeholder = from;
       body.append(wrap);
       return wrap.querySelector("input");
     });

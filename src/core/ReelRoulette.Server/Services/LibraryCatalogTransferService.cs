@@ -13,8 +13,11 @@ public sealed record LibraryTransferOutcome(int StatusCode, string? Error = null
 {
     public static LibraryTransferOutcome Done { get; } = new(StatusCodes.Status204NoContent);
 
-    public static LibraryTransferOutcome Uploaded(IReadOnlyList<string> sourceFolders) =>
-        new(StatusCodes.Status200OK, Upload: new LibraryImportUploadResponse { SourceFolders = sourceFolders });
+    public static LibraryTransferOutcome Uploaded(IReadOnlyList<LibraryCatalogStore.UploadSource> sources) =>
+        new(StatusCodes.Status200OK, Upload: new LibraryImportUploadResponse
+        {
+            Sources = [.. sources.Select(source => new LibraryImportSourceResponse { Name = source.Name, RootPath = source.RootPath })]
+        });
 
     public static LibraryTransferOutcome Refused(int statusCode, string error, string? code = null) => new(statusCode, error, code);
 }
@@ -186,8 +189,8 @@ public sealed class LibraryCatalogTransferService
             switch (read.Inspection)
             {
                 case LibraryCatalogStore.UploadInspection.Library:
-                    _serverLog.Append("info", $"Library import upload saved: {read.SourceRoots.Count} source folders.");
-                    return LibraryTransferOutcome.Uploaded(read.SourceRoots);
+                    _serverLog.Append("info", $"Library import upload saved: {read.Sources.Count} sources.");
+                    return LibraryTransferOutcome.Uploaded(read.Sources);
                 case LibraryCatalogStore.UploadInspection.Newer:
                     DeleteUpload(path);
                     return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, UploadNewer, LibraryNewerCode);

@@ -140,10 +140,17 @@ public sealed class SourcePathRequest
     public bool ForImport { get; set; }
 }
 
-/// <summary>An uploaded library, kept for its import: its source folders, as their paths on the machine it came from, sorted.</summary>
+/// <summary>An uploaded library, kept for its import: its sources, ordered by name ignoring case.</summary>
 public sealed class LibraryImportUploadResponse
 {
-    public IReadOnlyList<string> SourceFolders { get; set; } = [];
+    public List<LibraryImportSourceResponse> Sources { get; set; } = [];
+}
+
+/// <summary>A source of an uploaded library: its name, and its folder on the machine it came from, which a remap names.</summary>
+public sealed class LibraryImportSourceResponse
+{
+    public string Name { get; set; } = string.Empty;
+    public string RootPath { get; set; } = string.Empty;
 }
 
 /// <summary>

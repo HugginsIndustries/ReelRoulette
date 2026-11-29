@@ -334,6 +334,13 @@ Last milestone completed: M12q
 - `POST /api/sources/check-path` takes `forImport`, which checks only that the folder is a full path to a folder on the server, and works without a library, so its 503 leaves the contract. The no-library route test lists it with the import routes.
 - The packaged smoke script uploads 31,457,280 bytes that aren't a library and gets 422 with `not_a_library`. Without the route's own 1 GiB limit, the same run gets 413 (measured).
 - The dead 512 MB `FormOptions` setting is gone from the server app.
+- At the user's spot check, the remap dialog changed to show each source's name above its field, with the old folder as the field's placeholder, so an empty field plainly keeps that folder. The dialog's message stays, and the remap still sends the old folder as `from`.
+  - The upload answers `sources`, each `{ name, rootPath }`, in place of `sourceFolders`. Each name comes from the uploaded catalog's `display_name` or, without one, its folder's name, through `LibrarySourcePath.ResolveDisplayName`.
+  - The sources are ordered by name ignoring case, as the sources list orders them.
+  - `LibraryImportTests` covers the names, the folder-name fallback, and the order. Its test fails when they are ordered by folder or by case (measured).
+  - The admin screen tests cover the labels, the placeholders, and `from`. They fail with the path as the label, without the placeholder, or with the name sent as `from` (measured).
+  - The mockup's remap dialog shows the same. The user designed the change, so it needed no review stop.
+  - `dotnet test ReelRoulette.sln` (987 tests), `npm run verify` (3,007 tests), and `check.mjs` pass.
 - Admin's import, in the "admin Library transfer" admin screen tests, covers the upload's progress line, the dialog, the remap fields' checks, Import disabled without an icon, an empty field keeping its path, Cancel on the confirmation and in the dialog, an upload without source folders, a file that isn't a library, refused uploads and imports, the disabled reasons, and the line kept across closing admin. A test of the remap body fails when an empty field is sent (measured).
 - Closing admin cancels an import during its upload, ending it, or in the dialog, so no upload is left waiting and no dialog appears when admin opens again, in admin screen tests that fail without it (measured).
 - The import dialog renders at the admin section's level, so an upload that finishes while the Activity tab or duplicate review shows opens a dialog that can be seen, in an admin screen test that fails with the dialog inside the card (measured).

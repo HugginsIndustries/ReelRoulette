@@ -1531,8 +1531,9 @@ paths:
       description: |
         An admin action, which works while the server runs without a library. The body is the file, streamed to a
         file beside the catalog rather than held in memory, up to 1 GiB. The server keeps it until it is imported,
-        canceled, or replaced by the next upload, or the server restarts, and answers its source folders, which the
-        import can point at folders on this server. A file that isn't a library database is deleted and refused.
+        canceled, or replaced by the next upload, or the server restarts, and answers its sources, each with its name
+        and folder, which the import can point at folders on this server. A file that isn't a library database is
+        deleted and refused.
       operationId: postLibraryImportUpload
       requestBody:
         required: true
@@ -3752,13 +3753,26 @@ components:
     LibraryImportUploadResponse:
       type: object
       required:
-        - sourceFolders
+        - sources
       properties:
-        sourceFolders:
+        sources:
           type: array
-          description: The uploaded library's source folders, as their paths on the machine it came from, sorted.
+          description: The uploaded library's sources, one per folder, ordered by name ignoring case.
           items:
-            type: string
+            $ref: "#/components/schemas/LibraryImportSource"
+
+    LibraryImportSource:
+      type: object
+      required:
+        - name
+        - rootPath
+      properties:
+        name:
+          type: string
+          description: The source's name, its stored name or, without one, its folder's name.
+        rootPath:
+          type: string
+          description: Its folder on the machine the library came from, which a remap's `from` names.
 
     LibraryImportRequest:
       type: object

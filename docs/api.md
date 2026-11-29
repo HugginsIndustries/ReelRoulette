@@ -255,7 +255,10 @@ Reconnect/resync behavior:
 - The import routes and the backup list are admin actions, as the source routes are: any other caller gets **403** with `control_token_required` and "Replacing the library is an admin action, which needs the server's control token.". They work without a library.
 - `POST /api/library/import/upload` takes the file as its body (`application/octet-stream`) and streams it to `library.db.upload` beside the catalog, not into memory. One upload is saved at a time, and one sent while another is saved, or while an import or a restore replaces the library, answers **409** "The library is being replaced.".
   - It has its own body limit, 1 GiB, in place of Kestrel's default of about 30 MB, and a larger file answers **413** "The file is larger than the 1 GB an import takes.".
-  - A library, current or from an older version, answers its source folders as `{ sourceFolders }`, their paths on the machine it came from, sorted, and waits for its import.
+  - A library, current or from an older version, answers its sources as `{ sources: [{ name, rootPath }] }` and waits for its import.
+    - `name` is the source's stored name or, without one, its folder's name, so each source has one.
+    - `rootPath` is its folder on the machine the library came from, which a remap's `from` names; each folder comes once.
+    - They are ordered by name ignoring case, as the sources list orders them.
   - A file that isn't a ReelRoulette library answers **422** with `not_a_library`, and one a newer version saved **422** with `library_newer`; either is deleted.
   - A file the server can't save or read answers **500** "The server couldn't save the file.".
   - The upload stays until an import takes it, whether that import succeeds or fails, until it is canceled or replaced by the next upload, or until the server restarts, which deletes it.

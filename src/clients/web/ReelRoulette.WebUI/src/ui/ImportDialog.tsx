@@ -1,13 +1,13 @@
 import type { RefObject } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { SOURCE_PATH_CHECK_MS } from "../admin/adminModel";
-import { remapEntries, type RemapRequest } from "../admin/libraryTransfer";
+import { remapEntries, type ImportSource, type RemapRequest } from "../admin/libraryTransfer";
 import { actionBlock, EMPTY_FIELD, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { Dialog } from "./Dialog";
 import { HeldButton, ValidatedField } from "./FieldValidation";
 
-// The import dialog: an uploaded library's source folders, each pointed at its folder on this server or left empty to
+// The import dialog: an uploaded library's sources, each pointed at its folder on this server or left empty to
 // keep its path, before the library is replaced.
 
 /** The server's answer for a path typed in a source folder's field. */
@@ -17,12 +17,13 @@ interface PathCheck {
 }
 
 /**
- * A source folder's field, its old path as its label. The server checks the path typed once typing rests: only that it
- * is a full path to a folder on the server. An answer for a path no longer in the field is dropped.
+ * A source's field, under the source's name, with its old folder as the field's hint, which an empty field keeps. The
+ * server checks the path typed once typing rests: only that it is a full path to a folder on the server. An answer for a
+ * path no longer in the field is dropped.
  */
 function RemapField(props: {
   id: string;
-  from: string;
+  source: ImportSource;
   value: string;
   problem: FieldProblem | null;
   controlRef?: RefObject<HTMLInputElement | null>;
@@ -30,7 +31,7 @@ function RemapField(props: {
   onCheck: (check: PathCheck) => void;
   onEnter: () => void;
 }) {
-  const { id, from, value, problem, controlRef, onInput, onCheck, onEnter } = props;
+  const { id, source, value, problem, controlRef, onInput, onCheck, onEnter } = props;
   const { admin } = useApp();
   const path = value.trim();
   const report = useRef(onCheck);
@@ -51,7 +52,7 @@ function RemapField(props: {
 
   return (
     <>
-      <label for={id}>{from}</label>
+      <label for={id}>{source.name}</label>
       <ValidatedField problem={problem} flagged={isFlagged(problem)} controlRef={controlRef}>
         {(control) => (
           <input
@@ -60,6 +61,7 @@ function RemapField(props: {
             id={id}
             class="ctl"
             autocomplete="off"
+            placeholder={source.rootPath}
             value={value}
             onInput={(event) => onInput(event.currentTarget.value)}
             onKeyDown={(event) => {
@@ -76,21 +78,21 @@ function RemapField(props: {
 }
 
 /**
- * Asks where each of an uploaded library's source folders is on this server: one field per folder, every one empty at
- * the start, which keeps its path. Import asks to replace the library, and Cancel cancels the import.
+ * Asks where each of an uploaded library's sources is on this server: one field per source, under its name, every one
+ * empty at the start, which keeps its old folder. Import asks to replace the library, and Cancel cancels the import.
  */
 export function ImportDialog({ request }: { request: RemapRequest }) {
   const { admin } = useApp();
-  const { file, folders } = request;
+  const { file, sources } = request;
   const titleId = useId();
   const first = useRef<HTMLInputElement>(null);
-  const [texts, setTexts] = useState<string[]>(() => folders.map(() => ""));
-  const [checks, setChecks] = useState<Array<PathCheck | null>>(() => folders.map(() => null));
-  const fields = folders.map((_, index) => String(index));
-  // An empty field keeps its folder's path, so it has no problem; a path waiting for the server's answer disables
+  const [texts, setTexts] = useState<string[]>(() => sources.map(() => ""));
+  const [checks, setChecks] = useState<Array<PathCheck | null>>(() => sources.map(() => null));
+  const fields = sources.map((_, index) => String(index));
+  // An empty field keeps its source's folder, so it has no problem; a path waiting for the server's answer disables
   // Import unflagged, and one the server refused is flagged with its sentence.
   const problems: Record<string, FieldProblem | null> = Object.fromEntries(
-    folders.map((_, index) => {
+    sources.map((_, index) => {
       const path = texts[index]!.trim();
       const check = checks[index];
       const answer = check && check.path === path ? check : null;
@@ -101,7 +103,7 @@ export function ImportDialog({ request }: { request: RemapRequest }) {
   const disabled = actionBlock(fields, problems, fields).disabled;
 
   function submit(): void {
-    if (!disabled) void admin.transfer.replace(remapEntries(folders, texts));
+    if (!disabled) void admin.transfer.replace(remapEntries(sources, texts));
   }
 
   return (
@@ -109,11 +111,11 @@ export function ImportDialog({ request }: { request: RemapRequest }) {
       <div class="dialog-body">
         <h3 id={titleId}>Import {file}</h3>
         <p class="dialog-message">Its source folders were on another machine. Point each one at its folder on this server, or leave it to keep the path.</p>
-        {folders.map((from, index) => (
+        {sources.map((source, index) => (
           <RemapField
-            key={from}
+            key={source.rootPath}
             id={`admin-import-folder-${index}`}
-            from={from}
+            source={source}
             value={texts[index]!}
             problem={problems[String(index)] ?? null}
             controlRef={index === 0 ? first : undefined}

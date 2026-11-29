@@ -866,8 +866,9 @@ export interface paths {
          * Upload a library to import
          * @description An admin action, which works while the server runs without a library. The body is the file, streamed to a
          *     file beside the catalog rather than held in memory, up to 1 GiB. The server keeps it until it is imported,
-         *     canceled, or replaced by the next upload, or the server restarts, and answers its source folders, which the
-         *     import can point at folders on this server. A file that isn't a library database is deleted and refused.
+         *     canceled, or replaced by the next upload, or the server restarts, and answers its sources, each with its name
+         *     and folder, which the import can point at folders on this server. A file that isn't a library database is
+         *     deleted and refused.
          */
         post: operations["postLibraryImportUpload"];
         delete?: never;
@@ -1996,8 +1997,14 @@ export interface components {
             forImport?: boolean;
         };
         LibraryImportUploadResponse: {
-            /** @description The uploaded library's source folders, as their paths on the machine it came from, sorted. */
-            sourceFolders: string[];
+            /** @description The uploaded library's sources, one per folder, ordered by name ignoring case. */
+            sources: components["schemas"]["LibraryImportSource"][];
+        };
+        LibraryImportSource: {
+            /** @description The source's name, its stored name or, without one, its folder's name. */
+            name: string;
+            /** @description Its folder on the machine the library came from, which a remap's `from` names. */
+            rootPath: string;
         };
         LibraryImportRequest: {
             /**
