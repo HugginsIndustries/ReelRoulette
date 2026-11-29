@@ -177,7 +177,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     [InlineData("/assets/index-abc123.js")]
     [InlineData("/favicon.ico")]
     [InlineData("/runtime-config.json")]
-    [InlineData("/operator")]
+    [InlineData("/recovery")]
     public async Task WebUiFiles_LoadForADeviceThatIsNotPaired(string path)
     {
         var context = DirectRequest(path, LanClient);
@@ -228,7 +228,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
             ? JsonDocument.Parse(text).RootElement.GetProperty("error").GetString()
             : text;
         Assert.Equal(
-            "Remote connections are turned off on this ReelRoulette server. Turn on Allow remote connections in the Operator on the server machine.",
+            "Remote connections are turned off on this ReelRoulette server. Turn on Allow remote connections in Admin on the server machine.",
             reason);
     }
 

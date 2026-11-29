@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ReelRoulette.Server.Auth;
 using ReelRoulette.Server.Contracts;
 
@@ -12,6 +13,23 @@ public sealed record WebRuntimeConfigResponse(string ApiBaseUrl, string SseUrl, 
 /// </summary>
 public static class WebRuntimeConfig
 {
+    private static readonly JsonSerializerOptions ResponseJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
+    /// <summary><c>GET /runtime-config.json</c>: the config as JSON, never cached.</summary>
+    public static IResult Serve(
+        HttpContext context,
+        ServerRuntimeOptions options,
+        WebRuntimeSettingsSnapshot startupWebRuntime,
+        ServerSessionStore sessions)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Text(JsonSerializer.Serialize(Build(context, options, startupWebRuntime, sessions), ResponseJsonOptions), "application/json");
+    }
+
     public static WebRuntimeConfigResponse Build(
         HttpContext context,
         ServerRuntimeOptions options,

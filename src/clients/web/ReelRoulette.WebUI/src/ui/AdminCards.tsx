@@ -291,7 +291,7 @@ export function ControlCard({ cardRef }: { cardRef: CardRef }) {
             <Icon name="content_copy" />
           </button>
         </div>
-        <p class="setting-hint">Other machines need it to open admin. Changing it signs them out.</p>
+        <p class="setting-hint">Other machines need it to open Admin. Changing it signs them out.</p>
       </div>
       <div class="setting">
         <div class="choice-row">

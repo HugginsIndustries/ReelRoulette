@@ -405,7 +405,6 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     async saveWebAccess(values) {
       if (!data.peek().web) return false;
       try {
-        // The route keeps each setting a save leaves out, so Enable Web UI, which admin doesn't show, isn't sent.
         const web = await control.post<WebRuntimeSettingsSnapshot>("/api/web-runtime/settings", {
           port: values.port,
           bindOnLan: values.bindOnLan,
@@ -433,7 +432,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       const token = values.token.trim();
       if (token !== (loaded.adminSharedToken ?? "")) {
         const confirmed = await dialogs.confirm({
-          message: "Change the control token? Other machines will be signed out and need the new token to open admin.",
+          message: "Change the control token? Other machines will be signed out and need the new token to open Admin.",
           confirmLabel: "Change Token",
           danger: true
         });

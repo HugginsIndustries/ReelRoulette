@@ -224,7 +224,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 ### mDNS advertises a new port before the server listens on it
 
 - **What goes wrong**: Saving the web runtime settings advertises the new port, host name, and LAN setting over mDNS at once, while the server's listen port and LAN binding change only at its next start, so until a restart the `.local` name points at a port nothing listens on (inferred).
-- **How to make it happen**: With Allow remote connections and mDNS on, change the port in the Operator, save, and open the `.local` address from another device before restarting the server.
-- **How much it matters**: Low. The Operator says a restart is required after such a change, and the advertisement is right again once the server restarts.
+- **How to make it happen**: With Allow remote connections and mDNS on, change the port in the WebUI admin section's Web access, save, and open the `.local` address from another device before restarting the server.
+- **How much it matters**: Low. Admin says port and remote connection changes apply at the server's next start, and the advertisement is right again once the server restarts.
 - **Since**: v0.9.0.
 - **Where**: `OnWebRuntimeSettingsChanged` in `src/core/ReelRoulette.ServerApp/WebUiMdnsService.cs` reconciles the advertisement with the saved settings rather than the running server's port and binding.

@@ -156,7 +156,6 @@ public sealed class CoreSettingsService
         {
             return new WebRuntimeSettingsSnapshot
             {
-                Enabled = _webRuntimeSettings.Enabled,
                 Port = _webRuntimeSettings.Port,
                 BindOnLan = _webRuntimeSettings.BindOnLan,
                 MdnsEnabled = _webRuntimeSettings.MdnsEnabled,
@@ -178,7 +177,6 @@ public sealed class CoreSettingsService
         lock (_lock)
         {
             var current = _webRuntimeSettings;
-            var enabled = request.Enabled ?? current.Enabled;
             var port = request.Port is { } requestedPort ? (requestedPort > 0 ? requestedPort : 45123) : current.Port;
             var bindOnLan = request.BindOnLan ?? current.BindOnLan;
             var mdnsEnabled = request.MdnsEnabled ?? current.MdnsEnabled;
@@ -192,15 +190,13 @@ public sealed class CoreSettingsService
                 ? current.SharedToken
                 : string.IsNullOrWhiteSpace(request.SharedToken) ? null : request.SharedToken.Trim();
 
-            changed = current.Enabled != enabled ||
-                      current.Port != port ||
+            changed = current.Port != port ||
                       current.BindOnLan != bindOnLan ||
                       current.MdnsEnabled != mdnsEnabled ||
                       !string.Equals(current.LanHostname, lanHostname, StringComparison.Ordinal) ||
                       !string.Equals(current.AuthMode, authMode, StringComparison.Ordinal) ||
                       !string.Equals(current.SharedToken, sharedToken, StringComparison.Ordinal);
 
-            current.Enabled = enabled;
             current.Port = port;
             current.BindOnLan = bindOnLan;
             current.MdnsEnabled = mdnsEnabled;
@@ -327,7 +323,6 @@ public sealed class CoreSettingsService
 
                 if (parsed.WebRuntime != null)
                 {
-                    webRuntime.Enabled = parsed.WebRuntime.Enabled;
                     webRuntime.Port = parsed.WebRuntime.Port > 0 ? parsed.WebRuntime.Port : 45123;
                     webRuntime.BindOnLan = parsed.WebRuntime.BindOnLan;
                     webRuntime.MdnsEnabled = WebRuntimeJsonHasMdnsEnabled(text)
@@ -444,7 +439,6 @@ public sealed class CoreSettingsService
 
             if (!root.TryGetProperty("webRuntime", out var webRuntime) ||
                 webRuntime.ValueKind != JsonValueKind.Object ||
-                !HasObjectProperty(webRuntime, "enabled") ||
                 !HasObjectProperty(webRuntime, "port") ||
                 !HasObjectProperty(webRuntime, "bindOnLan") ||
                 !HasObjectProperty(webRuntime, "mdnsEnabled") ||

@@ -113,6 +113,9 @@ html.theme-light {
 }
 .material-symbol-icon.is-filled { font-family: "Material Symbols Filled"; }
 
+/* Monospaced text, and a box of lines that scrolls, such as admin's API events and the recovery page's Log Viewer. */
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
+.logbox { overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; padding: 8px; background: var(--surface); white-space: pre; }
 .themed-scrollbar { scrollbar-width: auto; scrollbar-color: var(--huggins-orange) transparent; }
 .themed-scrollbar::-webkit-scrollbar { width: 16px; height: 16px; }
 .themed-scrollbar::-webkit-scrollbar-track { background: transparent; }
@@ -722,7 +725,7 @@ h2 { margin: 0 0 8px; font-size: 1.1rem; }
 .facts dd { margin: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .hint { margin: 0 0 8px; color: var(--muted-fg); }
-.tail { height: 260px; overflow: auto; margin: 8px 0 0; padding: 8px; border: 1px solid var(--surface-border); border-radius: 6px; background: var(--surface); font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.tail { height: 260px; margin: 8px 0 0; }
 .gate { max-width: 380px; }
 .gate .vfield { width: 100%; margin: 4px 0 10px; }
 .status { min-height: 1.3em; margin-top: 8px; color: var(--muted-fg); }
@@ -735,7 +738,7 @@ h2 { margin: 0 0 8px; font-size: 1.1rem; }
   <span class="mock-label mock-keep">Mockup</span>
   <label><input type="checkbox" id="mock-hide-notes"> Hide mockup notes</label>
   <label><input type="checkbox" id="mock-remote"> Opened from another machine</label>
-  <span>The server serves this page itself, at a fixed path such as /recovery, and it loads none of the WebUI's files, so it works when they are missing or broken.</span>
+  <span>The server serves this page itself, at /recovery, with the WebUI's styles built in, and it loads none of the WebUI's files, so it works when they are missing or broken. Without them, ReelRoulette opens on it.</span>
 </div>
 <main>
   <h1><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIj48dGl0bGU+UmVlbFJvdWxldHRlPC90aXRsZT48ZyBmaWxsPSIjRUY3RjIyIj48cGF0aCBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik00IDMyYTI4IDI4IDAgMSAwIDU2IDBhMjggMjggMCAxIDAgLTU2IDBaIE0yNS41IDE3YTYuNSA2LjUgMCAxIDAgMTMgMGE2LjUgNi41IDAgMSAwIC0xMyAwWiBNMzkuNzcgMjcuMzZhNi41IDYuNSAwIDEgMCAxMyAwYTYuNSA2LjUgMCAxIDAgLTEzIDBaIE0zNC4zMiA0NC4xNGE2LjUgNi41IDAgMSAwIDEzIDBhNi41IDYuNSAwIDEgMCAtMTMgMFogTTE2LjY4IDQ0LjE0YTYuNSA2LjUgMCAxIDAgMTMgMGE2LjUgNi41IDAgMSAwIC0xMyAwWiBNMTEuMjMgMjcuMzZhNi41IDYuNSAwIDEgMCAxMyAwYTYuNSA2LjUgMCAxIDAgLTEzIDBaIE0yOC41IDMyYTMuNSAzLjUgMCAxIDAgNyAwYTMuNSAzLjUgMCAxIDAgLTcgMFoiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjE3IiByPSIyLjYiLz48L2c+PC9zdmc+Cg==" alt="">ReelRoulette Recovery</h1>
@@ -743,10 +746,10 @@ h2 { margin: 0 0 8px; font-size: 1.1rem; }
 
   <form class="gate" id="gate" novalidate hidden>
     <h2>Control token required</h2>
-    <p class="hint">From another machine, recovery needs the server's control token, as admin does.</p>
+    <p class="hint">From another machine, recovery needs the server's control token, as Admin does.</p>
     <label for="gate-token">Control token</label>
     <span class="vfield"><input class="ctl" type="password" id="gate-token" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>
-    <div class="row"><button class="btn" type="submit" id="gate-continue"><span class="btn-label">Continue</span><span class="btn-problem material-symbol-icon">error</span></button></div>
+    <div class="row"><button class="btn" type="submit" id="gate-continue">Continue</button></div>
   </form>
 
   <div id="recovery">
@@ -764,7 +767,7 @@ h2 { margin: 0 0 8px; font-size: 1.1rem; }
     </section>
     <section>
       <h2>Updates</h2>
-      <p class="hint" id="update-state">Up to date: 0.15.0-dev.1.</p>
+      <p class="hint" id="update-state">Up to date.</p>
       <div class="row">
         <button class="btn" type="button" id="update-check">Check for Updates</button>
         <button class="btn" type="button" id="update-download" hidden>Download Update</button>
@@ -773,10 +776,10 @@ h2 { margin: 0 0 8px; font-size: 1.1rem; }
     </section>
     <section>
       <div class="row"><h2 style="flex:1;margin:0">Log Viewer</h2><button class="btn" type="button" id="log-refresh">Refresh</button></div>
-      <pre class="tail" id="tail"></pre>
+      <pre class="logbox mono themed-scrollbar tail" id="tail"></pre>
     </section>
-    <p class="status" id="status"></p>
   </div>
+  <p class="status" id="status"></p>
 </main>
 <script>
 // Shared by the mockup pages.
@@ -2244,7 +2247,8 @@ $("mock-remote").addEventListener("change", () => {
   applyGate();
 });
 const gateField = new ValidatedField($("gate-token"), (value) => (value.trim() ? null : { empty: true }));
-holdAction($("gate-continue"), () => [gateField]);
+// Continue sits right under the field, so the field's problem disables it, as in the control-token prompt.
+holdAction($("gate-continue"), () => [gateField], { beside: () => [gateField] });
 $("gate").addEventListener("submit", (event) => {
   event.preventDefault();
   if (gateField.holds) return;
@@ -2254,14 +2258,15 @@ $("gate").addEventListener("submit", (event) => {
 
 $("restart").addEventListener("click", () => status("Restarting the server…"));
 $("stop").addEventListener("click", () => status("Stopping the server…"));
-// Download and apply ask first, as admin does.
+// The update line in admin's words. Download shows only while an update is available, and Apply & Restart only while
+// one is ready; both ask first, as admin does.
 $("update-check").addEventListener("click", () => {
   $("update-state").textContent = "0.15.1 is available.";
   $("update-download").hidden = false;
 });
 $("update-download").addEventListener("click", async () => {
   if (!(await confirmDialog({ message: "Download update 0.15.1 now? The server will not restart until you choose Apply & Restart.", confirmLabel: "Download" }))) return;
-  $("update-state").textContent = "0.15.1 is downloaded and ready to apply.";
+  $("update-state").textContent = "0.15.1 is ready to apply.";
   $("update-download").hidden = true;
   $("update-apply").hidden = false;
 });
@@ -2273,13 +2278,12 @@ $("update-apply").addEventListener("click", async () => {
 
 // The newest lines of last.log in today's format, newest first, written as text.
 const TAIL = [
-  "[2026-10-08 10:20:05.214] [server] [error] WebUI files missing: index.html not found under wwwroot.",
-  "[2026-10-08 10:20:05.210] [server] [info] Serving the recovery page.",
-  "[2026-10-08 10:19:40.020] [server] [warn] Static file request failed: /assets/index.js (404)",
+  "[2026-10-08 10:20:05.214] [server] [warn] The WebUI's files are missing: there is no index.html in /opt/reelroulette/wwwroot. ReelRoulette opens on the recovery page.",
+  "[2026-10-08 10:19:58.020] [server] [info] Tray icon clicked.",
   "[2026-10-08 10:16:30.801] [webui] [info] status=Library refresh finished: 2 added hasCurrent=false attempt=0",
   "[2026-10-08 10:15:40.002] [webui] [info] status=Library refresh: Starting (0%) hasCurrent=false attempt=0",
-  "[2026-10-08 10:02:12.300] [server] [info] Catalog opened: 49055 items",
-  "[2026-10-08 10:02:11.090] [server] [info] Server started on port 45123"
+  "[2026-10-08 10:02:12.300] [server] [info] Source added id=3 root=/media/nas/clips name=Clips.",
+  "[2026-10-08 10:02:11.090] [server] [warn] Server update check failed. HttpRequestException: Name or service not known"
 ];
 function renderTail() {
   $("tail").textContent = TAIL.join("\n");

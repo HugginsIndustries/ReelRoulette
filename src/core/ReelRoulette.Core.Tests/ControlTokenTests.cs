@@ -15,7 +15,7 @@ public sealed class ControlTokenTests : IDisposable
 {
     private const string SavedOffSettings = """
         {
-          "webRuntime": { "enabled": true, "port": 45123, "bindOnLan": true },
+          "webRuntime": { "port": 45123, "bindOnLan": true },
           "controlRuntime": { "adminAuthMode": "Off", "adminSharedToken": null }
         }
         """;

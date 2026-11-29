@@ -10,10 +10,10 @@ ReelRoulette is a server-first media randomizer, used in the browser on any devi
   - SSE endpoint (`/api/events`)
   - media streaming (`/api/media/{token}`)
   - WebUI static assets
-  - Operator UI (`/operator`)
+  - the recovery page (`/recovery`), built into the server, for restarting, stopping, checking the logs, and updating when the WebUI's files are missing or broken
 - Control-plane/admin operations are exposed under `/control/*` (status, settings, pair, restart, stop, testing, logs).
-- The WebUI's admin section, opened with the header's Admin button, and the Operator open directly on the server machine, and the WebUI's Delete files… needs no control token there.
-  - From another machine, each first asks for the control token, which is shown under Control in the admin section, or Control Settings in the Operator, on the server machine.
+- The WebUI's admin section, opened with the header's Admin button, and the recovery page open directly on the server machine, and the WebUI's Delete files… needs no control token there.
+  - From another machine, each first asks for the control token, which is shown under Control in the admin section on the server machine.
   - On a server with no browser, the token is `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder (see [docs/dev-setup.md](docs/dev-setup.md#user-data-locations)).
   - Requests through a reverse proxy count as another machine, even when the proxy runs on the server machine.
 - The WebUI is the only client, over the API and SSE; server/core owns authoritative domain state.
@@ -32,15 +32,15 @@ ReelRoulette is a server-first media randomizer, used in the browser on any devi
 These paths are for **people who want to run packaged builds**. If you are changing code, skip to [Developing from source](#developing-from-source).
 
 - Official **installers** for stable tags are on **[GitHub Releases](https://github.com/HugginsIndustries/ReelRoulette/releases)** (Velopack **`Setup.exe`** on Windows, **`.AppImage`** on Linux).
-- The release pipeline also publishes **Velopack update feeds** to Backblaze B2. A **Velopack-installed** server can check, download, and apply updates from the WebUI's admin section or Operator (stable or preview/dev channel).
-- The **server** is the only download: it hosts your library, API, WebUI, and Operator, and serves the **WebUI** at the root URL once it is running.
+- The release pipeline also publishes **Velopack update feeds** to Backblaze B2. A **Velopack-installed** server can check, download, and apply updates from the WebUI's admin section or the recovery page (stable or preview/dev channel).
+- The **server** is the only download: it hosts your library, API, and WebUI, and serves the **WebUI** at the root URL once it is running.
 
 ### Windows
 
 1. From the latest **stable** GitHub release (or your dev feed URL), download the **server** **`Setup.exe`** installer produced by Velopack.
 2. Run the installer. Installs are **per-user** under `%LocalAppData%` (no elevation, no MSI, no Program Files layout). Desktop and Start Menu shortcuts are created when the installer offers them.
-3. Start the **server**. Open **[http://localhost:45123/operator](http://localhost:45123/operator)** in a browser for the Operator UI, or **[http://localhost:45123](http://localhost:45123)** for the WebUI. The tray icon (when available) can open Operator, refresh the library, and toggle “launch on startup.”
-4. **Upgrades:** On a Velopack-installed server, use **Check for Updates** in the WebUI's admin section or in Operator.
+3. Start the **server**. Open **[http://localhost:45123](http://localhost:45123)** in a browser for the WebUI, whose header's **Admin** button opens the admin section. The tray icon (when available) can open ReelRoulette with **Open ReelRoulette**, refresh the library, and toggle “launch on startup.”
+4. **Upgrades:** On a Velopack-installed server, use **Check for Updates** in the WebUI's admin section, or on the recovery page at **[http://localhost:45123/recovery](http://localhost:45123/recovery)** when the WebUI won't load.
    - Download and Apply are separate confirmed steps; the app does not restart until you apply.
    - You can also install a newer **`Setup.exe`** from GitHub Releases.
    - **v0.11.0** Inno/portable installs use a different layout — replace them with the Velopack **`Setup.exe`** (per-user under `%LocalAppData%`).
@@ -63,7 +63,7 @@ These paths are for **people who want to run packaged builds**. If you are chang
    **AppImage runtime:** most builds need **FUSE 2** on the host (`libfuse2`, or **`libfuse2t64`** on newer Ubuntu-based releases). If the AppImage will not start, install that package or run with **`--appimage-extract-and-run`**.
 
 3. Install **FFmpeg** (with **`ffprobe`**) from your distribution before relying on library refresh—Linux packages do not bundle it.
-4. **Upgrades:** On a Velopack AppImage, use **Check for Updates** in the WebUI's admin section or in Operator.
+4. **Upgrades:** On a Velopack AppImage, use **Check for Updates** in the WebUI's admin section, or on the recovery page at `/recovery` when the WebUI won't load.
    - Download and Apply are separate confirmed steps; the app does not restart until you apply.
    - You can also download a newer **`.AppImage`** from GitHub Releases and run it.
    - **v0.11.0** portable tarballs / legacy AppImages are a different packaging path — replace them with the Velopack **`.AppImage`**.
@@ -117,8 +117,8 @@ On Android, Chrome installs the WebUI as an app only over HTTPS on the default p
 - Run the proxy on the server machine and point it at `http://127.0.0.1:45123` (or your port). The server reads forwarded headers only from a proxy that connects from loopback. A proxy on another machine, or one that connects to the server's LAN address, is not supported: the WebUI it serves would call the server over `http://`, which the HTTPS page cannot do.
 - Serve the WebUI at the host root, such as `https://reel.example.com/`, not under a path.
 - The proxy must send `X-Forwarded-For` and `X-Forwarded-Proto`, and either pass the original `Host` or send `X-Forwarded-Host`. Tailscale Serve and Caddy do this by default. Without `X-Forwarded-For`, requests through the proxy look like they come from the server machine.
-- Turn on **Allow remote connections** in the Operator and restart the server when it asks. Off, the server answers only the server machine and refuses requests through the proxy. On, it also serves plain HTTP on the LAN at its port.
-- Requests through the proxy count as another device, even from the server machine. With the default auth mode, each device pairs once with the shared token, and the Operator and the WebUI's Delete files… ask for the control token.
+- Turn on **Allow remote connections** under Web access in the WebUI's admin section and restart the server. Off, the server answers only the server machine and refuses requests through the proxy. On, it also serves plain HTTP on the LAN at its port.
+- Requests through the proxy count as another device, even from the server machine. With the default auth mode, each device pairs once with the shared token, and the admin section, the recovery page, and the WebUI's Delete files… ask for the control token.
 - A self-signed certificate that you click through is not expected to be enough for Chrome to offer Install.
 
 ### Tailscale Serve
@@ -154,13 +154,13 @@ Default listen URL: `http://localhost:45123`.
 Windows runtime note:
 
 - `ReelRoulette.ServerApp` runs as a tray-hosted runtime on Windows (no command prompt window when launched as app binary).
-- Tray menu provides quick actions for opening `/operator`, starting library refresh, restarting server, and stop/exit.
-- Tray and Operator UI both expose `Launch Server on Startup` control; changes apply immediately and do not require restart.
+- Tray menu provides quick actions for opening ReelRoulette (**Open ReelRoulette**), starting library refresh, restarting server, and stop/exit.
+- Tray and the WebUI's admin section both expose `Launch Server on Startup` control; changes apply immediately and do not require restart.
 
 Linux runtime note:
 
 - Tray is used when a graphical session is available; otherwise the server runs headless.
-- Tray and Operator expose the same `Launch Server on Startup` toggle; it writes `reelroulette-server.desktop` under your XDG autostart directory with `Exec=` targeting the stable server binary (from **`APPIMAGE`** when you run a Velopack **AppImage**, otherwise the process path) and `Path=` set to that binary’s directory. If an older autostart entry still points at `/tmp/.mount_*`, toggle startup off and on once to refresh it.
+- Tray and the WebUI's admin section expose the same `Launch Server on Startup` toggle; it writes `reelroulette-server.desktop` under your XDG autostart directory with `Exec=` targeting the stable server binary (from **`APPIMAGE`** when you run a Velopack **AppImage**, otherwise the process path) and `Path=` set to that binary’s directory. If an older autostart entry still points at `/tmp/.mount_*`, toggle startup off and on once to refresh it.
 
 Set release-aligned version surfaces in one step (repo-root `.version` is the source of truth; bare semver is written to consumers):
 
@@ -216,7 +216,7 @@ Manual test guide:
 
 - ReelRoulette ships through **Velopack** only. The **`.github/workflows/release.yml`** workflow (tag push or manual dispatch) builds self-contained **ServerApp** outputs for **Windows** and **Linux**, stages WebUI assets, bundles Windows FFmpeg and its license text in CI, packs with **`vpk`**, and publishes update feeds to **Backblaze B2**.
 - Stable tag releases also mirror **`Setup.exe`** and **`.AppImage`** onto the existing **GitHub release** (not update packages, feed JSON, or portable zips).
-- **Velopack-installed** servers check those feeds (background check-only, plus the operator's **Check → Download → Apply**), and call **`VelopackApp` hooks** at startup so install/update/uninstall hook invocations work.
+- **Velopack-installed** servers check those feeds (background check-only, plus **Check → Download → Apply** in the WebUI's admin section or the recovery page), and call **`VelopackApp` hooks** at startup so install/update/uninstall hook invocations work.
 
 ### Maintainer flow
 
@@ -239,7 +239,7 @@ Repo-root **`.version`** holds the canonical release version (v-prefixed semver2
 
 ### Local verification
 
-- **Linux packaged server smoke:** `./tools/scripts/verify-linux-packaged-server-smoke.sh` (builds a Velopack server AppImage if you omit a path, then curls `/health`, `/api/version`, `/control/status`, `/operator` headlessly).
+- **Linux packaged server smoke:** `./tools/scripts/verify-linux-packaged-server-smoke.sh` (builds a Velopack server AppImage if you omit a path, then curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly).
 - Windows release legs run on GitHub-hosted runners; local Windows pack is optional.
 
 See `docs/dev-setup.md` for channel names, dev vs stable tiers, and troubleshooting.

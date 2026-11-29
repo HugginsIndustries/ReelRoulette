@@ -621,7 +621,6 @@ public sealed class BackupSettingsUpdateRequest
 
 public sealed class WebRuntimeSettingsSnapshot
 {
-    public bool Enabled { get; set; } = true;
     public int Port { get; set; } = 45123;
     public bool BindOnLan { get; set; }
     public bool MdnsEnabled { get; set; } = true;
@@ -633,7 +632,6 @@ public sealed class WebRuntimeSettingsSnapshot
 /// <summary>A web runtime settings save: each field left out or null keeps its stored value.</summary>
 public sealed class WebRuntimeSettingsUpdateRequest
 {
-    public bool? Enabled { get; set; }
     public int? Port { get; set; }
     public bool? BindOnLan { get; set; }
     public bool? MdnsEnabled { get; set; }

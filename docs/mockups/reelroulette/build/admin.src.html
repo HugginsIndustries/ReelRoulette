@@ -47,8 +47,6 @@
 .admin-overlay .list-row .grow { flex: 1 1 200px; min-width: 0; }
 .admin-overlay .list-row .name { font-weight: 600; }
 .admin-overlay .list-row .sub { font-size: 0.82rem; color: var(--muted-fg); word-break: break-all; }
-.admin-overlay .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
-.admin-overlay .logbox { overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; padding: 8px; background: var(--surface); white-space: pre; }
 /* Activity: the Log Viewer on the left, taking the width the card column leaves, and Connected clients above API events
    at the cards' least width, each filling the window's height. On a narrower window they stack, the Log Viewer first. */
 .admin-overlay .activity-grid { display: flex; flex-direction: column; gap: 12px; }
@@ -215,7 +213,7 @@
               <button class="icon-btn" type="button" id="control-show" aria-label="Show the token" title="Show"><span class="material-symbol-icon">visibility</span></button>
               <button class="icon-btn" type="button" id="control-copy" aria-label="Copy the token" title="Copy"><span class="material-symbol-icon">content_copy</span></button>
             </div>
-            <p class="hint">Other machines need it to open admin. Changing it signs them out.</p>
+            <p class="hint">Other machines need it to open Admin. Changing it signs them out.</p>
           </div>
           <label class="check"><input type="checkbox" id="control-dev"> Dev (pre-release) update channel</label>
           <label class="check"><input type="checkbox" id="control-startup" checked> Launch Server on Startup</label>
@@ -497,7 +495,7 @@ const adminOverlay = (() => {
     ["control-token", (value) => (value.trim() ? null : { empty: true })]
   ], "Control settings saved.", async () => {
     if ($("control-token").value === savedControlToken) return true;
-    const yes = await confirmDialog({ message: "Change the control token? Other machines will be signed out and need the new token to open admin.", confirmLabel: "Change Token", danger: true });
+    const yes = await confirmDialog({ message: "Change the control token? Other machines will be signed out and need the new token to open Admin.", confirmLabel: "Change Token", danger: true });
     if (yes) savedControlToken = $("control-token").value;
     return yes;
   });

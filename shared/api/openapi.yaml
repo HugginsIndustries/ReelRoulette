@@ -163,7 +163,7 @@ paths:
 
   /control/update/status:
     get:
-      summary: Get server Velopack self-update state (check/download/apply is operator-driven)
+      summary: Get server Velopack self-update state (check, download, and apply run only when started from admin or the recovery page)
       operationId: getControlUpdateStatus
       responses:
         "200":
@@ -2826,7 +2826,7 @@ paths:
           schema:
             type: string
             nullable: true
-          description: Optional friendly device/client label shown in operator diagnostics.
+          description: Optional friendly device or client label, kept with the client's event stream in `/control/status` for diagnostics.
       responses:
         "200":
           description: Event stream (SSE)
@@ -5148,10 +5148,8 @@ components:
 
     WebRuntimeSettingsSnapshot:
       type: object
-      required: [enabled, port, bindOnLan, mdnsEnabled, lanHostname, authMode, sharedToken]
+      required: [port, bindOnLan, mdnsEnabled, lanHostname, authMode, sharedToken]
       properties:
-        enabled:
-          type: boolean
         port:
           type: integer
           format: int32
@@ -5174,9 +5172,6 @@ components:
       type: object
       description: A web runtime settings save. Each field left out or null keeps its stored value.
       properties:
-        enabled:
-          type: boolean
-          nullable: true
         port:
           type: integer
           format: int32

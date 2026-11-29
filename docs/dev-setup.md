@@ -34,11 +34,11 @@ This guide covers local setup, run paths, verification gates, packaging, and rel
 Runtime notes:
 
 - API, SSE, media, and WebUI are served from the same host.
-- Operator UI is available at `/operator`.
-- Runtime config for WebUI is served at `/runtime-config.json` when WebUI is enabled.
+- The recovery page, built into the server, is at `/recovery`. When the WebUI's files are missing, other pages redirect to it and `last.log` gets a warning saying which.
+- The server always serves the WebUI, and its runtime config at `/runtime-config.json`.
 - Default listen URL/port is `http://localhost:45123` unless overridden by runtime settings or script parameters.
 - Windows runtime uses tray-hosted ServerApp behavior (no visible command prompt when launched as app binary). On Linux, tray appears when a status notifier/tray is available; otherwise the host runs headless deterministically.
-- `Launch Server on Startup` can be toggled from tray and Operator control settings and applies immediately (no restart required).
+- `Launch Server on Startup` can be toggled from the tray and the WebUI's admin section and applies immediately (no restart required).
 - **Linux packaged/binary:** XDG autostart writes `reelroulette-server.desktop` with `Exec=`/`Path=` from the stable server path (**`APPIMAGE`** when running an AppImage, so autostart does not capture `/tmp/.mount_*`); ServerApp sets ASP.NET `ContentRootPath` to `AppContext.BaseDirectory` so login autostart still loads `appsettings` and `wwwroot` when cwd is not the install folder.
 
 ## API and Control Surfaces (High-Signal)
@@ -49,8 +49,8 @@ Runtime notes:
   - `/api/capabilities`
 - Core events:
   - `/api/events`
-- Operator/control plane:
-  - `/operator`
+- Recovery page and control plane:
+  - `/recovery`
   - `/control/status`
   - `/control/settings`
   - `/control/startup`
@@ -158,7 +158,7 @@ server {
   - `POST /api/logs/client`
 - Every `last.log` line, from the server or relayed by a client, is written by one writer under a process-wide lock, and line breaks in it become a literal `\n`, so each entry stays one line.
 - Relayed client lines leave out file paths and names: the WebUI sends no item ids, file or preset names, or media URLs.
-- Connected client/session diagnostics are available in Operator UI and `/control/status`.
+- Connected client/session diagnostics are available in the WebUI's admin section, on its Activity tab, and `/control/status`.
 
 ## User data locations
 
@@ -217,7 +217,7 @@ Without a library:
 
 - `last.log` has a warning with the reason.
 - When an upgrade or the read of the schema version failed, a second warning follows with the error.
-- The Operator page shows the reason.
+- The WebUI's admin section and the recovery page show the reason.
 - `/api/version` and `/control/status` report it in `libraryState` and `libraryMessage`.
 - Library API routes answer 503 with that message.
 - Catalog backups and refresh do not run.
@@ -230,7 +230,7 @@ Catalog backup rotation deletes only valid current-version backups beyond the ba
 1. Stop the server.
 2. In the data folder, move `library.db`, `library.db.previous`, and `library.db.incoming`, each with any `-wal` and `-shm` file beside it, and any `library.db.refused*` files somewhere outside the data folder. Keep them until the restored library looks right.
 3. Copy the backup you want from `backups/`, usually the newest `library.db.backup.*` file, into the data folder as `library.db`. A backup saved by a newer version opens only in that version or later. A backup at an older schema version, from 2, is upgraded when the server starts.
-4. Start the server. If the Operator page still shows that there is no library, read the message there and in `last.log`.
+4. Start the server. If the WebUI's admin section or the recovery page still shows that there is no library, read the message there and in `last.log`.
 
 To start over with an empty library instead, move `library.db`, `library.db.previous`, and `library.db.incoming` with their `-wal` and `-shm` files, every `library.db.refused*` file, and every `library.db.backup.*` file out of the data folder and `backups/`, then start the server.
 
@@ -255,7 +255,7 @@ Windows output is a per-user **`Setup.exe`** (no MSI, no portable zip). Linux ou
 ### Installed runtime
 
 - ServerApp calls **`VelopackApp.Build().Run()`** at startup so Velopack **install/update/uninstall hook** invocations work.
-- **Velopack-installed** builds also check the B2 feed: a background loop is **check-only**; download and apply are confirmed actions in Operator (`/control/update/*`), stable or preview/dev via the dev-channel toggle.
+- **Velopack-installed** builds also check the B2 feed: a background loop is **check-only**; download and apply are confirmed actions in the WebUI's admin section or the recovery page (`/control/update/*`), stable or preview/dev via the dev-channel toggle.
 - Unpackaged `dotnet run` sessions report not-installed and skip apply.
 
 ### Packaged-server smoke (Linux)
@@ -268,7 +268,7 @@ After local changes that affect server packaging, run:
 
 - With no argument, the script publishes and `vpk pack`s a server AppImage (matching the workflow shape), using the workflow's `vpk` version, which it installs once under `artifacts/velopack-smoke/tools/` without touching a global `vpk` (override with `VPK_VERSION`).
 - It always runs the AppImage headlessly with `--appimage-extract-and-run`, which extracts it to a temporary folder, so it needs no FUSE.
-- It checks `/health`, `/api/version`, `/control/status`, and `/operator`.
+- It checks `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`.
 - It isolates **`XDG_CONFIG_HOME`** and **`XDG_DATA_HOME`** so menu registration and settings do not touch your real `~/.config` or `~/.local/share` tree.
 
 ## Release Versioning

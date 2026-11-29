@@ -96,7 +96,7 @@ const TESTING_OFF = {
   lastUpdatedUtc: "2026-11-28T08:00:00Z"
 };
 
-const WEB_SETTINGS = { enabled: false, port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
+const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
 
 function updateStatus(phase: string, targetVersion: string | null = null, velopackInstalled = true) {
@@ -486,7 +486,7 @@ describe("admin updates", () => {
 });
 
 describe("admin settings", () => {
-  it("saves web access without Enable Web UI, which admin doesn't show", async () => {
+  it("saves web access", async () => {
     const server = await mountAdmin();
     await openAdmin();
 
@@ -589,13 +589,13 @@ describe("admin settings", () => {
     await openAdmin();
 
     await click(byId("admin-control-save"));
-    expect(findDialog("Change the control token? Other machines will be signed out and need the new token to open admin.")).toBeNull();
+    expect(findDialog("Change the control token? Other machines will be signed out and need the new token to open Admin.")).toBeNull();
     expect(server.requests("POST", "/control/settings").map((call) => call.body)).toEqual([{ adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false }]);
     await waitFor(() => expect(popupsShown()).toContain("Control settings saved."));
 
     await type(byId("admin-control-token"), "new-token-1");
     await click(byId("admin-control-save"));
-    const confirm = dialogWith("Change the control token? Other machines will be signed out and need the new token to open admin.");
+    const confirm = dialogWith("Change the control token? Other machines will be signed out and need the new token to open Admin.");
     const change = buttonIn(confirm, "Change Token");
     expect(change.classList.contains("btn-danger")).toBe(true);
     expect(document.activeElement).toBe(buttonIn(confirm, "Cancel"));
@@ -603,7 +603,7 @@ describe("admin settings", () => {
     expect(server.requests("POST", "/control/settings")).toHaveLength(1);
 
     await click(byId("admin-control-save"));
-    await click(buttonIn(dialogWith("Change the control token? Other machines will be signed out and need the new token to open admin."), "Change Token"));
+    await click(buttonIn(dialogWith("Change the control token? Other machines will be signed out and need the new token to open Admin."), "Change Token"));
     await waitFor(() => expect(server.requests("POST", "/control/settings")).toHaveLength(2));
     expect(server.requests("POST", "/control/settings")[1]!.body.adminSharedToken).toBe("new-token-1");
   });

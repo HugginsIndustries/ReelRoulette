@@ -18,7 +18,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
 
     private readonly ILogger _logger;
     private readonly ServerLogService _serverLog;
-    private readonly string _operatorUrl;
+    private readonly string _appUrl;
     private readonly string _iconPath;
     private readonly Func<CancellationToken, Task> _onRefreshLibrary;
     private readonly Func<CancellationToken, Task<(bool Accepted, string Message)>> _onRestart;
@@ -40,7 +40,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
     public AvaloniaTrayHostUi(
         ILogger logger,
         ServerLogService serverLog,
-        string operatorUrl,
+        string appUrl,
         string iconPath,
         Func<CancellationToken, Task> onRefreshLibrary,
         Func<CancellationToken, Task<(bool Accepted, string Message)>> onRestart,
@@ -50,7 +50,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
     {
         _logger = logger;
         _serverLog = serverLog;
-        _operatorUrl = operatorUrl;
+        _appUrl = appUrl;
         _iconPath = iconPath;
         _onRefreshLibrary = onRefreshLibrary;
         _onRestart = onRestart;
@@ -329,8 +329,8 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
     {
         var menu = new NativeMenu();
 
-        var openItem = new NativeMenuItem("Open Operator UI");
-        openItem.Click += (_, _) => OpenOperatorUi();
+        var openItem = new NativeMenuItem("Open ReelRoulette");
+        openItem.Click += (_, _) => OpenReelRoulette();
         menu.Add(openItem);
 
         menu.Add(new NativeMenuItemSeparator());
@@ -377,7 +377,8 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         return null;
     }
 
-    private void OpenOperatorUi()
+    /// <summary>Opens ReelRoulette's main page in the default browser.</summary>
+    private void OpenReelRoulette()
     {
         if (Volatile.Read(ref _shutdownRequested) == 1)
         {
@@ -388,14 +389,14 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = _operatorUrl,
+                FileName = _appUrl,
                 UseShellExecute = true
             });
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to open operator UI URL {OperatorUrl}.", _operatorUrl);
-            AppendTrayWarning($"Tray could not open the Operator UI at {_operatorUrl}", ex);
+            _logger.LogWarning(ex, "Failed to open ReelRoulette at {AppUrl}.", _appUrl);
+            AppendTrayWarning($"Tray could not open ReelRoulette at {_appUrl}", ex);
         }
     }
 

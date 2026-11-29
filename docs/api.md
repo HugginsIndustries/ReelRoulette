@@ -7,7 +7,7 @@ It describes current behavior and endpoint surfaces without roadmap/milestone hi
 
 - Canonical contract: `shared/api/openapi.yaml`
 - If this document and OpenAPI disagree, OpenAPI is authoritative.
-- OpenAPI lists every `/api/*` and `/control/*` route the server maps, plus `/health`. Only the WebUI shell (`/`), `/runtime-config.json`, and the Operator page (`/operator`) are left out. A test compares the spec's paths with the server's route mappings.
+- OpenAPI lists every `/api/*` and `/control/*` route the server maps, plus `/health`. Only the WebUI shell (`/`), `/runtime-config.json`, and the recovery page (`/recovery`) are left out. A test compares the spec's paths with the server's route mappings.
 - Keep this file focused on integration semantics, not implementation history.
 
 ## Contract Principles
@@ -50,7 +50,7 @@ Pairing endpoints:
 
 Protected-route behavior:
 
-- Pairing covers `/api` routes only. Unpaired `/api` requests return `401` when auth is required. The WebUI's files, `/runtime-config.json`, `/operator`, and `/health` load without a session.
+- Pairing covers `/api` routes only. Unpaired `/api` requests return `401` when auth is required. The WebUI's files, `/runtime-config.json`, `/recovery`, and `/health` load without a session.
 - Localhost trust can be enabled for local development workflows. Localhost means a direct connection from the server machine: from loopback, or to the server's own LAN address from that address. A request through a reverse proxy is not localhost, even when the proxy runs on the server machine, and neither is a request with no remote address.
 - Requests from other devices require valid pairing/session when auth is enabled.
 
@@ -74,7 +74,7 @@ Control-plane auth (`/control/*`):
 
 - Localhost requests are trusted on every control route, including the testing routes. A request to the server's own LAN address from the server machine counts as localhost. A request through a reverse proxy does not, even when the proxy runs on the server machine.
 - A non-localhost request returns `403` while remote connections are off. Otherwise it needs a control session cookie (`rr_admin`) from `POST /control/pair`, or the control token as a `Bearer` header when legacy token auth is allowed, and returns `401` without one. A `token` query parameter is never accepted on control routes, so the control token stays out of URLs and request logs. There is no setting that turns this off.
-- The server generates a control token on start when none is set and saves it as `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder. The WebUI's admin section shows it under Control, and the Operator under Control Settings.
+- The server generates a control token on start when none is set and saves it as `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder. The WebUI's admin section shows it under Control.
 - `POST /control/pair` with the token in its JSON body returns `200` and sets the admin cookie; there is no `GET` form. A wrong or missing token returns `401` with the reason "The control token is wrong." and logs a warning with the remote address to `last.log`, never the token.
 - `GET /control/access` returns `204` with no body to a caller the control routes accept, and the control gate's `401` otherwise. It reads nothing, so the WebUI asks it before an admin action, such as Delete files…, and asks for the control token only on its `401`. Its requests to `/control` routes, and pairing's, go around its reading of a `401` as a device that needs pairing.
 - Changing the token through `POST /control/settings` ends every control session. A non-localhost caller gets a fresh admin cookie in the same response, so the rest of its save goes through.
@@ -504,8 +504,9 @@ Reconnect/resync behavior:
 
 - `GET /api/web-runtime/settings`
 - `POST /api/web-runtime/settings`
-- Web runtime snapshot fields include `enabled`, `port`, `bindOnLan` (shown as **Allow remote connections**), `mdnsEnabled` (defaults to `true`; when `false`, remote connections still apply but the server does not advertise `{lanHostname}.local` on the network), `lanHostname`, `authMode`, and `sharedToken`.
+- Web runtime snapshot fields include `port`, `bindOnLan` (shown as **Allow remote connections**), `mdnsEnabled` (defaults to `true`; when `false`, remote connections still apply but the server does not advertise `{lanHostname}.local` on the network), `lanHostname`, `authMode`, and `sharedToken`.
   - `POST` saves the fields its body sends, and each field it leaves out or sends as null keeps its stored value; a blank `sharedToken` clears the token.
+  - The server always serves the WebUI, so there is no setting that turns it off, and an `enabled` stored in `core-settings.json` by an earlier version is ignored.
 
 ### Backup settings
 
@@ -635,7 +636,7 @@ Reconnect/resync behavior:
 - `GET /api/events`
 - `POST /api/logs/client`
 
-### Control plane (operator/runtime)
+### Control plane (admin/runtime)
 
 - `GET /control/settings` / `POST /control/settings` — `ControlRuntimeSettingsSnapshot` includes:
   - `adminAuthMode` (read-only: always `TokenRequired`, and a posted value is ignored).
@@ -647,10 +648,10 @@ Reconnect/resync behavior:
 - `GET /control/update/status` — current Velopack self-update phase (`notInstalled`, `idle`, `noReleases`, `checkFailed`, `upToDate`, `updateAvailable`, `downloading`, `updateReady`, `restarting`), running/target versions when relevant, and `velopackInstalled`.
 - `POST /control/update/check` — query the configured feed; does not download or apply.
 - `POST /control/update/download` — download the update from the last successful check; does not apply.
-- `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section and the operator UI disconnect).
-- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which admin's Log Viewer and the Operator's log panel show.
+- `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section and the recovery page disconnect).
+- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which admin's Log Viewer and the recovery page's show.
 
-- `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The Operator page shows that message, and the WebUI's admin section names the state on its Library line. `isHealthy` does not change with the library state.
+- `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The WebUI's admin section names the state on its Library line, with that message as its tooltip, as the recovery page does. `isHealthy` does not change with the library state.
   - `startedUtc` is when the server process started, which the admin section shows as Running for; a restart, including one that applies an update, starts a new process.
 - `GET /control/settings`
 - `POST /control/settings`

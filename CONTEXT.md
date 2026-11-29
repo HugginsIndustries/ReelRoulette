@@ -15,7 +15,7 @@ ReelRoulette is a thin-client, API-first system:
 
 ### Server host (`src/core/ReelRoulette.ServerApp`)
 
-- Default single-process runtime serving API, SSE, media, WebUI assets, and Operator UI.
+- Default single-process runtime serving API, SSE, media, WebUI assets, and the recovery page.
 - Control-plane surfaces under `/control/*` for runtime status/settings/pairing/lifecycle/testing/logs.
   - `/control/status` reports `startedUtc`, when the server process started, which admin shows as Running for; a restart, including one that applies an update, starts a new process.
 - Localhost means a direct connection from the server machine, decided by one check: from loopback, or to the server's own address from that address.
@@ -29,7 +29,7 @@ ReelRoulette is a thin-client, API-first system:
   - Any other caller gets 403, a server without a desktop, on Linux one with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, 409, and an unknown id or a file that isn't on disk 404.
   - `/api/version` and `/api/capabilities` list `api.showInFileManager` only for a caller it would accept.
   - Each request writes one `last.log` line with the item id and the outcome, without the path.
-- API pairing covers `/api` routes only. The WebUI's files, `/runtime-config.json`, and `/operator` load for every caller, and the runtime config includes the pairing token only for a caller that pairing already accepts, so an unpaired device reaches the pairing prompt.
+- API pairing covers `/api` routes only. The WebUI's files, `/runtime-config.json`, and `/recovery` load for every caller, and the runtime config includes the pairing token only for a caller that pairing already accepts, so an unpaired device reaches the pairing prompt.
 - Localhost control requests are trusted, testing routes included.
 - Every non-localhost control request needs the control token, through a `POST /control/pair` admin cookie or the token as a bearer header, never a query parameter, and there is no setting that turns this off.
   - The server generates and saves a control token on start when none is set.
@@ -38,9 +38,17 @@ ReelRoulette is a thin-client, API-first system:
   - A control session also authorizes API requests.
   - A wrong control token is refused with "The control token is wrong."
   - `GET /control/access` answers 204 to a caller the control check accepts and the control gate's 401 otherwise, so a client learns whether an admin action needs the control token.
-  - On another machine the Operator shows only a control token prompt until a valid token is entered.
-- Operator testing mode supports deterministic fault simulation (version/capability mismatch, API unavailable, media missing, SSE disconnect).
-- mDNS LAN hostname advertisement for WebUI when enabled.
+- The recovery page, `/recovery` (`Hosting/RecoveryPage.cs`, `Hosting/RecoveryPage.html`), is built into the server for when the WebUI's files are missing or broken, titled "ReelRoulette Recovery" with the logo beside it.
+  - It loads none of the WebUI's files: the server builds the WebUI's `styles.css`, without its icon font, and `logo-icon.svg` into it, so its controls use the WebUI's own classes, and it follows the theme kept on the device.
+  - Without the WebUI's folder or its `index.html` (`Hosting/WebUiStaticServing.cs`), any path but `/api` and `/control` that no route or file takes redirects to it, and the server writes one warning to `last.log` at its start saying which is missing.
+  - From another machine without a control session, it shows only a control token prompt, as admin asks, which flags a wrong token with the server's reason, and it asks again after any control route's 401.
+  - Server shows Version, Running for, and Library as admin does, with Restart and Stop.
+  - Updates shows admin's update line with Check for Updates, and Download Update and Apply & Restart only while they apply, each asking first in the app's dialog.
+  - Log Viewer shows the newest 200 lines of `last.log`, newest first, as text, with Refresh.
+  - It writes every text as text, never as markup, and a failure shows under it as "{what} failed: {the server's reason}".
+- Testing mode supports deterministic fault simulation (version/capability mismatch, API unavailable, media missing, SSE disconnect).
+- The server always serves the WebUI, since the admin section lives there; an `enabled` stored in `core-settings.json`'s web runtime settings by an earlier version is ignored.
+- mDNS LAN hostname advertisement for the WebUI while Allow remote connections and mDNS are on.
 - `REELROULETTE_DATA_DIR` moves the server's settings, catalog, backups, `last.log`, and thumbnails (`<folder>/thumbnails`) to one folder on every OS; unset, the server uses `ApplicationData/ReelRoulette` and `LocalApplicationData/ReelRoulette/thumbnails`. Server-starting verification scripts and the core test run set it to a temporary folder.
 - The server keeps its refresh, backup, web runtime, and control settings in `core-settings.json`.
   - The server app loads it once, before its host, to choose the listen URL, and the host serves that instance.
@@ -52,14 +60,14 @@ ReelRoulette is a thin-client, API-first system:
 - `last.log` lines from the server and from `POST /api/logs/client` go through one writer under a process-wide lock, one line per entry. Relayed WebUI lines carry no file paths or file names; the server's own source and backup lines still show paths, and a failed refresh's and a failed library upgrade's error lines their exception, whose message can name a file.
 - When the server starts stopping, it ends open event streams and cuts media responses still being sent, so stop, restart, and update apply do not wait for connected clients.
 - Host-UI abstraction keeps server runtime tray-agnostic:
-  - Uses a cross-platform Avalonia tray host when available (lifecycle/refresh/operator shortcuts). The tray runs until the server shuts it down, always on the tray's UI thread. If the tray ends without that, `last.log` records it and the server keeps running.
+  - Uses a cross-platform Avalonia tray host when available (Open ReelRoulette, which opens ReelRoulette's main page, and lifecycle, refresh, and startup shortcuts). The tray runs until the server shuts it down, always on the tray's UI thread. If the tray ends without that, `last.log` records it and the server keeps running.
   - The tray loads the Fluent theme, since on Windows Avalonia draws the tray menu as its own window. `last.log` records tray icon clicks, each time the Windows tray menu opens (with its size and item count) and closes, failed or rejected tray menu actions, tray UI errors, and Avalonia warnings and errors, each written once per run.
   - Falls back to a deterministic headless host when a tray cannot be created.
 - The server's executable and tray icon is `assets/logo/app.ico`, copied next to the executable.
-- Startup-launch registration is host-managed with immediate toggle support through tray and Operator control settings:
+- Startup-launch registration is host-managed with immediate toggle support through the tray and the WebUI's admin section:
   - Windows: user-scoped `HKCU` registration.
   - Linux: XDG autostart (`*.desktop` under `~/.config/autostart/` or `$XDG_CONFIG_HOME/autostart/`, with `Exec=`/`Path=` derived from the stable app path—**`APPIMAGE`** when running an AppImage, otherwise the process path—and host content root pinned to `AppContext.BaseDirectory` so session autostart finds config and WebUI assets).
-- Packaged server builds self-update via Velopack on an operator-controlled check → download → apply flow: a background loop checks the feed only (stable or dev via `devChannelEnabled` on `/control/settings`) to surface availability; download and apply are separate confirmed operator actions under `/control/update/*` and never run automatically; an immediate check still runs when the dev channel toggle changes.
+- Packaged server builds self-update via Velopack on a user-controlled check → download → apply flow: a background loop checks the feed only (stable or dev via `devChannelEnabled` on `/control/settings`) to surface availability; download and apply are separate confirmed actions under `/control/update/*` and never run automatically; an immediate check still runs when the dev channel toggle changes.
 - On Linux, when running a Velopack **AppImage** (`APPIMAGE` set), the server reconciles a Freedesktop application menu entry (`reelroulette-server.desktop`) and hicolor icons under the user’s XDG data home on every launch—silent, with no first-run flag; `Exec=` always points at the current AppImage path. The icons are the logo's 256 px PNG and its scalable SVG, and an old 512 px icon left by an earlier install is removed.
 
 ### Domain execution (`src/core/ReelRoulette.Core` + server services)
@@ -84,7 +92,7 @@ ReelRoulette is a thin-client, API-first system:
   - Otherwise the server runs without a library:
     - `last.log` gets a warning with the reason, and a second one with the error when an upgrade or the read of the schema version failed.
     - `/control/status` and `/api/version` report it in `libraryState` and `libraryMessage`.
-    - The Operator page shows it.
+    - The WebUI's admin section and the recovery page show it.
     - Every `/api` route except version, capabilities, pairing, web runtime, backup and refresh settings, and client log relay answers 503 with it.
     - Neither catalog backups nor refresh run.
 - A healthy database is the live catalog: readers and writers update affected rows.
@@ -748,7 +756,7 @@ ReelRoulette is a thin-client, API-first system:
   - A refused update action shows in the notice as "{action} failed: {the server's message}".
   - A server that wasn't installed by Velopack says "Updates apply only to an installed server, not a dev run." with the three buttons disabled.
 - Web access holds Allow remote connections, the port (1024–65535), mDNS, the LAN hostname (letters, digits, and hyphens, up to 63, not starting or ending with a hyphen), and authentication with its shared token, which is required while authentication is on.
-  - Save sends the card's fields to `POST /api/web-runtime/settings`, an emptied shared token as a blank value, which clears it, and without Enable Web UI, which the route then keeps as it is.
+  - Save sends the card's fields to `POST /api/web-runtime/settings`, an emptied shared token as a blank value, which clears it.
 - Control holds the control token, hidden with Show and Copy, which the server needs non-empty, the dev update channel, and Launch Server on Startup.
   - Saving a changed token asks first, with a red Change Token, and an unchanged one asks nothing.
   - Launch Server on Startup is sent only when it changed, and it is disabled with the server's message where the server can't start with the system.
@@ -1367,20 +1375,20 @@ ReelRoulette is a thin-client, API-first system:
 - Pre-release testing checklist at `docs/checklists/testing-checklist.md`: automated checks, a short smoke test, release-specific agent and manual checks, and the release flow.
 - CI and release: `ci.yml` (build/test + WebUI verify) and `release.yml` (tag + `workflow_dispatch`, Velopack publish to Backblaze B2—Windows per-user `Setup.exe`, Linux AppImage-style bundles, no MSI or portable zip; stable builds also mirror those installers onto the existing GitHub release).
   - B2 **update feeds** are published for in-app updates.
-  - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the WebUI's admin section or the operator UI).
+  - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the WebUI's admin section or the recovery page).
   - Only the server is built and published.
   - CI and release install the .NET SDK from `global.json` and run Node 24.
   - The Windows server release bundles a pinned, hash-checked BtbN FFmpeg build with its GPL-3.0 license text, and fails unless its `ffprobe -version` names that build.
 - Release versioning: **`tools/scripts/set-release-version.ps1`** reads/writes repo-root **`.version`** and fans out OpenAPI, project versions, contract fixtures, optional verify gates, and doc examples before tagging.
 - Packaging staging: **`stage-webui-assets.ps1`** (server WebUI in publish output); used by **`release.yml`** and **`verify-linux-packaged-server-smoke.sh`**.
-- Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage and curls `/health`, `/api/version`, `/control/status`, `/operator` headlessly.
+- Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage and curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly.
 
 ## Repository Map (High Signal)
 
 - `src/core/`:
   - `ReelRoulette.Core`: domain + storage/state logic.
   - `ReelRoulette.Server`: thin transport/composition layer.
-  - `ReelRoulette.ServerApp`: default host/runtime + operator surfaces.
+  - `ReelRoulette.ServerApp`: default host/runtime, tray, and recovery page.
   - `ReelRoulette.Core.Tests`, `ReelRoulette.ServerApp.Tests`, and `ReelRoulette.Core.SystemChecks`.
 - `src/clients/`:
   - `web/ReelRoulette.WebUI`: the only client.

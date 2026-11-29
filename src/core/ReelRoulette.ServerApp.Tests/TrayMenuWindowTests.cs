@@ -47,7 +47,7 @@ public sealed class TrayMenuWindowTests
 
         Assert.True(result.size.Width > 0 && result.size.Height > 0, $"Tray menu window size was {result.size}.");
         Assert.Equal(
-            ["Open Operator UI", "Launch Server on Startup", "Refresh Library", "Restart Server", "Stop Server / Exit"],
+            ["Open ReelRoulette", "Launch Server on Startup", "Refresh Library", "Restart Server", "Stop Server / Exit"],
             result.labels);
 
         var log = File.ReadAllText(Path.Combine(logDirectory, "last.log"));
@@ -99,7 +99,7 @@ public sealed class TrayMenuWindowTests
         return new AvaloniaTrayHostUi(
             NullLogger.Instance,
             serverLog,
-            "http://localhost/operator",
+            "http://localhost/",
             iconPath: "",
             onRefreshLibrary: _ => Task.CompletedTask,
             onRestart: _ => Task.FromResult((true, "")),

@@ -125,7 +125,6 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         Assert.Equal(refused, OpenApiSpec.ReadOperationsWithResponse("503"));
         Assert.NotNull(LibraryRouteGate.Refusal(new PathString("/API/Library/Query"), catalog));
         Assert.NotNull(LibraryRouteGate.Refusal(new PathString("/api/versions"), catalog));
-        Assert.Null(LibraryRouteGate.Refusal(new PathString("/operator"), catalog));
         Assert.Null(LibraryRouteGate.Refusal(new PathString("/"), catalog));
     }
 

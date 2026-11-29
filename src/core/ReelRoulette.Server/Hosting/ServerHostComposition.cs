@@ -426,7 +426,7 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// The server's status for admin and the Operator page: its clients, its API events, its testing state, its library
+    /// The server's status for admin and the recovery page: its clients, its API events, its testing state, its library
     /// state, and when it started.
     /// </summary>
     internal static IResult GetControlStatus(

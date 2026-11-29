@@ -31,7 +31,6 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.True(backup.Enabled);
         Assert.Equal(360, backup.MinimumBackupGapMinutes);
         Assert.Equal(8, backup.NumberOfBackups);
-        Assert.True(web.Enabled);
         Assert.Equal(45123, web.Port);
         Assert.False(web.BindOnLan);
         Assert.True(web.MdnsEnabled);
@@ -55,7 +54,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             """);
         Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":0,"numberOfBackups":500}""");
         Post(service, "webRuntime", """
-            {"enabled":false,"port":0,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"  ","authMode":"","sharedToken":"  web-token  "}
+            {"port":0,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"  ","authMode":"","sharedToken":"  web-token  "}
             """);
         var controlApply = service.UpdateControlRuntimeSettings(new ReelRoulette.Server.Contracts.ControlRuntimeSettingsSnapshot
         {
@@ -79,7 +78,6 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.False(backup.Enabled);
         Assert.Equal(1, backup.MinimumBackupGapMinutes);
         Assert.Equal(100, backup.NumberOfBackups);
-        Assert.False(web.Enabled);
         Assert.Equal(45123, web.Port);
         Assert.True(web.BindOnLan);
         Assert.False(web.MdnsEnabled);
@@ -283,7 +281,6 @@ public sealed class CoreSettingsServiceTests : IDisposable
     "numberOfBackups": 8
   },
   "webRuntime": {
-    "enabled": true,
     "port": 45123,
     "bindOnLan": false,
     "lanHostname": "reel",
@@ -321,7 +318,6 @@ public sealed class CoreSettingsServiceTests : IDisposable
     "numberOfBackups": 8
   },
   "webRuntime": {
-    "enabled": true,
     "port": 45123,
     "bindOnLan": false,
     "lanHostname": "reel",
@@ -548,7 +544,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             """);
         Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":120,"numberOfBackups":3}""");
         Post(service, "webRuntime", """
-            {"enabled":false,"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
+            {"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
             """);
         return service;
     }
@@ -609,7 +605,6 @@ public sealed class CoreSettingsServiceTests : IDisposable
     "numberOfBackups": {{numberOfBackups}}
   },
   "webRuntime": {
-    "enabled": true,
     "port": 45123,
     "bindOnLan": false,
     "lanHostname": "reel",

@@ -42,7 +42,7 @@ Core/server domain services own business rules and persisted state semantics.
   - A catalog that a newer version saved, including a replace file beside it, or one that cannot be opened or read at the moment, is left unchanged.
   - A file that is not a database, is corrupt, or has another schema, including a schema version before 2, is moved aside to `library.db.refused`.
   - An empty catalog is created only when there is no `library.db`, refused file, or catalog backup.
-  - In any of those other cases the server runs without a library: library routes answer 503 with the reason, `/api/version` and `/control/status` report it, the Operator page shows it, the WebUI's admin section names it on its Library line, and neither backups nor refresh run.
+  - In any of those other cases the server runs without a library: library routes answer 503 with the reason, `/api/version` and `/control/status` report it, the WebUI's admin section and the recovery page name it on their Library line, and neither backups nor refresh run.
   - `LibraryCatalogSession.QueryList` is the browse query (enabled sources, search, the profile's sources, filter, sort, paging), with one index per sort mode and direction and both counts cached by catalog revision, search, profile's sources, and filter.
   - The ids-only query, random candidates, library stats' totals, and Auto Tag's scan take the profile too, as a `LibraryProfileView` of its sources and the tags and categories it hides, or none for everything.
   - `LibraryCatalogListSql.BuildWhere` reads a filter through `ProfileFilterProjection` (`ReelRoulette.Core/Filtering`), which leaves out its conditions on the tags the profile hides, the rule `shared/fixtures/profile-filter-projection.json` locks; random candidates carry only the tags the profile shows, and Auto Tag matches only those.
@@ -155,43 +155,47 @@ Boundary:
 
 ---
 
-## ServerApp Runtime and Operator Surface
+## ServerApp Runtime and Recovery Page
 
-`ReelRoulette.ServerApp` is the default runtime host and operator surface.
+`ReelRoulette.ServerApp` is the default runtime host, with the tray and the recovery page.
 
 - `src/core/ReelRoulette.ServerApp/Program.cs`
-  - single-process host for API + SSE + media + WebUI static assets + `/operator`.
+  - single-process host for API + SSE + media + WebUI static assets + `/recovery`.
+- `src/core/ReelRoulette.ServerApp/Hosting/WebUiStaticServing.cs`
+  - where the WebUI's files are served from, the answer for a path no route or file takes (404 under `/api` and `/control`, `index.html`, or a redirect to `/recovery` when it is missing), and the startup warning in `last.log` when the WebUI's folder or `index.html` is missing.
+- `src/core/ReelRoulette.ServerApp/Hosting/RecoveryPage.cs` and `RecoveryPage.html`
+  - the built-in recovery page for when the WebUI's files are missing or broken: restart, stop, updates, and the newest `last.log` lines, with the WebUI's `styles.css`, without its icon font, and `logo-icon.svg` built in at build time, so it loads none of the WebUI's files; its control requests ask for the control token from another machine.
 - `src/core/ReelRoulette.ServerApp/Hosting/UpdateService.cs`
-  - Velopack self-update for packaged ServerApp: check-only background poll, operator check/download/apply under `/control/update/*`, stable vs dev channel via `devChannelEnabled`.
+  - Velopack self-update for packaged ServerApp: check-only background poll, confirmed check/download/apply under `/control/update/*`, stable vs dev channel via `devChannelEnabled`.
 - `src/core/ReelRoulette.ServerApp/Hosting/IHostUi.cs`
   - host-UI abstraction boundary keeping server runtime tray-agnostic.
 - `src/core/ReelRoulette.ServerApp/Hosting/AvaloniaTrayHostUi.cs`
-  - Cross-platform tray runtime controls (Open Operator UI, Launch Server on Startup, Refresh Library, Restart Server, Stop Server / Exit) using `assets/logo/app.ico`, with deterministic headless fallback when tray is unavailable.
+  - Cross-platform tray runtime controls (Open ReelRoulette, which opens ReelRoulette's main page, Launch Server on Startup, Refresh Library, Restart Server, Stop Server / Exit) using `assets/logo/app.ico`, with deterministic headless fallback when tray is unavailable.
   - The tray ends only when shut down explicitly, on its UI thread, and an unrequested end is written to `last.log`.
   - It loads the Fluent theme so the menu window Avalonia draws on Windows renders, and writes tray clicks, Windows menu opens and closes, failed menu actions, tray UI errors, and Avalonia warnings and errors (each once per run) to `last.log`.
 - `src/core/ReelRoulette.ServerApp/Hosting/HeadlessHostUi.cs`
   - headless host path, used on any OS when no tray can be created.
 - `src/core/ReelRoulette.ServerApp/Hosting/WindowsStartupLaunchService.cs`
-  - Windows startup-launch registration and state reconciliation (`HKCU` Run key) for immediate tray/operator toggles.
+  - Windows startup-launch registration and state reconciliation (`HKCU` Run key) for immediate toggles from the tray and the WebUI's admin section.
 - `src/core/ReelRoulette.ServerApp/Hosting/LinuxXdgStartupLaunchService.cs`
-  - Linux startup-launch registration and state reconciliation via XDG autostart (`*.desktop` in the user autostart location, `Path=` + `Exec=` resolved from **`APPIMAGE`** when present for AppImage runs) for immediate tray/operator toggles; complements `Program.cs` content root pinned to `AppContext.BaseDirectory` for session autostart.
+  - Linux startup-launch registration and state reconciliation via XDG autostart (`*.desktop` in the user autostart location, `Path=` + `Exec=` resolved from **`APPIMAGE`** when present for AppImage runs) for immediate toggles from the tray and the WebUI's admin section; complements `Program.cs` content root pinned to `AppContext.BaseDirectory` for session autostart.
 - `src/core/ReelRoulette.ServerApp/Hosting/HeadlessStartupLaunchService.cs`
   - non-Windows startup-launch no-op/unsupported path for host portability.
 - `src/core/ReelRoulette.ServerApp/Hosting/DesktopFileManagerLauncher.cs`
   - Show in File Manager's launcher: Explorer with `/select,"<path>"` on Windows; on Linux the `org.freedesktop.FileManager1` `ShowItems` D-Bus call over a session bus connection of its own, with the file's URI escaped segment by segment, falling back to `xdg-open` on its folder; nothing through a shell. A desktop is Windows, or on Linux a set `DISPLAY` or `WAYLAND_DISPLAY`.
 - `src/core/ReelRoulette.Server/Services/ConnectedClientTracker.cs`
-  - connected client/session/SSE diagnostics backing operator visibility.
+  - connected client/session/SSE diagnostics backing admin's Connected clients.
 - `src/core/ReelRoulette.Server/Services/OperatorTestingService.cs`
   - testing mode and fault simulation state transitions.
 - `src/core/ReelRoulette.Server/Services/ServerLogService.cs`
-  - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer and the Operator.
+  - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer and the recovery page.
 
 Includes:
 
 - control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, testing/log endpoints),
 - control-plane auth in `src/core/ReelRoulette.Server/Auth/ServerPairingAuthMiddleware.cs` (localhost trusted, as `LocalRequest` decides; every other address needs the control token), whose one check `POST /api/library/delete-files` and `POST /api/duplicates/apply` use too, and control token generation in `CoreSettingsService`,
 - startup-launch control surface (`/control/startup`),
-- operator diagnostics and manual testing controls.
+- admin diagnostics and manual testing controls.
 
 ---
 
@@ -1028,7 +1032,7 @@ Runtime scripts:
 Web verification:
 
 - `tools/scripts/verify-web-deploy.ps1`
-- `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, `/operator`; checks the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`; checks the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
 
 Packaging and release:
 

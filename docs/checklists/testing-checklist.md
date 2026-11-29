@@ -48,7 +48,7 @@ A quick pass over the basics no automated test covers end to end.
 - [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
 - [x] The WebUI loads, browses the library, and plays a video on a phone.
 - [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-- [x] The Operator page loads.
+- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -90,6 +90,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On a phone and a desktop browser, in both themes, the WebUI's Filter and Tags tabs look as the mockup shows them, Auto Tag covers the whole page, in fullscreen too, its count columns line up under their headers, and tapping a tag category's header toggles it.
 - [ ] On a phone and a desktop browser, with Auto-Pause on Responsive, playback keeps going on every tab beside the player, and the overlay and Auto Tag pause it and resume it on close.
 - [ ] In both themes on a phone and a desktop browser, the scrub bar and checkboxes are orange, the player's time is white, and the scrub bar moves smoothly on a video and fills smoothly on a photo with Autoplay on.
+- [ ] With the WebUI files removed, opening ReelRoulette lands on the recovery page, which restarts, stops, shows logs, and applies an update, on Linux and Windows.
 - [ ] With the server stopped, unavailable, or mismatched, and during a refresh, the player's indicator settles on one state.
 - [ ] On a phone and an iPad, popups, the bell, and its list show and work in the browser, in fullscreen, and on a phone on its side.
 - [ ] On a desktop browser and a phone, and as an installed app, every remembered setting is kept after a refresh and a browser restart, and the library search starts empty.

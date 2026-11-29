@@ -11,11 +11,11 @@ namespace ReelRoulette.Core.Tests;
 
 public sealed class OpenApiRouteContractTests : IDisposable
 {
-    // Routes the server serves that are not part of the API contract: the WebUI shell and its runtime config.
-    // The Operator UI page is mapped from a configured path rather than a literal, so the scan never sees it.
+    // Routes the server maps that are not part of the API contract: the WebUI's runtime config and the recovery page.
+    // The WebUI's own files are served as static files and by the fallback, which the scan doesn't see.
     private static readonly string[] ServerOnlyRoutes =
     [
-        "GET /",
+        "GET /recovery",
         "GET /runtime-config.json"
     ];
 

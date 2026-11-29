@@ -11,7 +11,7 @@ public static class RemoteConnectionsGate
 {
     /// <summary>What a refused request says, as the page's text and as the API's reason.</summary>
     private const string RefusalText =
-        "Remote connections are turned off on this ReelRoulette server. Turn on Allow remote connections in the Operator on the server machine.";
+        "Remote connections are turned off on this ReelRoulette server. Turn on Allow remote connections in Admin on the server machine.";
 
     public static bool Refuses(HttpContext context, CoreSettingsService settings)
     {

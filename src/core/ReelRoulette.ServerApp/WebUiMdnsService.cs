@@ -81,7 +81,7 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
         await _sync.WaitAsync(cancellationToken);
         try
         {
-            if (!snapshot.Enabled || !snapshot.BindOnLan || !snapshot.MdnsEnabled)
+            if (!ShouldAdvertise(snapshot))
             {
                 if (_mdns != null)
                 {
@@ -206,11 +206,16 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
         return string.IsNullOrWhiteSpace(normalized) ? "reel" : normalized;
     }
 
+    /// <summary>Whether the server advertises itself over mDNS: with remote connections and mDNS both on.</summary>
+    internal static bool ShouldAdvertise(WebRuntimeSettingsSnapshot snapshot)
+    {
+        return snapshot.BindOnLan && snapshot.MdnsEnabled;
+    }
+
     private static WebRuntimeSettingsSnapshot CloneSettings(WebRuntimeSettingsSnapshot source)
     {
         return new WebRuntimeSettingsSnapshot
         {
-            Enabled = source.Enabled,
             Port = source.Port,
             BindOnLan = source.BindOnLan,
             MdnsEnabled = source.MdnsEnabled,

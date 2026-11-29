@@ -2,7 +2,7 @@
 
 /** Any request from another device while the server's remote connections are off (403). */
 export const REMOTE_CONNECTIONS_OFF =
-  "Remote connections are turned off on this ReelRoulette server. Turn on Allow remote connections in the Operator on the server machine.";
+  "Remote connections are turned off on this ReelRoulette server. Turn on Allow remote connections in Admin on the server machine.";
 
 /** A favorite, blacklist, rating, or Show in File Manager for an item the catalog no longer holds (404). */
 export const FILE_NOT_IN_LIBRARY = "The file is no longer in the library.";

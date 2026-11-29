@@ -376,7 +376,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             }
             catch (Exception ex)
             {
-                LogFailure(LogLevel.Error, "Server update apply failed after operator confirmation.", ex);
+                LogFailure(LogLevel.Error, "Server update apply failed after it was confirmed.", ex);
                 lock (_stateLock)
                 {
                     _phase = ServerUpdatePhases.UpdateReady;
@@ -389,12 +389,12 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         return ToActionResult(
             true,
             GetStatus(),
-            "Restarting to apply update. The operator UI will disconnect.");
+            "Restarting to apply update.");
     }
 
     /// <summary>
-    /// Logs a failed update step to the console and to <c>last.log</c>, which the Operator's log panel shows and the
-    /// failure's message points to.
+    /// Logs a failed update step to the console and to <c>last.log</c>, which admin's Log Viewer and the recovery page show
+    /// and the failure's message points to.
     /// </summary>
     private void LogFailure(LogLevel level, string message, Exception ex)
     {

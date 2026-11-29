@@ -35,7 +35,7 @@ Do not use this file for detailed architecture explanation or current capability
 - `MILESTONES.md`: roadmap, milestone scope, acceptance gates, verification evidence.
 - `MILESTONES-COMPLETED.md`: archive of finished milestones.
 - `ISSUES.md`: known bugs, until they are fixed.
-- `CONTEXT.md`: current implemented capabilities across server/web/operator.
+- `CONTEXT.md`: current implemented capabilities across the server and the WebUI.
 - `AGENTS.md`: agent workflow, boundaries, and doc-discipline rules.
 - `docs/domain-inventory.md`: ownership-first implementation surface map.
 - `README.md` + `docs/dev-setup.md`: run/setup/verify instructions.
@@ -147,7 +147,7 @@ Last milestone completed: M12r
 
 ### M12o3 - Recovery Page and Operator Retirement
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: The server keeps a minimal recovery page for when the WebUI's files are broken, always serves the WebUI, and retires the Operator page.
 - **Depends on**: WebUI Admin Section and Log Viewer Redesign, so the Operator page goes only once the admin section offers everything it does.
 - **Design**: `docs/mockups/reelroulette/`, including its recovery page.
@@ -160,9 +160,9 @@ Last milestone completed: M12r
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Recovery page | ⏳ Planned | A minimal built-in recovery page with restart, stop, a Log Viewer, and updates, that works without the WebUI's files. |
-| Operator retirement | ⏳ Planned | The Operator page and its `/operator` route are removed, the tray's item opens ReelRoulette, and the smoke script and the checklist's Smoke item check the admin section. |
-| Always-on WebUI | ⏳ Planned | The server always serves the WebUI, and the web runtime settings' `enabled` field is gone. |
+| Recovery page | ✅ Complete | A minimal built-in recovery page with restart, stop, a Log Viewer, and updates, that works without the WebUI's files. |
+| Operator retirement | ✅ Complete | The Operator page and its `/operator` route are removed, the tray's item opens ReelRoulette, and the smoke script and the checklist's Smoke item check the admin section. |
+| Always-on WebUI | ✅ Complete | The server always serves the WebUI, and the web runtime settings' `enabled` field is gone. |
 
 #### Recovery page slice
 
@@ -189,6 +189,25 @@ Last milestone completed: M12r
 - The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `dotnet test ReelRoulette.sln` passes.
 
+**Evidence**
+
+- The page is `src/core/ReelRoulette.ServerApp/Hosting/RecoveryPage.html`, served at `/recovery` by `RecoveryPage.cs`, which builds the WebUI's `src/styles.css`, without its `@font-face`, and `assets/logo/logo-icon.svg` into it from embedded resources, so its controls use the WebUI's shared classes and it loads no file.
+- Without the WebUI's folder or its `index.html`, any path but `/api` and `/control` that no route or file takes redirects to `/recovery`, and the server writes one warning to `last.log` at its start saying which is missing, so the page's Log Viewer shows why; `WebUiStaticServing.cs` holds both, and the mockup's sample log lines are ones the server writes.
+- The page follows the theme kept on the device, `rr_device.appearance.theme`, as the WebUI's `index.html` applies it.
+- Its update line and its Download and Apply confirmations use admin's wording, and the mockup's text changed to match: "Up to date." and "{version} is ready to apply." in place of the mockup's earlier stand-in text.
+- Its control token prompt disables Continue while the token is empty or refused, as the WebUI's control-token prompt does, and the mockup's gate changed to match; a wrong token flags the field with the server's reason.
+- Its error mark is an inline SVG, since the icon font is one of the WebUI's files.
+- `RecoveryPageTests` (6 tests): the title and heading, the logs named Log Viewer, the page served by its handler with every `src`, `href`, and `url()` a `data:` address and every path its scripts name a `/control` or `/api` route, no markup writers or browser dialogs, every control route the page's script names refusing another machine without a control session and accepting one with it, `/control/pair` open, and `/api/library/stats` accepting the control session.
+- `ReverseProxyAccessTests` loads `/recovery` for an unpaired device on the LAN with pairing on, so the control token prompt can show.
+- `WebUiStaticServingTests` (4 tests): `index.html` served, never cached, with the WebUI's files; a redirect to `/recovery` without the WebUI's folder; 404 for `/api/x` with `index.html` missing; and the startup warning for a missing folder or `index.html`, and none with both there.
+- Each was shown to fail with what it guards broken from a scratch copy: a changed title, the logs' heading renamed, a stylesheet link, the icon font left in, a request for a WebUI file, `innerHTML` for the status line, the control gate letting every caller in, `/recovery` needing pairing, the API check, the redirect, and `no-store` dropped from the fallback, and the `index.html` warning left out.
+- Deviation: no test checks that the page never says Server Logs, since `AGENTS.md` rules out tests that only check an old name stays gone.
+- `OpenApiRouteContractTests` lists `GET /recovery` with the routes left out of OpenAPI.
+- The page's own look was not checked in a browser; the user's spot check on main covers it.
+- `dotnet test ReelRoulette.sln` passed: 886 Core tests and 26 ServerApp tests.
+- `node docs/mockups/reelroulette/build/check.mjs` passed after `build_pages.py`.
+- Docs: `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`.
+
 #### Operator retirement slice
 
 **Scope**
@@ -212,6 +231,21 @@ Last milestone completed: M12r
 - The Operator page and its `/operator` route are gone from the server, checked by searching the server's code for them, and the packaged Linux server smoke passes against the recovery page.
 - `dotnet test ReelRoulette.sln` and `./tools/scripts/verify-linux-packaged-server-smoke.sh` pass.
 
+**Evidence**
+
+- The Operator page, its `/operator` route, `ServerAppOptions.OperatorUiPath`, `appsettings.json`'s `OperatorUiPath`, and `ServerRuntimeOptions.GetListenScheme`, which only the Operator page used, are gone, with no redirect; a search of `src/`, `shared/`, and `tools/` for "operator" finds only the testing suite's `OperatorTesting*` names and the three OpenAPI descriptions of its routes, which Testing Suite Overhaul renames.
+- OpenAPI's update status summary and the event stream's `deviceName` description, which named the Operator, now name admin, the recovery page, and `/control/status`, and the generated WebUI types follow.
+- The tray's item is **Open ReelRoulette**, opening `BuildAppUrl`'s address, the server's main page on this machine, as `AvaloniaTrayHostUi.cs` reads; `TrayMenuWindowTests` lists the new label.
+- Found while implementing: the remote connections refusal ended "Turn on Allow remote connections in the Operator on the server machine." and now says "in Admin", in `RemoteConnectionsGate`, `ReverseProxyAccessTests`, and the WebUI's `test/serverReasons.ts`.
+- Found while implementing: the update apply message dropped "The operator UI will disconnect.", and the restart, stop, and startup routes log "control-requested" in place of "operator-requested".
+- `LibraryUnavailableServerTests` and `ReverseProxyAccessTests` dropped their `/operator` cases, with no test that it stays gone.
+- `verify-linux-packaged-server-smoke.sh` checks that `/` serves the WebUI's main page, `/control/access` answers 204 for this machine, and `/recovery` serves the recovery page.
+- The testing checklist's Smoke item checks that the admin section opens and shows the server's version and running time.
+- `README.md` names the admin section, the recovery page, and the tray's Open ReelRoulette in each place the entry lists, and a search of it for "operator" ignoring case finds nothing.
+- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and `ISSUES.md`'s mDNS steps no longer name the Operator.
+- `dotnet test ReelRoulette.sln` passed: 885 Core tests and 26 ServerApp tests; `npm run verify` passed: 2955 tests in 111 files.
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed against a freshly built AppImage, with its new WebUI, control check, and recovery page checks.
+
 #### Always-on WebUI slice
 
 **Scope**
@@ -230,13 +264,26 @@ Last milestone completed: M12r
 
 **Acceptance**
 
-- With `enabled` stored as off in `core-settings.json`, the server still serves the WebUI and `/runtime-config.json`, and, with remote connections and mDNS on, advertises over mDNS after a restart, in server tests that a stored `enabled` of off is ignored.
-- The admin section shows no Enable Web UI switch, and `enabled` is gone from OpenAPI and the web runtime settings, in admin section UI tests and contract tests.
+- A `core-settings.json` saved by an earlier version, which still holds the old `enabled` field, loads with its other settings, and the server serves the WebUI and `/runtime-config.json`, in server tests of such a file and of the WebUI's static serving.
+- mDNS advertises only while remote connections and mDNS are both on, in server tests.
+- `enabled` is gone from OpenAPI and the web runtime settings, in contract tests.
 - `dotnet test ReelRoulette.sln` passes.
+
+**Evidence**
+
+- `enabled` is gone from `WebRuntimeSettingsSnapshot`, `WebRuntimeSettingsUpdateRequest`, `CoreSettingsService`, which no longer counts it among the fields a stored file must have, `shared/api/openapi.yaml`, and the generated WebUI types.
+- `Program.cs` serves the WebUI's files and `/runtime-config.json` with no setting checked; the runtime config's response moved into `WebRuntimeConfig.Serve`, and mDNS's choice into `WebUiMdnsService.ShouldAdvertise`, so tests can call them.
+- `WebUiAlwaysOnTests` loads a `core-settings.json` an earlier version saved, still holding `enabled`: the file isn't moved aside, its other settings load, and `/runtime-config.json` answers with its URLs; its mDNS cases advertise with remote connections and mDNS on, and not with either off.
+- `WebUiStaticServingTests` serves `index.html` with no setting read.
+- They were shown to fail with the settings loader refusing unknown fields and with mDNS ignoring remote connections, each from a scratch copy.
+- `OpenApiRouteContractTests`' web runtime settings tests, which compare the snapshot and the post's fields with OpenAPI, cover `enabled` leaving both.
+- Admin's web access test and its fixture dropped `enabled`.
+- `docs/api.md`, `docs/dev-setup.md`, and `CONTEXT.md` describe the WebUI as always served, and `CHANGELOG.md`'s Operator page bullet says its Enable Web UI setting is gone.
+- With the review's fixes in, `dotnet test ReelRoulette.sln` passed: 886 Core tests and 33 ServerApp tests; `npm run verify` passed: 2955 tests in 111 files; and `node docs/mockups/reelroulette/build/check.mjs` and `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed.
 
 #### Release checks
 
-- Manual: With the WebUI files removed, the recovery page restarts, stops, shows logs, and applies an update, on Linux and Windows.
+- Manual: With the WebUI files removed, opening ReelRoulette lands on the recovery page, which restarts, stops, shows logs, and applies an update, on Linux and Windows.
 
 ### M12q - Admin Refresh, Backup, and Duplicate Review
 
@@ -560,7 +607,7 @@ Last milestone completed: M12r
 - With the API unavailable, the WebUI shows "library load failed: HTTP 503" only briefly before settling on "SSE reconnecting..." (measured before promotion).
 - WebUI Notifications replaces "SSE reconnecting..." with the indicator's Reconnecting…, and the library keeps its load failure in its body.
 - SSE disconnect behaves inconsistently and may need redesigning (measured before promotion).
-- The Operator testing suite has five scenario flags: API version mismatch, capability mismatch, API unavailable, missing media, and SSE disconnect.
+- The testing suite has five scenario flags: API version mismatch, capability mismatch, API unavailable, missing media, and SSE disconnect.
 
 **Acceptance**
 
@@ -1518,7 +1565,7 @@ Last milestone completed: M12r
 - Localhost trust holds only for a request whose `Host` is `localhost`, a loopback or literal IP address, the mDNS name, or the machine's name. The check applies only to that trust, so a Tailscale or proxy name still reaches the server as another device.
 - A request that changes state is refused when its `Origin` names another site.
 - Every page is sent with `frame-ancestors 'none'`, so no other site can frame it.
-- `/control/status` stops sending each session's cookie value: `MapSessionSnapshot` drops `SessionId`, since nothing reads the session lists: the WebUI never reads `apiSessions` or `controlSessions`, and the Operator shows only their counts.
+- `/control/status` stops sending each session's cookie value: `MapSessionSnapshot` drops `SessionId`, since nothing reads the session lists: the WebUI never reads `apiSessions` or `controlSessions`, and admin's Connected clients shows only their counts.
 
 #### Traps
 
@@ -1535,7 +1582,7 @@ Last milestone completed: M12r
 - Through DNS rebinding, such a page could read `/control/settings`, token included, and post to `/api/library/delete-files`, and it could frame the admin section (inferred).
 - `MapSessionSnapshot` (`ServerHostComposition.cs`) copies each API and control session's `SessionId`, which is its `rr_paired` or `rr_admin` cookie value (`ServerSessionStore.cs`), into `/control/status` (measured), and those cookies stay valid for 720 hours.
 - Pairing and control-token problems that go with those flows:
-  - Two pairing secrets drift apart: `/api/pair` checks `ServerRuntimeOptions.PairingToken`, while the Operator page, and later the admin section, saves `WebRuntimeSettings.SharedToken`, and `src/core/ReelRoulette.ServerApp/Program.cs` starts with `SharedToken ?? PairingToken` and passes that to a restarted server. Editing the shared token has no effect until a restart, then silently changes the pairing token.
+  - Two pairing secrets drift apart: `/api/pair` checks `ServerRuntimeOptions.PairingToken`, while the admin section saves `WebRuntimeSettings.SharedToken`, and `src/core/ReelRoulette.ServerApp/Program.cs` starts with `SharedToken ?? PairingToken` and passes that to a restarted server. Editing the shared token has no effect until a restart, then silently changes the pairing token.
   - `WebRuntimeSettings.AuthMode` is saved by `CoreSettingsService.UpdateWebRuntimeSettings`, but `ServerPairingAuthMiddleware` reads only `RequireAuth`, which the server sets from `AuthMode` only at startup, so setting it to `Off` changes nothing until a restart.
   - `RestartCoordinator.TryLaunchReplacementProcess` in `Program.cs` passes the token to the child as the `CoreServer__PairingToken` environment variable, which other local users can read from `/proc/<pid>/environ` on Linux.
   - The same `reelroulette-dev-token` default is in `src/core/ReelRoulette.ServerApp/appsettings.json` and the `-PairingToken` parameter of `tools/scripts/run-server.ps1`.

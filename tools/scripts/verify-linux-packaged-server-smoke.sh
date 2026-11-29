@@ -116,7 +116,9 @@ listen_url="http://127.0.0.1:${port}"
 health_url="${listen_url}/health"
 version_url="${listen_url}/api/version"
 status_url="${listen_url}/control/status"
-operator_url="${listen_url}/operator"
+webui_url="${listen_url}/"
+access_url="${listen_url}/control/access"
+recovery_url="${listen_url}/recovery"
 
 work="$(mktemp -d)"
 out_log="$work/server.out"
@@ -239,8 +241,22 @@ if ! curl -sfS --max-time 5 "$status_url" >/dev/null; then
   exit 1
 fi
 
-if ! curl -sfS --max-time 5 "$operator_url" >/dev/null; then
-  echo "Expected GET $operator_url to succeed (Operator UI)." >&2
+# The WebUI's main page, from which admin opens, and the control check admin asks first, which this machine passes.
+webui_page="$(curl -sfS --max-time 5 "$webui_url" || true)"
+if [[ "$webui_page" != *'<div id="app">'* ]]; then
+  echo "Expected GET $webui_url to serve the WebUI's main page." >&2
+  exit 1
+fi
+
+access_status="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$access_url" || true)"
+if [[ "$access_status" != "204" ]]; then
+  echo "Expected GET $access_url to answer 204 for this machine, got $access_status." >&2
+  exit 1
+fi
+
+recovery_page="$(curl -sfS --max-time 5 "$recovery_url" || true)"
+if [[ "$recovery_page" != *'<title>ReelRoulette Recovery</title>'* ]]; then
+  echo "Expected GET $recovery_url to serve the recovery page." >&2
   exit 1
 fi
 

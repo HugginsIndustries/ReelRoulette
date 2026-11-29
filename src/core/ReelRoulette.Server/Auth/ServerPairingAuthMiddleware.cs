@@ -67,7 +67,7 @@ public sealed class ServerPairingAuthMiddleware
             return true;
         }
 
-        // A control session also covers API requests, so the Operator can read them from another machine.
+        // A control session also covers API requests, so admin and the recovery page can read them from another machine.
         return HasValidSession(context, sessions, options.ControlAdminCookieName, ServerSessionStore.ControlScope);
     }
 

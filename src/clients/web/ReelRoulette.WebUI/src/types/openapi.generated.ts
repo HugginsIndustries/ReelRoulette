@@ -118,7 +118,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get server Velopack self-update state (check/download/apply is operator-driven) */
+        /** Get server Velopack self-update state (check, download, and apply run only when started from admin or the recovery page) */
         get: operations["getControlUpdateStatus"];
         put?: never;
         post?: never;
@@ -2754,7 +2754,6 @@ export interface components {
             numberOfBackups?: number | null;
         };
         WebRuntimeSettingsSnapshot: {
-            enabled: boolean;
             /** Format: int32 */
             port: number;
             /** @description Allow remote connections. Off serves only the server machine, and every request from another device, directly or through a proxy, returns 403. On also listens on the LAN. */
@@ -2768,7 +2767,6 @@ export interface components {
         };
         /** @description A web runtime settings save. Each field left out or null keeps its stored value. */
         WebRuntimeSettingsUpdateRequest: {
-            enabled?: boolean | null;
             /**
              * Format: int32
              * @description 0 or less saves 45123.
@@ -6527,7 +6525,7 @@ export interface operations {
                 sessionId?: string | null;
                 /** @description Optional client type hint (for example web or mobile-web). */
                 clientType?: string | null;
-                /** @description Optional friendly device/client label shown in operator diagnostics. */
+                /** @description Optional friendly device or client label, kept with the client's event stream in `/control/status` for diagnostics. */
                 deviceName?: string | null;
             };
             header?: {
