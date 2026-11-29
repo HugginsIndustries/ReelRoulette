@@ -90,6 +90,17 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
   - `resolvePresetAnchor` in `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts` names the default filter None, and otherwise the first preset whose filter matches.
   - The server keeps such presets. Per-Preset Preset Writes makes the preset routes refuse a preset holding the default filter or another preset's, which tag deletes and renames don't go through.
 
+### Renaming a category can give it the same place as another category
+
+- **What goes wrong**: Renaming a category saves the position it shows on this device as its sort order. After a category above it was deleted, that position can equal the sort order another category still has stored, so the two share a place, sort by name between themselves, and can swap places in the Tags tab, the Filter tab, and the profile dialog (inferred).
+- **How to make it happen**: With categories A, B, C, and D in that order, delete A on another device and save. Then, on this device, rename D in Edit Category and save: D is saved with sort order 2, which C still has (inferred from the code, not reproduced).
+- **How much it matters**: Low. It takes a category deleted and another renamed afterwards, and the result is two categories in name order rather than the order the user set, which reordering them puts right.
+- **Since**: Not in a release yet: Edit Category has saved a rename this way since it arrived during v0.15.0's development.
+- **Where**:
+  - `saveCategoryEdit` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts` sets a renamed category's `sortOrder` to its index in the order this device shows.
+  - The Tags tab's model numbers the shown categories 0, 1, 2, and so on (`src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`), while the catalog keeps each category's stored `sort_order` (`UpsertCategory` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`), which a delete leaves with a gap.
+  - `bySortOrderThenName` in `tagEditorModel.ts` orders two categories with the same sort order by name.
+
 ## Filter tab
 
 ### Erasing a duration on the iPad leaves the Filter tab's changes
