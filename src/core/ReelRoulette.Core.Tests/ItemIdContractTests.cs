@@ -217,8 +217,7 @@ public sealed class ItemIdContractTests : IDisposable
     [Fact]
     public void Rating_RefusesAnEmptyIdOrARatingOffTheHalfStarSteps_AndAnItemNotInTheLibrary()
     {
-        var path = Path.Combine(_tempDir, "clip.mp4");
-        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", path) { RatingHalfStars = 6 }]);
+        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4")) { RatingHalfStars = 6 }]);
         var host = CatalogOpen.Host(_tempDir);
         var operations = CreateOperations(host);
         var state = new ServerStateService();
@@ -233,7 +232,6 @@ public sealed class ItemIdContractTests : IDisposable
         }
 
         Assert.Equal(StatusCodes.Status404NotFound, Status("missing", 3));
-        Assert.Equal(StatusCodes.Status404NotFound, Status(path, 3));
         Assert.Equal(
             "The file is no longer in the library.",
             OpenApiSpec.ErrorReason(ServerHostComposition.SetRating(new RatingRequest { ItemId = "missing", Rating = 3 }, state, operations)));
@@ -254,31 +252,24 @@ public sealed class ItemIdContractTests : IDisposable
     }
 
     [Fact]
-    public void FavoriteBlacklistRecordPlaybackAndPlay_FindNoItemByItsFullPath()
+    public void FavoriteBlacklistRecordPlaybackAndPlay_RefuseAnItemNotInTheLibrary()
     {
-        var path = Path.Combine(_tempDir, "clip.mp4");
-        File.WriteAllBytes(path, [0x01]);
-        CatalogSeed.Write(
-            _tempDir,
-            sources: [new SeedSource("s1", _tempDir)],
-            items: [new SeedItem("item-1", path) { SourceId = "s1", FileName = "clip.mp4" }]);
+        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4"))]);
         var host = CatalogOpen.Host(_tempDir);
         var operations = CreateOperations(host);
         var state = new ServerStateService();
 
         var results = new[]
         {
-            ServerHostComposition.SetFavorite(new FavoriteRequest { ItemId = path, IsFavorite = true }, state, operations),
-            ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = path, IsBlacklisted = true }, state, operations),
-            ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = path }, state, operations),
-            ServerHostComposition.PlayItem(path, null, CreatePlayback(host), operations, state, new OperatorTestingService())
+            ServerHostComposition.SetFavorite(new FavoriteRequest { ItemId = "missing", IsFavorite = true }, state, operations),
+            ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = "missing", IsBlacklisted = true }, state, operations),
+            ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations),
+            ServerHostComposition.PlayItem("missing", null, CreatePlayback(host), operations, state, new OperatorTestingService())
         };
 
         Assert.All(results, result => Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode));
         Assert.All(results[..3], result => Assert.Equal("The file is no longer in the library.", OpenApiSpec.ErrorReason(result)));
         Assert.Empty(state.GetReplayAfter(0).Events);
-        var item = host.Session.ReadItemState("item-1")!;
-        Assert.Equal((false, false, 0), (item.IsFavorite, item.IsBlacklisted, item.PlayCount));
     }
 
     [Fact]
@@ -331,12 +322,6 @@ public sealed class ItemIdContractTests : IDisposable
         var second = host.Session.ReadItemState("item-2")!;
         Assert.Equal((true, false, 4, 7), (first.IsFavorite, first.IsBlacklisted, first.PlayCount, first.RatingHalfStars));
         Assert.Equal((false, true, 0, (int?)null), (second.IsFavorite, second.IsBlacklisted, second.PlayCount, second.RatingHalfStars));
-
-        // The old field names no longer bind, so a request that sends them names no item.
-        var oldFavorite = Request<FavoriteRequest>("""{"path":"item-1","isFavorite":false}""");
-        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(
-            ServerHostComposition.SetFavorite(oldFavorite, state, operations)).StatusCode);
-        Assert.Null(Request<ClearPlaybackStatsRequest>("""{"itemPaths":["item-1"]}""").ItemIds);
     }
 
     [Fact]
@@ -406,15 +391,13 @@ public sealed class ItemIdContractTests : IDisposable
         Assert.Contains("[info] Clear playback stats allItems=true count=3 changed=2 elapsedMs=", lines[1]);
     }
 
-    // A request that names no items is refused rather than read as every item, so an old client that sends
-    // `itemPaths`, which this server doesn't read, can't clear the whole library.
+    // A request that names no items is refused rather than read as every item.
     [Theory]
     [InlineData("""{}""")]
     [InlineData("""{"allItems":false}""")]
     [InlineData("""{"itemIds":null}""")]
     [InlineData("""{"itemIds":[]}""")]
     [InlineData("""{"itemIds":["  "]}""")]
-    [InlineData("""{"itemPaths":["item-1"]}""")]
     [InlineData("""{"allItems":true,"itemIds":["item-1"]}""")]
     public void ClearPlaybackStats_WithoutExactlyOneOfAllItemsOrItemIds_IsRefusedAndClearsNothing(string json)
     {

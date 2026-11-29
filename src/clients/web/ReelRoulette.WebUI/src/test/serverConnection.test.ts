@@ -345,7 +345,6 @@ describe("createServerConnection", () => {
     expect(store.reconnecting.value).toBe(false);
     // The player's indicator says so. Each stream open only relays, and Reconnected. pops up once, when Reconnecting…
     // ended: not on the first open, nor on stop.
-    expect(statuses).not.toContain("SSE reconnecting...");
     expect(statuses.filter((text) => text === "SSE connected")).toHaveLength(1);
     expect(notified).toEqual([{ kind: "connection", text: "Reconnected.", key: "connection" }]);
   });
@@ -363,7 +362,7 @@ describe("createServerConnection", () => {
 
   it("keeps saying the server can't be reached once the stream opens, until a version check reaches it", async () => {
     let serverDown = false;
-    const { store, connection, sources, statuses, notified } = setup({
+    const { store, connection, sources, notified } = setup({
       "GET /api/version": () => {
         if (serverDown) {
           throw new TypeError("Failed to fetch");
@@ -393,7 +392,6 @@ describe("createServerConnection", () => {
     await settle();
     expect(store.reconnecting.value).toBe(false);
     expect(notified).toEqual([{ kind: "connection", text: "Reconnected.", key: "connection" }]);
-    expect(statuses).not.toContain("Ready (API offline)");
   });
 
   it("says the server can't be reached when the version check at page load doesn't reach it, and nothing before", async () => {

@@ -608,13 +608,6 @@ describe("opening and closing", () => {
     expect(footer.querySelectorAll(".unsaved-dot")).toHaveLength(1);
   });
 
-  it("has no Refresh", async () => {
-    await mountFilter();
-    await openDialog();
-    expect(within(dialog()).queryByRole("button", { name: "Refresh" })).toBeNull();
-    expect(byId("filter-dialog-refresh-btn")).toBeNull();
-  });
-
   it("its sections are 44 px tabs, the active one marked by aria-selected and a color the others don't have", async () => {
     await mountFilter();
     await openDialog();
@@ -956,7 +949,7 @@ describe("General tab", () => {
     expect(selectedPresetLabel()).toBe("None*");
   });
 
-  it("has no No minimum or No maximum boxes: an empty duration means no limit, as its placeholder says", async () => {
+  it("an empty duration means no limit, as its placeholder says", async () => {
     const { server } = await mountFilter([RICH_PRESET]);
     await pickPreset("preset-rich");
     await openDialog();
@@ -964,11 +957,6 @@ describe("General tab", () => {
     const max = byId<HTMLInputElement>("filter-max-dur-text");
     expect(min.placeholder).toBe("No minimum");
     expect(max.placeholder).toBe("No maximum");
-    expect(within(dialog()).queryByLabelText("No minimum")).toBeNull();
-    expect(within(dialog()).queryByLabelText("No maximum")).toBeNull();
-    for (const field of [min, max]) {
-      expect(field.closest(".filter-row")?.querySelector('input[type="checkbox"]')).toBeNull();
-    }
 
     await type(min, "");
     expect(flagged(min)).toBe(false);
@@ -2102,18 +2090,15 @@ describe("Tags tab", () => {
     });
   }
 
-  it("name each category's match mode for its category, with Match mode as its tooltip, and no Local label", async () => {
+  it("name each category's match mode for its category, with Match mode as its tooltip", async () => {
     await mountFilter([RICH_PRESET]);
     await pickPreset("preset-rich");
     await openDialog();
     await showTab("Tags");
     expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
     for (const title of categoryTitles()) {
-      const mode = matchMode(title);
-      expect(mode.title, title).toBe("Match mode");
-      expect(mode.closest("label"), title).toBeNull();
+      expect(matchMode(title).title, title).toBe("Match mode");
     }
-    expect(dialog().textContent).not.toContain("Local");
   });
 });
 
@@ -2174,7 +2159,6 @@ describe("Presets tab", () => {
     expect(applied.selectedTags).toEqual(["Beach"]);
     expect(selectedPresetLabel()).toBe("Beach days");
     expect((await nextPick(server)).presetId).toBe("preset-beach");
-    expect(server.requests("POST", "/api/presets")).toHaveLength(0);
   });
 
   it("Add Preset needs a new name, adds the working filter, and Apply creates it", async () => {

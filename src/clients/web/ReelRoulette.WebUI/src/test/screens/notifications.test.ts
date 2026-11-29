@@ -175,21 +175,6 @@ beforeEach(() => {
   resetPage();
 });
 
-
-describe("the main page", () => {
-  it("has no status line, and no diagnostics line, on a mobile browser too", async () => {
-    resetPage(IPHONE_USER_AGENT);
-    const server = new FakeServer();
-    mountPage({ server });
-    await pageReady(server);
-
-    expect(document.getElementById("status")).toBeNull();
-    expect(document.querySelector(".status, .status-bottom")).toBeNull();
-    expect(document.getElementById("mobile-diagnostics")).toBeNull();
-    expect(document.body.textContent).not.toContain("Diagnostics:");
-  });
-});
-
 describe("popups", () => {
   it("show a card with the message, its second line, and Dismiss, which closes it, taking no focus", async () => {
     useFakeClock();

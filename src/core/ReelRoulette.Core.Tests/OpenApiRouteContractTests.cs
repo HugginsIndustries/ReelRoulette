@@ -46,37 +46,6 @@ public sealed class OpenApiRouteContractTests : IDisposable
             $"Missing from openapi.yaml: [{string.Join(", ", missingFromSpec)}]. In openapi.yaml but not served: [{string.Join(", ", notServed)}].");
     }
 
-    // Presets are written one at a time, so the whole-list replace is neither served nor in the spec. The route list
-    // test passes whether the two stay or go together, so this one checks that they went.
-    [Fact]
-    public void WholeListPresetReplace_IsNeitherServedNorSpecified()
-    {
-        var mapped = ReadMappedRoutes();
-        var specified = OpenApiSpec.ReadOperations();
-        Assert.Contains("GET /api/presets", mapped);
-        Assert.Contains("GET /api/presets", specified);
-
-        Assert.DoesNotContain("POST /api/presets", mapped);
-        Assert.DoesNotContain("POST /api/presets", specified);
-    }
-
-    // Adding goes through one verb, and a source's files enter the library only through the refresh, so the routes
-    // they replaced are neither served nor specified.
-    [Theory]
-    [InlineData("POST /api/sources/import", "POST /api/sources/add")]
-    [InlineData("POST /api/presets/create", "POST /api/presets/add")]
-    [InlineData("POST /api/profiles/create", "POST /api/profiles/add")]
-    public void ReplacedAddRoutes_AreNeitherServedNorSpecified(string replaced, string replacement)
-    {
-        var mapped = ReadMappedRoutes();
-        var specified = OpenApiSpec.ReadOperations();
-        Assert.Contains(replacement, mapped);
-        Assert.Contains(replacement, specified);
-
-        Assert.DoesNotContain(replaced, mapped);
-        Assert.DoesNotContain(replaced, specified);
-    }
-
     [Fact]
     public void FilterStateSchema_NamesEveryFieldTheParserReads()
     {

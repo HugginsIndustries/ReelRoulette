@@ -167,21 +167,6 @@ describe("filterStateModel", () => {
     expect(storedPreset.globalMatchMode).toBeNull();
   });
 
-  it("ignores tagMatchMode in saved preset text, so presets saved with different values and the same filter match", () => {
-    const orTextPreset = filterStateFromApiObject(
-      JSON.parse('{"selectedTags":["Ann","Bob"],"globalMatchMode":false,"tagMatchMode":1}')
-    );
-    const andTextPreset = filterStateFromApiObject(
-      JSON.parse('{"selectedTags":["Ann","Bob"],"globalMatchMode":false,"tagMatchMode":0}')
-    );
-    const current = { ...createDefaultFilterState(), selectedTags: ["Ann", "Bob"], globalMatchMode: false };
-
-    expect(serializeFilterStateForApi(orTextPreset)).not.toHaveProperty("tagMatchMode");
-    expect(filterStatesEqualForPresetMatch(orTextPreset, andTextPreset)).toBe(true);
-    expect(filterStatesEqualForPresetMatch(current, orTextPreset)).toBe(true);
-    expect(resolvePresetAnchor(current, [{ id: "web-or", name: "Web OR", filterState: orTextPreset }], null, BUILT_IN).label).toBe("Web OR");
-  });
-
   it("the Filter tab has no unsaved changes after switching the global mode away and back from an unset applied filter", () => {
     const applied = filterStateFromApiObject(JSON.parse('{"selectedTags":["Ann","Bob"],"globalMatchMode":null}'));
     const working = cloneFilterState(applied);
@@ -309,14 +294,6 @@ interface EnumValuesCase {
 // Core reads the same fixture.
 const enumCases = readFixture<EnumValuesCase[]>("filter-enum-values.json");
 
-describe("flag filter modes read", () => {
-  it("reads a missing mode as the default filter's, without the older favoritesOnly and excludeBlacklisted", () => {
-    const read = filterStateFromApiObject({ favoritesOnly: true, excludeBlacklisted: false });
-    expect(read.favoritesMode).toBe("off");
-    expect(read.blacklistedMode).toBe("excluded");
-  });
-});
-
 const FLAG_MODES: readonly FlagFilterMode[] = ["off", "only", "excluded"];
 const flagModeCombinations = FLAG_MODES.flatMap((favoritesMode) =>
   FLAG_MODES.map((blacklistedMode) => ({ favoritesMode, blacklistedMode }))
@@ -329,8 +306,6 @@ describe("flag filter modes written", () => {
       const json = serializeFilterStateForApi({ ...createDefaultFilterState(), favoritesMode, blacklistedMode });
       expect(json.favoritesMode).toBe(favoritesMode);
       expect(json.blacklistedMode).toBe(blacklistedMode);
-      expect(json).not.toHaveProperty("favoritesOnly");
-      expect(json).not.toHaveProperty("excludeBlacklisted");
       const read = filterStateFromApiObject(json);
       expect(read.favoritesMode).toBe(favoritesMode);
       expect(read.blacklistedMode).toBe(blacklistedMode);

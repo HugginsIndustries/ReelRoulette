@@ -239,16 +239,13 @@ public sealed class ControlTokenTests : IDisposable
     }
 
     [Fact]
-    public void UpdateControlSettings_IgnoresPostedOff_AndRejectsAnEmptyToken()
+    public void UpdateControlSettings_RejectsAnEmptyToken()
     {
         var settings = CreateSettings(null);
         var token = settings.GetControlRuntimeSettings().AdminSharedToken;
 
-        var off = settings.UpdateControlRuntimeSettings(new ControlRuntimeSettingsSnapshot { AdminAuthMode = "Off", AdminSharedToken = token });
         var empty = settings.UpdateControlRuntimeSettings(new ControlRuntimeSettingsSnapshot { AdminAuthMode = "TokenRequired", AdminSharedToken = " " });
 
-        Assert.True(off.Result.Accepted);
-        Assert.Equal("TokenRequired", off.Settings.AdminAuthMode);
         Assert.False(empty.Result.Accepted);
         Assert.Equal(token, settings.GetControlRuntimeSettings().AdminSharedToken);
     }

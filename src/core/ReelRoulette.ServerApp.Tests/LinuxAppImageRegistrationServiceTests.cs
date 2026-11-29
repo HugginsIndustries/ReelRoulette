@@ -45,7 +45,6 @@ public sealed class LinuxAppImageRegistrationServiceTests : IDisposable
         Assert.Contains($"Exec=\"{_appImagePath}\"", desktopLines);
         Assert.Equal(File.ReadAllBytes(Path.Combine(SourceDirectory, "icon-256.png")), File.ReadAllBytes(Icon256Path));
         Assert.Equal(File.ReadAllBytes(Path.Combine(SourceDirectory, "logo-icon.svg")), File.ReadAllBytes(IconSvgPath));
-        Assert.False(File.Exists(Icon512Path));
     }
 
     [Fact]

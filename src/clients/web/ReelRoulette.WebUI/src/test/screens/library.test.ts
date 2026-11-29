@@ -583,7 +583,6 @@ describe("first page", () => {
     // The presets load once the server is ready, which it isn't until the device pairs.
     expect(server.requests("GET", "/api/presets")).toHaveLength(0);
     expect(server.logLines()).not.toContain(statusLogLine("Error loading presets: Unauthorized", null, 0));
-    expect(server.logLines()).not.toContain(statusLogLine("Ready (API offline)", null, 0));
   });
 
   it("shows a load answered with a page that isn't JSON as an unexpected response, naming its content type only in the log", async () => {
@@ -1567,9 +1566,8 @@ const SOURCES = [
 
 
 describe("controls", () => {
-  it("show Choose preset and Sort as their only dropdowns, with no randomization dropdown", async () => {
+  it("show Choose preset and Sort as their only dropdowns", async () => {
     await mountLibrary(libraryItems(3));
-    expect(document.querySelector("header")!.querySelectorAll("select")).toHaveLength(0);
     await openLibrary();
 
     expect(within(controls()).getByRole("combobox", { name: "Choose preset" })).toBe(presetSelect());
@@ -2043,7 +2041,6 @@ describe("selection", () => {
     useStylesheet();
     const { server } = await mountLibrary(libraryItems(3));
     await openLibrary();
-    expect(within(overlay()).queryByRole("button", { name: /^Select/, hidden: true })).toBeNull();
     expect(selectionBar()).toBeNull();
     expect(["item-1", "item-2", "item-3"].map((id) => currentStyle(check(id)).display)).toEqual(["none", "none", "none"]);
     expect(check("item-2").title).toBe("Select");

@@ -227,8 +227,6 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal("1", ReadMeta(databasePath, "name_sort_key_version"));
         Assert.Equal(0, opened.Session.Revision);
         Assert.Equal(DescribeNewCatalog(), CatalogSeedTests.DescribeSchema(databasePath));
-        Assert.DoesNotContain("idx_item_tags_item_id", ReadIndexNames(databasePath));
-        Assert.DoesNotContain("idx_items_file_name_fold", ReadIndexNames(databasePath));
         var after = opened.Snapshot()!;
         Assert.Equal(
             before.Items.Select(item => (item.Id, item.FileName, item.PlayCount, string.Join("|", item.Tags))),

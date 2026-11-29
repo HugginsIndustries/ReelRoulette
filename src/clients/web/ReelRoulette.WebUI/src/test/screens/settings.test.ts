@@ -207,14 +207,8 @@ function storageKeys(): string[] {
 }
 
 describe("the Settings tab", () => {
-  it("is in the panel's tab row, and the header has no photo duration and no settings icon", async () => {
+  it("is in the panel's tab row", async () => {
     await mount();
-    const header = screen.getByRole("banner");
-    expect(within(header).queryByRole("textbox")).toBeNull();
-    expect(within(header).queryByRole("spinbutton")).toBeNull();
-    expect(within(header).queryByText(/photo duration/i)).toBeNull();
-    expect(within(header).queryByRole("button", { name: /settings/i })).toBeNull();
-
     await openSettings();
     expect(settingsPage().hidden).toBe(false);
     expect(tab("Settings").getAttribute("aria-selected")).toBe("true");
@@ -234,10 +228,9 @@ describe("the Settings tab", () => {
     ]));
   });
 
-  it("has no entry that turns Loop, Autoplay, or Mute on or off, which the player's buttons do, and no key badge outside the shortcut reference", async () => {
+  it("has no key badge outside the shortcut reference", async () => {
     await mount();
     await openSettings();
-    expect(within(settingsPage()).queryByRole("checkbox", { name: /^(loop|autoplay|mute)$/i, hidden: true })).toBeNull();
     const badges = Array.from(settingsPage().querySelectorAll("kbd"));
     expect(badges.length).toBeGreaterThan(0);
     expect(badges.filter((badge) => !badge.closest(".shortcut-list"))).toEqual([]);

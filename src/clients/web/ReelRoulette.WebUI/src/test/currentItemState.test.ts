@@ -18,9 +18,7 @@ describe("currentItemState", () => {
     expect(playing.isBlacklisted).toBe(true);
   });
 
-  it("does not match the current item by path", () => {
-    const playing = current("id-upper", "/media/Clip.mp4");
-    expect(applyItemStateToCurrent(playing, { itemId: "/media/Clip.mp4", isFavorite: true })).toBe(false);
+  it("changes nothing without a current item", () => {
     expect(applyItemStateToCurrent(null, { itemId: "id-upper", isFavorite: true })).toBe(false);
   });
 });

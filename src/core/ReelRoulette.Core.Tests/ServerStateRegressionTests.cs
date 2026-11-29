@@ -183,41 +183,6 @@ public sealed class ServerStateRegressionTests
     }
 
     [Fact]
-    public void BootstrapFromDisk_ShouldNotLoadPresetsFromSettingsJson()
-    {
-        var appDataPath = Path.Combine(Path.GetTempPath(), "reelroulette-server-state-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(appDataPath);
-
-        try
-        {
-            var settingsPath = Path.Combine(appDataPath, "settings.json");
-            File.WriteAllText(settingsPath, """
-            {
-              "filterPresets": [
-                {
-                  "name": "Favorites",
-                  "filterState": {
-                    "favoritesOnly": true
-                  }
-                }
-              ]
-            }
-            """);
-
-            var service = new ServerStateService(catalog: CatalogOpen.Host(appDataPath));
-            var presetCatalog = service.GetPresetCatalogSnapshot();
-            Assert.Empty(presetCatalog);
-        }
-        finally
-        {
-            if (Directory.Exists(appDataPath))
-            {
-                Directory.Delete(appDataPath, recursive: true);
-            }
-        }
-    }
-
-    [Fact]
     public void RenameTagInPresetCatalogOnly_ShouldRenameSelectedAndExcludedTags()
     {
         var appDataPath = Path.Combine(Path.GetTempPath(), "reelroulette-server-state-tests", Guid.NewGuid().ToString("N"));

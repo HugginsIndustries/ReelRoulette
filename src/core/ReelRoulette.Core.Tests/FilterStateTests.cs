@@ -181,7 +181,7 @@ public sealed class FilterStateTests : IDisposable
         [
             ("""{"favoritesMode":"excluded"}""", ["plain"]),
             ("""{"blacklistedMode":"only"}""", ["blacklisted"]),
-            ("""{"favoritesMode":"Excluded","blacklistedMode":"OFF","favoritesOnly":true}""", ["blacklisted", "plain"])
+            ("""{"favoritesMode":"Excluded","blacklistedMode":"OFF"}""", ["blacklisted", "plain"])
         ];
 
         foreach (var (filter, ids) in cases)

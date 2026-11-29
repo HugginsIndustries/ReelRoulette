@@ -844,11 +844,9 @@ describe("opening and closing", () => {
     expect(tags.modelRequests()).toHaveLength(4);
   });
 
-  it("has Discard changes, with its tooltip and no dot, and no Refresh", async () => {
+  it("has Discard changes, with its tooltip and no dot", async () => {
     await mountTags();
     await openEditor();
-    expect(within(editor()).queryByRole("button", { name: "Refresh" })).toBeNull();
-    expect(byId("tag-editor-refresh-btn")).toBeNull();
     const discard = discardButton();
     expect([discard.title, discard.getAttribute("aria-label")]).toEqual(["Discard changes", "Discard changes"]);
     expect(discard.querySelector(".unsaved-dot")).toBeNull();
@@ -1286,12 +1284,11 @@ describe("Edit Tags", () => {
     expect(count("Mood").textContent).toBe("1");
   });
 
-  it("each chip has no Edit, nor a category's header, which has its drag handle, Uncategorized's dimmed", async () => {
+  it("each chip has only Add to item, and a category's header its drag handle and expander, Uncategorized's dimmed", async () => {
     await mountTags();
     await openEditor();
     const titles = (element: HTMLElement) => Array.from(element.querySelectorAll("button")).map((button) => button.title);
     expect(titles(chip("Alice"))).toEqual(["Add to item"]);
-    expect(within(chip("Beach")).queryByTitle("Delete tag")).toBeNull();
     expect(titles(header("Places"))).toEqual(["Drag to reorder", "Expand category"]);
     const places = handle("Places");
     expect(places.getAttribute("aria-label")).toBe("Reorder Places");
@@ -1299,9 +1296,6 @@ describe("Edit Tags", () => {
     expect(titles(header("Uncategorized"))).toEqual(["Uncategorized stays last", "Expand category"]);
     expect(handle("Uncategorized").disabled).toBe(true);
     expect(handle("Uncategorized").getAttribute("aria-label")).toBe("Uncategorized stays last");
-    for (const title of ["Move category up", "Move category down", "Delete category", "Rename category"]) {
-      expect(within(editor()).queryByTitle(title), title).toBeNull();
-    }
   });
 
   it("says there is nothing to save when categories moved back, and stays open", async () => {

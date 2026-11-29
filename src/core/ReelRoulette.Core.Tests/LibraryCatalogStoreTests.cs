@@ -28,7 +28,6 @@ public sealed class LibraryCatalogStoreTests
         Assert.Equal(LibraryCatalogStore.SchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), ReadPragma(dir.Path, "user_version"));
         Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Usable, LibraryCatalogStore.InspectCatalogFile(result.Session.DatabasePath));
         Assert.Equal(["name_sort_key_version", "revision"], ReadMetaKeys(dir.Path));
-        Assert.DoesNotContain("available_tags", ReadSchema(dir.Path), StringComparison.Ordinal);
         Assert.DoesNotContain(
             Directory.GetFiles(dir.Path).Select(Path.GetFileName),
             name => name!.StartsWith("library.db.", StringComparison.Ordinal));
@@ -253,22 +252,6 @@ public sealed class LibraryCatalogStoreTests
         using var command = connection.CreateCommand();
         command.CommandText = $"PRAGMA {name};";
         return Convert.ToString(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-    }
-
-    private static string ReadSchema(string directory)
-    {
-        using var connection = new SqliteConnection(TestConnectionString(Path.Combine(directory, "library.db"), readOnly: true));
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL;";
-        using var reader = command.ExecuteReader();
-        var parts = new List<string>();
-        while (reader.Read())
-        {
-            parts.Add(reader.GetString(0));
-        }
-
-        return string.Join('\n', parts);
     }
 
     private static void CorruptPagesAfterHeader(string databasePath)

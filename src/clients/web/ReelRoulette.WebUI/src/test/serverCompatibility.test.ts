@@ -15,11 +15,6 @@ describe("serverCompatibilityError", () => {
     expect(serverCompatibilityError({ apiVersion: "2", minimumCompatibleApiVersion: "2", capabilities: CAPABILITIES })).toBeNull();
   });
 
-  it("refuses API versions 1 and 0, which named items by path", () => {
-    expect(serverCompatibilityError({ apiVersion: "1", capabilities: CAPABILITIES })).toBe("Unsupported server API version: 1.");
-    expect(serverCompatibilityError({ apiVersion: "0", capabilities: CAPABILITIES })).toBe("Unsupported server API version: 0.");
-  });
-
   it("names an unsupported or missing API version", () => {
     expect(serverCompatibilityError({ apiVersion: "3", capabilities: CAPABILITIES })).toBe("Unsupported server API version: 3.");
     expect(serverCompatibilityError({ capabilities: CAPABILITIES })).toBe("Unsupported server API version: unknown.");

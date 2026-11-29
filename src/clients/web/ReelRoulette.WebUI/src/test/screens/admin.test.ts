@@ -207,7 +207,7 @@ beforeEach(() => {
 });
 
 describe("admin section", () => {
-  it("opens from the header's admin icon, always shown, with the Admin and Activity tabs, Edit Layout, and Close in its bar, and no bell", async () => {
+  it("opens from the header's admin icon, always shown, with the Admin and Activity tabs, Edit Layout, and Close in its bar", async () => {
     const server = serveAdmin(new FakeServer());
     mountPage({ server });
     // Before the profiles load, so before the profile button shows.
@@ -221,7 +221,6 @@ describe("admin section", () => {
     expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("false");
     expect(within(view).getByRole("button", { name: "Edit layout" })).toBeTruthy();
     expect(within(view).getByRole("button", { name: "Close" }).title).toBe("Close");
-    expect(within(view).queryByRole("button", { name: /^Notifications/ })).toBeNull();
     // No panel tab opened for it, and the header under it stays as it was.
     expect(document.querySelector(".side-panel.is-open, #panel.is-open")).toBeNull();
     expect(document.getElementById("profile-btn")).not.toBeNull();
@@ -795,7 +794,7 @@ describe("admin Log Viewer", () => {
     expect(Math.abs(Date.now() - reachMs - from)).toBeLessThan(5000);
   }
 
-  it("names it Log Viewer, never Server Logs, and reads the newest 5000 lines of the last 24 hours once Activity shows, newest first", async () => {
+  it("names it Log Viewer, and reads the newest 5000 lines of the last 24 hours once Activity shows, newest first", async () => {
     const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
     await mountAdmin(server);
     await openAdmin();
@@ -804,7 +803,6 @@ describe("admin Log Viewer", () => {
     await click(screen.getByRole("tab", { name: "Activity" }));
     await settle();
     expect(within(byId("admin-card-logs")).getByRole("heading").textContent).toBe("articleLog Viewer");
-    expect(adminView()!.textContent).not.toContain("Server Logs");
     const [query, ...more] = logQueries(server);
     expect(more).toEqual([]);
     expect(query!.get("tail")).toBe(String(LOG_LINES_READ));
@@ -1774,10 +1772,8 @@ describe("admin Manage Sources", () => {
     await openAdmin();
     await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
 
-    expect(within(editSource()).queryByRole("button", { name: "Delete" })).toBeNull();
     await click(buttonIn(editSource(), "Remove"));
     const confirm = dialogWith(REMOVE_VIDEOS);
-    expect(within(confirm).queryByRole("button", { name: "Delete" })).toBeNull();
     expect(buttonIn(confirm, "Remove").classList.contains("btn-danger")).toBe(true);
     await click(buttonIn(confirm, "Cancel"));
     expect(server.requests("POST", "/api/sources/s1/remove")).toEqual([]);

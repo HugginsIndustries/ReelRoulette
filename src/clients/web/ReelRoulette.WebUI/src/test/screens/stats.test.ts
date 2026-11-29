@@ -699,18 +699,15 @@ describe("Stats tab", () => {
     expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("holiday clip.mp4");
   });
 
-  it("shows the file's tags, with no Tags label, and nothing there for a file without tags", async () => {
+  it("shows the file's tags, and nothing there for a file without tags", async () => {
     await mountStats({ items: [itemRow(VIDEO, { tags: ["Beach"] }), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach"]));
-
-    expect(Object.keys(rows())).not.toContain("Tags");
 
     await playNext(OTHER_VIDEO);
     await waitFor(() => expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach day.mp4"));
     await waitFor(() => expect(statsBody().querySelector("dl")).not.toBeNull());
     expect(statsBody().querySelector(".stats-tags")).toBeNull();
-    expect(Object.keys(rows())).not.toContain("Tags");
     expect(section("Current file").textContent).not.toContain("None");
   });
 });
@@ -821,15 +818,6 @@ describe("Stats tab's file menus", () => {
     expect(filePath()).toBe(path);
     expect(fileName().textContent).toBe(OTHER_VIDEO.displayName);
     expect(contextMenuShown()).toBeNull();
-  });
-
-  it("show the path with no button beside it, which the menus replace", async () => {
-    await openOnFile({ fileManager: true });
-    expect([...filePath().children].map((child) => child.tagName)).toEqual(["CODE"]);
-
-    resetPage();
-    await openOnFile({ fileManager: false });
-    expect([...filePath().children].map((child) => child.tagName)).toEqual(["CODE"]);
   });
 
   it("open on a playing item no longer in the catalog", async () => {

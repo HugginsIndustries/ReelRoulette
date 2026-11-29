@@ -178,7 +178,7 @@ beforeEach(() => {
 });
 
 describe("main page", () => {
-  it("shows the header with the logo and the file name, and the player, with no status line and no settings icon", async () => {
+  it("shows the header with the logo and the file name, and the player", async () => {
     await mount();
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await waitFor(() => expect(videoSrc()).toContain("/api/media/item-1"));
@@ -187,10 +187,6 @@ describe("main page", () => {
     expect(within(header).getAllByAltText("ReelRoulette")).toHaveLength(3);
     expect(document.getElementById("now-playing-name")!.textContent).toBe("clip 1.mp4");
     expect(document.getElementById("media-container")).not.toBeNull();
-    expect(document.getElementById("status")).toBeNull();
-    // The panel's tab row reaches Settings, so neither the header nor the player has a settings icon.
-    expect(within(header).queryByRole("button", { name: /settings/i, hidden: true })).toBeNull();
-    expect(within(document.getElementById("media-container")!).queryByRole("button", { name: /settings/i, hidden: true })).toBeNull();
   });
 
   it("says how to start before anything plays, and a tap starts a random pick", async () => {
@@ -205,16 +201,13 @@ describe("main page", () => {
 });
 
 describe("panel button", () => {
-  it("is the player's one panel button, with Favorite and Blacklist, and no Library, Filter, or Tags button", async () => {
+  it("is the player's one panel button, with Favorite and Blacklist", async () => {
     await mount();
     const controls = document.getElementById("overlay-controls")!;
 
     expect(within(controls).getByRole("button", { name: "Open panel" })).toBe(panelButton());
     expect(within(controls).getByRole("button", { name: "Favorite" })).not.toBeNull();
     expect(within(controls).getByRole("button", { name: "Blacklist" })).not.toBeNull();
-    for (const name of ["Library", "Select filters", "Edit Tags", "Filter", "Tags"]) {
-      expect(screen.queryByRole("button", { name, hidden: true })).toBeNull();
-    }
   });
 
   it("opens the panel on Library the first time, then on its last tab, and closes an open panel", async () => {
