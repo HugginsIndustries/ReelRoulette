@@ -9,7 +9,7 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12t.
+- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12t.
 - **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, and tidy the code, the release workflow, and the docs. P27a, P27b, P63, P64, P65, P66, P1.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
@@ -949,6 +949,46 @@ Last milestone completed: M12o1
 #### Release checks
 
 - Manual: Every testing suite scenario shows its expected WebUI message, and resetting it leaves the WebUI connected.
+
+### M12u - Mockup Retirement
+
+- **Status**: ⏳ Planned
+- **Goal**: The design mockup is gone, and new designs are described in each milestone's plan, built straight into the app, and reviewed on the user's devices, so no second copy of the app has to be kept matching it.
+
+#### Scope
+
+- Delete `docs/mockups/reelroulette/`: its pages, its README, and `build/` with `build_pages.py`, `build_font.py`, `check.mjs`, `common.css`, `common.js`, `icons.json`, and the `*.src.html` sources.
+- `AGENTS.md` replaces its mockup rules with the new way, in the bullets on the mockup's smoke check and review, on what WebUI tests leave to the mockup, on the mockup kept matching what ships, on resolving the mockup's built pages, on the port-8000 review command, and the two allowed mockup commands:
+  - A new or changed look or behavior is described in the milestone's plan, built in the app, and reviewed in the user's spot check on main.
+  - For a big new screen, a session may make a throwaway sketch under its worktree's `artifacts/scratch/`, served on port 8000 for one review on the user's devices, never committed, and deleted once approved.
+- `CLAUDE.md`'s stop for a mockup review becomes a stop for a sketch review, and "the approved mockup" leaves the list of what settles a decision.
+- `.claude/skills/pre-release/SKILL.md` drops the mockup gap audit, `.claude/agents/implementer.md` drops "design-mockup decision lists", and `.claude/hooks/setup-worktree.sh`'s comment drops the mockup's smoke check.
+- `MILESTONES.md`'s Entry Format and template keep the Design bullet for a design doc only.
+- Every active and planned entry that leans on the mockup is reworded to the new way: its Design line, its "the mockup matches what shipped" Acceptance item with `check.mjs`, and any "mockup first" step. These are Testing Suite Overhaul, Admin Log Viewer, Auth Cutover for API and Admin, Account and Profile Picker, Desktop App Shell, WebUI Volume Boost, WebUI Tooltips, Animations, Animation Settings and More Surfaces, Extended Metadata, Player Zoom and Pan, WebUI Ratings on Tiles, and WebUI Grid Scrollbar Seek.
+- Extended Metadata's Mockup slice becomes a design step in its WebUI slice's plan.
+- `docs/checklists/testing-checklist.md`'s Release Specific mockup checks go: the mockup gap audit, the side-by-side check, and the Filter and Tags tabs looking as the mockup shows them, which is reworded to the app's own look.
+- The `CONTEXT.md` and `docs/domain-inventory.md` bullets that describe a look "as the mockup shows it" say it in words or drop the phrase.
+- `ISSUES.md`'s two notes that mention the mockup's checks and its `ValidatedField` drop those mentions.
+- Code comments and one test title that cite the mockup say what they mean without it: `statsModel.ts`, `styles.css`, `filterDialogModel.test.ts`, `pageHarness.ts`, `RandomizationTab.tsx`, `SettingsTab.tsx`, and `StatsTab.tsx`.
+
+#### Traps
+
+- Nothing in `src/`, `shared/`, `tools/`, `.github/`, or `npm run verify` reads or runs the mockup, so deleting it breaks no build, test, or CI step (measured before promotion).
+- The WebUI's icon font doesn't come from `build_font.py`, which reads the WebUI's font and writes only the mockup's `icons.json` (measured before promotion).
+- happy-dom stays: it is a WebUI devDependency that many WebUI tests use, not only the mockup's smoke check (measured before promotion).
+- The milestone checker's fixtures under `tools/scripts/tests/fixtures/milestones/` use a made-up `docs/mockups/widget/` Design line, and `check-milestones.ps1` doesn't check that a Design path exists (measured before promotion).
+- Recovery Page and Operator Retirement, Admin Refresh, Backup, and Duplicate Review, Admin Source Management, and Admin Library Catalog Transfer have their only layout reference in the mockup, which is why this milestone follows them in the Planned Releases outline (measured before promotion).
+- The mockup-create, mockup-iterate, and advisor skills live in the user's own Claude settings, outside the repo (measured before promotion).
+
+#### Acceptance
+
+- `docs/mockups/` is gone, checked by listing `docs/`.
+- `git grep -i mockup` finds nothing outside `MILESTONES-COMPLETED.md`, `CHANGELOG.md`'s released sections, the milestone checker's fixtures, and this entry, checked by that search.
+- `pwsh ./tools/scripts/check-milestones.ps1`, `npm run verify`, and `dotnet test ReelRoulette.sln` pass.
+
+#### Not included
+
+- The skills in the user's own Claude settings, outside the repo (mockup-create, mockup-iterate, and advisor), which stay as they are, since other projects use the mockup format in their early stages.
 
 ## Planned Milestones
 
