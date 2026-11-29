@@ -161,7 +161,7 @@ Last milestone completed: M12r
 | Slice | Status | Delivers |
 | --- | --- | --- |
 | Recovery page | ⏳ Planned | A minimal built-in recovery page with restart, stop, a Log Viewer, and updates, that works without the WebUI's files. |
-| Operator retirement | ⏳ Planned | `/operator` redirects to the admin section, the tray's item opens ReelRoulette, and the smoke script and the checklist's Smoke item check the admin section. |
+| Operator retirement | ⏳ Planned | The Operator page and its `/operator` route are removed, the tray's item opens ReelRoulette, and the smoke script and the checklist's Smoke item check the admin section. |
 | Always-on WebUI | ⏳ Planned | The server always serves the WebUI, and the web runtime settings' `enabled` field is gone. |
 
 #### Recovery page slice
@@ -193,7 +193,7 @@ Last milestone completed: M12r
 
 **Scope**
 
-- `/operator` redirects to the admin section.
+- The Operator page and its `/operator` route are removed from `src/core/ReelRoulette.ServerApp/Program.cs`, with no redirect.
 - The tray's Open Operator UI item becomes **Open ReelRoulette** and opens the WebUI's main page.
 - `verify-linux-packaged-server-smoke.sh` checks the recovery page and the admin section entry instead of `/operator`.
 - The testing checklist's Smoke item checks the admin section instead of the Operator page.
@@ -202,13 +202,14 @@ Last milestone completed: M12r
 **Traps**
 
 - The tray's Open Operator UI item is in `AvaloniaTrayHostUi.cs`.
+- Besides `Program.cs`, `/operator` is named by `appsettings.json`'s `OperatorUiPath` and by three tests, `LibraryUnavailableServerTests` (the library route gate leaving it open), `ReverseProxyAccessTests`, and `TrayMenuWindowTests`, which change with the route (measured before promotion).
 - `README.md` names the Operator in What This Repo Runs (among the served surfaces, and where the control token shows), Quick Start's introduction (updates from the Operator, and the Operator among what the server hosts), the Windows Quick Start's start and upgrade steps, the Linux Quick Start's upgrade step only, the HTTPS proxy section's remote connection and token steps, the Windows and Linux runtime notes on the tray and Launch Server on Startup, the packaging section's Check → Download → Apply, and the packaged server smoke's list of what it checks.
 
 **Acceptance**
 
 - The tray's Open ReelRoulette opens the WebUI's main page, checked by reading `AvaloniaTrayHostUi.cs`.
 - `README.md` no longer names the Operator, in a search of it for "operator" ignoring case.
-- `/operator` reaches the admin section, in server tests that `/operator` redirects to the admin section, and the packaged Linux server smoke passes against the recovery page.
+- The Operator page and its `/operator` route are gone from the server, checked by searching the server's code for them, and the packaged Linux server smoke passes against the recovery page.
 - `dotnet test ReelRoulette.sln` and `./tools/scripts/verify-linux-packaged-server-smoke.sh` pass.
 
 #### Always-on WebUI slice
