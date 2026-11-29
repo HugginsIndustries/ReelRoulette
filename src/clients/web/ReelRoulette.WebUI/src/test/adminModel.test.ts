@@ -8,15 +8,18 @@ import {
   libraryLine,
   osFromUserAgent,
   portProblem,
+  refreshLine,
   removeSourceMessage,
   runningForText,
   sharedTokenProblem,
   sourceName,
   sourceNameProblem,
   sourceStatsLine,
-  updateView
+  updateView,
+  wholeNumberProblem
 } from "../admin/adminModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
+import { refreshStatus } from "./refreshStatus";
 
 const installed = (phase: string, targetVersion: string | null = "0.15.1") =>
   ({ phase, runningVersion: "0.15.0", targetVersion, message: "", velopackInstalled: true }) as never;
@@ -130,6 +133,12 @@ describe("admin settings fields", () => {
     expect(portProblem("  ")).toBe(EMPTY_FIELD);
   });
 
+  it("names a setting's unit in its range message", () => {
+    expect(wholeNumberProblem("4", 5, 1440, "minutes")).toEqual({ message: "Use a whole number from 5 to 1440 minutes." });
+    expect(wholeNumberProblem("17", 1, 16)).toEqual({ message: "Use a whole number from 1 to 16." });
+    expect(wholeNumberProblem("0", 0, 365, "days")).toBeNull();
+  });
+
   it("accepts a LAN hostname of letters, digits, and hyphens that neither starts nor ends with a hyphen", () => {
     for (const value of ["reel", "Reel-Server", "a", "x".repeat(63)]) expect(hostnameProblem(value)).toBeNull();
     for (const value of ["my reel", "-reel", "reel-", "reel.local", "x".repeat(64)]) {
@@ -188,5 +197,17 @@ describe("admin sources", () => {
 
   it("asks before removing a source, saying its files stay on disk", () => {
     expect(removeSourceMessage("Videos")).toBe('Remove the source "Videos"? Its items leave the library; its files stay on disk.');
+  });
+});
+
+describe("admin Library refresh line", () => {
+  it("says no refresh has run for a run that ended without finishing or failing, as one cancelled when a source changed", () => {
+    const cancelled = refreshStatus({ runId: "run-1", startedUtc: "2026-11-28T12:00:00Z" });
+    expect(refreshLine(null, cancelled, Date.now(), false)).toBe("No refresh since the server started.");
+    expect(refreshLine(null, null, Date.now(), false)).toBe("No refresh since the server started.");
+  });
+
+  it("shows a running refresh's stage and percent alone before its stage has counted any work", () => {
+    expect(refreshLine({ stage: "Starting", percent: 0, line: null }, null, Date.now(), false)).toBe("Starting (0%)");
   });
 });

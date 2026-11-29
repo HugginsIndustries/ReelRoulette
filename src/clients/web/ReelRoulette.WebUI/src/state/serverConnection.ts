@@ -77,8 +77,8 @@ export interface ServerConnectionEvents {
   sourceRemoved: (payload: SourceRemovedPayload) => void;
   /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
   profilesChanged: (payload: ProfilesChangedPayload) => void;
-  /** A refresh run finished. Sent once per run. */
-  refreshCompleted: () => void;
+  /** A refresh run finished or failed, with its status. Sent once per run. */
+  refreshCompleted: (snapshot: RefreshStatusSnapshot) => void;
   /**
    * A refresh kept the library's items from these sources, because their folder listed no media files, by source id.
    * Sent once the run's source stage has finished, or the run has stopped, and again only when a run's list changes.
@@ -617,7 +617,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
           const completedRunId = newRefreshCompletionRunId(snapshot, lastAppliedRefreshRunId);
           if (completedRunId) {
             lastAppliedRefreshRunId = completedRunId;
-            emit("refreshCompleted");
+            emit("refreshCompleted", snapshot);
           }
           const keptSources = settledKeptSources(snapshot);
           const keptKey = JSON.stringify([snapshot.runId ?? null, keptSources.map((kept) => kept.sourceId)]);

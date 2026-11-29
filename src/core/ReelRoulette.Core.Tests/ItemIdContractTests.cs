@@ -469,11 +469,14 @@ public sealed class ItemIdContractTests : IDisposable
     [Fact]
     public void DuplicateApplyFailure_CarriesTheItemId()
     {
+        // The kept file is on disk, so apply reaches the missing copy rather than leaving the group as it is.
+        var keepPath = Path.Combine(_tempDir, "keep.mp4");
+        File.WriteAllText(keepPath, "keep");
         CatalogSeed.Write(
             _tempDir,
             items:
             [
-                new SeedItem("item-keep", Path.Combine(_tempDir, "keep.mp4")),
+                new SeedItem("item-keep", keepPath),
                 new SeedItem("item-gone", Path.Combine(_tempDir, "gone.mp4"))
             ]);
         var operations = CreateOperations(CatalogOpen.Host(_tempDir));

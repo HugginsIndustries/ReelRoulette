@@ -6,7 +6,7 @@ import { unauthorizedLogText } from "../api/serverRequest";
 import { createDialogs, DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
-import { createFileLocation } from "../library/fileLocation";
+import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
 import { createNotificationMenus, type NotificationMenus } from "../notifications/notificationMenus";
 import { createNotifications, type Notifications } from "../notifications/notifications";
@@ -101,6 +101,8 @@ export interface AppServices {
   contextMenu: ContextMenu;
   /** Copies text from a menu item and says so in a popup, as the menus' Copy items do. */
   copyText: CopyText;
+  /** A file's Copy name, Copy path, and Show in File Manager menu items, as the library's menus and duplicate review use them. */
+  fileLocation: FileLocation;
   /** The menus on the playing item: the player's picture's, the header's now-playing name's, and the Stats tab's. */
   playingMenus: PlayingItemMenus;
   /** The menus on tags: the Tags tab's tags' and categories', and the Stats tab's tags'. */
@@ -376,6 +378,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     notifications,
     contextMenu,
     copyText,
+    fileLocation,
     playingMenus,
     tagMenus,
     filterMenus,

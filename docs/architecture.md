@@ -79,7 +79,7 @@ flowchart LR
 - WebUI Auto Tag's matching runs only on the server: a tag matches a file whose name, or path inside its source, contains the tag's name.
   - The web client sends `scanFullLibrary` and applies selected suggestions via API without client-local tag-matching authority.
 - Auto-tag scan and duplicate scan read catalog rows: a full-library scan reads every item, and any other scan reads enabled sources.
-- Duplicate groups are ready fingerprints, and duplicate apply deletes the other files and catalog rows and leaves the kept item.
+- Duplicate groups are ready fingerprints, and duplicate apply deletes the other files and catalog rows and leaves the kept item, never deleting the kept file's path or any copy of a group whose kept file is gone.
 - WebUI Library tab grid lays out its own justified rows (`libraryGridLayout.ts`) and scrolls them virtually, a row at a time.
   - Browse is `POST /api/library/query`, in 200-item pages, and a reload of the loaded window is one request for up to 10,000 tiles.
   - Tile JPEGs load from `GET /api/thumbnail/{itemId}` using that page's thumbnail fields, with the page's thumbnail version in the URL so the browser caches each JPEG until it is written again.
@@ -153,7 +153,7 @@ Control-plane endpoints under `/control/*` provide:
 - testing mode and fault simulation controls,
 - server log retrieval for diagnostics.
 
-- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, settings, and testing, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, and the source routes and `POST /api/refresh/start` for its Sources card, and also owns no domain logic.
+- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, settings, and testing, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, the source routes and `POST /api/refresh/start` for its Sources card, the refresh status and settings and `POST /api/playback/clear-stats` for Library refresh, the backup settings for Backups, and the duplicate scan and apply for Duplicates, and also owns no domain logic.
   - It opens behind `GET /control/access`, asking for the control token from another machine, and reads the server's status while it shows.
 - The server's built-in recovery page, `/recovery`, restarts and stops the server, shows the newest lines of `last.log`, and applies updates through the same control routes when the WebUI's files are missing or broken, and also owns no domain logic.
   - It loads none of the WebUI's files: the server builds the WebUI's stylesheet and the logo into it.

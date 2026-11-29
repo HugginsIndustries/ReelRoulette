@@ -6,6 +6,8 @@ import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } fro
 import { autoScrollStep, dragStarts, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, TestingCard, WebAccessCard, type CardRef } from "./AdminCards";
+import { BackupsCard, DuplicatesCard, RefreshCard } from "./AdminLibraryCards";
+import { DuplicateReview } from "./DuplicateReview";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { LogViewer } from "./LogViewer";
@@ -31,17 +33,19 @@ export function Admin() {
 
 /**
  * Its bar has the Admin and Activity tabs, the Admin tab's Edit Layout, and Close, which takes focus as it opens.
- * Escape and Android's back gesture close it as Close does. Both tabs stay rendered, so a tab switch keeps what a
- * card's fields hold.
+ * Escape and Android's back gesture close it as Close does, or go back from duplicate review, which takes the place of
+ * the bar and both tabs while it shows. Both tabs stay rendered, so a tab switch or a review keeps what a card's fields
+ * hold.
  */
 function AdminView() {
   const { admin } = useApp();
   const close = useRef<HTMLButtonElement>(null);
   const page = admin.page.value;
   const editing = admin.layout.editing.value;
+  const review = admin.duplicates.groups.value;
   return (
-    <Dialog id="admin" class="page-overlay" onCancel={() => admin.close()} initialFocus={close} backdropCancels={false}>
-      <div class="admin-bar">
+    <Dialog id="admin" class="page-overlay" onCancel={() => (review ? admin.duplicates.close() : admin.close())} initialFocus={close} backdropCancels={false}>
+      <div class="admin-bar" hidden={review !== null}>
         <TextTabs<AdminPage> tabs={PAGES} active={page} label="Admin pages" class="admin-tabs" onShow={(next) => admin.showPage(next)} />
         <span class="admin-bar-space" />
         {page === "admin" ? (
@@ -60,8 +64,9 @@ function AdminView() {
           <Icon name="close" />
         </button>
       </div>
-      <AdminTab shown={page === "admin"} />
-      <ActivityTab shown={page === "activity"} />
+      <AdminTab shown={page === "admin" && review === null} />
+      <ActivityTab shown={page === "activity" && review === null} />
+      {review ? <DuplicateReview groups={review} /> : null}
       <Popups host="admin" />
     </Dialog>
   );
@@ -99,7 +104,10 @@ function AdminTab({ shown }: { shown: boolean }) {
           <ServerCard cardRef={cardLayout.card("server")} />
           <WebAccessCard cardRef={cardLayout.card("web")} />
           <ControlCard cardRef={cardLayout.card("control")} />
+          <RefreshCard cardRef={cardLayout.card("refresh")} />
+          <BackupsCard cardRef={cardLayout.card("backups")} />
           <SourcesCard cardRef={cardLayout.card("sources")} resizable={editing} />
+          <DuplicatesCard cardRef={cardLayout.card("duplicates")} />
           <TestingCard cardRef={cardLayout.card("testing")} resizable={editing} />
           <div class="drop-spot" ref={cardLayout.dropSpot} hidden></div>
         </div>

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
@@ -138,6 +139,46 @@ public sealed class OpenApiRouteContractTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(
             OpenApiSpec.SerializeAsServer(settings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest { ForceRescanLoudness = true })),
             "RefreshSettingsSnapshot");
+    }
+
+    [Fact]
+    public void DuplicateScan_ResponseMatchesSpec()
+    {
+        Directory.CreateDirectory(_tempDir);
+        CatalogSeed.Write(
+            _tempDir,
+            items:
+            [
+                new SeedItem("rated", Path.Combine(_tempDir, "rated.mp4"))
+                {
+                    Fingerprint = "fp-same",
+                    FingerprintStatus = 1,
+                    RatingHalfStars = 4,
+                    LastWriteTimeUtc = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc),
+                    FileSizeBytes = 1234,
+                    Tags = ["One"]
+                },
+                new SeedItem("plain", Path.Combine(_tempDir, "plain.mp4")) { Fingerprint = "fp-same", FingerprintStatus = 1 }
+            ]);
+        var operations = new LibraryOperationsService(
+            LibraryCatalogHost.Open(_tempDir),
+            NullLogger<LibraryOperationsService>.Instance,
+            _tempDir);
+
+        var response = operations.ScanDuplicates(new DuplicateScanRequest());
+
+        var group = Assert.Single(response.Groups);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "DuplicateScanResponse");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(group), "DuplicateGroupResponse");
+        // Every field, the optional ones included, for a file that has them all.
+        OpenApiSpec.AssertMatchesSchema(
+            OpenApiSpec.SerializeAsServer(Assert.Single(group.Items, item => item.ItemId == "rated")),
+            "DuplicateGroupItemResponse");
+        // Only the required fields for a file with no rating, date, or size.
+        var plain = OpenApiSpec.SerializeAsServer(Assert.Single(group.Items, item => item.ItemId == "plain"));
+        Assert.Equal(
+            OpenApiSpec.ReadSchemaRequired("DuplicateGroupItemResponse"),
+            new SortedSet<string>(plain.EnumerateObject().Select(property => property.Name), StringComparer.Ordinal));
     }
 
     // A settings save may send any of its section's fields and needs none, so each request schema names the snapshot's

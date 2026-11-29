@@ -54,7 +54,13 @@ public static class LibraryCatalogBackup
 
     public static void TryCreate(string databasePath, string appDataDirectory, ILogger logger)
     {
-        _ = CreateBackup(databasePath, appDataDirectory, logger);
+        TryCreate(databasePath, appDataDirectory, logger, TimeProvider.System);
+    }
+
+    /// <summary>Takes the clock that names the new backup and dates the backups daily retention keeps.</summary>
+    internal static void TryCreate(string databasePath, string appDataDirectory, ILogger logger, TimeProvider timeProvider)
+    {
+        _ = CreateBackup(databasePath, appDataDirectory, logger, timeProvider);
     }
 
     private static void ConsiderStart(string databasePath, Schedule schedule)
@@ -100,7 +106,7 @@ public static class LibraryCatalogBackup
 
     private static void RunAttempt(string databasePath, string appDataDirectory, ILogger logger)
     {
-        var result = CreateBackup(databasePath, appDataDirectory, logger);
+        var result = CreateBackup(databasePath, appDataDirectory, logger, TimeProvider.System);
         lock (ScheduleGate)
         {
             var schedule = Get(databasePath);
@@ -122,7 +128,7 @@ public static class LibraryCatalogBackup
         }
     }
 
-    private static BackupResult CreateBackup(string databasePath, string appDataDirectory, ILogger logger)
+    private static BackupResult CreateBackup(string databasePath, string appDataDirectory, ILogger logger, TimeProvider timeProvider)
     {
         try
         {
@@ -158,7 +164,7 @@ public static class LibraryCatalogBackup
                 if (existing.Count > 0)
                 {
                     var newestUtc = BackupFileNaming.GetFileOrderingUtcTimestamp(existing[^1]);
-                    if (DateTime.UtcNow - newestUtc < gap)
+                    if (timeProvider.GetUtcNow().UtcDateTime - newestUtc < gap)
                     {
                         blocked = true;
                         snapshotNewest = newestUtc;
@@ -168,16 +174,11 @@ public static class LibraryCatalogBackup
 
                 if (!blocked)
                 {
-                    var backupPath = Path.Combine(backupDirectory, LibraryCatalogStore.BackupFilePrefix + BackupFileNaming.FormatNowForBackupSuffix());
+                    var backupPath = Path.Combine(
+                        backupDirectory,
+                        LibraryCatalogStore.BackupFilePrefix + BackupFileNaming.FormatForBackupSuffix(timeProvider.GetLocalNow()));
                     LibraryCatalogStore.WriteCheckpoint(databasePath, backupPath);
-                    existing = ListCatalogBackups(backupDirectory);
-                    while (existing.Count > Math.Max(1, settings.NumberOfBackups))
-                    {
-                        var oldest = existing[0];
-                        existing.RemoveAt(0);
-                        DeleteCheckpoint(oldest.FullName);
-                    }
-
+                    existing = Rotate(backupDirectory, settings, timeProvider);
                     snapshotNewest = existing.Count == 0
                         ? null
                         : BackupFileNaming.GetFileOrderingUtcTimestamp(existing[^1]);
@@ -408,15 +409,18 @@ public static class LibraryCatalogBackup
         }
     }
 
-    private static (bool Enabled, int MinimumBackupGapMinutes, int NumberOfBackups) ReadSettings(string appDataDirectory)
+    internal readonly record struct BackupSettings(bool Enabled, int MinimumBackupGapMinutes, int NumberOfBackups, int DailyBackupDays);
+
+    private static readonly BackupSettings DefaultSettings = new(Enabled: true, MinimumBackupGapMinutes: 360, NumberOfBackups: 8, DailyBackupDays: 0);
+
+    /// <summary>The backup settings saved in core-settings.json, each one missing or unreadable taking its default.</summary>
+    internal static BackupSettings ReadSettings(string appDataDirectory)
     {
-        var enabled = true;
-        var gap = 360;
-        var count = 8;
+        var settings = DefaultSettings;
         var path = Path.Combine(appDataDirectory, "core-settings.json");
         if (!File.Exists(path))
         {
-            return (enabled, gap, count);
+            return settings;
         }
 
         try
@@ -425,43 +429,134 @@ public static class LibraryCatalogBackup
             if (!document.RootElement.TryGetProperty("backup", out var backup) ||
                 backup.ValueKind != JsonValueKind.Object)
             {
-                return (enabled, gap, count);
+                return settings;
             }
 
             if (backup.TryGetProperty("enabled", out var enabledValue) &&
                 enabledValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
             {
-                enabled = enabledValue.GetBoolean();
+                settings = settings with { Enabled = enabledValue.GetBoolean() };
             }
 
-            if (backup.TryGetProperty("minimumBackupGapMinutes", out var gapValue) &&
-                gapValue.TryGetInt32(out var gapMinutes))
+            if (TryReadInt(backup, "minimumBackupGapMinutes", out var gapMinutes))
             {
-                gap = Math.Clamp(gapMinutes, 1, 10080);
+                settings = settings with { MinimumBackupGapMinutes = Math.Clamp(gapMinutes, 1, 10080) };
             }
 
-            if (backup.TryGetProperty("numberOfBackups", out var countValue) &&
-                countValue.TryGetInt32(out var backups))
+            if (TryReadInt(backup, "numberOfBackups", out var backups))
             {
-                count = Math.Clamp(backups, 1, 100);
+                settings = settings with { NumberOfBackups = Math.Clamp(backups, 1, 100) };
+            }
+
+            if (TryReadInt(backup, "dailyBackupDays", out var days))
+            {
+                settings = settings with { DailyBackupDays = Math.Clamp(days, 0, 365) };
             }
         }
         catch (JsonException)
         {
-            return (true, 360, 8);
+            return DefaultSettings;
         }
 
-        return (enabled, gap, count);
+        return settings;
+    }
+
+    private static bool TryReadInt(JsonElement section, string name, out int value)
+    {
+        value = 0;
+        return section.TryGetProperty(name, out var element) &&
+               element.ValueKind == JsonValueKind.Number &&
+               element.TryGetInt32(out value);
+    }
+
+    /// <summary>
+    /// Trims the backups after a new one is written. Only valid current-version backups count toward the limit, which
+    /// keeps the newest of them. With daily retention on, the newest current- or older-version backup of each date in
+    /// its window is kept too, and every other current- or older-version backup goes. Newer-version backups, files that
+    /// are not a catalog, and files that cannot be read are never touched.
+    /// </summary>
+    private static List<FileInfo> Rotate(string backupDirectory, BackupSettings settings, TimeProvider timeProvider)
+    {
+        var limit = Math.Max(1, settings.NumberOfBackups);
+        if (settings.DailyBackupDays <= 0)
+        {
+            var existing = ListCatalogBackups(backupDirectory);
+            while (existing.Count > limit)
+            {
+                var oldest = existing[0];
+                existing.RemoveAt(0);
+                DeleteCheckpoint(oldest.FullName);
+            }
+
+            return existing;
+        }
+
+        var backups = ListBackups(backupDirectory)
+            .Where(backup => backup.Inspection is LibraryCatalogStore.CatalogFileInspection.Usable or LibraryCatalogStore.CatalogFileInspection.Older)
+            .ToList();
+        var current = backups
+            .Where(backup => backup.Inspection == LibraryCatalogStore.CatalogFileInspection.Usable)
+            .Select(backup => backup.File)
+            .ToList();
+        var keep = new HashSet<string>(current.TakeLast(limit).Select(file => file.FullName), StringComparer.Ordinal);
+
+        var zone = timeProvider.LocalTimeZone;
+        var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+        var firstDay = today.AddDays(-(settings.DailyBackupDays - 1));
+        var newestOfEachDate = backups
+            .Select(backup => (backup.File, When: GetBackupInstant(backup.File)))
+            .GroupBy(backup => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(backup.When, zone).DateTime))
+            .Where(date => date.Key >= firstDay && date.Key <= today)
+            .Select(date => date
+                .OrderByDescending(backup => backup.When)
+                .ThenByDescending(backup => backup.File.Name, StringComparer.Ordinal)
+                .First()
+                .File);
+        foreach (var file in newestOfEachDate)
+        {
+            keep.Add(file.FullName);
+        }
+
+        foreach (var backup in backups.Where(backup => !keep.Contains(backup.File.FullName)))
+        {
+            DeleteCheckpoint(backup.File.FullName);
+        }
+
+        return current.Where(file => keep.Contains(file.FullName)).ToList();
+    }
+
+    /// <summary>
+    /// When a backup was written: the instant its name records, which survives copying the backups folder, or its file
+    /// time where the name doesn't hold one.
+    /// </summary>
+    private static DateTimeOffset GetBackupInstant(FileInfo file)
+    {
+        if (file.Name.StartsWith(LibraryCatalogStore.BackupFilePrefix, StringComparison.Ordinal) &&
+            BackupFileNaming.TryParseBackupSuffix(file.Name[LibraryCatalogStore.BackupFilePrefix.Length..], out var named))
+        {
+            return named;
+        }
+
+        return new DateTimeOffset(DateTime.SpecifyKind(BackupFileNaming.GetFileOrderingUtcTimestamp(file), DateTimeKind.Utc));
     }
 
     /// <summary>
     /// Valid current-version catalog backups, oldest first. Only these count toward the backup limit
-    /// and gap, and only these are trimmed. Backups at another schema version, files that are not a
+    /// and gap, and only these are trimmed by the limit. Backups at another schema version, files that are not a
     /// catalog, and files that cannot be read stay where they are.
     /// </summary>
     private static List<FileInfo> ListCatalogBackups(string backupDirectory)
     {
-        var current = new List<FileInfo>();
+        return ListBackups(backupDirectory)
+            .Where(backup => backup.Inspection == LibraryCatalogStore.CatalogFileInspection.Usable)
+            .Select(backup => backup.File)
+            .ToList();
+    }
+
+    /// <summary>Every file named as a catalog backup, sidecars aside, with what it holds, oldest first.</summary>
+    private static List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> ListBackups(string backupDirectory)
+    {
+        var backups = new List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)>();
         foreach (var path in Directory.GetFiles(backupDirectory, LibraryCatalogStore.BackupFilePrefix + "*"))
         {
             if (IsSidecar(path))
@@ -469,14 +564,11 @@ public static class LibraryCatalogBackup
                 continue;
             }
 
-            if (LibraryCatalogStore.InspectCatalogFile(path) == LibraryCatalogStore.CatalogFileInspection.Usable)
-            {
-                current.Add(new FileInfo(path));
-            }
+            backups.Add((new FileInfo(path), LibraryCatalogStore.InspectCatalogFile(path)));
         }
 
-        return current
-            .OrderBy(BackupFileNaming.GetFileOrderingUtcTimestamp)
+        return backups
+            .OrderBy(backup => BackupFileNaming.GetFileOrderingUtcTimestamp(backup.File))
             .ToList();
     }
 

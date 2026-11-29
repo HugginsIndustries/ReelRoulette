@@ -2385,6 +2385,7 @@ html.theme-light .panel {
 .card-subhead { margin: 14px 0 6px; }
 .card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .card-row + .card-row, .card-status + .card-row, .card-fill + .card-row, .card-fill + .setting { margin-top: 8px; }
+.card-row + .setting { margin-top: 12px; }
 .card-row-tight { flex-wrap: nowrap; gap: 4px; }
 .card-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .card.is-sized { display: flex; flex-direction: column; }
@@ -2411,11 +2412,32 @@ html.theme-light .panel {
 /* Admin, over the whole page as Auto Tag is (`.page-overlay`). Its bar has the Admin and Activity tabs, the Admin tab's
    Edit Layout, and Close. */
 .admin-bar { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.admin-bar[hidden] { display: none; }
 .admin-tabs { display: flex; gap: 4px; }
 .admin-bar-space { flex: 1 1 auto; }
 .admin-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .admin-page[hidden] { display: none; }
 .admin-body { flex: 1; min-height: 0; overflow: auto; padding: 2px; }
+/* Duplicate review, in place of admin's bar and tabs: its own bar, the groups, and a footer. */
+.admin-review { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.admin-review-title { margin: 0; font-size: 1.15rem; flex: 1 1 auto; }
+.admin-review-count { font-size: 0.9rem; color: var(--muted-fg); padding-right: 8px; }
+.review-group { border: 1px solid var(--surface-border); border-radius: 8px; padding: 10px; margin-bottom: 12px; background: var(--surface-raised); }
+.review-group h4 { margin: 0 0 8px; font-size: 0.95rem; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.review-group h4 label, .review-meta label { display: flex; gap: 6px; align-items: center; min-height: 32px; font-weight: normal; font-size: 0.9rem; }
+.review-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+/* A file's card, outlined green while kept and red, its thumbnail dimmed, while its group keeps another file. */
+.review-file { border: 2px solid var(--surface-border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.review-file.is-kept { border-color: var(--lime-green); }
+.review-file.is-deleted { border-color: var(--error); }
+.review-file.is-deleted .review-art { opacity: 0.45; }
+.review-art { aspect-ratio: 16 / 9; background: var(--surface); }
+.review-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.review-meta { padding: 6px 8px; font-size: 0.82rem; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.review-name { font-weight: 600; overflow-wrap: anywhere; }
+.review-detail { color: var(--muted-fg); overflow-wrap: anywhere; }
+.review-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--surface-border); flex: 0 0 auto; }
+.review-summary { flex: 1 1 200px; min-width: 0; }
 /* The Admin tab's cards in columns, which the page places as their sizes change. */
 .admin-grid { position: relative; }
 .admin-grid > .card { position: absolute; left: 0; top: 0; width: 100%; }

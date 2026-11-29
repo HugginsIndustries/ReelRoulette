@@ -27,18 +27,18 @@ describe("admin layout", () => {
   });
 
   it("places Sources, in a layout saved before it, after the card before it in the default order, at its default height", () => {
-    const { layout } = setup({ columns: [["server", "web"], ["control", "testing"]], heights: { testing: 22 } });
-    expect(layout.columns.value).toEqual([["server", "web"], ["control", "sources", "testing"]]);
+    const { layout } = setup({ columns: [["server", "web"], ["control", "refresh", "backups", "duplicates", "testing"]], heights: { testing: 22 } });
+    expect(layout.columns.value).toEqual([["server", "web"], ["control", "refresh", "backups", "sources", "duplicates", "testing"]]);
     expect(layout.heights.value).toEqual({ sources: 25, testing: 22 });
   });
 
   it("keeps the columns and heights it saves on the device, which the next page load reads", () => {
     const { storage, device, dialogs, layout } = setup();
-    layout.save([["web", "server"], ["control", "sources", "testing"]], { sources: 25, testing: 22 });
-    expect(JSON.parse(storage.values.get(KEY)!)).toEqual({ columns: [["web", "server"], ["control", "sources", "testing"]], heights: { sources: 25, testing: 22 } });
+    layout.save([["web", "server"], ["control", "refresh", "backups", "sources", "duplicates", "testing"]], { sources: 25, testing: 22 });
+    expect(JSON.parse(storage.values.get(KEY)!)).toEqual({ columns: [["web", "server"], ["control", "refresh", "backups", "sources", "duplicates", "testing"]], heights: { sources: 25, testing: 22 } });
 
     const again = createAdminLayout({ device, dialogs });
-    expect(again.columns.value).toEqual([["web", "server"], ["control", "sources", "testing"]]);
+    expect(again.columns.value).toEqual([["web", "server"], ["control", "refresh", "backups", "sources", "duplicates", "testing"]]);
     expect(again.heights.value).toEqual({ sources: 25, testing: 22 });
   });
 
@@ -56,9 +56,9 @@ describe("admin layout", () => {
   });
 
   it("keeps the layout when Reset Layout is cancelled", async () => {
-    const { layout } = setup({ columns: [["server", "web", "control", "sources", "testing"]] }, false);
+    const { layout } = setup({ columns: [["server", "web", "control", "refresh", "backups", "sources", "duplicates", "testing"]] }, false);
     await layout.reset();
-    expect(layout.columns.value).toEqual([["server", "web", "control", "sources", "testing"]]);
+    expect(layout.columns.value).toEqual([["server", "web", "control", "refresh", "backups", "sources", "duplicates", "testing"]]);
   });
 
   it("goes with Reset this device's settings", async () => {

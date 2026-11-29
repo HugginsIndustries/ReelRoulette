@@ -124,7 +124,8 @@ public sealed class CoreSettingsService
             {
                 Enabled = _backupSettings.Enabled,
                 MinimumBackupGapMinutes = _backupSettings.MinimumBackupGapMinutes,
-                NumberOfBackups = _backupSettings.NumberOfBackups
+                NumberOfBackups = _backupSettings.NumberOfBackups,
+                DailyBackupDays = _backupSettings.DailyBackupDays
             };
         }
     }
@@ -143,6 +144,11 @@ public sealed class CoreSettingsService
             if (request.NumberOfBackups is { } count)
             {
                 _backupSettings.NumberOfBackups = Math.Clamp(count, 1, 100);
+            }
+
+            if (request.DailyBackupDays is { } days)
+            {
+                _backupSettings.DailyBackupDays = Math.Clamp(days, 0, 365);
             }
 
             PersistSettings();
@@ -282,7 +288,8 @@ public sealed class CoreSettingsService
         {
             Enabled = options.BackupEnabled,
             MinimumBackupGapMinutes = Math.Clamp(options.MinimumBackupGapMinutes, 1, 10080),
-            NumberOfBackups = Math.Clamp(options.NumberOfBackups, 1, 100)
+            NumberOfBackups = Math.Clamp(options.NumberOfBackups, 1, 100),
+            DailyBackupDays = Math.Clamp(options.DailyBackupDays, 0, 365)
         };
         var webRuntime = new WebRuntimeSettingsSnapshot();
         var controlRuntime = new ControlRuntimeSettingsSnapshot
@@ -319,6 +326,7 @@ public sealed class CoreSettingsService
                     backup.Enabled = parsed.Backup.Enabled;
                     backup.MinimumBackupGapMinutes = Math.Clamp(parsed.Backup.MinimumBackupGapMinutes, 1, 10080);
                     backup.NumberOfBackups = Math.Clamp(parsed.Backup.NumberOfBackups, 1, 100);
+                    backup.DailyBackupDays = Math.Clamp(parsed.Backup.DailyBackupDays, 0, 365);
                 }
 
                 if (parsed.WebRuntime != null)
@@ -432,7 +440,8 @@ public sealed class CoreSettingsService
                 backup.ValueKind != JsonValueKind.Object ||
                 !HasObjectProperty(backup, "enabled") ||
                 !HasObjectProperty(backup, "minimumBackupGapMinutes") ||
-                !HasObjectProperty(backup, "numberOfBackups"))
+                !HasObjectProperty(backup, "numberOfBackups") ||
+                !HasObjectProperty(backup, "dailyBackupDays"))
             {
                 return true;
             }

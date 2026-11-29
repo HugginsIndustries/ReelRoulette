@@ -1,8 +1,15 @@
+import { refreshOutcome, type RefreshProgress } from "../events/refreshStatusProjection";
+import { noLibraryText } from "../state/lastingStates";
 import { countText } from "../text/countText";
 import { clockText, whenText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
 
+type RefreshStatusSnapshot = components["schemas"]["RefreshStatusSnapshot"];
+type RefreshSettingsSnapshot = components["schemas"]["RefreshSettingsSnapshot"];
+type RefreshSettingsUpdateRequest = components["schemas"]["RefreshSettingsUpdateRequest"];
+type BackupSettingsSnapshot = components["schemas"]["BackupSettingsSnapshot"];
+type BackupSettingsUpdateRequest = components["schemas"]["BackupSettingsUpdateRequest"];
 type ServerUpdateStatusResponse = components["schemas"]["ServerUpdateStatusResponse"];
 type ServerUpdatePhase = components["schemas"]["ServerUpdatePhase"];
 type SseClientInfoSnapshot = components["schemas"]["SseClientInfoSnapshot"];
@@ -108,13 +115,134 @@ export function libraryLine(state: LibraryState, stats: LibraryStatsResponse | n
   return `${stats.global.totalMedia.toLocaleString()} ${stats.global.totalMedia === 1 ? "item" : "items"} in ${sources} ${sources === 1 ? "source" : "sources"}`;
 }
 
+// ---- Library refresh ----
+
+/** Why Refresh Now and Refresh Sources can't be used while a refresh runs, which they would only cancel and start again. */
+export const REFRESH_RUNNING_REASON = "A refresh is running.";
+
+/** The Library refresh card's line before the server's first refresh since it started, which it keeps only in memory. */
+export const NO_REFRESH_YET = "No refresh since the server started.";
+
+/** The question Clear All Playback Stats… asks first. */
+export const CLEAR_ALL_STATS_MESSAGE = "Clear the playback stats of every item in the library? Plays and last played go back to none.";
+
+/**
+ * Why a refresh can't be started now, by Refresh Now or Refresh Sources: without a library, or while one runs. Null
+ * while it can.
+ */
+export function refreshStartReason(noLibrary: boolean, running: boolean): string | null {
+  return noLibrary ? noLibraryText(null) : running ? REFRESH_RUNNING_REASON : null;
+}
+
+/**
+ * The Library refresh card's line: a running refresh's stage, percent, and progress line, as the player's indicator and
+ * the bell's Now word them; otherwise how the last refresh ended, with its time as the bell shows times, from `last`,
+ * the server's status of its last run; or that there has been none since the server started.
+ */
+export function refreshLine(progress: RefreshProgress | null, last: RefreshStatusSnapshot | null, nowMs: number, seconds: boolean): string {
+  if (progress) return `${progress.stage} (${progress.percent}%)${progress.line ? ` · ${progress.line}` : ""}`;
+  const outcome = last ? refreshOutcome(last) : null;
+  if (!last?.completedUtc || !outcome || outcome.result === "idle") return NO_REFRESH_YET;
+  const when = whenText(Date.parse(last.completedUtc), nowMs, seconds);
+  return outcome.result === "failed" ? `Last refresh failed ${when} · ${outcome.stage} failed.` : `Last refresh finished ${when} · ${outcome.summary}`;
+}
+
+/** The refresh settings as the Library refresh card's fields hold them, the numbers as typed. */
+export interface RefreshValues {
+  autoRefresh: boolean;
+  interval: string;
+  rescanLoudness: boolean;
+  rescanDuration: boolean;
+  parallelism: string;
+}
+
+export function refreshValues(settings: RefreshSettingsSnapshot): RefreshValues {
+  return {
+    autoRefresh: settings.autoRefreshEnabled,
+    interval: String(settings.autoRefreshIntervalMinutes),
+    rescanLoudness: settings.forceRescanLoudness,
+    rescanDuration: settings.forceRescanDuration,
+    parallelism: String(settings.fingerprintScanMaxDegreeOfParallelism)
+  };
+}
+
+/** The interval of automatic refreshes, in minutes, within the range the server clamps it to. */
+export function refreshIntervalProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 5, 1440, "minutes");
+}
+
+/** How many files the fingerprint scan hashes at once, within the range the server clamps it to. */
+export function parallelismProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 1, 16);
+}
+
+/**
+ * The refresh settings save for `values`: only the fields whose value differs from the settings as loaded, so a save
+ * leaves every other field as the server has it. The numbers are whole, as the fields' checks require before a save.
+ */
+export function refreshSettingsChanges(loaded: RefreshSettingsSnapshot, values: RefreshValues): RefreshSettingsUpdateRequest {
+  const changes: RefreshSettingsUpdateRequest = {};
+  const interval = Number(values.interval.trim());
+  const parallelism = Number(values.parallelism.trim());
+  if (values.autoRefresh !== loaded.autoRefreshEnabled) changes.autoRefreshEnabled = values.autoRefresh;
+  if (interval !== loaded.autoRefreshIntervalMinutes) changes.autoRefreshIntervalMinutes = interval;
+  if (values.rescanLoudness !== loaded.forceRescanLoudness) changes.forceRescanLoudness = values.rescanLoudness;
+  if (values.rescanDuration !== loaded.forceRescanDuration) changes.forceRescanDuration = values.rescanDuration;
+  if (parallelism !== loaded.fingerprintScanMaxDegreeOfParallelism) changes.fingerprintScanMaxDegreeOfParallelism = parallelism;
+  return changes;
+}
+
+// ---- Backups ----
+
+/** The backup settings as the Backups card's fields hold them, the numbers as typed. */
+export interface BackupValues {
+  enabled: boolean;
+  gap: string;
+  count: string;
+  dailyDays: string;
+}
+
+export function backupValues(settings: BackupSettingsSnapshot): BackupValues {
+  return {
+    enabled: settings.enabled,
+    gap: String(settings.minimumBackupGapMinutes),
+    count: String(settings.numberOfBackups),
+    dailyDays: String(settings.dailyBackupDays)
+  };
+}
+
+/** The time between backups, in minutes, within the range the server clamps it to. */
+export function backupGapProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 1, 10080, "minutes");
+}
+
+/** How many backups of each kind the server keeps, within the range it clamps to. */
+export function backupCountProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 1, 100);
+}
+
+/** The days of daily backups kept, within the range the server clamps to, where 0 turns daily retention off. */
+export function dailyBackupDaysProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 0, 365, "days");
+}
+
+/** The backup settings save for `values`: only the fields whose value differs from the settings as loaded. */
+export function backupSettingsChanges(loaded: BackupSettingsSnapshot, values: BackupValues): BackupSettingsUpdateRequest {
+  const changes: BackupSettingsUpdateRequest = {};
+  const gap = Number(values.gap.trim());
+  const count = Number(values.count.trim());
+  const dailyDays = Number(values.dailyDays.trim());
+  if (values.enabled !== loaded.enabled) changes.enabled = values.enabled;
+  if (gap !== loaded.minimumBackupGapMinutes) changes.minimumBackupGapMinutes = gap;
+  if (count !== loaded.numberOfBackups) changes.numberOfBackups = count;
+  if (dailyDays !== loaded.dailyBackupDays) changes.dailyBackupDays = dailyDays;
+  return changes;
+}
+
 // ---- Sources ----
 
 /** How long the path typed in Add a folder on the server rests before the server checks it. */
 export const SOURCE_PATH_CHECK_MS = 300;
-
-/** Why Refresh Sources can't be used while a refresh runs, which it would only cancel and start again. */
-export const REFRESH_RUNNING_REASON = "A refresh is running.";
 
 /** A source's name: the one stored, or, as the server sends when none is, its folder's. */
 export function sourceName(source: Pick<SourceStatsResponse, "displayName" | "rootPath">): string {
@@ -196,12 +324,20 @@ export function eventLine(entry: ApiEventTelemetryEntry): string {
 
 // ---- Settings fields: the values each accepts ----
 
-/** The port: a whole number from 1024 to 65535, since a server not run as root can't listen below 1024. */
-export function portProblem(value: string): FieldProblem | null {
+/**
+ * A whole number from `min` to `max`, as the server's settings clamp them, with `unit` named in the message, such as
+ * "Use a whole number from 5 to 1440 minutes.". An empty field disables Save without a flag.
+ */
+export function wholeNumberProblem(value: string, min: number, max: number, unit?: string): FieldProblem | null {
   const text = value.trim();
   if (!text) return EMPTY_FIELD;
-  const port = Number(text);
-  return /^\d+$/.test(text) && port >= 1024 && port <= 65535 ? null : { message: "Use a whole number from 1024 to 65535." };
+  const number = Number(text);
+  return /^\d+$/.test(text) && number >= min && number <= max ? null : { message: `Use a whole number from ${min} to ${max}${unit ? ` ${unit}` : ""}.` };
+}
+
+/** The port: a whole number from 1024 to 65535, since a server not run as root can't listen below 1024. */
+export function portProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 1024, 65535);
 }
 
 /** The LAN hostname, advertised as `{name}.local`: letters, digits, and hyphens, up to 63, not starting or ending with a hyphen. */

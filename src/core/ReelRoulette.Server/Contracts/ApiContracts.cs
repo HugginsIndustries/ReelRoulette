@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ReelRoulette.Server.Contracts;
 
@@ -609,6 +610,9 @@ public sealed class BackupSettingsSnapshot
     public bool Enabled { get; set; } = true;
     public int MinimumBackupGapMinutes { get; set; } = 360;
     public int NumberOfBackups { get; set; } = 8;
+
+    /// <summary>The days of daily catalog backups kept, one per date, on top of the count limit; 0 turns this off.</summary>
+    public int DailyBackupDays { get; set; }
 }
 
 /// <summary>A backup settings save: each field left out or null keeps its stored value.</summary>
@@ -617,6 +621,7 @@ public sealed class BackupSettingsUpdateRequest
     public bool? Enabled { get; set; }
     public int? MinimumBackupGapMinutes { get; set; }
     public int? NumberOfBackups { get; set; }
+    public int? DailyBackupDays { get; set; }
 }
 
 public sealed class WebRuntimeSettingsSnapshot
@@ -1086,8 +1091,21 @@ public sealed class DuplicateGroupItemResponse
     public bool IsFavorite { get; set; }
     public bool IsBlacklisted { get; set; }
     public int PlayCount { get; set; }
-    public int TagCount { get; set; }
-    public DateTime? LastWriteTimeUtc { get; set; }
+
+    /// <summary>The item's tag names, in name order, ignoring case.</summary>
+    public List<string> Tags { get; set; } = [];
+
+    /// <summary>The rating in stars, left out for an unrated item.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Rating { get; set; }
+
+    /// <summary>The file's modified time, which the app calls its date created, left out when the catalog has none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? DateCreatedUtc { get; set; }
+
+    /// <summary>The file's size in bytes, left out when the catalog has none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? FileSizeBytes { get; set; }
 }
 
 public sealed class DuplicateApplyRequest

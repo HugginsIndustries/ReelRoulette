@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Storage;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Services;
 using Xunit;
@@ -1196,13 +1197,17 @@ public sealed class LibraryOperationsServiceTests
         }
     }
 
-    [Fact]
-    public void Rotation_KeepsOtherVersionAndUnrecognizedBackups_AndDoesNotCountThem()
+    // Daily retention left out of the settings, as in a file an older version saved, or set to 0 keeps the count limit's
+    // rotation alone.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public void Rotation_KeepsOtherVersionAndUnrecognizedBackups_AndDoesNotCountThem(int? dailyBackupDays)
     {
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 2);
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 2, dailyBackupDays);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var oldest = SeedBackup(backupDir, "library.db.backup.current-oldest", LibraryCatalogStore.SchemaVersion, DateTime.UtcNow.AddHours(-5));
@@ -1232,6 +1237,269 @@ public sealed class LibraryOperationsServiceTests
             {
                 Directory.Delete(appDataRoot, recursive: true);
             }
+        }
+    }
+
+    // With a count limit of 2 and 3 days, the two newest current-version backups stay, and so does the newest backup of
+    // each of the last 3 dates, today included.
+    [Fact]
+    public void Rotation_WithDailyRetention_KeepsTheCountLimitAndTheNewestBackupOfEachDateInTheWindow()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 2, dailyBackupDays: 3);
+            CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
+            var backupDir = Path.Combine(appDataRoot, "backups");
+            var current = LibraryCatalogStore.SchemaVersion;
+            var beforeWindow = SeedNamedBackup(backupDir, current, June(11, 10));
+            var dayBeforeWindow = SeedNamedBackup(backupDir, current, June(12, 22));
+            var firstDayEarly = SeedNamedBackup(backupDir, current, June(13, 8));
+            var firstDayLate = SeedNamedBackup(backupDir, current, June(13, 20));
+            var secondDayEarly = SeedNamedBackup(backupDir, current, June(14, 9));
+            var secondDayLate = SeedNamedBackup(backupDir, current, June(14, 15));
+            var todayEarly = SeedNamedBackup(backupDir, current, June(15, 6));
+            var todayLater = SeedNamedBackup(backupDir, current, June(15, 10));
+
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+
+            // The new backup is today's newest, so the next newest stays only for the count limit.
+            Assert.Equal(
+                new[] { WrittenBackup(backupDir), todayLater, secondDayLate, firstDayLate }.Order(StringComparer.Ordinal),
+                ListCatalogBackupFiles(backupDir).Order(StringComparer.Ordinal));
+            Assert.All(
+                [beforeWindow, dayBeforeWindow, firstDayEarly, secondDayEarly, todayEarly],
+                path => Assert.False(File.Exists(path)));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    // Older-version backups don't count toward the limit, but each is kept while it is its date's newest backup in the
+    // window, and goes once its date leaves the window.
+    [Fact]
+    public void Rotation_WithDailyRetention_AgesOutOlderVersionBackups()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 3);
+            CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
+            var backupDir = Path.Combine(appDataRoot, "backups");
+            var current = LibraryCatalogStore.SchemaVersion;
+            var older = LibraryCatalogStore.SchemaVersion - 1;
+            var oldest = LibraryCatalogStore.OldestUpgradableSchemaVersion;
+            var olderLongAgo = SeedNamedBackup(backupDir, oldest, June(10, 9));
+            var olderDayBeforeWindow = SeedNamedBackup(backupDir, older, June(12, 23, 59));
+            var currentFirstDay = SeedNamedBackup(backupDir, current, June(13, 8));
+            var olderFirstDay = SeedNamedBackup(backupDir, older, June(13, 9));
+            var olderSecondDay = SeedNamedBackup(backupDir, oldest, June(14, 8));
+            var currentSecondDay = SeedNamedBackup(backupDir, current, June(14, 9));
+            Assert.All(
+                [olderLongAgo, olderDayBeforeWindow, olderFirstDay, olderSecondDay],
+                path => Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Older, LibraryCatalogStore.InspectCatalogFile(path)));
+
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+
+            Assert.Equal(
+                new[] { WrittenBackup(backupDir), olderFirstDay, currentSecondDay }.Order(StringComparer.Ordinal),
+                ListCatalogBackupFiles(backupDir).Order(StringComparer.Ordinal));
+            Assert.All(
+                [olderLongAgo, olderDayBeforeWindow, currentFirstDay, olderSecondDay],
+                path => Assert.False(File.Exists(path)));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    // Each is dated before the window, so daily retention would take it if it handled it.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void Rotation_LeavesNewerVersionUnreadableAndUnrecognizedFilesByteIdentical(int dailyBackupDays)
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays);
+            CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
+            var backupDir = Path.Combine(appDataRoot, "backups");
+            var newer = SeedNamedBackup(backupDir, LibraryCatalogStore.SchemaVersion + 1, June(1, 9));
+            var belowOldestUpgradable = SeedNamedBackup(backupDir, LibraryCatalogStore.OldestUpgradableSchemaVersion - 1, June(2, 9));
+            var notADatabase = Path.Combine(backupDir, "library.db.backup." + BackupFileNaming.FormatForBackupSuffix(June(3, 9)));
+            File.WriteAllText(notADatabase, "not a database");
+            SetBackupTimestampUtc(notADatabase, June(3, 9).UtcDateTime);
+            var partial = Path.Combine(backupDir, "library.db.backup.partial");
+            File.WriteAllText(partial, "not a database");
+            SetBackupTimestampUtc(partial, June(3, 10).UtcDateTime);
+            var unrelated = Path.Combine(backupDir, "notes.txt");
+            File.WriteAllText(unrelated, "kept by hand");
+            SetBackupTimestampUtc(unrelated, June(3, 11).UtcDateTime);
+            var trimmed = SeedNamedBackup(backupDir, LibraryCatalogStore.SchemaVersion, June(4, 9));
+            List<string> untouched = [newer, belowOldestUpgradable, notADatabase, partial, unrelated];
+            string? unreadable = null;
+            if ((OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) && !FilePermissions.AreIgnored)
+            {
+                unreadable = SeedNamedBackup(backupDir, LibraryCatalogStore.SchemaVersion, June(5, 9));
+                untouched.Add(unreadable);
+            }
+
+            var before = SnapshotFiles(untouched);
+            if (unreadable != null && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(unreadable, UnixFileMode.None);
+                Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Unavailable, LibraryCatalogStore.InspectCatalogFile(unreadable));
+            }
+
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+
+            if (unreadable != null && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            Assert.Equal(before, SnapshotFiles(untouched));
+            Assert.False(File.Exists(trimmed));
+            Assert.True(File.Exists(WrittenBackup(backupDir)));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    // A backup named for 23:30 at UTC-8 on the 14th was written at 07:30 UTC on the 15th, so in a UTC zone it is one of
+    // the 15th's backups, behind the one just written, and the 14th's newest is the one named for 20:00 UTC.
+    [Fact]
+    public void Rotation_WithDailyRetention_DatesABackupByTheInstantItsNameRecords()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
+            CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
+            var backupDir = Path.Combine(appDataRoot, "backups");
+            var current = LibraryCatalogStore.SchemaVersion;
+
+            // Both copied on the 15th, so their file times would put them on the same date.
+            var copiedAt = June(15, 8).UtcDateTime;
+            var lateEveningAtUtcMinus8 = SeedNamedBackup(
+                backupDir,
+                current,
+                new DateTimeOffset(2025, 6, 14, 23, 30, 0, TimeSpan.FromHours(-8)),
+                copiedAt);
+            var eveningAtUtc = SeedNamedBackup(backupDir, current, June(14, 20), copiedAt);
+
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+
+            Assert.Equal(
+                new[] { WrittenBackup(backupDir), eveningAtUtc }.Order(StringComparer.Ordinal),
+                ListCatalogBackupFiles(backupDir).Order(StringComparer.Ordinal));
+            Assert.False(File.Exists(lateEveningAtUtcMinus8));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    // In a zone five hours behind UTC, a backup named for 03:00 UTC on the 15th was written late on the 14th there.
+    [Fact]
+    public void Rotation_WithDailyRetention_DatesABackupInTheServersTimeZone()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
+            CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
+            var backupDir = Path.Combine(appDataRoot, "backups");
+            var current = LibraryCatalogStore.SchemaVersion;
+            var fiveHoursBehind = TimeSpan.FromHours(-5);
+            var copiedAt = June(15, 8).UtcDateTime;
+            var earlyUtcOnThe15th = SeedNamedBackup(backupDir, current, June(15, 3), copiedAt);
+            var eveningLocalOnThe14th = SeedNamedBackup(backupDir, current, new DateTimeOffset(2025, 6, 14, 20, 0, 0, fiveHoursBehind), copiedAt);
+            var clock = new TestClock(new DateTimeOffset(2025, 6, 15, 12, 0, 0, fiveHoursBehind), TestClock.FiveHoursBehindUtc);
+
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, clock);
+
+            var written = Path.Combine(backupDir, "library.db.backup.2025-06-15_12-00-00_m0500");
+            Assert.Equal(
+                new[] { written, earlyUtcOnThe15th }.Order(StringComparer.Ordinal),
+                ListCatalogBackupFiles(backupDir).Order(StringComparer.Ordinal));
+            Assert.False(File.Exists(eveningLocalOnThe14th));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    [Fact]
+    public void Rotation_WithDailyRetention_DatesABackupWithoutATimeInItsNameByItsFileTime()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
+            CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
+            var backupDir = Path.Combine(appDataRoot, "backups");
+            var current = LibraryCatalogStore.SchemaVersion;
+            var yesterday = SeedBackup(backupDir, "library.db.backup.copied-yesterday", current, June(14, 10).UtcDateTime);
+            var beforeWindow = SeedBackup(backupDir, "library.db.backup.copied-earlier", current, June(13, 10).UtcDateTime);
+
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+
+            Assert.Equal(
+                new[] { WrittenBackup(backupDir), yesterday }.Order(StringComparer.Ordinal),
+                ListCatalogBackupFiles(backupDir).Order(StringComparer.Ordinal));
+            Assert.False(File.Exists(beforeWindow));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData(7, 7)]
+    [InlineData(400, 365)]
+    [InlineData(-1, 0)]
+    public void ReadSettings_ReadsTheDailyBackupDays_ClampedAndZeroWhenMissing(int? saved, int expected)
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 3, saved);
+
+            var settings = LibraryCatalogBackup.ReadSettings(appDataRoot);
+
+            Assert.Equal(expected, settings.DailyBackupDays);
+            Assert.Equal(3, settings.NumberOfBackups);
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    [Fact]
+    public void ReadSettings_TurnsDailyRetentionOff_WhenTheFileCannotBeParsed()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            File.WriteAllText(Path.Combine(appDataRoot, "core-settings.json"), """{"backup": {"dailyBackupDays": 30""");
+
+            Assert.Equal(0, LibraryCatalogBackup.ReadSettings(appDataRoot).DailyBackupDays);
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
         }
     }
 
@@ -1375,7 +1643,7 @@ public sealed class LibraryOperationsServiceTests
             Assert.Equal(1, response.RemovedFromLibrary);
             var failure = Assert.Single(response.Failures);
             Assert.Equal(missingPath, failure.FullPath);
-            Assert.Equal("File not found", failure.Reason);
+            Assert.Equal("The file isn't on disk.", failure.Reason);
             Assert.False(File.Exists(removePath));
             Assert.True(File.Exists(keepPath));
 
@@ -1578,6 +1846,160 @@ public sealed class LibraryOperationsServiceTests
     }
 
     [Fact]
+    public void ApplyDuplicateSelection_NeverDeletesTheKeptFilesPath()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            var mediaDir = Path.Combine(appDataRoot, "media");
+            Directory.CreateDirectory(mediaDir);
+            var keepPath = Path.Combine(mediaDir, "clip.mp4");
+            var copyPath = Path.Combine(mediaDir, "copy.mp4");
+            File.WriteAllText(keepPath, "keep");
+            File.WriteAllText(copyPath, "copy");
+
+            // Overlapping sources give one file two rows; a path differing only in case is the same file where the
+            // file system ignores case.
+            CatalogSeed.Write(
+                appDataRoot,
+                items:
+                [
+                    new SeedItem("keep", keepPath),
+                    new SeedItem("same", keepPath),
+                    new SeedItem("upper", Path.Combine(mediaDir, "CLIP.MP4")),
+                    new SeedItem("copy", copyPath)
+                ]);
+
+            var host = LibraryCatalogHost.Open(appDataRoot);
+            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var response = service.ApplyDuplicateSelection(new DuplicateApplyRequest
+            {
+                Selections = [new DuplicateApplySelection { KeepItemId = "keep", ItemIds = ["keep", "same", "upper", "copy"] }]
+            }, out var removedItemIds);
+
+            Assert.True(File.Exists(keepPath));
+            Assert.False(File.Exists(copyPath));
+            Assert.Equal(["copy"], removedItemIds);
+            Assert.Equal((1, 1), (response.DeletedOnDisk, response.RemovedFromLibrary));
+            Assert.Equal(["same", "upper"], response.Failures.Select(failure => failure.ItemId).Order(StringComparer.Ordinal).ToArray());
+            Assert.All(response.Failures, failure => Assert.Equal("It is the same file as the one to keep.", failure.Reason));
+            Assert.NotNull(host.Session.ReadItemState("same"));
+            Assert.NotNull(host.Session.ReadItemState("upper"));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    [Fact]
+    public void ApplyDuplicateSelection_DeletesNothingInAGroupWhoseKeptFileIsGone()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            var mediaDir = Path.Combine(appDataRoot, "media");
+            Directory.CreateDirectory(mediaDir);
+            var copyA = Path.Combine(mediaDir, "copy-a.mp4");
+            var copyB = Path.Combine(mediaDir, "copy-b.mp4");
+            var otherKeep = Path.Combine(mediaDir, "other-keep.mp4");
+            var otherCopy = Path.Combine(mediaDir, "other-copy.mp4");
+            foreach (var path in new[] { copyA, copyB, otherKeep, otherCopy })
+            {
+                File.WriteAllText(path, Path.GetFileName(path));
+            }
+
+            CatalogSeed.Write(
+                appDataRoot,
+                items:
+                [
+                    new SeedItem("gone-keep", Path.Combine(mediaDir, "moved-away.mp4")),
+                    new SeedItem("copy-a", copyA),
+                    new SeedItem("copy-b", copyB),
+                    new SeedItem("other-keep", otherKeep),
+                    new SeedItem("other-copy", otherCopy)
+                ]);
+
+            var host = LibraryCatalogHost.Open(appDataRoot);
+            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var response = service.ApplyDuplicateSelection(new DuplicateApplyRequest
+            {
+                Selections =
+                [
+                    new DuplicateApplySelection { KeepItemId = "gone-keep", ItemIds = ["gone-keep", "copy-a", "copy-b"] },
+                    new DuplicateApplySelection { KeepItemId = "other-keep", ItemIds = ["other-keep", "other-copy"] }
+                ]
+            }, out var removedItemIds);
+
+            Assert.True(File.Exists(copyA));
+            Assert.True(File.Exists(copyB));
+            Assert.Equal(["other-copy"], removedItemIds);
+            Assert.False(File.Exists(otherCopy));
+            Assert.Equal(["copy-a", "copy-b"], response.Failures.Select(failure => failure.ItemId).Order(StringComparer.Ordinal).ToArray());
+            Assert.All(
+                response.Failures,
+                failure => Assert.Equal("The file to keep isn't on disk or can't be read, so this group was left as it is.", failure.Reason));
+            Assert.NotNull(host.Session.ReadItemState("copy-a"));
+            Assert.NotNull(host.Session.ReadItemState("copy-b"));
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    [Fact]
+    public void ScanDuplicates_SendsEachFilesRatingDateCreatedSizeAndTags()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            var written = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+            CatalogSeed.Write(
+                appDataRoot,
+                items:
+                [
+                    Item("rated", "/media/rated.mp4", "fp-same", 1) with
+                    {
+                        RatingHalfStars = 7,
+                        LastWriteTimeUtc = written,
+                        FileSizeBytes = 5_000_000_000,
+                        Tags = ["beta", "Gamma", "alpha"]
+                    },
+                    Item("plain", "/media/plain.mp4", "fp-same", 1)
+                ]);
+
+            var host = LibraryCatalogHost.Open(appDataRoot);
+            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var response = service.ScanDuplicates(new DuplicateScanRequest());
+
+            var group = Assert.Single(response.Groups);
+            var rated = Assert.Single(group.Items, item => item.ItemId == "rated");
+            Assert.Equal(3.5, rated.Rating);
+            Assert.Equal(written, rated.DateCreatedUtc);
+            Assert.Equal(5_000_000_000, rated.FileSizeBytes);
+            Assert.Equal(["alpha", "beta", "Gamma"], rated.Tags);
+            var plain = Assert.Single(group.Items, item => item.ItemId == "plain");
+            Assert.Empty(plain.Tags);
+
+            var json = OpenApiSpec.SerializeAsServer(response).GetProperty("groups")[0].GetProperty("items");
+            var ratedJson = json.EnumerateArray().Single(item => item.GetProperty("itemId").GetString() == "rated");
+            Assert.Equal(3.5, ratedJson.GetProperty("rating").GetDouble());
+            Assert.Equal(written, ratedJson.GetProperty("dateCreatedUtc").GetDateTime().ToUniversalTime());
+            Assert.Equal(5_000_000_000, ratedJson.GetProperty("fileSizeBytes").GetInt64());
+            var plainJson = json.EnumerateArray().Single(item => item.GetProperty("itemId").GetString() == "plain");
+            Assert.False(plainJson.TryGetProperty("rating", out _));
+            Assert.False(plainJson.TryGetProperty("dateCreatedUtc", out _));
+            Assert.False(plainJson.TryGetProperty("fileSizeBytes", out _));
+            Assert.Equal(0, plainJson.GetProperty("tags").GetArrayLength());
+        }
+        finally
+        {
+            Cleanup(appDataRoot);
+        }
+    }
+
+    [Fact]
     public void ScanDuplicates_HonorsIntegerFingerprintStatus()
     {
         var appDataRoot = CreateTempAppDataRoot();
@@ -1614,7 +2036,7 @@ public sealed class LibraryOperationsServiceTests
             var ready = group.Items[0];
             Assert.True(ready.IsFavorite);
             Assert.Equal(4, ready.PlayCount);
-            Assert.Equal(2, ready.TagCount);
+            Assert.Equal(["One", "Two"], ready.Tags);
         }
         finally
         {
@@ -1745,15 +2167,17 @@ public sealed class LibraryOperationsServiceTests
         return LibraryCatalogStore.Read(opened.Session.DatabasePath);
     }
 
-    private static void SeedCoreSettings(string appDataRoot, bool enabled, int minimumGapMinutes, int numberOfBackups)
+    /// <summary>Saves backup settings, with the days of daily backups only when <paramref name="dailyBackupDays"/> is set.</summary>
+    private static void SeedCoreSettings(string appDataRoot, bool enabled, int minimumGapMinutes, int numberOfBackups, int? dailyBackupDays = null)
     {
         var coreSettingsPath = Path.Combine(appDataRoot, "core-settings.json");
+        var days = dailyBackupDays is { } value ? $",\n    \"dailyBackupDays\": {value}" : string.Empty;
         File.WriteAllText(coreSettingsPath, $$"""
 {
   "backup": {
     "enabled": {{enabled.ToString().ToLowerInvariant()}},
     "minimumBackupGapMinutes": {{minimumGapMinutes}},
-    "numberOfBackups": {{numberOfBackups}}
+    "numberOfBackups": {{numberOfBackups}}{{days}}
   }
 }
 """);
@@ -1789,6 +2213,37 @@ public sealed class LibraryOperationsServiceTests
         File.WriteAllText(junk, "not a database");
         SetBackupTimestampUtc(junk, recentUtc);
         return [newer, schema2, older, junk];
+    }
+
+    /// <summary>A moment on a June day in UTC, for naming backups around <see cref="RotationClock"/>.</summary>
+    private static DateTimeOffset June(int day, int hour, int minute = 0)
+    {
+        return new DateTimeOffset(2025, 6, day, hour, minute, 0, TimeSpan.Zero);
+    }
+
+    /// <summary>Noon UTC on June 15, in a UTC zone, so the window of daily backups ends on the 15th.</summary>
+    private static TestClock RotationClock()
+    {
+        return new TestClock(June(15, 12));
+    }
+
+    /// <summary>The backup a copy at <see cref="RotationClock"/>'s time writes.</summary>
+    private static string WrittenBackup(string backupDir)
+    {
+        return Path.Combine(backupDir, "library.db.backup.2025-06-15_12-00-00_p0000");
+    }
+
+    /// <summary>
+    /// A backup named as the server names one written at <paramref name="named"/>, with that file time unless
+    /// <paramref name="fileTimeUtc"/> gives another, as copying the backups folder would.
+    /// </summary>
+    private static string SeedNamedBackup(string backupDir, int userVersion, DateTimeOffset named, DateTime? fileTimeUtc = null)
+    {
+        return SeedBackup(
+            backupDir,
+            "library.db.backup." + BackupFileNaming.FormatForBackupSuffix(named),
+            userVersion,
+            fileTimeUtc ?? named.UtcDateTime);
     }
 
     private static Dictionary<string, string> SnapshotFiles(IEnumerable<string> paths)

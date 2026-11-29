@@ -9,7 +9,8 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
-import { removeSourceMessage, sourceName, updateView, type TestingFlag } from "./adminModel";
+import { CLEAR_ALL_STATS_MESSAGE, removeSourceMessage, sourceName, updateView, type TestingFlag } from "./adminModel";
+import { createDuplicateReview, type DuplicateReview } from "./duplicateReview";
 import { createLogViewer, type LogViewer } from "./logViewer";
 
 type Schemas = components["schemas"];
@@ -28,6 +29,12 @@ type RestartResponse = Schemas["RestartResponse"];
 type SourceStatsResponse = Schemas["SourceStatsResponse"];
 type SourceResponse = Schemas["SourceResponse"];
 type SourcePathCheckResponse = Schemas["SourcePathCheckResponse"];
+type RefreshStatusSnapshot = Schemas["RefreshStatusSnapshot"];
+type RefreshSettingsSnapshot = Schemas["RefreshSettingsSnapshot"];
+type RefreshSettingsUpdateRequest = Schemas["RefreshSettingsUpdateRequest"];
+type BackupSettingsSnapshot = Schemas["BackupSettingsSnapshot"];
+type BackupSettingsUpdateRequest = Schemas["BackupSettingsUpdateRequest"];
+type ClearPlaybackStatsResponse = Schemas["ClearPlaybackStatsResponse"];
 
 export type AdminPage = "admin" | "activity";
 
@@ -41,6 +48,13 @@ export interface AdminData {
   testing: OperatorTestingStateSnapshot | null;
   /** The library's totals, which name no profile, so they cover every source; null without a library. */
   library: LibraryStatsResponse | null;
+  /**
+   * The server's status of its last refresh run, as admin opened or as the last run since then finished or failed; null
+   * without a library. A running refresh's progress comes from the store, as the player's indicator shows it.
+   */
+  refresh: RefreshStatusSnapshot | null;
+  refreshSettings: RefreshSettingsSnapshot | null;
+  backup: BackupSettingsSnapshot | null;
 }
 
 export interface WebAccessValues {
@@ -85,12 +99,14 @@ export interface Admin {
   readonly layout: AdminLayout;
   /** The Activity tab's Log Viewer, which reads the log while that tab shows. */
   readonly logViewer: LogViewer;
+  /** The Duplicates card's scan and the review it opens over admin's contents. */
+  readonly duplicates: DuplicateReview;
   /**
    * Opens admin: on the server machine or with a control session at once, and otherwise once the control-token prompt
    * accepts the token; nothing shows before.
    */
   show(): Promise<void>;
-  /** Back to the player, ending Edit Layout. A download under way goes on. */
+  /** Back to the player, ending Edit Layout and duplicate review. A download under way goes on. */
   close(): void;
   showPage(page: AdminPage): void;
   /** Refresh Status: reads the server's status, its update status, and the library's totals again. */
@@ -116,8 +132,14 @@ export interface Admin {
   setSourceEnabled(source: SourceStatsResponse, enabled: boolean): Promise<void>;
   /** Asks first, then removes a source, its files staying on disk, answering whether it was removed. */
   removeSource(source: SourceStatsResponse): Promise<boolean>;
-  /** Refresh Sources: starts a refresh of every source, which the player's indicator and the bell show. */
-  refreshSources(): Promise<void>;
+  /** Refresh Now and Refresh Sources: starts a refresh of every source, which the player's indicator and the bell show. */
+  startRefresh(): Promise<void>;
+  /** Saves the refresh settings `changes` names, the server keeping the rest, answering whether they were saved. */
+  saveRefreshSettings(changes: RefreshSettingsUpdateRequest): Promise<boolean>;
+  /** Clear All Playback Stats…: asks first, then clears every item's plays and last played. */
+  clearAllPlaybackStats(): Promise<void>;
+  /** Saves the backup settings `changes` names, the server keeping the rest, answering whether they were saved. */
+  saveBackupSettings(changes: BackupSettingsUpdateRequest): Promise<boolean>;
 }
 
 export interface AdminOptions {
@@ -136,11 +158,23 @@ export const STATUS_POLL_MS = 3000;
 export const UPDATE_POLL_MS = 15000;
 
 const OPEN_FAILED = "Opening admin failed";
-/** Changes to the sources, made here or by another admin, and finished refreshes, which change the sources' totals. */
-const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = ["sourceAdded", "sourceRenamed", "sourceStateChanged", "sourceRemoved", "refreshCompleted"];
+/**
+ * What changes the sources' totals: changes to the sources, made here or by another admin, finished refreshes, and files
+ * deleted here or on another device, by delete files or duplicate apply, or the resync the server sends in place of a
+ * removal past 1,000 items.
+ */
+const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
+  "sourceAdded",
+  "sourceRenamed",
+  "sourceStateChanged",
+  "sourceRemoved",
+  "refreshCompleted",
+  "itemsRemoved",
+  "resyncRequired"
+];
 /** What enabling, disabling, and removing a source pop up after their acknowledgment. */
 const EVERYWHERE = "ReelRoulette updates the library everywhere it's open.";
-const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, testing: null, library: null };
+const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, testing: null, library: null, refresh: null, refreshSettings: null, backup: null };
 
 export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection }: AdminOptions): Admin {
   const control = createControlRequests(api);
@@ -155,6 +189,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   let timers: ReturnType<typeof setInterval>[] = [];
   let regaining = false;
   const logViewer = createLogViewer({ control, failed });
+  const duplicates = createDuplicateReview({ control, dialogs, device, done, failed });
 
   /** The Log Viewer reads the log while admin shows its Activity tab, and not while it asks for the token again. */
   function syncLogViewer(): void {
@@ -206,9 +241,9 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       const hadLibrary = data.peek().status?.libraryState === "ready";
       set({ status });
       if (status.libraryState !== "ready") {
-        set({ library: null });
+        set({ library: null, refresh: null });
       } else if (!hadLibrary || !quiet) {
-        await loadLibrary();
+        await Promise.all([loadLibrary(), loadRefresh()]);
       }
     } catch (error) {
       failed(OPEN_FAILED, error, quiet);
@@ -224,12 +259,45 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     }
   }
 
-  // While admin shows with a library, the Sources card follows the sources' changes and finished refreshes.
+  async function loadRefresh(): Promise<void> {
+    try {
+      set({ refresh: await control.get<RefreshStatusSnapshot>("/api/refresh/status") });
+    } catch (error) {
+      // The Library refresh card's line says no refresh has run until one finishes.
+      failed(OPEN_FAILED, error, true);
+    }
+  }
+
+  async function loadRefreshSettings(quiet: boolean): Promise<void> {
+    try {
+      set({ refreshSettings: await control.get<RefreshSettingsSnapshot>("/api/refresh/settings") });
+    } catch (error) {
+      failed(OPEN_FAILED, error, quiet);
+    }
+  }
+
+  async function loadBackupSettings(): Promise<void> {
+    try {
+      set({ backup: await control.get<BackupSettingsSnapshot>("/api/backup/settings") });
+    } catch (error) {
+      failed(OPEN_FAILED, error);
+    }
+  }
+
+  // While admin shows with a library, the Server and Sources cards follow the changes to the sources' totals.
   for (const event of SOURCE_EVENTS) {
     connection.on(event, () => {
       if (open.peek() && data.peek().status?.libraryState === "ready") void loadLibrary();
     });
   }
+
+  // A finished or failed refresh is the Library refresh card's last refresh, and it may have cleared a forced rescan,
+  // which the server does once that stage ends, so the settings are read again.
+  connection.on("refreshCompleted", (snapshot) => {
+    if (!open.peek()) return;
+    set({ refresh: snapshot });
+    void loadRefreshSettings(true);
+  });
 
   /**
    * Sends a change to a source and pops up `text`, answering whether it was made. Either way the library's totals are
@@ -286,7 +354,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   }
 
   async function loadAll(): Promise<void> {
-    await Promise.all([loadStatus(false), loadUpdate(false), loadSettings(), loadTesting()]);
+    await Promise.all([loadStatus(false), loadUpdate(false), loadSettings(), loadRefreshSettings(false), loadBackupSettings(), loadTesting()]);
   }
 
   function startPolling(): void {
@@ -304,6 +372,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     stopPolling();
     batch(() => {
       layout.setEditing(false);
+      duplicates.close();
       open.value = false;
     });
     syncLogViewer();
@@ -319,6 +388,21 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     } catch (error) {
       failed(what, error);
       return null;
+    }
+  }
+
+  /**
+   * Saves a settings card's changed fields, the route keeping the rest, takes the server's answer as `key`, and pops up
+   * `text`, answering whether they were saved.
+   */
+  async function saveSettings(key: "refreshSettings" | "backup", path: string, changes: unknown, what: string, text: string): Promise<boolean> {
+    try {
+      set({ [key]: await control.post<AdminData[typeof key]>(path, changes) });
+      done(text);
+      return true;
+    } catch (error) {
+      failed(what, error);
+      return false;
     }
   }
 
@@ -341,6 +425,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     testingRevision,
     layout,
     logViewer,
+    duplicates,
 
     async show() {
       if (open.peek()) return;
@@ -536,12 +621,27 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       return confirmed && (await sourceChange(source, "remove", undefined, "Removing the source failed", `Source removed. ${EVERYWHERE}`));
     },
 
-    async refreshSources() {
+    async startRefresh() {
       try {
         await control.post("/api/refresh/start");
       } catch (error) {
         failed("Refreshing the library failed", error);
       }
-    }
+    },
+
+    saveRefreshSettings: (changes) => saveSettings("refreshSettings", "/api/refresh/settings", changes, "Saving refresh settings failed", "Refresh settings saved."),
+
+    async clearAllPlaybackStats() {
+      if (!(await dialogs.confirm({ message: CLEAR_ALL_STATS_MESSAGE, confirmLabel: "Clear", danger: true }))) return;
+      try {
+        // The route clears every item only with allItems, and an id list only those items.
+        await control.post<ClearPlaybackStatsResponse>("/api/playback/clear-stats", { allItems: true } satisfies Schemas["ClearPlaybackStatsRequest"]);
+        done("Cleared the library's playback stats.");
+      } catch (error) {
+        failed("Clearing the playback stats failed", error);
+      }
+    },
+
+    saveBackupSettings: (changes) => saveSettings("backup", "/api/backup/settings", changes, "Saving backup settings failed", "Backup settings saved.")
   };
 }

@@ -33,6 +33,13 @@ public sealed class LibraryOperationsService
     private const string UncategorizedCategoryId = "uncategorized";
     private const string UncategorizedCategoryName = "Uncategorized";
 
+    // The reasons duplicate apply gives a file it didn't delete.
+    private const string SameFileAsKeptReason = "It is the same file as the one to keep.";
+    private const string KeptFileUnavailableReason =
+        "The file to keep isn't on disk or can't be read, so this group was left as it is.";
+    private const string FileNotOnDiskReason = "The file isn't on disk.";
+    private const string FileNotDeletedReason = "The file couldn't be deleted.";
+
     private readonly object _lock = new();
     private readonly ServerLogService _serverLog;
     private readonly ILogger<LibraryOperationsService> _logger;
@@ -621,7 +628,10 @@ public sealed class LibraryOperationsService
                         IsFavorite = item.IsFavorite,
                         IsBlacklisted = item.IsBlacklisted,
                         PlayCount = item.PlayCount,
-                        TagCount = item.TagCount
+                        Tags = item.Tags.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                        Rating = ItemRating.ToStars(item.RatingHalfStars),
+                        DateCreatedUtc = item.LastWriteTimeUtc,
+                        FileSizeBytes = item.FileSizeBytes
                     });
                 }
 
@@ -641,7 +651,9 @@ public sealed class LibraryOperationsService
     /// <summary>
     /// Deletes the files of each selection's items but the one it keeps, and removes those items, as delete files
     /// does. <paramref name="removedItemIds"/> is the ids of the items it removed. A selection whose kept item isn't in
-    /// the library is skipped.
+    /// the library is skipped. An item whose path is the kept item's, ignoring case, is never deleted, and a selection
+    /// whose kept file isn't on disk or can't be read deletes nothing, so a selection never deletes the kept file or
+    /// every copy; each such item is a failure with its reason.
     /// </summary>
     public DuplicateApplyResponse ApplyDuplicateSelection(DuplicateApplyRequest request, out IReadOnlyList<string> removedItemIds)
     {
@@ -653,7 +665,7 @@ public sealed class LibraryOperationsService
             return response;
         }
 
-        var toDelete = new List<CatalogStoredItem>();
+        var selections = new List<(CatalogStoredItem Kept, List<CatalogStoredItem> Others)>();
         lock (_lock)
         {
             foreach (var selection in request.Selections)
@@ -665,27 +677,70 @@ public sealed class LibraryOperationsService
 
                 var keepItemId = selection.KeepItemId.Trim();
                 var matched = _catalog.Session.ReadItemsByIds(selection.ItemIds);
-                if (matched.Any(item => item.Id == keepItemId))
+                var kept = matched.FirstOrDefault(item => item.Id == keepItemId);
+                if (kept != null)
                 {
-                    toDelete.AddRange(matched.Where(item => item.Id != keepItemId));
+                    selections.Add((kept, matched.Where(item => item.Id != keepItemId).ToList()));
                 }
             }
+        }
+
+        // The kept files are probed outside the lock, as the deletes run, since a share can be slow.
+        var toDelete = new List<CatalogStoredItem>();
+        var skipped = new List<DuplicateApplyFailure>();
+        var keptFileUnavailable = 0;
+        foreach (var (kept, others) in selections)
+        {
+            if (others.Count == 0)
+            {
+                continue;
+            }
+
+            if (MediaFileProbe.Probe(kept.FullPath, out _) != MediaFileState.Readable)
+            {
+                keptFileUnavailable += others.Count;
+                skipped.AddRange(others.Select(item => DuplicateFailure(item, KeptFileUnavailableReason)));
+                continue;
+            }
+
+            foreach (var item in others)
+            {
+                if (string.Equals(item.FullPath, kept.FullPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    skipped.Add(DuplicateFailure(item, SameFileAsKeptReason));
+                }
+                else
+                {
+                    toDelete.Add(item);
+                }
+            }
+        }
+
+        if (skipped.Count > 0)
+        {
+            _serverLog.Append(
+                "warn",
+                $"Duplicate apply skipped {skipped.Count} items: sameFile={skipped.Count - keptFileUnavailable} keptFileUnavailable={keptFileUnavailable}.");
         }
 
         var outcome = DeleteFilesAndItems("Duplicate apply", toDelete, stopwatch);
         removedItemIds = outcome.RemovedItemIds;
         response.DeletedOnDisk = outcome.Deleted.Count;
         response.RemovedFromLibrary = outcome.RemovedItemIds.Count;
-        response.Failures = outcome.Failures
-            .Select(failure => new DuplicateApplyFailure
-            {
-                ItemId = failure.Item.Id,
-                FullPath = failure.Item.FullPath,
-                Reason = failure.Error?.Message ?? "File not found"
-            })
+        response.Failures = skipped
+            .Concat(outcome.Failures.Select(failure => DuplicateFailure(
+                failure.Item,
+                failure.Error == null ? FileNotOnDiskReason : FileNotDeletedReason)))
             .ToList();
         return response;
     }
+
+    private static DuplicateApplyFailure DuplicateFailure(CatalogStoredItem item, string reason) => new()
+    {
+        ItemId = item.Id,
+        FullPath = item.FullPath,
+        Reason = reason
+    };
 
     /// <summary>
     /// Deletes each item's file from disk outside the operations lock, since a share can be slow, and then removes the

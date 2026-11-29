@@ -3,12 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
 import { SOURCE_PATH_CHECK_MS } from "../../admin/adminModel";
+import { whenText } from "../../time/timeText";
 import { LOG_LINES_READ, LOG_POLL_LINES, LOG_POLL_MS, LOG_TEXT_DELAY_MS, parseLogLine } from "../../admin/logViewer";
 import { refreshStatus } from "../refreshStatus";
 import {
   buttonIn,
   click,
   closeNotices,
+  COMPATIBLE_VERSION,
   CONTROL_TOKEN,
   continueButton,
   contextMenuShown,
@@ -27,6 +29,7 @@ import {
   pageReady,
   popupsShown,
   randomAnswer,
+  REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
   serveControlFromAnotherMachine,
@@ -98,6 +101,8 @@ const TESTING_OFF = {
 
 const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
+const BACKUP_SETTINGS = { enabled: true, minimumBackupGapMinutes: 360, numberOfBackups: 8, dailyBackupDays: 0 };
+const REFRESH_SETTINGS = { autoRefreshEnabled: true, autoRefreshIntervalMinutes: 60, forceRescanLoudness: false, forceRescanDuration: false, fingerprintScanMaxDegreeOfParallelism: 4 };
 
 function updateStatus(phase: string, targetVersion: string | null = null, velopackInstalled = true) {
   return { phase, runningVersion: "0.15.0", targetVersion, message: "", velopackInstalled };
@@ -152,7 +157,15 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /api/library/stats": () => json(LIBRARY),
     "POST /api/sources/check-path": () => json({ message: null }),
     "POST /api/sources/add": (call) => json({ id: "s4", rootPath: call.body.rootPath, displayName: null, isEnabled: true }),
-    "POST /api/refresh/start": () => json({ accepted: true, message: "Refresh started.", runId: "run-1" })
+    "POST /api/refresh/start": () => json({ accepted: true, message: "Refresh started.", runId: "run-1" }),
+    "GET /api/refresh/status": () => json(refreshStatus()),
+    "GET /api/refresh/settings": () => json(REFRESH_SETTINGS),
+    // The route keeps each setting a save leaves out.
+    "POST /api/refresh/settings": (call) => json({ ...REFRESH_SETTINGS, ...call.body }),
+    "POST /api/playback/clear-stats": () => json({ count: 1284 }),
+    "GET /api/backup/settings": () => json(BACKUP_SETTINGS),
+    // The route keeps each setting a save leaves out.
+    "POST /api/backup/settings": (call) => json({ ...BACKUP_SETTINGS, ...call.body })
   };
   for (const [route, reply] of Object.entries({ ...defaults, ...routes })) {
     const [method, path] = route.split(" ") as [string, string];
@@ -187,6 +200,42 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
   if (!element) throw new Error(`#${id} is missing`);
   return element as T;
+}
+
+/** What a flagged field's tooltip says, or null while the field shows no red icon. */
+function problemOf(input: HTMLInputElement): string | null {
+  const field = input.closest(".vfield")!;
+  return field.querySelector(".vfield-icon:not(.is-fading-out)") ? (field.querySelector(".vfield-tip")?.textContent ?? null) : null;
+}
+
+/** A settings card's range field: its id, values it accepts and refuses, its message, and its name in Save's tooltip. */
+type RangeField = [id: string, accepted: string[], refused: string[], message: string, name: string];
+
+/**
+ * Checks each field flags the values it refuses with its message as they are typed, and leaves the values it accepts
+ * unflagged, and that while it is flagged Save shows the problem, names the field, sends nothing to `route`, and moves
+ * to the field when pressed. Each field goes back to its loaded value after.
+ */
+async function expectRangeFields(server: FakeServer, saveId: string, route: string, fields: readonly RangeField[]): Promise<void> {
+  const save = byId<HTMLButtonElement>(saveId);
+  for (const [id, accepted, refused, message, name] of fields) {
+    const input = byId<HTMLInputElement>(id);
+    const loaded = input.value;
+    for (const value of accepted) {
+      await type(input, value);
+      expect([id, value, problemOf(input)]).toEqual([id, value, null]);
+    }
+    for (const value of refused) {
+      await type(input, value);
+      expect([id, value, problemOf(input)]).toEqual([id, value, message]);
+    }
+    expect([id, save.classList.contains("shows-problem"), save.title]).toEqual([id, true, `Correct ${name} first.`]);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await click(save);
+    expect([id, server.requests("POST", route)]).toEqual([id, []]);
+    expect([id, document.activeElement === input]).toEqual([id, true]);
+    await type(input, loaded);
+  }
 }
 
 /** Mounts the page against `server` and waits until it has found the server ready. */
@@ -482,6 +531,479 @@ describe("admin updates", () => {
     for (const id of ["admin-update-check", "admin-update-download", "admin-update-apply"]) {
       expect([id, byId<HTMLButtonElement>(id).disabled, byId(id).title]).toEqual([id, true, "Updates apply only to an installed server."]);
     }
+  });
+});
+
+describe("admin Library refresh", () => {
+  const CLEAR_QUESTION = "Clear the playback stats of every item in the library? Plays and last played go back to none.";
+
+  /** The card's line and its tooltip, which holds it whole. */
+  function line(): [string, string] {
+    const element = byId("admin-refresh-line");
+    return [element.textContent ?? "", element.title];
+  }
+
+  function reason(id: string): [boolean, string] {
+    const button = byId<HTMLButtonElement>(id);
+    return [button.disabled, button.title];
+  }
+
+  it("says how the last refresh ended, with its time as the bell shows times, or that none has run since the server started", async () => {
+    const minutesAgo = new Date(Date.now() - 47 * 60000).toISOString();
+    let last = refreshStatus();
+    await mountAdmin(serveAdmin(new FakeServer(), { "GET /api/refresh/status": () => json(last) }));
+    await openAdmin();
+    expect(line()).toEqual(["No refresh since the server started.", "No refresh since the server started."]);
+
+    const when = whenText(Date.parse(minutesAgo), Date.now());
+    const cases: Array<[ReturnType<typeof refreshStatus>, string]> = [
+      [refreshStatus({ runId: "run-1", completedUtc: minutesAgo }), `Last refresh finished ${when} · No changes`],
+      [refreshStatus({ runId: "run-2", completedUtc: minutesAgo, stages: { sourceRefresh: { added: 12, removed: 3 }, thumbnailGeneration: { failed: 2 } } }), `Last refresh finished ${when} · 12 added, 3 removed · 2 thumbnails failed`],
+      [refreshStatus({ runId: "run-3", completedUtc: minutesAgo, failed: true, currentStage: "thumbnailGeneration" }), `Last refresh failed ${when} · Generating thumbnails failed.`]
+    ];
+    for (const [status, text] of cases) {
+      last = status;
+      await click(byId("admin-close"));
+      await openAdmin();
+      expect(line()).toEqual([text, text]);
+    }
+  });
+
+  it("starts a refresh from Refresh Now, shows its stage, percent, and progress line while it runs, then its summary, which pops up", async () => {
+    const server = serveAdmin(new FakeServer());
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+
+    await click(byId("admin-refresh-now"));
+    expect(server.requests("POST", "/api/refresh/start").map((call) => call.body)).toEqual([undefined]);
+
+    emitEvent(page, "refreshStatusChanged", {
+      snapshot: refreshStatus({ isRunning: true, runId: "run-1", currentStage: "thumbnailGeneration", stages: { thumbnailGeneration: { percent: 24, processed: 12000, total: 49455 } } })
+    });
+    await flush();
+    const running = "Generating thumbnails (24%) · 12,000 of 49,455 files";
+    expect(line()).toEqual([running, running]);
+    expect(reason("admin-refresh-now")).toEqual([true, "A refresh is running."]);
+
+    const completed = new Date().toISOString();
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: completed, stages: { sourceRefresh: { added: 2 } } }) });
+    await waitFor(() => expect(line()[0]).toBe(`Last refresh finished ${whenText(Date.parse(completed), Date.now())} · 2 added`));
+    expect(popupsShown()).toContain("Library refresh finished | 2 added");
+    expect(reason("admin-refresh-now")).toEqual([false, ""]);
+  });
+
+  it("says the server runs without a library on Refresh Now and Clear All Playback Stats…, asking for no refresh status, and still shows the settings", async () => {
+    const server = serveAdmin(new FakeServer(), { "GET /control/status": () => json(controlStatus({ libraryState: "newer", libraryMessage: "Newer catalog." })) });
+    await mountAdmin(server);
+    await openAdmin();
+
+    expect(reason("admin-refresh-now")).toEqual([true, "Running without a library."]);
+    expect(reason("admin-clear-stats")).toEqual([true, "Running without a library."]);
+    expect(server.requests("GET", "/api/refresh/status")).toEqual([]);
+    expect(line()[0]).toBe("No refresh since the server started.");
+    expect(byId<HTMLInputElement>("admin-refresh-interval").value).toBe("60");
+  });
+
+  it("loads the refresh settings and saves only the fields changed, which the server keeps the others beside", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    expect([
+      byId<HTMLInputElement>("admin-refresh-auto").checked,
+      byId<HTMLInputElement>("admin-refresh-interval").value,
+      byId<HTMLInputElement>("admin-refresh-loudness").checked,
+      byId<HTMLInputElement>("admin-refresh-duration").checked,
+      byId<HTMLInputElement>("admin-refresh-parallelism").value
+    ]).toEqual([true, "60", false, false, "4"]);
+
+    await type(byId("admin-refresh-interval"), "30");
+    await click(byId("admin-refresh-loudness"));
+    await click(byId("admin-refresh-save"));
+    await waitFor(() => expect(popupsShown()).toContain("Refresh settings saved."));
+
+    // A field changed and changed back is left out, as is one saved before.
+    await type(byId("admin-refresh-parallelism"), "8");
+    await type(byId("admin-refresh-interval"), "45");
+    await type(byId("admin-refresh-interval"), "30");
+    await click(byId("admin-refresh-save"));
+    expect(server.requests("POST", "/api/refresh/settings").map((call) => call.body)).toEqual([
+      { autoRefreshIntervalMinutes: 30, forceRescanLoudness: true },
+      { fingerprintScanMaxDegreeOfParallelism: 8 }
+    ]);
+  });
+
+  it("flags each refresh field outside the range the server accepts as it is typed, and holds Save until it is corrected", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    await expectRangeFields(server, "admin-refresh-save", "/api/refresh/settings", [
+      ["admin-refresh-interval", ["5", "1440"], ["4", "1441", "1.5", "abc"], "Use a whole number from 5 to 1440 minutes.", "the interval"],
+      ["admin-refresh-parallelism", ["1", "16"], ["0", "17", "-2"], "Use a whole number from 1 to 16.", "the fingerprint scan parallelism"]
+    ]);
+
+    // An emptied field disables Save without a flag.
+    const interval = byId<HTMLInputElement>("admin-refresh-interval");
+    const save = byId<HTMLButtonElement>("admin-refresh-save");
+    await type(interval, "");
+    expect([save.disabled, problemOf(interval)]).toEqual([true, null]);
+
+    await type(interval, "120");
+    await click(save);
+    expect(server.requests("POST", "/api/refresh/settings").map((call) => call.body)).toEqual([{ autoRefreshIntervalMinutes: 120 }]);
+  });
+
+  it("unticks a forced rescan the server cleared once a refresh finishes, keeping the fields edited", async () => {
+    let settings = { ...REFRESH_SETTINGS, forceRescanLoudness: true, forceRescanDuration: true };
+    const server = serveAdmin(new FakeServer(), { "GET /api/refresh/settings": () => json(settings) });
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    expect(byId<HTMLInputElement>("admin-refresh-loudness").checked).toBe(true);
+
+    await type(byId("admin-refresh-interval"), "30");
+    settings = { ...REFRESH_SETTINGS, forceRescanLoudness: false, forceRescanDuration: false };
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: new Date().toISOString() }) });
+    await waitFor(() => expect(byId<HTMLInputElement>("admin-refresh-loudness").checked).toBe(false));
+    expect(byId<HTMLInputElement>("admin-refresh-duration").checked).toBe(false);
+    expect(byId<HTMLInputElement>("admin-refresh-interval").value).toBe("30");
+  });
+
+  it("clears every item's playback stats after a confirmation whose red button says Clear, and Cancel clears nothing", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    await click(byId("admin-clear-stats"));
+    await click(buttonIn(dialogWith(CLEAR_QUESTION), "Cancel"));
+    expect(server.requests("POST", "/api/playback/clear-stats")).toEqual([]);
+
+    await click(byId("admin-clear-stats"));
+    const confirm = dialogWith(CLEAR_QUESTION);
+    expect(buttonIn(confirm, "Clear").classList.contains("btn-danger")).toBe(true);
+    await click(buttonIn(confirm, "Clear"));
+    expect(server.requests("POST", "/api/playback/clear-stats").map((call) => call.body)).toEqual([{ allItems: true }]);
+    await waitFor(() => expect(popupsShown()).toContain("Cleared the library's playback stats."));
+  });
+});
+
+describe("admin Backups", () => {
+  it("loads the backup settings and saves only the fields changed, which the server keeps the others beside", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    expect([
+      byId<HTMLInputElement>("admin-backup-enabled").checked,
+      byId<HTMLInputElement>("admin-backup-gap").value,
+      byId<HTMLInputElement>("admin-backup-count").value,
+      byId<HTMLInputElement>("admin-backup-days").value
+    ]).toEqual([true, "360", "8", "0"]);
+
+    await type(byId("admin-backup-days"), "14");
+    await click(byId("admin-backup-save"));
+    await waitFor(() => expect(popupsShown()).toContain("Backup settings saved."));
+    await click(byId("admin-backup-enabled"));
+    await type(byId("admin-backup-count"), "12");
+    await click(byId("admin-backup-save"));
+    expect(server.requests("POST", "/api/backup/settings").map((call) => call.body)).toEqual([{ dailyBackupDays: 14 }, { enabled: false, numberOfBackups: 12 }]);
+  });
+
+  it("flags each backup field outside the range the server accepts as it is typed, and holds Save until it is corrected", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    await expectRangeFields(server, "admin-backup-save", "/api/backup/settings", [
+      ["admin-backup-gap", ["1", "10080"], ["0", "10081", "2.5"], "Use a whole number from 1 to 10080 minutes.", "the time between backups"],
+      ["admin-backup-count", ["1", "100"], ["0", "101", "x"], "Use a whole number from 1 to 100.", "the backups kept"],
+      ["admin-backup-days", ["0", "365"], ["366", "-1", "7d"], "Use a whole number from 0 to 365 days.", "the days of daily backups kept"]
+    ]);
+
+    // An emptied field disables Save without a flag.
+    const days = byId<HTMLInputElement>("admin-backup-days");
+    const save = byId<HTMLButtonElement>("admin-backup-save");
+    await type(days, "");
+    expect([save.disabled, problemOf(days)]).toEqual([true, null]);
+  });
+});
+
+describe("admin duplicate review", () => {
+  const DEFAULT_KEY = "rr_device.admin.duplicateDefault";
+  const MB = 1024 * 1024;
+
+  /** A file of a duplicate group, as the scan sends it. */
+  function dupFile(overrides: Record<string, unknown>) {
+    return { itemId: "x", fullPath: "/media/x.mp4", sourceId: "s1", isFavorite: false, isBlacklisted: false, playCount: 0, tags: [], ...overrides };
+  }
+
+  const GROUPS = [
+    {
+      fingerprint: "f1",
+      items: [
+        dupFile({ itemId: "a1", fullPath: "/media/videos/2019/Beach Sunset 2019.mp4", playCount: 12, isFavorite: true, tags: ["Alice", "Beach"], rating: 4, fileSizeBytes: 812 * MB, dateCreatedUtc: "2019-07-01T10:00:00Z" }),
+        dupFile({ itemId: "a2", fullPath: "/media/phone/2019/Beach Sunset 2019 (2).mp4", sourceId: "s2", playCount: 20, fileSizeBytes: 806 * MB, dateCreatedUtc: "2019-07-02T10:00:00Z" })
+      ]
+    },
+    {
+      fingerprint: "f2",
+      items: [
+        dupFile({ itemId: "b1", fullPath: "/media/videos/Harbor Walk.mp4", playCount: 5, dateCreatedUtc: "2021-05-01T10:00:00Z" }),
+        dupFile({ itemId: "b2", fullPath: "/media/phone/Harbor Walk (2).mp4", sourceId: "s2", playCount: 3, isBlacklisted: true, dateCreatedUtc: "2021-06-01T10:00:00Z" }),
+        dupFile({ itemId: "b3", fullPath: "/media/phone/Harbor Walk (3).mp4", sourceId: "s2", playCount: 1 })
+      ]
+    }
+  ];
+
+  function serveDuplicates(server: FakeServer, routes: Record<string, Reply> = {}): FakeServer {
+    return serveAdmin(server, {
+      "POST /api/duplicates/scan": () => json({ groups: GROUPS, excludedPending: 0, excludedFailed: 0, excludedStale: 0 }),
+      "POST /api/duplicates/apply": (call) => {
+        const files = (call.body.selections as Array<{ itemIds: string[] }>).reduce((sum, selection) => sum + selection.itemIds.length - 1, 0);
+        return json({ deletedOnDisk: files, removedFromLibrary: files, failures: [] });
+      },
+      ...routes
+    });
+  }
+
+  function review(): HTMLElement | null {
+    return document.getElementById("admin-review");
+  }
+
+  function fileCard(itemId: string): HTMLElement {
+    return document.querySelector<HTMLElement>(`#admin-review .review-file[data-item-id="${itemId}"]`)!;
+  }
+
+  /** A file card's lines, from its name to Keep this one. */
+  function cardLines(itemId: string): string[] {
+    return [...fileCard(itemId).querySelectorAll(".review-meta > *")].map((line) => line.textContent?.trim() ?? "");
+  }
+
+  function keepOf(itemId: string): HTMLInputElement {
+    return within(fileCard(itemId)).getByRole("radio", { name: "Keep this one" }) as HTMLInputElement;
+  }
+
+  function outline(itemId: string): string {
+    const card = fileCard(itemId);
+    return card.classList.contains("is-kept") ? "kept" : card.classList.contains("is-deleted") ? "deleted" : "none";
+  }
+
+  async function scan(): Promise<void> {
+    await click(byId("admin-dup-scan"));
+    await settle();
+  }
+
+  it("scans the whole library, all enabled sources, or one source, sending that scope", async () => {
+    const server = await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+
+    const scope = byId<HTMLSelectElement>("admin-dup-scope");
+    expect([...scope.options].map((option) => option.textContent)).toEqual(["The whole library", "All enabled sources", "Videos", "Phone backup", "Archive"]);
+    for (const label of ["The whole library", "All enabled sources", "Phone backup"]) {
+      fireEvent.change(scope, { target: { value: [...scope.options].find((option) => option.textContent === label)!.value } });
+      await scan();
+      await click(byId("admin-review-back"));
+    }
+    expect(server.requests("POST", "/api/duplicates/scan").map((call) => call.body)).toEqual([
+      { scope: "AllSources" },
+      { scope: "AllEnabledSources" },
+      { scope: "CurrentSource", sourceId: "s2" }
+    ]);
+  });
+
+  it("opens review within admin on the groups found, with each file's details and rating, and goes back on its arrow, Cancel, or Escape", async () => {
+    await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+    expect(byId("admin-dup-line").textContent).toBe("No scan yet.");
+
+    await scan();
+    expect(adminView()!.contains(review())).toBe(true);
+    expect([byId("admin-dup-line").textContent, byId("admin-dup-line").title]).toEqual(["Found 2 groups with 5 files.", "Found 2 groups with 5 files."]);
+    expect(within(review()!).getByRole("heading", { name: "Duplicate review" })).toBeTruthy();
+    expect(byId("admin-review-count").textContent).toBe("2 groups");
+    expect([...review()!.querySelectorAll(".review-group h4")].map((heading) => heading.textContent)).toEqual(["Group 1 of 2Keep All", "Group 2 of 2Keep All"]);
+    expect(cardLines("a1")).toEqual(["Beach Sunset 2019.mp4", "/media/videos/2019 · 812 MB", "4 stars", "12 plays · Favorite", "Tags: Alice, Beach", "Keep this one"]);
+    expect(cardLines("b2")).toEqual(["Harbor Walk (2).mp4", "/media/phone", "Not rated", "3 plays · Blacklisted", "No tags", "Keep this one"]);
+    // The admin bar and its tabs give way to review's own.
+    expect(document.querySelector<HTMLElement>("#admin > .admin-bar")!.hidden).toBe(true);
+
+    expect(within(review()!).getByRole("button", { name: "Back to Admin" }).title).toBe("Back to Admin");
+    await click(byId("admin-review-back"));
+    expect(review()).toBeNull();
+    await scan();
+    await click(byId("admin-review-cancel"));
+    expect(review()).toBeNull();
+    await scan();
+    fireEvent.keyDown(byId("admin-review-back"), { key: "Escape" });
+    await flush();
+    expect([review(), adminView() !== null]).toEqual([null, true]);
+  });
+
+  it("starts each group at Keep All, or at Select Best when chosen there, which this device keeps across a page load", async () => {
+    await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+    expect(byId<HTMLInputElement>("admin-dup-keep-all").checked).toBe(true);
+
+    await scan();
+    expect(["a1", "a2", "b1", "b2", "b3"].map(outline)).toEqual(["none", "none", "none", "none", "none"]);
+    expect(byId("admin-review-summary").textContent).toBe("Keep All everywhere: nothing will be deleted.");
+    const apply = byId<HTMLButtonElement>("admin-review-apply");
+    expect([apply.disabled, apply.textContent]).toEqual([true, "Delete Files"]);
+    await click(byId("admin-review-back"));
+
+    await click(byId("admin-dup-best"));
+    expect(localStorage.getItem(DEFAULT_KEY)).toBe(JSON.stringify("best"));
+    const kept = Object.entries(localStorage);
+    resetPage();
+    for (const [key, value] of kept) localStorage.setItem(key, value);
+    await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+    expect(byId<HTMLInputElement>("admin-dup-best").checked).toBe(true);
+
+    await scan();
+    // The rated file over a newer unrated one with more plays, and the older unrated file with the most plays over a
+    // newer one with fewer.
+    expect(["a1", "a2", "b1", "b2", "b3"].map(outline)).toEqual(["kept", "deleted", "kept", "deleted", "deleted"]);
+    expect(byId("admin-review-summary").textContent).toBe("3 files to delete from 2 groups; Keep All groups are left as they are.");
+    expect(byId("admin-review-apply").textContent).toBe("Delete 3 Files");
+  });
+
+  it("deletes only the files not kept, after a confirmation naming the groups and files, leaving a Keep All group as it is", async () => {
+    const server = await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+    await scan();
+
+    await click(keepOf("a2"));
+    expect([outline("a1"), outline("a2"), outline("b1")]).toEqual(["deleted", "kept", "none"]);
+    expect(byId("admin-review-summary").textContent).toBe("1 file to delete from 1 group; Keep All groups are left as they are.");
+    const question = "This permanently deletes the duplicate files you didn't keep from disk.\n\nGroups to process: 1\nFiles to delete: 1";
+
+    await click(byId("admin-review-apply"));
+    await click(buttonIn(dialogWith(question), "Cancel"));
+    expect(server.requests("POST", "/api/duplicates/apply")).toEqual([]);
+    expect(review()).not.toBeNull();
+
+    await click(byId("admin-review-apply"));
+    const confirm = dialogWith(question);
+    expect(buttonIn(confirm, "Delete 1 File").classList.contains("btn-danger")).toBe(true);
+    expect(confirm.querySelector("input")).toBeNull();
+    await click(buttonIn(confirm, "Delete 1 File"));
+    expect(server.requests("POST", "/api/duplicates/apply").map((call) => call.body)).toEqual([{ selections: [{ keepItemId: "a2", itemIds: ["a1", "a2"] }] }]);
+    await waitFor(() => expect(review()).toBeNull());
+    expect(byId("admin-dup-line").textContent).toBe("Deleted 1 file.");
+    expect(popupsShown()).toContain("Deleted 1 duplicate file.");
+  });
+
+  it("says which files weren't deleted, by name, with the server's reasons", async () => {
+    const failure = { itemId: "a1", fullPath: "/media/videos/2019/Beach Sunset 2019.mp4", reason: "The file couldn't be deleted." };
+    await mountAdmin(serveDuplicates(new FakeServer(), { "POST /api/duplicates/apply": () => json({ deletedOnDisk: 0, removedFromLibrary: 0, failures: [failure] }) }));
+    await openAdmin();
+    await scan();
+    await click(keepOf("a2"));
+    await click(byId("admin-review-apply"));
+    await click(buttonIn(dialogWith("This permanently deletes the duplicate files you didn't keep from disk.\n\nGroups to process: 1\nFiles to delete: 1"), "Delete 1 File"));
+
+    await waitFor(() => expect(openNotices()).toEqual(["1 file wasn't deleted.\n\nBeach Sunset 2019.mp4: The file couldn't be deleted."]));
+    expect(byId("admin-dup-line").textContent).toBe("Deleted 0 files.");
+  });
+
+  it("offers Keep this one and Copy path in a file card's menu, and Show in File Manager while the server lists it for this browser", async () => {
+    const copied = stubClipboard();
+    const server = serveDuplicates(new FakeServer());
+    await mountAdmin(server);
+    await openAdmin();
+    await scan();
+
+    rightClick(fileCard("a2"));
+    await flush();
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Keep this one", "Copy path"]));
+    await click(menuItemIn(contextMenuShown()!, "Keep this one"));
+    expect(outline("a2")).toBe("kept");
+    rightClick(fileCard("a1"));
+    await flush();
+    await click(menuItemIn(contextMenuShown()!, "Copy path"));
+    expect(copied).toHaveBeenCalledWith("/media/videos/2019/Beach Sunset 2019.mp4");
+
+    resetPage();
+    const local = serveDuplicates(new FakeServer());
+    local.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...REQUIRED_CAPABILITIES, "api.showInFileManager"] }));
+    local.on("POST", "/api/show-in-file-manager/a1", () => status(204));
+    await mountAdmin(local);
+    await openAdmin();
+    await scan();
+    rightClick(fileCard("a1"));
+    await flush();
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Keep this one", "Copy path", "Show in File Manager"]));
+    await click(menuItemIn(contextMenuShown()!, "Show in File Manager"));
+    expect(local.requests("POST", "/api/show-in-file-manager/a1")).toHaveLength(1);
+    await waitFor(() => expect(popupsShown()).toContain("Opened in the file manager. | Beach Sunset 2019.mp4"));
+  });
+
+  it("closes only a file card's open menu on Escape, leaving review open", async () => {
+    await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+    await scan();
+
+    rightClick(fileCard("a1"));
+    await flush();
+    expect(contextMenuShown()).not.toBeNull();
+    fireEvent.keyDown(contextMenuShown()!, { key: "Escape" });
+    await flush();
+    expect([contextMenuShown(), review() !== null]).toEqual([null, true]);
+  });
+
+  it("keeps a card's unsaved edit through a scan's review and back, since admin's cards stay rendered under it", async () => {
+    await mountAdmin(serveDuplicates(new FakeServer()));
+    await openAdmin();
+
+    await type(byId("admin-refresh-interval"), "30");
+    await scan();
+    expect(review()).not.toBeNull();
+    await click(byId("admin-review-back"));
+    expect(byId<HTMLInputElement>("admin-refresh-interval").value).toBe("30");
+  });
+
+  it("reads the library's totals again when files are removed, here or on another device, so the counts drop the deleted files", async () => {
+    let videos = 1000;
+    const server = serveDuplicates(new FakeServer(), {
+      "GET /api/library/stats": () => json({ ...LIBRARY, sources: LIBRARY.sources.map((source) => (source.sourceId === "s1" ? { ...source, totalMedia: videos, totalVideos: videos } : source)) })
+    });
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    const videosLine = () => [...byId("admin-source-list").querySelectorAll(".list-row-detail")].map((line) => line.textContent ?? "").find((text) => text.includes("media:"));
+    expect(videosLine()).toContain("1,000 media");
+
+    await scan();
+    await click(keepOf("a2"));
+    await click(byId("admin-review-apply"));
+    await click(buttonIn(dialogWith("This permanently deletes the duplicate files you didn't keep from disk.\n\nGroups to process: 1\nFiles to delete: 1"), "Delete 1 File"));
+    videos = 999;
+    emitEvent(page, "itemsRemoved", { itemIds: ["a1"] });
+    await waitFor(() => expect(videosLine()).toContain("999 media"));
+
+    // Past 1,000 items the server sends a resync in its place.
+    videos = 900;
+    emitEvent(page, "resyncRequired", { reason: "itemsRemoved" });
+    await waitFor(() => expect(videosLine()).toContain("900 media"));
+  });
+
+  it("drops a scan's answer that comes after admin closed, so the next open shows no review", async () => {
+    let answer: (response: Response) => void = () => {};
+    await mountAdmin(serveDuplicates(new FakeServer(), { "POST /api/duplicates/scan": () => new Promise<Response>((resolve) => (answer = resolve)) }));
+    await openAdmin();
+
+    await click(byId("admin-dup-scan"));
+    await click(byId("admin-close"));
+    answer(json({ groups: GROUPS, excludedPending: 0, excludedFailed: 0, excludedStale: 0 }));
+    await settle();
+    await openAdmin();
+    expect(review()).toBeNull();
+    expect(byId("admin-dup-line").textContent).toBe("No scan yet.");
+  });
+
+  it("says the server runs without a library on Scan", async () => {
+    const server = serveDuplicates(new FakeServer(), { "GET /control/status": () => json(controlStatus({ libraryState: "missing", libraryMessage: "No catalog." })) });
+    await mountAdmin(server);
+    await openAdmin();
+    expect([byId<HTMLButtonElement>("admin-dup-scan").disabled, byId("admin-dup-scan").title]).toEqual([true, "Running without a library."]);
   });
 });
 
@@ -1262,10 +1784,14 @@ describe("admin Edit Layout", () => {
    * Each card's height as measured, each list card's with its list at its least: the Testing suite's 190 px, which rounds
    * up to 10 steps, 200 px, and Sources' 220 px, 11 steps.
    */
-  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, sources: 220, testing: 190 };
-  const WIDTH = 1950;
-  // Five columns of 380.4 px with 12 px gaps.
-  const LEFTS = [0, 392.4, 784.8, 1177.2, 1569.6];
+  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, backups: 420, sources: 220, duplicates: 240, testing: 190 };
+  /** The cards in their default order. */
+  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "backups", "sources", "duplicates", "testing"];
+  // One column of 380 px for each card, with 12 px gaps, so the default layout gives each card a column of its own.
+  const WIDTH = DEFAULT_ORDER.length * 380 + (DEFAULT_ORDER.length - 1) * 12;
+  const LEFTS = DEFAULT_ORDER.map((_, i) => i * 392);
+  /** The default layout's columns, as a saved layout holds them. */
+  const DEFAULT_COLUMNS = DEFAULT_ORDER.map((key) => [key]);
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1356,11 +1882,7 @@ describe("admin Edit Layout", () => {
     await openForLayout();
     await edit();
 
-    expect(spotOf("server")).toEqual([LEFTS[0], 0]);
-    expect(spotOf("web")).toEqual([LEFTS[1], 0]);
-    expect(spotOf("control")).toEqual([LEFTS[2], 0]);
-    expect(spotOf("sources")).toEqual([LEFTS[3], 0]);
-    expect(spotOf("testing")).toEqual([LEFTS[4], 0]);
+    expect(DEFAULT_ORDER.map(spotOf)).toEqual(LEFTS.map((left) => [left, 0]));
     // Each list card's default height, more than its least: Sources' 25 steps and the Testing suite's 17.
     expect(card("sources").style.height).toBe("500px");
     expect(card("testing").style.height).toBe("340px");
@@ -1376,16 +1898,13 @@ describe("admin Edit Layout", () => {
     await moveTo(500, 400);
     await moveTo(500, 401);
     // Its own column empties, the one it lands in opens a space under Web access, and the others stay.
-    expect(spotOf("web")).toEqual([LEFTS[1], 0]);
-    expect(spotOf("control")).toEqual([LEFTS[2], 0]);
-    expect(spotOf("sources")).toEqual([LEFTS[3], 0]);
-    expect(spotOf("testing")).toEqual([LEFTS[4], 0]);
+    expect(DEFAULT_ORDER.slice(1).map(spotOf)).toEqual(LEFTS.slice(1).map((left) => [left, 0]));
     const spot = document.querySelector<HTMLElement>(".drop-spot")!;
     expect([spot.hidden, spot.classList.contains("is-bar"), spot.style.left, spot.style.top]).toEqual([false, false, `${LEFTS[1]}px`, "532px"]);
     await release(500, 401);
 
     // The emptied column goes on the drop.
-    expect(saved()).toEqual({ columns: [["web", "server"], ["control"], ["sources"], ["testing"]], heights: { sources: 25, testing: 17 } });
+    expect(saved()).toEqual({ columns: [["web", "server"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25, testing: 17 } });
     expect(spotOf("web")).toEqual([LEFTS[0], 0]);
     expect(spotOf("server")).toEqual([LEFTS[0], 532]);
     expect(spotOf("control")).toEqual([LEFTS[1], 0]);
@@ -1394,7 +1913,7 @@ describe("admin Edit Layout", () => {
 
   it("makes a new column where a card is dropped between two columns, or past the last", async () => {
     // Four columns, so the fifth slot is free.
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server"], ["web"], ["control", "sources"], ["testing"]], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server"], ["web"], ["control", "refresh", "backups", "sources", "duplicates"], ["testing"]], heights: { sources: 25, testing: 17 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
@@ -1405,17 +1924,17 @@ describe("admin Edit Layout", () => {
     await moveTo(360, 101);
     expect(document.querySelector(".drop-spot")!.classList.contains("is-bar")).toBe(true);
     await release(360, 101);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["testing"], ["web"], ["control", "sources"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["testing"], ["web"], ["control", "refresh", "backups", "sources", "duplicates"]]);
 
     await press(card("server"), 100, 100);
     await moveTo(1700, 50);
     await moveTo(1700, 51);
     await release(1700, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["testing"], ["web"], ["control", "sources"], ["server"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["testing"], ["web"], ["control", "refresh", "backups", "sources", "duplicates"], ["server"]]);
   });
 
   it("closes up the dragged card's own column behind it while it is dragged", async () => {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ["control"], ["sources"], ["testing"]], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25, testing: 17 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
@@ -1429,7 +1948,7 @@ describe("admin Edit Layout", () => {
   });
 
   it("moves a card within its column", async () => {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ["control"], ["sources"], ["testing"]], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25, testing: 17 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
@@ -1438,7 +1957,7 @@ describe("admin Edit Layout", () => {
     await moveTo(100, 50);
     await moveTo(100, 51);
     await release(100, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["web", "server"], ["control"], ["sources"], ["testing"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["web", "server"], ...DEFAULT_COLUMNS.slice(2)]);
     expect(spotOf("web")).toEqual([LEFTS[0], 0]);
   });
 
@@ -1471,7 +1990,7 @@ describe("admin Edit Layout", () => {
     await moveTo(500, 400, "touch");
     await moveTo(500, 401, "touch");
     await release(500, 401);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["web", "server"], ["control"], ["sources"], ["testing"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["web", "server"], ...DEFAULT_COLUMNS.slice(2)]);
   });
 
   it("resizes a list card by its bottom edge in steps, no shorter than its other contents with a little of its list", async () => {
@@ -1485,7 +2004,7 @@ describe("admin Edit Layout", () => {
     await moveTo(1300, 442);
     await release(1300, 442);
     expect(card("testing").style.height).toBe("440px");
-    expect(saved()).toEqual({ columns: [["server"], ["web"], ["control"], ["sources"], ["testing"]], heights: { sources: 25, testing: 22 } });
+    expect(saved()).toEqual({ columns: DEFAULT_COLUMNS, heights: { sources: 25, testing: 22 } });
 
     await press(card("testing").querySelector(".resize-handle")!, 1300, 435);
     await moveTo(1300, -200);

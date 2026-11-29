@@ -9,7 +9,7 @@ import {
   hostnameProblem,
   libraryLine,
   portProblem,
-  REFRESH_RUNNING_REASON,
+  refreshStartReason,
   runningForText,
   sharedTokenProblem,
   SOURCE_PATH_CHECK_MS,
@@ -37,10 +37,11 @@ type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
 /** A card's element, for the columns to measure and place. */
 export type CardRef = Ref<HTMLElement>;
 
-/** A text button disabled with `reason` as its tooltip while it can't be used. */
-function ReasonButton({ id, reason, onClick, children }: { id: string; reason: string | null; onClick: () => void; children: ComponentChildren }) {
+/** A text button disabled with `reason` as its tooltip while it can't be used, red with `danger`. */
+export function ReasonButton(props: { id: string; reason: string | null; danger?: boolean; onClick: () => void; children: ComponentChildren }) {
+  const { id, reason, danger = false, onClick, children } = props;
   return (
-    <button id={id} type="button" class="btn" disabled={reason !== null} title={reason ?? undefined} onClick={onClick}>
+    <button id={id} type="button" class={danger ? "btn btn-danger" : "btn"} disabled={reason !== null} title={reason ?? undefined} onClick={onClick}>
       {children}
     </button>
   );
@@ -337,7 +338,7 @@ export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; 
   const noLibrary = status !== null && status.libraryState !== "ready";
   // Without a library, Refresh Sources, the path, and Add Source say so in their tooltips.
   const noLibraryReason = noLibrary ? noLibraryText(null) : null;
-  const refreshReason = noLibraryReason ?? (store.refreshProgress.value ? REFRESH_RUNNING_REASON : null);
+  const refreshReason = refreshStartReason(noLibrary, store.refreshProgress.value !== null);
   const [edit, setEdit] = useState<{ sourceId: string; name: string } | null>(null);
   const editing = edit ? sources.find((source) => source.sourceId === edit.sourceId) : undefined;
 
@@ -391,7 +392,7 @@ export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; 
             <Icon name="folder" />
             Sources
           </h3>
-          <ReasonButton id="admin-sources-refresh" reason={refreshReason} onClick={() => void admin.refreshSources()}>
+          <ReasonButton id="admin-sources-refresh" reason={refreshReason} onClick={() => void admin.startRefresh()}>
             <Icon name="sync" />
             Refresh Sources
           </ReasonButton>

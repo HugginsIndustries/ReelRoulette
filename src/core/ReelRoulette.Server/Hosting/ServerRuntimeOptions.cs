@@ -20,6 +20,7 @@ public sealed class ServerRuntimeOptions
     public bool BackupEnabled { get; set; } = true;
     public int MinimumBackupGapMinutes { get; set; } = 360;
     public int NumberOfBackups { get; set; } = 8;
+    public int DailyBackupDays { get; set; }
     public string? ControlAdminSharedToken { get; set; }
     public string ControlAdminCookieName { get; set; } = "rr_admin";
 
@@ -55,6 +56,7 @@ public sealed class ServerRuntimeOptions
         options.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(options.FingerprintScanMaxDegreeOfParallelism, 1, 16);
         options.MinimumBackupGapMinutes = Math.Clamp(options.MinimumBackupGapMinutes, 1, 10080);
         options.NumberOfBackups = Math.Clamp(options.NumberOfBackups, 1, 100);
+        options.DailyBackupDays = Math.Clamp(options.DailyBackupDays, 0, 365);
         if (string.IsNullOrWhiteSpace(options.ControlAdminSharedToken))
         {
             options.ControlAdminSharedToken = null;

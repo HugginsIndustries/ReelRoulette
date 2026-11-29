@@ -223,7 +223,11 @@ Without a library:
 - Catalog backups and refresh do not run.
 - Settings, logs, restart, stop, and in-app update keep working.
 
-Catalog backup rotation deletes only valid current-version backups beyond the backup count, oldest first. Backups at another schema version, such as backups from before an upgrade, and files it does not recognize stay in `backups/` until you remove them by hand, and they count toward neither the backup count nor the time between backups.
+- Catalog backup rotation deletes valid current-version backups beyond the backup count, oldest first.
+- Backups at another schema version, such as backups from before an upgrade, count toward neither the backup count nor the time between backups.
+- With the days of daily backups kept at 0, the default, rotation deletes nothing else, so older-version backups stay in `backups/` until you remove them by hand.
+- With it above 0, rotation also keeps the newest current- or older-version backup of each of that many dates, today included, and deletes every other current- and older-version backup, so older-version backups age out with their dates.
+- Newer-version backups and files rotation does not recognize always stay.
 
 ### Restoring a catalog backup by hand
 

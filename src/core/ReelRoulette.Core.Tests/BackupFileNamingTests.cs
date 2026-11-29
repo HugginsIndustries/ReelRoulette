@@ -33,6 +33,39 @@ public sealed class BackupFileNamingTests
         Assert.Equal("2025-12-29_23-07-12_p0000", BackupFileNaming.FormatForBackupSuffix(dto));
     }
 
+    [Theory]
+    [InlineData(-8 * 60)]
+    [InlineData(9 * 60)]
+    [InlineData(5 * 60 + 30)]
+    [InlineData(-(9 * 60 + 30))]
+    [InlineData(0)]
+    [InlineData(14 * 60)]
+    [InlineData(-14 * 60)]
+    public void TryParseBackupSuffix_ReadsBackWhatFormatForBackupSuffixWrote(int offsetMinutes)
+    {
+        var dto = new DateTimeOffset(2026, 3, 14, 23, 5, 1, TimeSpan.FromMinutes(offsetMinutes));
+
+        Assert.True(BackupFileNaming.TryParseBackupSuffix(BackupFileNaming.FormatForBackupSuffix(dto), out var parsed));
+
+        Assert.Equal(dto, parsed);
+        Assert.Equal(dto.Offset, parsed.Offset);
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("")]
+    [InlineData("2026-03-14_15-10-30")]
+    [InlineData("2026-03-14_15-10-30_p0900.bak")]
+    [InlineData("2026-13-14_15-10-30_p0900")]
+    [InlineData("2026-03-14_15-10-30_x0900")]
+    [InlineData("2026-03-14_15-10-30_p0960")]
+    [InlineData("2026-03-14_15-10-30_p1500")]
+    [InlineData("2026-03-14_15-10-30_p+900")]
+    public void TryParseBackupSuffix_RefusesOtherText(string suffix)
+    {
+        Assert.False(BackupFileNaming.TryParseBackupSuffix(suffix, out _));
+    }
+
     [Fact]
     public void GetFileOrderingUtcTimestamp_MatchesMaxOfCreationAndLastWriteUtc()
     {

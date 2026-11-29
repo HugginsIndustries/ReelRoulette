@@ -3,7 +3,7 @@ using System.Globalization;
 namespace ReelRoulette.Core.Storage;
 
 /// <summary>
-/// Shared backup filename timestamp formatting for the server's settings and library catalog backups.
+/// Shared backup filename timestamp formatting and parsing for the server's settings and library catalog backups.
 /// </summary>
 public static class BackupFileNaming
 {
@@ -23,6 +23,52 @@ public static class BackupFileNaming
         var h = abs / 60;
         var m = abs % 60;
         return $"{stamp}_{sign}{h:D2}{m:D2}";
+    }
+
+    /// <summary>
+    /// Reads back a suffix <see cref="FormatForBackupSuffix"/> wrote, the instant with its UTC offset. False for any
+    /// other text, such as a name written by hand or by an older version.
+    /// </summary>
+    public static bool TryParseBackupSuffix(string suffix, out DateTimeOffset when)
+    {
+        when = default;
+        const string StampFormat = "yyyy-MM-dd_HH-mm-ss";
+        if (suffix.Length != StampFormat.Length + 6 ||
+            suffix[StampFormat.Length] != '_' ||
+            suffix[StampFormat.Length + 1] is not ('p' or 'm') ||
+            !DateTime.TryParseExact(
+                suffix.AsSpan(0, StampFormat.Length),
+                StampFormat,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var stamp) ||
+            !int.TryParse(suffix.AsSpan(StampFormat.Length + 2, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var hours) ||
+            !int.TryParse(suffix.AsSpan(StampFormat.Length + 4, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
+            minutes >= 60)
+        {
+            return false;
+        }
+
+        var offset = TimeSpan.FromMinutes(hours * 60 + minutes);
+        if (suffix[StampFormat.Length + 1] == 'm')
+        {
+            offset = -offset;
+        }
+
+        if (offset.Duration() > TimeSpan.FromHours(14))
+        {
+            return false;
+        }
+
+        try
+        {
+            when = new DateTimeOffset(stamp, offset);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

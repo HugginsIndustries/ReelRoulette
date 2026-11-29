@@ -1370,8 +1370,8 @@ export interface paths {
         /**
          * Update core-owned backup settings
          * @description Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
-         *     `minimumBackupGapMinutes` to 1–10080 and `numberOfBackups` to 1–100, persists the result, and returns the stored
-         *     snapshot.
+         *     `minimumBackupGapMinutes` to 1–10080, `numberOfBackups` to 1–100, and `dailyBackupDays` to 0–365, persists the
+         *     result, and returns the stored snapshot.
          */
         post: operations["postBackupSettings"];
         delete?: never;
@@ -1409,7 +1409,10 @@ export interface paths {
         /**
          * Apply duplicate keep/delete selections
          * @description Deletes the files of each selection's items but the one it keeps, and removes those items, through the same
-         *     code as `POST /api/library/delete-files`. A selection whose kept item isn't in the library is skipped. It
+         *     code as `POST /api/library/delete-files`. A selection whose kept item isn't in the library is skipped. An item
+         *     whose path is the kept item's, ignoring case, is never deleted, and a selection whose kept file isn't on disk
+         *     or can't be read deletes nothing, so a selection never deletes the kept file or every copy; each such item is
+         *     a failure with its reason. It
          *     publishes one `itemsRemoved` event for the items it removed, when it removed any, or `resyncRequired` in its
          *     place when it removed more than 1,000, as `POST /api/library/delete-files` does. It writes the same `last.log`
          *     lines as `POST /api/library/delete-files`, named `Duplicate apply`.
@@ -2701,14 +2704,14 @@ export interface components {
             /** Format: int32 */
             autoRefreshIntervalMinutes: number;
             /** @description Rescan loudness for every item on the next refresh. The server clears it once that loudness stage ends, unless the refresh is canceled. */
-            forceRescanLoudness?: boolean;
+            forceRescanLoudness: boolean;
             /** @description Rescan duration for every item on the next refresh. The server clears it once that duration stage ends, unless the refresh is canceled. */
-            forceRescanDuration?: boolean;
+            forceRescanDuration: boolean;
             /**
              * Format: int32
              * @description Max parallel fingerprint hashes during core refresh (1-16).
              */
-            fingerprintScanMaxDegreeOfParallelism?: number;
+            fingerprintScanMaxDegreeOfParallelism: number;
         };
         /** @description A refresh settings save. Each field left out or null keeps its stored value. */
         RefreshSettingsUpdateRequest: {
@@ -2738,6 +2741,11 @@ export interface components {
              * @description Backups kept per kind (1-100).
              */
             numberOfBackups: number;
+            /**
+             * Format: int32
+             * @description Days of daily catalog backups kept (0-365): rotation also keeps the newest catalog backup of each of the last this many dates, today included, at the current or an older schema version. 0, the default, turns daily retention off.
+             */
+            dailyBackupDays: number;
         };
         /** @description A backup settings save. Each field left out or null keeps its stored value. */
         BackupSettingsUpdateRequest: {
@@ -2752,6 +2760,11 @@ export interface components {
              * @description Clamped to 1-100.
              */
             numberOfBackups?: number | null;
+            /**
+             * Format: int32
+             * @description Clamped to 0-365.
+             */
+            dailyBackupDays?: number | null;
         };
         WebRuntimeSettingsSnapshot: {
             /** Format: int32 */
@@ -2860,8 +2873,23 @@ export interface components {
             isBlacklisted: boolean;
             /** Format: int32 */
             playCount: number;
-            /** Format: int32 */
-            tagCount: number;
+            /** @description The item's tag names, in name order, ignoring case. */
+            tags: string[];
+            /**
+             * Format: double
+             * @description The rating in stars, from 0.5 to 5 in half-star steps, present only for a rated item.
+             */
+            rating?: number;
+            /**
+             * Format: date-time
+             * @description The file's modified time, which the app calls its date created, in UTC, present when the catalog has it.
+             */
+            dateCreatedUtc?: string;
+            /**
+             * Format: int64
+             * @description The file's size in bytes, present when the catalog has it.
+             */
+            fileSizeBytes?: number;
         };
         DuplicateApplyRequest: {
             selections: components["schemas"]["DuplicateApplySelection"][];
@@ -2880,6 +2908,7 @@ export interface components {
         DuplicateApplyFailure: {
             itemId: string;
             fullPath: string;
+            /** @description Why the item's file wasn't deleted, as a sentence for the user. */
             reason: string;
         };
         AutoTagScanRequest: {

@@ -512,12 +512,16 @@ Reconnect/resync behavior:
 
 - `GET /api/backup/settings`
 - `POST /api/backup/settings`
-- Backup snapshot fields are `enabled` (default `true`), `minimumBackupGapMinutes` (default 360, clamped to 1–10080), and `numberOfBackups` (default 8, clamped to 1–100).
+- Backup snapshot fields are `enabled` (default `true`), `minimumBackupGapMinutes` (default 360, clamped to 1–10080), `numberOfBackups` (default 8, clamped to 1–100), and `dailyBackupDays` (default 0, clamped to 0–365).
   - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
   - Settings persist in `core-settings.json`.
   - The same settings govern both catalog backups (`library.db.backup.*`) and settings backups (`core-settings.json.backup.*`), each kept in `backups/` with its own gap and count.
   - Catalog backup rotation counts and trims only valid backups at the current catalog schema version, oldest first.
   - Backups at another schema version and files it does not recognize stay in `backups/` and count toward neither the limit nor the gap.
+  - With `dailyBackupDays` above 0, catalog rotation also keeps the newest catalog backup of each of the last that many dates, today included, at the current or an older schema version, and deletes every other current- or older-version catalog backup, so older-version backups age out with their dates.
+    - A backup's date is the instant its file name records, in the server's time zone, or its file time where the name records none.
+    - Newer-version backups and files rotation does not recognize stay.
+    - Settings backups keep only their count limit.
 
 ### Tag editor
 
@@ -619,9 +623,13 @@ Reconnect/resync behavior:
 
 ### Duplicates and auto-tag
 
-- Duplicate scan item payload includes per-item duplicate metadata (`itemId`, path/source identity, favorite/blacklist flags, play count) and `tagCount` for faster keep/delete review.
+- Each duplicate scan item carries its `itemId`, `fullPath`, `sourceId`, favorite and blacklist flags, `playCount`, and `tags`, its tag names in name order ignoring case, for the keep or delete review.
+  - It carries `rating`, in stars, only for a rated item, `dateCreatedUtc`, the file's modified time, and `fileSizeBytes` when the catalog has them.
 - `POST /api/duplicates/scan` reads catalog rows. Groups are items whose fingerprint status is ready and whose fingerprint is set. Pending, failed, and stale fingerprints stay excluded. Scope is the current source, all enabled sources, or every item.
 - `POST /api/duplicates/apply` deletes the non-kept files and catalog rows through the same code as `POST /api/library/delete-files`, and leaves the kept item.
+  - It never deletes an item whose path is the kept item's, ignoring case, such as a second row for one file under overlapping sources, and deletes nothing in a selection whose kept file isn't on disk or can't be read, checked outside the operations lock, so it never deletes the kept file or every copy.
+  - Each item it didn't delete is a failure whose `reason` is a sentence for the user: the same file as the one to keep, the file to keep missing or unreadable, the file not on disk, or the file couldn't be deleted.
+  - Skipped items get one `last.log` warning with their counts, without paths.
   - A missing file is reported with its `itemId` and `fullPath`, and that row stays.
   - It publishes one `itemsRemoved` for the items it removed, when it removed any, or `resyncRequired` in its place past 1,000, writes delete files' `last.log` lines named `Duplicate apply`, and takes delete files' admin check, with the same **403** and warning line for any other caller.
 - `POST /api/autotag/scan` — body `scanFullLibrary` and an optional `profileId`. The scan reads catalog rows. `scanFullLibrary: true` scans every item in the profile's sources, and `false` only those in enabled sources (zero enabled sources scans nothing). Each matched file carries its `itemId` beside `fullPath`.

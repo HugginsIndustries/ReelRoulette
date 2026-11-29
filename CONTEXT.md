@@ -98,7 +98,8 @@ ReelRoulette is a thin-client, API-first system:
 - A healthy database is the live catalog: readers and writers update affected rows.
   - `GET /api/library/catalog-checkpoint` returns a standalone copy of that database.
   - Server catalog backups store the same kind of copy.
-  - Backup rotation trims only valid current-version backups, and other files in `backups/` stay.
+  - Backup rotation trims only valid current-version backups by the count limit, and other files in `backups/` stay.
+  - With daily retention on, the backup settings' days of daily backups kept, rotation also keeps the newest current- or older-version backup of each of that many dates, today included, by the instant in its file name in the server's time zone, and deletes the other current- and older-version backups; newer-version backups and other files still stay.
 - `POST /api/library/query` is the browse path: enabled sources, then filename or relative-path search, then filter, then sort, with `totalCount`, `searchBaselineCount`, and thumbnail layout fields on the returned page, including a `thumbnailVersion` that changes whenever the JPEG is written again.
   - `GET /api/thumbnail/{itemId}` sends an ETag and `Last-Modified`; requested with that version as `v`, it is cacheable as immutable, and otherwise it is `no-cache`.
   - Every sort mode and direction reads its own index.
@@ -150,7 +151,9 @@ ReelRoulette is a thin-client, API-first system:
   - A full-library auto-tag scan reads every item in the request's profile's sources, and any other scan the enabled ones among them.
   - The scan matches only the tags the request's profile shows.
   - Duplicate groups include only ready fingerprints.
+  - Duplicate scan items carry each file's tag names, rating, date created, and size.
   - Duplicate apply deletes the non-kept files and rows through the delete-files code, takes the same admin check, and publishes `itemsRemoved`.
+  - It never deletes an item on the kept item's path, ignoring case, and deletes nothing in a group whose kept file isn't on disk or can't be read, and words each file it didn't delete as a sentence for the user.
 - Sources: `GET /api/sources` lists them by name, and checking a typed folder, adding, renaming, enabling or disabling, and removing one are admin actions, accepted by the `/control` routes' check, so from another machine only with a control session or the control token, and any other caller gets 403 with `control_token_required`.
   - `POST /api/sources/check-path` answers why a typed folder can't be added, as a sentence for the user, or nothing when it can: it must be a full path to a folder on the server that is not a source already, inside one, or holding one, compared ignoring case and trailing separators with `.` and `..` resolved, since a refresh compares a file only with its own source's files.
   - `POST /api/sources/add` refuses such a folder with the same sentence, and otherwise adds the source, enabled and named after its folder, and starts a refresh, which is the only way its files enter the library; a new source joins only the profiles that follow all sources.
@@ -734,7 +737,7 @@ ReelRoulette is a thin-client, API-first system:
   - Close, Escape, and Android's back gesture close it.
   - It asks no profile, so it covers the whole library.
 - Its bar has the text tabs Admin and Activity, then the Admin tab's Edit Layout, and at its right end an X with the tooltip "Close", as Auto Tag's has.
-- It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, and testing settings as it opens; each save takes the server's answer to it.
+- It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, refresh, backup, and testing settings as it opens; each save takes the server's answer to it.
 - Its cards always show the same lines and controls: a state changes their text, or disables a control with its reason as the tooltip.
   - Its acknowledgments pop up as Your actions popups, and it has no status line.
 - The Admin tab has its cards in columns (`src/admin/adminColumns.ts`):
@@ -760,16 +763,35 @@ ReelRoulette is a thin-client, API-first system:
 - Control holds the control token, hidden with Show and Copy, which the server needs non-empty, the dev update channel, and Launch Server on Startup.
   - Saving a changed token asks first, with a red Change Token, and an unchanged one asks nothing.
   - Launch Server on Startup is sent only when it changed, and it is disabled with the server's message where the server can't start with the system.
+- Library refresh has one line, ending in an ellipsis where it doesn't fit, with the whole line as its tooltip.
+  - While a refresh runs, it shows the stage, percent, and progress line the player's indicator and the bell's Now show, such as "Generating thumbnails (24%) · 12,000 of 49,455 files".
+  - Otherwise it reads "Last refresh finished {time} · {summary}" or "Last refresh failed {time} · {stage} failed.", with the time as the bell shows times, from `GET /api/refresh/status` as admin opens and each run's status as it finishes or fails, or "No refresh since the server started.", since the server keeps the status only in memory.
+  - Refresh Now starts a refresh of the whole library, as Refresh Sources does, both disabled with "A refresh is running." while one runs and with "Running without a library." without one, and its result pops up as the Library refresh popup.
+  - Its settings are Refresh sources automatically, Every {n} minutes (5–1440), Rescan loudness and Rescan durations on the next refresh, and Fingerprint scan parallelism (1–16).
+  - The fields hold only the user's edits over the settings as last read, and Save sends `POST /api/refresh/settings` with only the fields that differ from them, popping up "Refresh settings saved."
+  - When a refresh finishes or fails while admin shows, it reads the refresh settings again, so a forced rescan the server cleared unticks while an edited field keeps its edit.
+  - Clear All Playback Stats…, red, under Playback stats, asks "Clear the playback stats of every item in the library? Plays and last played go back to none." with a red Clear, sends `POST /api/playback/clear-stats` with `allItems`, and pops up "Cleared the library's playback stats."; it is disabled with "Running without a library." without one.
+- Backups holds Back up the library and server settings, Time between backups (1–10080 minutes), Backups kept (1–100), and Days of daily backups kept (0–365, 0 turning daily retention off), and Save sends `POST /api/backup/settings` with only the fields that changed, popping up "Backup settings saved.", its fields holding only the user's edits as Library refresh's do.
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
-- Sources (`folder`), a list card placed before the Testing suite, lists every source from the library's stats, in the order added, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", and Edit (`edit_note`, "Edit source").
-  - Refresh Sources starts a refresh of the whole library, which the player's indicator and the bell's list show, and is disabled with "A refresh is running." while one runs and with "Running without a library." without one.
+- Sources (`folder`), a list card placed after Backups and before Duplicates, lists every source from the library's stats, in the order added, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", and Edit (`edit_note`, "Edit source").
+  - Refresh Sources starts a refresh of the whole library, which the player's indicator and the bell's list show, disabled as Refresh Now is.
   - "Add a folder on the server" takes a path typed on the server machine, which the server checks 300 ms after typing stops, the field flagging the server's sentence; an answer for a path no longer typed is dropped, and an empty path isn't flagged.
   - Add Source, beside the path, has no icon and is disabled while the path is empty, flagged, or still being checked; adding clears the path.
   - Edit Source renames in the name dialog, flagging a name another source has, ignoring case, with "Use a name no other source has.", and its Remove asks `Remove the source "{name}"? Its items leave the library; its files stay on disk.` with a red Remove.
   - A row's menu holds Enable or Disable, then Edit… and Remove…, as its switch, its Edit button, and Edit Source's Remove do.
   - Each change pops up "Source added. Refreshing the library…", "Source renamed.", "{name} enabled." or "{name} disabled.", or "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open."
-  - The card reads the stats again after each change, when a refresh completes, and on each source event while admin shows.
-- A source route's 403 with `control_token_required`, as after the control token changed on another machine, asks for the token again, as a control route's 401 does.
+  - The card reads the stats again after each change, and while admin shows when a refresh completes, on each source event, when items are removed, here or on another device, and on a resync, so its counts and the Server card's Library line drop deleted files.
+- A source route's or duplicate apply's 403 with `control_token_required`, as after the control token changed on another machine, asks for the token again, as a control route's 401 does.
+- Duplicates (`src/admin/duplicateReview.ts`, `src/ui/DuplicateReview.tsx`) has the scan's scope, The whole library, All enabled sources, or one source, Scan, and "Each group starts at" Keep All or Select Best, which each device keeps as `admin.duplicateDefault`, Keep All until it chooses.
+  - Its one line reads "No scan yet." until a scan, then "Found {n} groups with {n} files.", and "Deleted {n} files." after Apply, ending in an ellipsis where it doesn't fit, with the whole line as its tooltip.
+  - Scan is disabled with "Running without a library." without one and with "A scan is running." while one runs, and an answer that comes after review closed, as when admin closes, is dropped.
+  - A scan that finds groups opens duplicate review in place of admin's bar and tabs, which keep their state: its own bar with a back arrow, "Duplicate review", and the group count, each group as "Group {n} of {total}" with Keep All beside it, and a footer.
+  - Each file's card shows its thumbnail, file name, folder and size, rating ("3.5 stars" or "Not rated"), plays with Favorite or Blacklisted, tags or "No tags", and "Keep this one"; the kept file is outlined green and the others in its group red, their thumbnails dimmed.
+  - Select Best keeps the highest-rated file, an unrated one counting below any rating, then the one with the most plays, then the newest by its date created.
+  - A file card's menu holds Keep this one, Copy path, and Show in File Manager while the version check lists it.
+  - The footer says "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
+  - Delete asks "This permanently deletes the duplicate files you didn't keep from disk." with the groups to process and the files to delete, with a red Delete {n} Files, sends `POST /api/duplicates/apply` with the groups that keep a file, goes back to admin, and pops up "Deleted {n} duplicate files."; files it didn't delete show in the notice by name with the server's reasons.
+  - The back arrow, Cancel, and Escape go back to admin, deleting nothing, and closing admin ends review.
 - The Testing suite's scenarios are disabled with "Turn on Testing mode first." until testing mode is on, and Apply sends them only with it, since the server refuses them without.
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.

@@ -2524,8 +2524,8 @@ paths:
       summary: Update core-owned backup settings
       description: |
         Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
-        `minimumBackupGapMinutes` to 1–10080 and `numberOfBackups` to 1–100, persists the result, and returns the stored
-        snapshot.
+        `minimumBackupGapMinutes` to 1–10080, `numberOfBackups` to 1–100, and `dailyBackupDays` to 0–365, persists the
+        result, and returns the stored snapshot.
       operationId: postBackupSettings
       requestBody:
         required: true
@@ -2572,7 +2572,10 @@ paths:
       summary: Apply duplicate keep/delete selections
       description: |
         Deletes the files of each selection's items but the one it keeps, and removes those items, through the same
-        code as `POST /api/library/delete-files`. A selection whose kept item isn't in the library is skipped. It
+        code as `POST /api/library/delete-files`. A selection whose kept item isn't in the library is skipped. An item
+        whose path is the kept item's, ignoring case, is never deleted, and a selection whose kept file isn't on disk
+        or can't be read deletes nothing, so a selection never deletes the kept file or every copy; each such item is
+        a failure with its reason. It
         publishes one `itemsRemoved` event for the items it removed, when it removed any, or `resyncRequired` in its
         place when it removed more than 1,000, as `POST /api/library/delete-files` does. It writes the same `last.log`
         lines as `POST /api/library/delete-files`, named `Duplicate apply`.
@@ -5071,7 +5074,7 @@ components:
 
     RefreshSettingsSnapshot:
       type: object
-      required: [autoRefreshEnabled, autoRefreshIntervalMinutes]
+      required: [autoRefreshEnabled, autoRefreshIntervalMinutes, forceRescanLoudness, forceRescanDuration, fingerprintScanMaxDegreeOfParallelism]
       properties:
         autoRefreshEnabled:
           type: boolean
@@ -5115,7 +5118,7 @@ components:
 
     BackupSettingsSnapshot:
       type: object
-      required: [enabled, minimumBackupGapMinutes, numberOfBackups]
+      required: [enabled, minimumBackupGapMinutes, numberOfBackups, dailyBackupDays]
       properties:
         enabled:
           type: boolean
@@ -5127,6 +5130,13 @@ components:
           type: integer
           format: int32
           description: Backups kept per kind (1-100).
+        dailyBackupDays:
+          type: integer
+          format: int32
+          description: >
+            Days of daily catalog backups kept (0-365): rotation also keeps the newest catalog backup of each of the
+            last this many dates, today included, at the current or an older schema version. 0, the default, turns
+            daily retention off.
 
     BackupSettingsUpdateRequest:
       type: object
@@ -5145,6 +5155,11 @@ components:
           format: int32
           nullable: true
           description: Clamped to 1-100.
+        dailyBackupDays:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 0-365.
 
     WebRuntimeSettingsSnapshot:
       type: object
@@ -5349,7 +5364,7 @@ components:
 
     DuplicateGroupItemResponse:
       type: object
-      required: [itemId, fullPath, sourceId, isFavorite, isBlacklisted, playCount, tagCount]
+      required: [itemId, fullPath, sourceId, isFavorite, isBlacklisted, playCount, tags]
       properties:
         itemId:
           type: string
@@ -5364,9 +5379,23 @@ components:
         playCount:
           type: integer
           format: int32
-        tagCount:
+        tags:
+          type: array
+          description: The item's tag names, in name order, ignoring case.
+          items:
+            type: string
+        rating:
+          type: number
+          format: double
+          description: The rating in stars, from 0.5 to 5 in half-star steps, present only for a rated item.
+        dateCreatedUtc:
+          type: string
+          format: date-time
+          description: The file's modified time, which the app calls its date created, in UTC, present when the catalog has it.
+        fileSizeBytes:
           type: integer
-          format: int32
+          format: int64
+          description: The file's size in bytes, present when the catalog has it.
 
     DuplicateApplyRequest:
       type: object
@@ -5413,6 +5442,7 @@ components:
           type: string
         reason:
           type: string
+          description: Why the item's file wasn't deleted, as a sentence for the user.
 
     AutoTagScanRequest:
       type: object

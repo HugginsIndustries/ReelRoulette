@@ -488,49 +488,86 @@ public sealed class LibraryCatalogSession
         return items;
     }
 
+    /// <summary>
+    /// The items a duplicate scan compares: every item, those in enabled sources, or those in one source, with each
+    /// item's tag names in the catalog's order.
+    /// </summary>
     public IReadOnlyList<CatalogDuplicateScanItem> ReadDuplicateScanItems(CatalogDuplicateScanScope scope, string? sourceId)
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
-        using var command = connection.CreateCommand();
+        using var transaction = connection.BeginTransaction(deferred: true);
         var where = scope switch
         {
             CatalogDuplicateScanScope.EnabledSources => "WHERE " + InEnabledSourceSql,
             CatalogDuplicateScanScope.Source => "WHERE items.source_id = $source COLLATE NOCASE",
             _ => string.Empty
         };
-        if (scope == CatalogDuplicateScanScope.Source)
-        {
-            command.Parameters.AddWithValue("$source", sourceId ?? string.Empty);
-        }
 
-        command.CommandText = $"""
-            SELECT items.id, items.full_path, items.source_id, items.fingerprint, items.fingerprint_status,
-                   items.is_favorite, items.is_blacklisted, items.play_count,
-                   (SELECT COUNT(*) FROM item_tags WHERE item_tags.item_id = items.id)
-            FROM items
-            {where}
-            ORDER BY items.position
-            """;
-        using var reader = command.ExecuteReader();
         var items = new List<CatalogDuplicateScanItem>();
-        while (reader.Read())
+        using (var command = connection.CreateCommand())
         {
-            var fingerprint = reader.IsDBNull(3) ? null : reader.GetString(3).Trim();
-            items.Add(new CatalogDuplicateScanItem
+            BindScope(command);
+            command.CommandText = $"""
+                SELECT items.id, items.full_path, items.source_id, items.fingerprint, items.fingerprint_status,
+                       items.is_favorite, items.is_blacklisted, items.play_count, items.rating,
+                       items.last_write_time_utc, items.file_size_bytes
+                FROM items
+                {where}
+                ORDER BY items.position
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
             {
-                Id = reader.GetString(0),
-                FullPath = reader.GetString(1),
-                SourceId = reader.GetString(2),
-                Fingerprint = string.IsNullOrEmpty(fingerprint) ? null : fingerprint,
-                FingerprintStatus = reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                IsFavorite = reader.GetInt32(5) != 0,
-                IsBlacklisted = reader.GetInt32(6) != 0,
-                PlayCount = reader.GetInt32(7),
-                TagCount = Convert.ToInt32(reader.GetInt64(8), CultureInfo.InvariantCulture)
-            });
+                var fingerprint = reader.IsDBNull(3) ? null : reader.GetString(3).Trim();
+                items.Add(new CatalogDuplicateScanItem
+                {
+                    Id = reader.GetString(0),
+                    FullPath = reader.GetString(1),
+                    SourceId = reader.GetString(2),
+                    Fingerprint = string.IsNullOrEmpty(fingerprint) ? null : fingerprint,
+                    FingerprintStatus = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    IsFavorite = reader.GetInt32(5) != 0,
+                    IsBlacklisted = reader.GetInt32(6) != 0,
+                    PlayCount = reader.GetInt32(7),
+                    RatingHalfStars = reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                    LastWriteTimeUtc = LibraryCatalogStore.ReadUtc(reader, 9),
+                    FileSizeBytes = reader.IsDBNull(10) ? null : reader.GetInt64(10)
+                });
+            }
         }
 
+        if (items.Count > 0)
+        {
+            using var command = connection.CreateCommand();
+            BindScope(command);
+            command.CommandText = $"""
+                SELECT item_tags.item_id, item_tags.name
+                FROM item_tags
+                JOIN items ON items.id = item_tags.item_id
+                {where}
+                ORDER BY item_tags.item_id, item_tags.position
+                """;
+            var tags = LibraryCatalogStore.ReadGroups(command);
+            foreach (var item in items)
+            {
+                if (tags.TryGetValue(item.Id, out var names))
+                {
+                    item.Tags.AddRange(names);
+                }
+            }
+        }
+
+        transaction.Commit();
         return items;
+
+        void BindScope(SqliteCommand command)
+        {
+            command.Transaction = transaction;
+            if (scope == CatalogDuplicateScanScope.Source)
+            {
+                command.Parameters.AddWithValue("$source", sourceId ?? string.Empty);
+            }
+        }
     }
 
     /// <summary>The id and path of each named item, in catalog order. An id no item has is skipped.</summary>
@@ -3589,7 +3626,10 @@ public sealed class CatalogDuplicateScanItem
     public bool IsFavorite { get; init; }
     public bool IsBlacklisted { get; init; }
     public int PlayCount { get; init; }
-    public int TagCount { get; init; }
+    public int? RatingHalfStars { get; init; }
+    public DateTime? LastWriteTimeUtc { get; init; }
+    public long? FileSizeBytes { get; init; }
+    public List<string> Tags { get; init; } = [];
 }
 
 public sealed class CatalogNameSortKeyWork

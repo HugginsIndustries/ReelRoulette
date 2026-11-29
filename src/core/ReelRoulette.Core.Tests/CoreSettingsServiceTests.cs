@@ -31,6 +31,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.True(backup.Enabled);
         Assert.Equal(360, backup.MinimumBackupGapMinutes);
         Assert.Equal(8, backup.NumberOfBackups);
+        Assert.Equal(0, backup.DailyBackupDays);
         Assert.Equal(45123, web.Port);
         Assert.False(web.BindOnLan);
         Assert.True(web.MdnsEnabled);
@@ -52,7 +53,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Post(service, "refresh", """
             {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":2,"forceRescanLoudness":true,"forceRescanDuration":true,"fingerprintScanMaxDegreeOfParallelism":40}
             """);
-        Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":0,"numberOfBackups":500}""");
+        Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":0,"numberOfBackups":500,"dailyBackupDays":400}""");
         Post(service, "webRuntime", """
             {"port":0,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"  ","authMode":"","sharedToken":"  web-token  "}
             """);
@@ -78,6 +79,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.False(backup.Enabled);
         Assert.Equal(1, backup.MinimumBackupGapMinutes);
         Assert.Equal(100, backup.NumberOfBackups);
+        Assert.Equal(365, backup.DailyBackupDays);
         Assert.Equal(45123, web.Port);
         Assert.True(web.BindOnLan);
         Assert.False(web.MdnsEnabled);
@@ -95,6 +97,8 @@ public sealed class CoreSettingsServiceTests : IDisposable
     [InlineData("refresh", """{"autoRefreshIntervalMinutes":90}""", "autoRefreshIntervalMinutes", "90")]
     [InlineData("refresh", """{"forceRescanLoudness":false}""", "forceRescanLoudness", "false")]
     [InlineData("backup", """{"numberOfBackups":20}""", "numberOfBackups", "20")]
+    [InlineData("backup", """{"dailyBackupDays":30}""", "dailyBackupDays", "30")]
+    [InlineData("backup", """{"dailyBackupDays":-1}""", "dailyBackupDays", "0")]
     [InlineData("webRuntime", """{"mdnsEnabled":true}""", "mdnsEnabled", "true")]
     [InlineData("webRuntime", """{"port":50000}""", "port", "50000")]
     public void PartialPost_ChangesOnlyTheFieldItNames_OnDisk(string section, string body, string field, string savedJson)
@@ -437,6 +441,24 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Single(backupFiles);
     }
 
+    // A file an older version saved has no days of daily backups, so the server adds the field, at 0, when it starts.
+    [Fact]
+    public void Constructor_WithoutDailyBackupDays_AddsItAtZeroOnStartup()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateServiceWithEverySettingChanged();
+        Post(service, "backup", """{"dailyBackupDays":0}""");
+        var saved = ReadSettingsFile();
+        saved["backup"]!.AsObject().Remove("dailyBackupDays");
+        File.WriteAllText(SettingsPath, saved.ToJsonString());
+
+        var reload = CreateService();
+
+        Assert.Equal(0, reload.GetBackupSettings().DailyBackupDays);
+        Assert.Equal(3, reload.GetBackupSettings().NumberOfBackups);
+        Assert.Equal(0, ReadSettingsFile()["backup"]!["dailyBackupDays"]!.GetValue<int>());
+    }
+
     [Fact]
     public void Constructor_WithRecentCoreBackup_ShouldSkipStartupBackup()
     {
@@ -542,7 +564,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Post(service, "refresh", """
             {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":45,"forceRescanLoudness":true,"forceRescanDuration":true,"fingerprintScanMaxDegreeOfParallelism":2}
             """);
-        Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":120,"numberOfBackups":3}""");
+        Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":120,"numberOfBackups":3,"dailyBackupDays":7}""");
         Post(service, "webRuntime", """
             {"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
             """);
