@@ -2363,13 +2363,17 @@ paths:
                 $ref: "#/components/schemas/RefreshSettingsSnapshot"
     post:
       summary: Update core-owned refresh settings
+      description: |
+        Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
+        `autoRefreshIntervalMinutes` to 5–1440 and `fingerprintScanMaxDegreeOfParallelism` to 1–16, schedules the next
+        automatic refresh one interval from now, and returns the stored snapshot.
       operationId: postRefreshSettings
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RefreshSettingsSnapshot"
+              $ref: "#/components/schemas/RefreshSettingsUpdateRequest"
       responses:
         "200":
           description: Updated refresh settings
@@ -2392,15 +2396,16 @@ paths:
     post:
       summary: Update core-owned backup settings
       description: |
-        Clamps `minimumBackupGapMinutes` to 1–10080 and `numberOfBackups` to 1–100, persists the result,
-        and returns the stored snapshot.
+        Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
+        `minimumBackupGapMinutes` to 1–10080 and `numberOfBackups` to 1–100, persists the result, and returns the stored
+        snapshot.
       operationId: postBackupSettings
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/BackupSettingsSnapshot"
+              $ref: "#/components/schemas/BackupSettingsUpdateRequest"
       responses:
         "200":
           description: Stored backup settings after clamping
@@ -2580,15 +2585,16 @@ paths:
     post:
       summary: Update web runtime settings
       description: |
-        A port of 0 or less becomes 45123, a blank `lanHostname` becomes `reel`, a blank `authMode` becomes
-        `TokenRequired`, and a blank `sharedToken` becomes null. Returns the stored snapshot.
+        Saves the fields the request sends, and each field left out or null keeps its stored value. A port of 0 or less
+        becomes 45123, a blank `lanHostname` becomes `reel`, a blank `authMode` becomes `TokenRequired`, and a blank
+        `sharedToken` clears the token. Returns the stored snapshot.
       operationId: postWebRuntimeSettings
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/WebRuntimeSettingsSnapshot"
+              $ref: "#/components/schemas/WebRuntimeSettingsUpdateRequest"
       responses:
         "200":
           description: Stored web runtime settings
@@ -2797,6 +2803,13 @@ components:
           type: string
           nullable: true
           description: Why there is no library and what to do about it, or null when `libraryState` is `ready`.
+        settingsMessage:
+          type: string
+          nullable: true
+          description: >
+            Why the server runs with default settings and how to get the saved ones back, while it couldn't read its
+            settings file as it started and kept it aside, or null while it runs with its saved settings. It lasts
+            for that server run.
 
     CapabilitiesResponse:
       type: object
@@ -4949,6 +4962,30 @@ components:
           format: int32
           description: Max parallel fingerprint hashes during core refresh (1-16).
 
+    RefreshSettingsUpdateRequest:
+      type: object
+      description: A refresh settings save. Each field left out or null keeps its stored value.
+      properties:
+        autoRefreshEnabled:
+          type: boolean
+          nullable: true
+        autoRefreshIntervalMinutes:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 5-1440.
+        forceRescanLoudness:
+          type: boolean
+          nullable: true
+        forceRescanDuration:
+          type: boolean
+          nullable: true
+        fingerprintScanMaxDegreeOfParallelism:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 1-16.
+
     BackupSettingsSnapshot:
       type: object
       required: [enabled, minimumBackupGapMinutes, numberOfBackups]
@@ -4963,6 +5000,24 @@ components:
           type: integer
           format: int32
           description: Backups kept per kind (1-100).
+
+    BackupSettingsUpdateRequest:
+      type: object
+      description: A backup settings save. Each field left out or null keeps its stored value.
+      properties:
+        enabled:
+          type: boolean
+          nullable: true
+        minimumBackupGapMinutes:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 1-10080.
+        numberOfBackups:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 1-100.
 
     WebRuntimeSettingsSnapshot:
       type: object
@@ -4987,6 +5042,37 @@ components:
         sharedToken:
           type: string
           nullable: true
+
+    WebRuntimeSettingsUpdateRequest:
+      type: object
+      description: A web runtime settings save. Each field left out or null keeps its stored value.
+      properties:
+        enabled:
+          type: boolean
+          nullable: true
+        port:
+          type: integer
+          format: int32
+          nullable: true
+          description: 0 or less saves 45123.
+        bindOnLan:
+          type: boolean
+          nullable: true
+        mdnsEnabled:
+          type: boolean
+          nullable: true
+        lanHostname:
+          type: string
+          nullable: true
+          description: Blank saves `reel`.
+        authMode:
+          type: string
+          nullable: true
+          description: Blank saves `TokenRequired`.
+        sharedToken:
+          type: string
+          nullable: true
+          description: Blank clears the token.
 
     LibraryStatsResponse:
       type: object

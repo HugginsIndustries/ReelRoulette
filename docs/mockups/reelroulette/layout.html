@@ -2918,9 +2918,10 @@ body.pairing #filter-body > [data-subpanel], body.held-back #filter-body > [data
         <label><input type="checkbox" value="update"> ReelRoulette updated: the server serves a newer build</label>
         <label><input type="checkbox" value="incompatible"> The server fails the compatibility check</label>
         <label><input type="checkbox" value="nolibrary"> The server runs without a library</label>
+        <label><input type="checkbox" value="settings"> The server couldn't read its settings file</label>
         <label><input type="checkbox" value="loading"> Loading, held until unchecked</label>
         <label><input type="checkbox" value="refresh"> A library refresh: it finishes by itself, or now when unchecked</label>
-        <p class="mock-small mock-keep">Reconnecting and the two after ReelRoulette updated are the Server choices above. ReelRoulette updated is apart from them, so it can show beside a server that fails the compatibility check; it is off while Reconnecting shows, and a tap on it reloads the page, so it is gone afterwards, as in the app. The indicator shows one at a time, the first checked in this order; the list under the bell shows them all. Loading shows after half a second, so a quick load shows nothing. The refresh shows only while the player's controls do.</p>
+        <p class="mock-small mock-keep">Reconnecting and the two after ReelRoulette updated are the Server choices above. ReelRoulette updated is apart from them, so it can show beside a server that fails the compatibility check; it is off while Reconnecting shows, and a tap on it reloads the page, so it is gone afterwards, as in the app. The indicator shows one at a time, the first checked in this order; the list under the bell shows them all. The server couldn't read its settings file shows only in the list, with a popup as the page connects, here when it's checked, until the server next starts, here when it comes back from Reconnecting. Loading shows after half a second, so a quick load shows nothing. The refresh shows only while the player's controls do.</p>
       </fieldset>
       <fieldset>
         <legend>Test notifications</legend>
@@ -3924,7 +3925,8 @@ const contextMenu = (() => {
  * - Lasting states, such as Reconnecting…, show as one indicator on the player: the first active one in
  *   `NOTIFY_LASTING_ORDER`. The list shows every active one, with its full text, under Now. A state with an `onTap`,
  *   such as the update notice, takes a tap on the indicator and on its Now row; the indicator's tap doesn't reach the
- *   player.
+ *   player. A state with `listOnly`, such as the server running with default settings, shows only under Now, since it
+ *   doesn't keep the player from working and would hold the indicator for the whole server run.
  * - One-off messages pop up briefly, as the Settings tab's Notifications section allows, by kind.
  * - The bell, on the player, opens the list of recent messages: every one-off message, whether it popped up or not,
  *   and every notice the in-app dialog showed, each with its time, "HH:MM" today and "MM-DD HH:MM" for another day, or
@@ -3948,7 +3950,7 @@ const NOTIFY_DEFAULTS = {
   seconds: 5
 };
 // The lasting states' precedence order: the indicator shows the first active one.
-const NOTIFY_LASTING_ORDER = ["reconnecting", "update", "incompatible", "nolibrary", "loading", "refresh"];
+const NOTIFY_LASTING_ORDER = ["reconnecting", "update", "incompatible", "nolibrary", "settings", "loading", "refresh"];
 const NOTIFY_KEEP = 50;
 const POPUPS_AT_ONCE = 3;
 let activeNotifications = null;
@@ -4299,7 +4301,7 @@ function initNotifications({ button, host, indicator, listHost, indicatorHidden 
   }
 
   function renderIndicator() {
-    const top = indicatorHidden() ? null : activeLasting()[0];
+    const top = indicatorHidden() ? null : activeLasting().find((info) => !info.listOnly) || null;
     indicated = top;
     indicator.hidden = !top;
     if (!top) return;
@@ -4677,6 +4679,10 @@ function loudnessGain(item) {
 }
 const NO_LIBRARY_REASON = "The catalog was saved by a newer version of ReelRoulette and was left unchanged.";
 const NO_LIBRARY_MESSAGE = `Running without a library. ${NO_LIBRARY_REASON}`;
+// The server's message when it couldn't read its settings file as it started, moved the file aside, and started with
+// default settings.
+const SETTINGS_UNREADABLE_MESSAGE =
+  "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable. To get your settings back, stop the server, copy the newest core-settings.json.backup file from the backups folder, which also holds the library's backups, over core-settings.json, and start it again.";
 // A load the server or a proxy answers with 408 or 504, as a server stalled on its storage does, says so in place of
 // "Library load failed.". Any other failed load shows "Library load failed: {the server's reason}", or
 // "Library load failed." without one, and never its status code.
@@ -4887,6 +4893,7 @@ const LASTING = {
   update: { icon: "refresh", title: "ReelRoulette updated · Tap to reload", detail: "The server has a newer version. Reloading the page loads it.", onTap: reloadForUpdate },
   incompatible: { icon: "sync_problem", warning: true, title: "Server not compatible", detail: "Unsupported server API version: 2." },
   nolibrary: { icon: "warning", warning: true, title: "Running without a library", detail: NO_LIBRARY_REASON },
+  settings: { icon: "warning", warning: true, listOnly: true, title: "Running with default settings", detail: SETTINGS_UNREADABLE_MESSAGE },
   loading: { icon: "progress_activity", spin: true, title: "Loading…" }
 };
 const notes = initNotifications({
@@ -9290,6 +9297,8 @@ function applySituation(situation) {
   SERVER_STATES.forEach((id) => notes.setLasting(id, situation === id ? LASTING[id] : null));
   renderUpdateNotice();
   if (was === "reconnecting" && situation !== "reconnecting" && situation !== "incompatible") {
+    // The server started again, and read the default settings it saved.
+    notes.setLasting("settings", null);
     notes.notify({ kind: "connection", text: "Reconnected.", key: "connection" });
     // The server restarted, so it asks for a resync, whose event number starts again.
     state.resyncs += 1;
@@ -9539,8 +9548,15 @@ $("mock-lasting").addEventListener("change", (event) => {
   else if (box.value === "refresh") {
     if (box.checked) refreshRun.start();
     else refreshRun.finish();
-  }
+  } else if (box.value === "settings") showDefaultSettings(box.checked);
 });
+// The server couldn't read its settings file as it started: a lasting state in the list for that server run, and a
+// warning popup, which stays until dismissed, as the page connects.
+function showDefaultSettings(shown) {
+  notes.setLasting("settings", shown ? LASTING.settings : null);
+  if (shown) notes.notify({ kind: "connection", level: "warning", text: "Running with default settings", detail: SETTINGS_UNREADABLE_MESSAGE, key: "settings" });
+  renderMockLasting();
+}
 
 // Test notifications, one of each kind, as the WebUI sends them.
 const sampleName = () => (playback.item || ITEMS[0]).name;

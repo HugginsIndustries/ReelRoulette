@@ -152,6 +152,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] From another machine, the admin section asks for the control token and works after it is entered.
 - [ ] On the iPad, Edit Layout moves a card after a short hold, and a quick swipe over the cards scrolls.
 - [ ] In Firefox on the Linux desktop, admin's Activity tab shows the Log Viewer on the left; Filters narrows it to warnings, and scrolling down shows Paused until Resume.
+- [ ] On the Linux desktop, saving admin's Web access card keeps the server's other settings, and they are still there after the server restarts.
 
 ## Release Flow
 

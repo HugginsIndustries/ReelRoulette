@@ -2043,7 +2043,8 @@ const contextMenu = (() => {
  * - Lasting states, such as Reconnecting…, show as one indicator on the player: the first active one in
  *   `NOTIFY_LASTING_ORDER`. The list shows every active one, with its full text, under Now. A state with an `onTap`,
  *   such as the update notice, takes a tap on the indicator and on its Now row; the indicator's tap doesn't reach the
- *   player.
+ *   player. A state with `listOnly`, such as the server running with default settings, shows only under Now, since it
+ *   doesn't keep the player from working and would hold the indicator for the whole server run.
  * - One-off messages pop up briefly, as the Settings tab's Notifications section allows, by kind.
  * - The bell, on the player, opens the list of recent messages: every one-off message, whether it popped up or not,
  *   and every notice the in-app dialog showed, each with its time, "HH:MM" today and "MM-DD HH:MM" for another day, or
@@ -2067,7 +2068,7 @@ const NOTIFY_DEFAULTS = {
   seconds: 5
 };
 // The lasting states' precedence order: the indicator shows the first active one.
-const NOTIFY_LASTING_ORDER = ["reconnecting", "update", "incompatible", "nolibrary", "loading", "refresh"];
+const NOTIFY_LASTING_ORDER = ["reconnecting", "update", "incompatible", "nolibrary", "settings", "loading", "refresh"];
 const NOTIFY_KEEP = 50;
 const POPUPS_AT_ONCE = 3;
 let activeNotifications = null;
@@ -2418,7 +2419,7 @@ function initNotifications({ button, host, indicator, listHost, indicatorHidden 
   }
 
   function renderIndicator() {
-    const top = indicatorHidden() ? null : activeLasting()[0];
+    const top = indicatorHidden() ? null : activeLasting().find((info) => !info.listOnly) || null;
     indicated = top;
     indicator.hidden = !top;
     if (!top) return;

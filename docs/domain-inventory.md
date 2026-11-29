@@ -256,7 +256,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the media area:
     - ambient mode's glow layer with its canvas, which comes first so it sits behind the picture.
     - then video, photo, empty state.
-    - the player's indicator, which shows the first active lasting state from `src/state/lastingStates.ts`, a long state ending in an ellipsis, and takes a tap only while it shows the update notice, which asks the services to reload for the update and goes no further.
+    - the player's indicator, which shows the first active lasting state from `src/state/lastingStates.ts` that isn't list-only, a long state ending in an ellipsis, and takes a tap only while it shows the update notice, which asks the services to reload for the update and goes no further.
     - Counts disabled while the store's Don't record plays is on.
     - the volume indicator and the seek indicator's back and forward sides, outside the controls.
     - the controls over them, shown as the player's controls say, with:
@@ -552,15 +552,15 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/state/sourceList.ts`
   - the one load of `GET /api/sources` into the store, shared while it is under way, which the Filter tab, the Library tab, and Add Profile and Edit Profile load through, each saying its own way when it fails.
 - `src/clients/web/ReelRoulette.WebUI/src/state/lastingStates.ts`
-  - the lasting states in their precedence order (Reconnecting…, the update notice, Server not compatible, Running without a library, Loading…, a library refresh), each with its icon, text, whether it warns, spins, or follows the player's controls, the second line the list's Now shows, and whether a tap on it reloads the page, which only the update notice's does.
+  - the lasting states in their precedence order (Reconnecting…, the update notice, Server not compatible, Running without a library, Running with default settings, Loading…, a library refresh), each with its icon, text, whether it warns, spins, or follows the player's controls, the second line the list's Now shows, whether a tap on it reloads the page, which only the update notice's does, and whether it shows only in the list, which only Running with default settings does.
   - the update notice while the store's `differentBuild` is on and Reconnecting… doesn't show.
-  - the player's indicator, the first active one, or none while the server asks for pairing, relaying each state's text to `last.log` once when it starts showing.
+  - the player's indicator, the first active one that isn't list-only, or none while the server asks for pairing, relaying each state's text to `last.log` once when it starts showing.
   - the no-library text for the Library tab.
   - the server's message the Library, Stats, and Randomization tabs show while it holds back.
   - the notice Play, or a tile's play, shows while the server fails the compatibility check or runs without a library.
 - `src/clients/web/ReelRoulette.WebUI/src/state/serverConnection.ts`
   - version and capability check, at start, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, given up after 10 seconds, which:
-    - sets the server's version and capabilities from each check it answers, before the compatibility check, whether the server can't be reached, and its library state.
+    - sets the server's version and capabilities from each check it answers, before the compatibility check, whether the server can't be reached, its library state, and its `settingsMessage`, popping up "Running with default settings" as a warning when a check first finds one.
     - sends `serverReady` and loads the presets only when the server goes from not ready to ready, compatible with a library, where a check that finds no library or is answered with 401 makes it not ready.
   - after each check the server answers, the build check, which fetches `/index.html` and, once the build it names differs from the page's own, says the server serves a different build, with one `last.log` line.
   - a running refresh's progress, cleared once it stops and on `resyncRequired`, and how a refresh ended as a popup, finished with its summary or failed as a warning.

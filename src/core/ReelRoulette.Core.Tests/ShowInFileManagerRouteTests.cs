@@ -179,7 +179,8 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
         var state = new ServerStateService();
         var testing = new OperatorTestingService();
 
-        var versionResult = ServerHostComposition.GetVersion(await RequestFromAsync(caller, launcher), state, testing, _catalog);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), Path.Combine(_tempDir, "settings"));
+        var versionResult = ServerHostComposition.GetVersion(await RequestFromAsync(caller, launcher), state, testing, _catalog, settings);
         var version = Assert.IsType<Ok<VersionResponse>>(versionResult).Value!;
         var capabilitiesResult = ServerHostComposition.GetCapabilities(await RequestFromAsync(caller, launcher), state, testing);
         var capabilities = OpenApiSpec.SerializeAsServer(Assert.IsAssignableFrom<IValueHttpResult>(capabilitiesResult).Value)

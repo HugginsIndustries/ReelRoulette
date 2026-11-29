@@ -291,6 +291,11 @@ export interface AppStore {
   readonly libraryState: Signal<string>;
   /** The server's message for its library state, while it has no library. */
   readonly libraryMessage: Signal<string | null>;
+  /**
+   * The server's message while it runs with default settings, since it couldn't read its settings file as it started,
+   * as the last version check reported it, or null.
+   */
+  readonly settingsMessage: Signal<string | null>;
   /** The server runs without a library, so the page loads nothing, as while it fails the compatibility check. */
   readonly noLibrary: ReadonlySignal<boolean>;
   /** The server fails the compatibility check or runs without a library, so the page loads and sends nothing. */
@@ -551,6 +556,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     differentBuild: signal(false),
     libraryState,
     libraryMessage: signal<string | null>(null),
+    settingsMessage: signal<string | null>(null),
     noLibrary,
     heldBack: computed(() => compatibilityBlocked.value || noLibrary.value),
     refreshProgress: signal<RefreshProgress | null>(null),

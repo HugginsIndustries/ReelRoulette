@@ -87,7 +87,7 @@ public sealed class RefreshPipelineServiceTests
         CatalogSeed.Write(scope.RootPath);
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
-        service.UpdateSettings(new ReelRoulette.Server.Contracts.RefreshSettingsSnapshot
+        service.UpdateSettings(new ReelRoulette.Server.Contracts.RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15,
@@ -842,7 +842,7 @@ public sealed class RefreshPipelineServiceTests
         using var scope = new DataFolderScope();
         var service = CreateService(new ServerStateService(), scope.RootPath);
 
-        var updated = service.UpdateSettings(new ReelRoulette.Server.Contracts.RefreshSettingsSnapshot
+        var updated = service.UpdateSettings(new ReelRoulette.Server.Contracts.RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 2
@@ -866,7 +866,7 @@ public sealed class RefreshPipelineServiceTests
 
         var before = DateTimeOffset.UtcNow;
         ServerHostComposition.UpdateRefreshSettings(
-            new RefreshSettingsSnapshot { AutoRefreshEnabled = true, AutoRefreshIntervalMinutes = 120 },
+            new RefreshSettingsUpdateRequest { AutoRefreshEnabled = true, AutoRefreshIntervalMinutes = 120 },
             service);
 
         Assert.True(coreSettings.GetRefreshSettings().AutoRefreshEnabled);
@@ -1184,7 +1184,7 @@ public sealed class RefreshPipelineServiceTests
             scope.RootPath,
             items: [ExistingVideo(scope, "clip") with { Duration = TimeSpan.FromSeconds(1) }, ExistingVideo(scope, "other")]);
         var service = CreateService(new ServerStateService(), scope.RootPath);
-        service.UpdateSettings(new RefreshSettingsSnapshot
+        service.UpdateSettings(new RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15,

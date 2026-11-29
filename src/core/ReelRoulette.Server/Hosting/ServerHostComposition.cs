@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Auth;
@@ -39,12 +40,8 @@ public static class ServerHostComposition
             var catalog = sp.GetRequiredService<LibraryCatalogHost>();
             return new ServerStateService(logger, catalog.HasLibrary ? catalog : null, sp.GetRequiredService<ServerLogService>());
         });
-        services.AddSingleton(sp =>
-        {
-            var options = sp.GetRequiredService<ServerRuntimeOptions>();
-            var appDataRoot = ServerDataPaths.DataDirectory();
-            return new CoreSettingsService(options, appDataRoot);
-        });
+        // A host that loaded the settings itself, as the server app does to choose its listen URL, registers that instance first.
+        services.TryAddSingleton(sp => new CoreSettingsService(sp.GetRequiredService<ServerRuntimeOptions>(), ServerDataPaths.DataDirectory()));
         services.AddSingleton<ServerMediaTokenStore>();
         services.AddSingleton<LibraryPlaybackService>();
         services.AddSingleton<RefreshPipelineService>();
@@ -404,9 +401,9 @@ public static class ServerHostComposition
             return Results.Ok(settings.GetBackupSettings());
         });
 
-        app.MapPost("/api/backup/settings", (BackupSettingsSnapshot snapshot, CoreSettingsService settings) =>
+        app.MapPost("/api/backup/settings", (BackupSettingsUpdateRequest request, CoreSettingsService settings) =>
         {
-            return Results.Ok(settings.UpdateBackupSettings(snapshot));
+            return Results.Ok(settings.UpdateBackupSettings(request));
         });
 
         app.MapPost("/api/duplicates/scan", (DuplicateScanRequest request, LibraryOperationsService operations) =>
@@ -431,9 +428,9 @@ public static class ServerHostComposition
             return Results.Ok(settings.GetWebRuntimeSettings());
         });
 
-        app.MapPost("/api/web-runtime/settings", (WebRuntimeSettingsSnapshot snapshot, CoreSettingsService settings) =>
+        app.MapPost("/api/web-runtime/settings", (WebRuntimeSettingsUpdateRequest request, CoreSettingsService settings) =>
         {
-            return Results.Ok(settings.UpdateWebRuntimeSettings(snapshot));
+            return Results.Ok(settings.UpdateWebRuntimeSettings(request));
         });
 
         app.MapGet("/api/thumbnail/{itemId}", (HttpContext context, string itemId, RefreshPipelineService refresh) =>
@@ -705,15 +702,22 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// The version and capabilities, and whether the server has a library. The library state comes from the catalog host,
-    /// since without a library the state service has no catalog.
+    /// The version and capabilities, whether the server has a library, and whether it runs with default settings because
+    /// it couldn't read its settings file. The library state comes from the catalog host, since without a library the
+    /// state service has no catalog.
     /// </summary>
-    internal static IResult GetVersion(HttpContext context, ServerStateService state, OperatorTestingService testingService, LibraryCatalogHost catalog)
+    internal static IResult GetVersion(
+        HttpContext context,
+        ServerStateService state,
+        OperatorTestingService testingService,
+        LibraryCatalogHost catalog,
+        CoreSettingsService settings)
     {
         var version = state.GetVersion();
         AddCallerCapabilities(context, version.Capabilities);
         version.LibraryState = catalog.StateName;
         version.LibraryMessage = catalog.UnavailableMessage;
+        version.SettingsMessage = settings.UnreadableMessage;
         var testing = testingService.GetSnapshot();
         if (testing.TestingModeEnabled && testing.ForceApiVersionMismatch)
         {
@@ -1854,8 +1858,8 @@ public static class ServerHostComposition
         });
     }
 
-    internal static IResult UpdateRefreshSettings(RefreshSettingsSnapshot snapshot, RefreshPipelineService refresh)
+    internal static IResult UpdateRefreshSettings(RefreshSettingsUpdateRequest request, RefreshPipelineService refresh)
     {
-        return Results.Ok(refresh.UpdateSettings(snapshot));
+        return Results.Ok(refresh.UpdateSettings(request));
     }
 }

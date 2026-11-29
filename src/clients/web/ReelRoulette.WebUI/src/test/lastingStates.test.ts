@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
-import { activeLastingStates, createPlayerIndicator, LASTING_STATE_ORDER, NO_LIBRARY_PLAY_NOTICE, noLibraryText, UPDATE_DETAIL } from "../state/lastingStates";
+import { activeLastingStates, createPlayerIndicator, DEFAULT_SETTINGS_TITLE, LASTING_STATE_ORDER, NO_LIBRARY_PLAY_NOTICE, noLibraryText, UPDATE_DETAIL } from "../state/lastingStates";
 
 function setup() {
   const relayed: string[] = [];
@@ -65,10 +65,12 @@ describe("lasting states", () => {
     const { store, indicator } = setup();
     activateAll(store);
     expect(activeLastingStates(store).map((state) => state.id)).toEqual(["reconnecting", "incompatible", "nolibrary", "loading", "refresh"]);
-    expect(LASTING_STATE_ORDER).toEqual(["reconnecting", "update", "incompatible", "nolibrary", "loading", "refresh"]);
+    expect(LASTING_STATE_ORDER).toEqual(["reconnecting", "update", "incompatible", "nolibrary", "settings", "loading", "refresh"]);
 
+    // Default settings never show on the indicator, which the next test checks.
+    const onIndicator = LASTING_STATE_ORDER.filter((id) => id !== "settings");
     const shown: string[] = [];
-    for (const id of LASTING_STATE_ORDER) {
+    for (const id of onIndicator) {
       shown.push(indicator.value!.id);
       if (id === "reconnecting") store.reconnecting.value = false;
       if (id === "update") store.differentBuild.value = false;
@@ -77,8 +79,39 @@ describe("lasting states", () => {
       if (id === "loading") store.loading.release("pick");
       if (id === "refresh") store.refreshProgress.value = null;
     }
-    expect(shown).toEqual(LASTING_STATE_ORDER);
+    expect(shown).toEqual(onIndicator);
     expect(indicator.value).toBeNull();
+  });
+
+  it("shows default settings only in the list, after Running without a library, with the server's message, never on the indicator", () => {
+    const { store, indicator, relayed } = setup();
+    store.settingsMessage.value = "The server couldn't read core-settings.json.";
+    expect(activeLastingStates(store)).toEqual([
+      {
+        id: "settings",
+        icon: "warning",
+        title: DEFAULT_SETTINGS_TITLE,
+        progress: null,
+        warning: true,
+        spins: false,
+        followsControls: false,
+        detail: "The server couldn't read core-settings.json.",
+        reloads: false,
+        listOnly: true
+      }
+    ]);
+    expect(DEFAULT_SETTINGS_TITLE).toBe("Running with default settings");
+    expect(indicator.value).toBeNull();
+    expect(relayed).not.toContain(DEFAULT_SETTINGS_TITLE);
+
+    // The indicator shows the next state that isn't list-only, before and after it in the order.
+    store.libraryState.value = "newer";
+    store.loading.hold("pick");
+    vi.advanceTimersByTime(500);
+    expect(activeLastingStates(store).map((state) => state.id)).toEqual(["nolibrary", "settings", "loading"]);
+    expect(indicator.value!.id).toBe("nolibrary");
+    store.libraryState.value = "ready";
+    expect(indicator.value!.id).toBe("loading");
   });
 
   it("marks the server's states as warnings, spins what is under way, and lets only a refresh follow the controls", () => {
@@ -107,7 +140,8 @@ describe("lasting states", () => {
         spins: false,
         followsControls: false,
         detail: "The server has a newer version. Reloading the page loads it.",
-        reloads: true
+        reloads: true,
+        listOnly: false
       }
     ]);
     expect(UPDATE_DETAIL).toBe("The server has a newer version. Reloading the page loads it.");

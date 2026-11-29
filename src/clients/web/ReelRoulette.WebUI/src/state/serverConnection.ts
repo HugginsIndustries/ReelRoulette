@@ -20,6 +20,7 @@ import type {
 } from "../types/serverContracts";
 import type { AppApi } from "./appApi";
 import { PRESET_MENU_BLOCKED, PRESET_MENU_LOAD_FAILED, PRESET_MENU_NO_LIBRARY, type ApiPreset, type AppStore } from "./appStore";
+import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
 import { serverCapabilitiesOf, serverCompatibilityError, serverVersionOf } from "./serverCompatibility";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";
 
@@ -122,7 +123,10 @@ export interface ServerConnectionOptions {
   api: AppApi;
   /** The in-app dialogs, for a pairing that fails or that the server's compatibility check blocks. */
   dialogs: Pick<Dialogs, "notice">;
-  /** The one-off messages: Paired., Reconnected., how a library refresh ended, and preset changes from another device. */
+  /**
+   * The one-off messages: Paired., Reconnected., how a library refresh ended, preset changes from another device, and the
+   * server running with default settings.
+   */
   notifications: Pick<Notifications, "notify">;
   /** Defaults to the browser's `EventSource`. */
   createEventSource?: (url: string) => EventSourceLike;
@@ -428,6 +432,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     const reported = typeof version?.libraryState === "string" ? version.libraryState.trim() : "";
     const libraryState = reported || "ready";
     const libraryReady = libraryState === "ready";
+    const settingsMessage = typeof version?.settingsMessage === "string" && version.settingsMessage ? version.settingsMessage : null;
+    // It pops up as the page first finds the server running with default settings, not on each check of that run.
+    const newlyDefaultSettings = settingsMessage !== null && store.settingsMessage.peek() === null;
     lastCheck = "reached";
     batch(() => {
       store.compatibilityBlocked.value = false;
@@ -435,8 +442,12 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       store.pairingRequired.value = false;
       store.libraryState.value = libraryState;
       store.libraryMessage.value = libraryReady ? null : typeof version?.libraryMessage === "string" ? version.libraryMessage : null;
+      store.settingsMessage.value = settingsMessage;
       updateReconnecting();
     });
+    if (newlyDefaultSettings) {
+      notifications.notify({ kind: "connection", text: DEFAULT_SETTINGS_TITLE, detail: settingsMessage, key: "settings", warning: true });
+    }
     if (!libraryReady) {
       serverReady = false;
       store.showPresetMenuMessage(PRESET_MENU_NO_LIBRARY);

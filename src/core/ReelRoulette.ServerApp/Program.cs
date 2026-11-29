@@ -44,15 +44,18 @@ static async Task RunAsync(string[] args)
             ContentRootPath = AppContext.BaseDirectory
         });
         var runtimeOptions = ServerRuntimeOptions.FromConfiguration(builder.Configuration);
-        var startupSettings = new CoreSettingsService(runtimeOptions);
-        var startupWebRuntime = startupSettings.GetWebRuntimeSettings();
+        // last.log starts empty before the settings load, so a warning about a settings file that couldn't be read stays.
+        ServerAppRuntimeHelpers.ResetServerLastLog();
+        // The only instance: it loads core-settings.json once, and the host serves it.
+        var settings = new CoreSettingsService(runtimeOptions);
+        var startupWebRuntime = settings.GetWebRuntimeSettings();
         ServerAppRuntimeHelpers.ApplyWebRuntimeSettingsToRuntimeOptions(runtimeOptions, startupWebRuntime);
         var webUiEnabledAtStartup = startupWebRuntime.Enabled;
         var serverAppOptions = ServerAppOptions.FromConfiguration(builder.Configuration);
-        ServerAppRuntimeHelpers.ResetServerLastLog();
 
         builder.WebHost.UseUrls(runtimeOptions.ListenUrl);
         builder.Services.AddSingleton(runtimeOptions);
+        builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton(serverAppOptions);
         builder.Services.AddSingleton<RestartCoordinator>();
         builder.Services.AddSingleton<UpdateService>();
@@ -1040,7 +1043,7 @@ static void MapOperatorUi(WebApplication app, ServerAppOptions options, bool web
         port: Number(document.getElementById("webPort").value || "45123"),
         lanHostname: document.getElementById("lanHostname").value || "reel",
         authMode: document.getElementById("authMode").value || "TokenRequired",
-        sharedToken: document.getElementById("sharedToken").value || null
+        sharedToken: document.getElementById("sharedToken").value
       };
       const updated = await getJson("/api/web-runtime/settings", {
         method: "POST",

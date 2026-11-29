@@ -111,11 +111,11 @@ public sealed class RefreshPipelineService : BackgroundService
         }
     }
 
-    public RefreshSettingsSnapshot UpdateSettings(RefreshSettingsSnapshot snapshot)
+    public RefreshSettingsSnapshot UpdateSettings(RefreshSettingsUpdateRequest request)
     {
         lock (_runLock)
         {
-            var updated = _coreSettings.UpdateRefreshSettings(snapshot);
+            var updated = _coreSettings.UpdateRefreshSettings(request);
             ScheduleNextAutoRunFromNowLocked();
             return updated;
         }
@@ -2163,11 +2163,12 @@ public sealed class RefreshPipelineService : BackgroundService
     {
         try
         {
-            // Start from every saved setting so clearing a flag changes nothing else.
-            var updated = _coreSettings.GetRefreshSettings();
-            updated.ForceRescanDuration = !clearDuration && updated.ForceRescanDuration;
-            updated.ForceRescanLoudness = !clearLoudness && updated.ForceRescanLoudness;
-            _coreSettings.UpdateRefreshSettings(updated);
+            // Only the cleared flags are sent, so every other setting stays as saved, a save made since included.
+            _coreSettings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest
+            {
+                ForceRescanDuration = clearDuration ? false : null,
+                ForceRescanLoudness = clearLoudness ? false : null
+            });
         }
         catch (Exception ex)
         {

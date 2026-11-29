@@ -27,6 +27,7 @@ It describes current behavior and endpoint surfaces without roadmap/milestone hi
 - `supportedApiVersions[]`
 - `capabilities[]`
 - `libraryState` and `libraryMessage`, as `GET /control/status` reports them. The route answers without a library, so a client learns from it why library routes and the event stream answer 503.
+- `settingsMessage`, while the server runs with default settings because it couldn't read `core-settings.json` as it started and kept the file aside: it says so and how to get the saved settings back. It is null otherwise, and lasts for that server run, since the next start reads the defaults saved in its place.
 
 The server reports `apiVersion` 2, `minimumCompatibleApiVersion` 2, and `supportedApiVersions` `["2"]`. Version 2 names library items only by catalog id on every route that takes an item id, and clears every item's playback stats only on an explicit `allItems`, so a client written for version 1, such as the retired desktop app, refuses the server, and the WebUI refuses a server that isn't version 2.
 
@@ -491,13 +492,14 @@ Reconnect/resync behavior:
 - `GET /api/web-runtime/settings`
 - `POST /api/web-runtime/settings`
 - Web runtime snapshot fields include `enabled`, `port`, `bindOnLan` (shown as **Allow remote connections**), `mdnsEnabled` (defaults to `true`; when `false`, remote connections still apply but the server does not advertise `{lanHostname}.local` on the network), `lanHostname`, `authMode`, and `sharedToken`.
+  - `POST` saves the fields its body sends, and each field it leaves out or sends as null keeps its stored value; a blank `sharedToken` clears the token.
 
 ### Backup settings
 
 - `GET /api/backup/settings`
 - `POST /api/backup/settings`
 - Backup snapshot fields are `enabled` (default `true`), `minimumBackupGapMinutes` (default 360, clamped to 1–10080), and `numberOfBackups` (default 8, clamped to 1–100).
-  - `POST` returns the stored snapshot after clamping.
+  - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
   - Settings persist in `core-settings.json`.
   - The same settings govern both catalog backups (`library.db.backup.*`) and settings backups (`core-settings.json.backup.*`), each kept in `backups/` with its own gap and count.
   - Catalog backup rotation counts and trims only valid backups at the current catalog schema version, oldest first.
@@ -593,6 +595,7 @@ Reconnect/resync behavior:
 - `GET /api/refresh/settings`
 - `POST /api/refresh/settings`
 - Refresh settings fields are `autoRefreshEnabled`, `autoRefreshIntervalMinutes` (clamped to 5–1440), `forceRescanLoudness`, `forceRescanDuration`, and `fingerprintScanMaxDegreeOfParallelism` (clamped to 1–16).
+  - `POST /api/refresh/settings` saves the fields its body sends, and each field it leaves out or sends as null keeps its stored value.
   - Each force flag makes the next refresh rescan that stage for every item, and the server clears it once that stage ends, unless the refresh is canceled or the stage's tool isn't found.
   - Clearing a force flag leaves the other settings as saved.
   - `POST /api/refresh/settings` schedules the next automatic refresh one interval from when the settings are saved.

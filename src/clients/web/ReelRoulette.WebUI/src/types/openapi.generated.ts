@@ -1269,7 +1269,12 @@ export interface paths {
         /** Get core-owned refresh settings */
         get: operations["getRefreshSettings"];
         put?: never;
-        /** Update core-owned refresh settings */
+        /**
+         * Update core-owned refresh settings
+         * @description Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
+         *     `autoRefreshIntervalMinutes` to 5–1440 and `fingerprintScanMaxDegreeOfParallelism` to 1–16, schedules the next
+         *     automatic refresh one interval from now, and returns the stored snapshot.
+         */
         post: operations["postRefreshSettings"];
         delete?: never;
         options?: never;
@@ -1289,8 +1294,9 @@ export interface paths {
         put?: never;
         /**
          * Update core-owned backup settings
-         * @description Clamps `minimumBackupGapMinutes` to 1–10080 and `numberOfBackups` to 1–100, persists the result,
-         *     and returns the stored snapshot.
+         * @description Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
+         *     `minimumBackupGapMinutes` to 1–10080 and `numberOfBackups` to 1–100, persists the result, and returns the stored
+         *     snapshot.
          */
         post: operations["postBackupSettings"];
         delete?: never;
@@ -1411,8 +1417,9 @@ export interface paths {
         put?: never;
         /**
          * Update web runtime settings
-         * @description A port of 0 or less becomes 45123, a blank `lanHostname` becomes `reel`, a blank `authMode` becomes
-         *     `TokenRequired`, and a blank `sharedToken` becomes null. Returns the stored snapshot.
+         * @description Saves the fields the request sends, and each field left out or null keeps its stored value. A port of 0 or less
+         *     becomes 45123, a blank `lanHostname` becomes `reel`, a blank `authMode` becomes `TokenRequired`, and a blank
+         *     `sharedToken` clears the token. Returns the stored snapshot.
          */
         post: operations["postWebRuntimeSettings"];
         delete?: never;
@@ -1511,6 +1518,8 @@ export interface components {
             libraryState?: "ready" | "newer" | "damaged" | "missing" | "unreadable";
             /** @description Why there is no library and what to do about it, or null when `libraryState` is `ready`. */
             libraryMessage?: string | null;
+            /** @description Why the server runs with default settings and how to get the saved ones back, while it couldn't read its settings file as it started and kept it aside, or null while it runs with its saved settings. It lasts for that server run. */
+            settingsMessage?: string | null;
         };
         CapabilitiesResponse: {
             /** @description The same list as `VersionResponse.capabilities`, including its caller-dependent entry. */
@@ -2627,6 +2636,22 @@ export interface components {
              */
             fingerprintScanMaxDegreeOfParallelism?: number;
         };
+        /** @description A refresh settings save. Each field left out or null keeps its stored value. */
+        RefreshSettingsUpdateRequest: {
+            autoRefreshEnabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Clamped to 5-1440.
+             */
+            autoRefreshIntervalMinutes?: number | null;
+            forceRescanLoudness?: boolean | null;
+            forceRescanDuration?: boolean | null;
+            /**
+             * Format: int32
+             * @description Clamped to 1-16.
+             */
+            fingerprintScanMaxDegreeOfParallelism?: number | null;
+        };
         BackupSettingsSnapshot: {
             enabled: boolean;
             /**
@@ -2640,6 +2665,20 @@ export interface components {
              */
             numberOfBackups: number;
         };
+        /** @description A backup settings save. Each field left out or null keeps its stored value. */
+        BackupSettingsUpdateRequest: {
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Clamped to 1-10080.
+             */
+            minimumBackupGapMinutes?: number | null;
+            /**
+             * Format: int32
+             * @description Clamped to 1-100.
+             */
+            numberOfBackups?: number | null;
+        };
         WebRuntimeSettingsSnapshot: {
             enabled: boolean;
             /** Format: int32 */
@@ -2652,6 +2691,23 @@ export interface components {
             /** @description Web client auth mode, such as `TokenRequired`. */
             authMode: string;
             sharedToken: string | null;
+        };
+        /** @description A web runtime settings save. Each field left out or null keeps its stored value. */
+        WebRuntimeSettingsUpdateRequest: {
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description 0 or less saves 45123.
+             */
+            port?: number | null;
+            bindOnLan?: boolean | null;
+            mdnsEnabled?: boolean | null;
+            /** @description Blank saves `reel`. */
+            lanHostname?: string | null;
+            /** @description Blank saves `TokenRequired`. */
+            authMode?: string | null;
+            /** @description Blank clears the token. */
+            sharedToken?: string | null;
         };
         LibraryStatsResponse: {
             global: components["schemas"]["LibraryGlobalStatsResponse"];
@@ -5910,7 +5966,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RefreshSettingsSnapshot"];
+                "application/json": components["schemas"]["RefreshSettingsUpdateRequest"];
             };
         };
         responses: {
@@ -5954,7 +6010,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BackupSettingsSnapshot"];
+                "application/json": components["schemas"]["BackupSettingsUpdateRequest"];
             };
         };
         responses: {
@@ -6178,7 +6234,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WebRuntimeSettingsSnapshot"];
+                "application/json": components["schemas"]["WebRuntimeSettingsUpdateRequest"];
             };
         };
         responses: {

@@ -101,13 +101,13 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
             var operations = provider.GetRequiredService<LibraryOperationsService>();
             var logs = provider.GetRequiredService<ServerLogService>();
 
-            settings.UpdateBackupSettings(new BackupSettingsSnapshot
+            settings.UpdateBackupSettings(new BackupSettingsUpdateRequest
             {
                 Enabled = true,
                 MinimumBackupGapMinutes = 0,
                 NumberOfBackups = 2
             });
-            settings.UpdateRefreshSettings(settings.GetRefreshSettings());
+            settings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest());
             operations.AppendClientLog(new ClientLogRequest { Message = "data folder override test" });
 
             var hostedServices = provider.GetServices<IHostedService>().ToList();

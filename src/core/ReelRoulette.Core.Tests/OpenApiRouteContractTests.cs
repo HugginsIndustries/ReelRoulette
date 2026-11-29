@@ -128,7 +128,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
 
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(settings.GetBackupSettings()), "BackupSettingsSnapshot");
         OpenApiSpec.AssertMatchesSchema(
-            OpenApiSpec.SerializeAsServer(settings.UpdateBackupSettings(new BackupSettingsSnapshot { NumberOfBackups = 3 })),
+            OpenApiSpec.SerializeAsServer(settings.UpdateBackupSettings(new BackupSettingsUpdateRequest { NumberOfBackups = 3 })),
             "BackupSettingsSnapshot");
     }
 
@@ -139,7 +139,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
 
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(settings.GetWebRuntimeSettings()), "WebRuntimeSettingsSnapshot");
         OpenApiSpec.AssertMatchesSchema(
-            OpenApiSpec.SerializeAsServer(settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsSnapshot { SharedToken = "token" })),
+            OpenApiSpec.SerializeAsServer(settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsUpdateRequest { SharedToken = "token" })),
             "WebRuntimeSettingsSnapshot");
     }
 
@@ -150,8 +150,24 @@ public sealed class OpenApiRouteContractTests : IDisposable
 
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(settings.GetRefreshSettings()), "RefreshSettingsSnapshot");
         OpenApiSpec.AssertMatchesSchema(
-            OpenApiSpec.SerializeAsServer(settings.UpdateRefreshSettings(new RefreshSettingsSnapshot { ForceRescanLoudness = true })),
+            OpenApiSpec.SerializeAsServer(settings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest { ForceRescanLoudness = true })),
             "RefreshSettingsSnapshot");
+    }
+
+    // A settings save may send any of its section's fields and needs none, so each request schema names the snapshot's
+    // fields, as the server's request reads them, and requires none.
+    [Theory]
+    [InlineData("RefreshSettings", typeof(RefreshSettingsUpdateRequest))]
+    [InlineData("BackupSettings", typeof(BackupSettingsUpdateRequest))]
+    [InlineData("WebRuntimeSettings", typeof(WebRuntimeSettingsUpdateRequest))]
+    public void SettingsUpdateRequest_NamesEverySnapshotField_AndRequiresNone(string section, Type requestType)
+    {
+        var requestSchema = $"{section}UpdateRequest";
+        var specified = OpenApiSpec.ReadSchemaProperties(requestSchema);
+
+        Assert.Equal(OpenApiSpec.ReadSchemaProperties($"{section}Snapshot"), specified);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Activator.CreateInstance(requestType)), requestSchema);
+        Assert.Empty(OpenApiSpec.ReadSchemaRequired(requestSchema));
     }
 
     public void Dispose()

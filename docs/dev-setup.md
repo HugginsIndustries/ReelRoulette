@@ -186,6 +186,15 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 - It takes no destination and refuses any other argument. A run that fails removes its partial copy.
 - Delete the copy when you're done with it.
 
+### Server settings
+
+- The server keeps its settings in `core-settings.json` in the data folder, and its settings backups are `core-settings.json.backup.*` files in `backups/`.
+- Each save writes a temporary file beside it and renames it over `core-settings.json`, so a crash or power loss during a save leaves the previous file or the new one.
+- A `core-settings.json` the server can't read when it starts, such as one cut short or edited into invalid JSON, is moved aside to `core-settings.json.unreadable` (or `core-settings.json.unreadable.1`, and so on) before anything is written, `last.log` gets a warning naming it, and the server starts with default settings.
+- Default settings turn Allow remote connections off and give the server a new control token, so other devices can't connect until the settings are restored on the server machine.
+- While the server runs with default settings that way, it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
+- To get the settings back, stop the server, copy the newest `core-settings.json.backup` file from `backups/`, which also holds the library's backups, into the data folder as `core-settings.json`, and start the server.
+
 ### Library catalog
 
 - The server opens `library.db` in the roaming directory, or the data folder override, at startup (`user_version` 11).

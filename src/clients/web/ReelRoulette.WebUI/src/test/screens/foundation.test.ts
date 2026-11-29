@@ -226,6 +226,51 @@ describe("startup and connection", () => {
     await waitFor(() => expect(server.requests("GET", "/api/presets")).toHaveLength(1));
   });
 
+  it("says Running with default settings in a warning popup as the page connects, once for that server run, and in the bell's Now, not on the player", async () => {
+    const message =
+      "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable.";
+    const server = new FakeServer();
+    let settingsMessage: string | null = message;
+    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, settingsMessage }));
+    const page = mountPage({ server });
+    await waitFor(() => expect(toastTexts()).toEqual(["Running with default settings"]));
+    const toast = document.querySelector<HTMLElement>("#toasts .toast")!;
+    expect(toast.classList.contains("is-warning")).toBe(true);
+    expect(toast.querySelector(".toast-text")!.textContent).toContain(message);
+    await pageReady(server);
+    expect(indicatorState()).toBeNull();
+
+    const nowRows = () =>
+      [...document.querySelectorAll<HTMLElement>('#notify-list [data-part="now"] .notify-entry')].map((row) => [
+        row.querySelector(".notify-text")!.textContent,
+        row.querySelector(".notify-detail")?.textContent ?? null
+      ]);
+    fireEvent.click(document.getElementById("notify-btn")!);
+    await waitFor(() => expect(nowRows()).toEqual([["Running with default settings", message]]));
+    fireEvent.click(document.getElementById("notify-btn")!);
+
+    // A later check of the same server run says nothing more.
+    const popupsLogged = () => server.logLines().filter((line) => line.startsWith("status=Running with default settings")).length;
+    const checks = server.requests("GET", "/api/version").length;
+    page.stream().fail();
+    await settle();
+    page.stream().open();
+    await waitFor(() => expect(server.requests("GET", "/api/version").length).toBeGreaterThan(checks));
+    await settle();
+    expect(popupsLogged()).toBe(1);
+
+    // A restarted server reads the default settings it saved, and the state ends.
+    settingsMessage = null;
+    const checksBeforeRestart = server.requests("GET", "/api/version").length;
+    page.stream().fail();
+    await settle();
+    page.stream().open();
+    await waitFor(() => expect(server.requests("GET", "/api/version").length).toBeGreaterThan(checksBeforeRestart));
+    await settle();
+    fireEvent.click(document.getElementById("notify-btn")!);
+    await waitFor(() => expect(document.querySelector<HTMLElement>('#notify-list [data-part="now"]')!.hidden).toBe(true));
+  });
+
   it("says Server not compatible while the server fails the compatibility check", async () => {
     const server = new FakeServer();
     server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, apiVersion: "99", supportedApiVersions: ["99"], minimumCompatibleApiVersion: "99" }));

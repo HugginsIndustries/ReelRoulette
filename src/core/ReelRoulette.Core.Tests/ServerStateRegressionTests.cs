@@ -252,7 +252,7 @@ public sealed class ServerStateRegressionTests
             var coreSettings = new CoreSettingsService(
                 new ServerRuntimeOptions(),
                 appDataPath);
-            coreSettings.UpdateRefreshSettings(new RefreshSettingsSnapshot { AutoRefreshEnabled = false, AutoRefreshIntervalMinutes = 15 });
+            coreSettings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest { AutoRefreshEnabled = false, AutoRefreshIntervalMinutes = 15 });
             Assert.True(File.Exists(Path.Combine(appDataPath, "core-settings.json")));
         }
         finally

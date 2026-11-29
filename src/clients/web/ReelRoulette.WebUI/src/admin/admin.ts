@@ -352,19 +352,18 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     },
 
     async saveWebAccess(values) {
-      const loaded = data.peek().web;
-      if (!loaded) return false;
+      if (!data.peek().web) return false;
       try {
-        // The route replaces every setting, so Enable Web UI, which admin doesn't show, goes back as it was read.
+        // The route keeps each setting a save leaves out, so Enable Web UI, which admin doesn't show, isn't sent.
         const web = await control.post<WebRuntimeSettingsSnapshot>("/api/web-runtime/settings", {
-          enabled: loaded.enabled,
           port: values.port,
           bindOnLan: values.bindOnLan,
           mdnsEnabled: values.mdnsEnabled,
           lanHostname: values.lanHostname.trim(),
           authMode: values.tokenRequired ? "TokenRequired" : "Off",
-          sharedToken: values.sharedToken.trim() || null
-        });
+          // Blank clears the token; null would keep it.
+          sharedToken: values.sharedToken.trim()
+        } satisfies Schemas["WebRuntimeSettingsUpdateRequest"]);
         batch(() => {
           set({ web });
           webRevision.value++;

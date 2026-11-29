@@ -114,7 +114,8 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /control/status": () => json(controlStatus()),
     "GET /control/update/status": () => json(updateStatus("upToDate")),
     "GET /api/web-runtime/settings": () => json(WEB_SETTINGS),
-    "POST /api/web-runtime/settings": (call) => json(call.body),
+    // The route keeps each setting a save leaves out.
+    "POST /api/web-runtime/settings": (call) => json({ ...WEB_SETTINGS, ...call.body }),
     "GET /control/settings": () => json(CONTROL_SETTINGS),
     "POST /control/settings": (call) => json({ settings: call.body, result: { accepted: true, restartRequired: false, message: "Applied. No restart required.", errors: [] } }),
     "GET /control/startup": () => json({ supported: true, launchServerOnStartup: true, message: "Launch Server on Startup is enabled." }),
@@ -448,7 +449,7 @@ describe("admin updates", () => {
 });
 
 describe("admin settings", () => {
-  it("saves web access, sending back Enable Web UI as it was read", async () => {
+  it("saves web access without Enable Web UI, which admin doesn't show", async () => {
     const server = await mountAdmin();
     await openAdmin();
 
@@ -456,7 +457,7 @@ describe("admin settings", () => {
     await click(byId("admin-web-auth-token"));
     await click(byId("admin-web-save"));
     expect(server.requests("POST", "/api/web-runtime/settings").map((call) => call.body)).toEqual([
-      { enabled: false, port: 45200, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "TokenRequired", sharedToken: "b7e1-29fa" }
+      { port: 45200, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "TokenRequired", sharedToken: "b7e1-29fa" }
     ]);
     await waitFor(() => expect(popupsShown()).toContain("Web access settings saved. Port and remote connection changes apply at the server's next start."));
     // The acknowledgment pops up; nothing else in the admin view, which has no status line, says it.
@@ -514,6 +515,18 @@ describe("admin settings", () => {
     await click(byId("admin-web-auth-off"));
     expect(byId<HTMLButtonElement>("admin-web-save").disabled).toBe(false);
     expect(server.requests("POST", "/api/web-runtime/settings")).toEqual([]);
+  });
+
+  // The route keeps a field sent as null, so an emptied token goes as a blank value, which clears it.
+  it("sends an emptied shared token as a blank value", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    await click(byId("admin-web-auth-token"));
+    await type(byId("admin-web-token"), "");
+    await click(byId("admin-web-auth-off"));
+    await click(byId("admin-web-save"));
+    expect(server.requests("POST", "/api/web-runtime/settings").map((call) => call.body.sharedToken)).toEqual([""]);
   });
 
   it("shows the control token hidden, with Show and Copy", async () => {

@@ -175,6 +175,25 @@ public sealed class LibraryUnavailableServerTests : IDisposable
 
         Assert.Equal("ready", version.LibraryState);
         Assert.Null(version.LibraryMessage);
+        Assert.Null(version.SettingsMessage);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(version), "VersionResponse");
+    }
+
+    // The page reads the library's state here, so the settings message is beside it, for the bell to hold.
+    [Fact]
+    public void VersionRoute_AfterAnUnreadableSettingsFile_ReportsTheSettingsMessage()
+    {
+        var dataDirectory = Path.Combine(_root, "unreadable-settings");
+        CatalogSeed.Write(dataDirectory);
+        File.WriteAllText(Path.Combine(dataDirectory, "core-settings.json"), "{ \"refresh\": ");
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), dataDirectory);
+
+        var version = ReadVersion(LibraryCatalogHost.Open(dataDirectory), settings);
+
+        Assert.Equal(
+            "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable. To get your settings back, stop the server, copy the newest core-settings.json.backup file from the backups folder, which also holds the library's backups, over core-settings.json, and start it again.",
+            version.SettingsMessage);
+        Assert.Equal("ready", version.LibraryState);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(version), "VersionResponse");
     }
 
@@ -193,9 +212,10 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(version), "VersionResponse");
     }
 
-    private static VersionResponse ReadVersion(LibraryCatalogHost catalog)
+    private VersionResponse ReadVersion(LibraryCatalogHost catalog, CoreSettingsService? settings = null)
     {
-        var result = ServerHostComposition.GetVersion(new DefaultHttpContext(), new ServerStateService(), new OperatorTestingService(), catalog);
+        settings ??= new CoreSettingsService(new ServerRuntimeOptions(), Path.Combine(_root, "settings"));
+        var result = ServerHostComposition.GetVersion(new DefaultHttpContext(), new ServerStateService(), new OperatorTestingService(), catalog, settings);
         return Assert.IsType<Ok<VersionResponse>>(result).Value!;
     }
 

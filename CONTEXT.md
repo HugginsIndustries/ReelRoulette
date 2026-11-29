@@ -42,6 +42,13 @@ ReelRoulette is a thin-client, API-first system:
 - Operator testing mode supports deterministic fault simulation (version/capability mismatch, API unavailable, media missing, SSE disconnect).
 - mDNS LAN hostname advertisement for WebUI when enabled.
 - `REELROULETTE_DATA_DIR` moves the server's settings, catalog, backups, `last.log`, and thumbnails (`<folder>/thumbnails`) to one folder on every OS; unset, the server uses `ApplicationData/ReelRoulette` and `LocalApplicationData/ReelRoulette/thumbnails`. Server-starting verification scripts and the core test run set it to a temporary folder.
+- The server keeps its refresh, backup, web runtime, and control settings in `core-settings.json`.
+  - The server app loads it once, before its host, to choose the listen URL, and the host serves that instance.
+  - Each save writes a temporary file in the same folder and renames it over `core-settings.json`, so a crash during a save leaves the previous file or the new one.
+  - A file the server can't read at its start is moved aside to `core-settings.json.unreadable`, then `.1`, `.2`, and so on, before anything is written, `last.log` gets a warning naming it, and the server starts with default settings.
+  - For the rest of that run it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
+  - `/api/version` then reports `settingsMessage`, which says so and how to get the saved settings back, for that server run, and is null otherwise.
+  - The refresh, backup, and web runtime settings posts save only the fields their body sends, and each field left out or null keeps its stored value; a blank `sharedToken` clears the web runtime's token.
 - `last.log` lines from the server and from `POST /api/logs/client` go through one writer under a process-wide lock, one line per entry. Relayed WebUI lines carry no file paths or file names; the server's own source import and backup lines still show paths, and a failed refresh's and a failed library upgrade's error lines their exception, whose message can name a file.
 - When the server starts stopping, it ends open event streams and cuts media responses still being sent, so stop, restart, and update apply do not wait for connected clients.
 - Host-UI abstraction keeps server runtime tray-agnostic:
@@ -282,7 +289,7 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Notifications
 
-- A lasting state shows on the player's indicator.
+- A lasting state shows on the player's indicator, except Running with default settings, which shows only in the list's Now, since it doesn't keep the page from working and would hold the indicator for the whole server run.
 - A one-off message pops up and the list behind the player's bell keeps it.
 - Anything to act on shows in the in-app notice and the list keeps it.
 - A field problem shows in its field.
@@ -325,12 +332,14 @@ ReelRoulette is a thin-client, API-first system:
   - Library refresh (how a refresh ended).
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
   - Connection ("Reconnected." when Reconnecting… ends, unless the server comes back failing the compatibility check, and a further library page that fails).
+    - "Running with default settings", a warning with the server's `settingsMessage` as its second line, when a version check first finds the server running with default settings, as the page connects, and not again on later checks of that server run.
 - The bell (`notifications`), at the player's top left, shows and hides with its corner buttons.
   - Its badge counts the one-off messages in the list that didn't pop up since the list was last open, except an automatic refresh with no library changes, "9+" past nine, which its accessible name gives as "Notifications, {n} unread".
   - It is orange while it has unread messages and while its list is open.
   - A press opens the list under it, lined up with the bell's left edge in the window's left half and its right edge otherwise, starts no random pick, and keeps the player's controls shown while the list is open.
 - The list, inside the fullscreen stage, shows:
-  - Now, each active lasting state with its full text and, for Reconnecting…, the update notice, Server not compatible, Running without a library, and a running refresh, a second line.
+  - Now, each active lasting state with its full text and, for Reconnecting…, the update notice, Server not compatible, Running without a library, Running with default settings, and a running refresh, a second line.
+    - Running with default settings, after Running without a library, holds the server's `settingsMessage` from `/api/version` while the server reports one, for that server run, with the warning icon.
     - A running refresh's second line says how far its stage has got, its numbers grouped: "Source 2 of 3", with " · 120 of 400 new files" while it fingerprints a source's new files; "1,234 of 49,455 files" while it sorts names; "Checking 12,000 of 49,455 files", then "1,234 of 2,000 files" while it fingerprints; "12 of 40 videos" while it scans durations or loudness; and "12,000 of 49,455 files", then "Removing 120 of 5,000 old thumbnails" while it makes thumbnails.
     - A refresh before its first stage, or in a stage that hasn't counted any work, has no second line, so "0 of 0" never shows.
     - The update notice's second line reads "The server has a newer version. Reloading the page loads it.", and a tap on its row reloads the page as a tap on the indicator does, asking first while the Filter or Tags tab holds unsaved changes.
@@ -733,7 +742,7 @@ ReelRoulette is a thin-client, API-first system:
   - A refused update action shows in the notice as "{action} failed: {the server's message}".
   - A server that wasn't installed by Velopack says "Updates apply only to an installed server, not a dev run." with the three buttons disabled.
 - Web access holds Allow remote connections, the port (1024–65535), mDNS, the LAN hostname (letters, digits, and hyphens, up to 63, not starting or ending with a hyphen), and authentication with its shared token, which is required while authentication is on.
-  - Save sends the whole snapshot to `POST /api/web-runtime/settings`, Enable Web UI as it was read, since the route replaces every setting.
+  - Save sends the card's fields to `POST /api/web-runtime/settings`, an emptied shared token as a blank value, which clears it, and without Enable Web UI, which the route then keeps as it is.
 - Control holds the control token, hidden with Show and Copy, which the server needs non-empty, the dev update channel, and Launch Server on Startup.
   - Saving a changed token asks first, with a red Change Token, and an unchanged one asks nothing.
   - Launch Server on Startup is sent only when it changed, and it is disabled with the server's message where the server can't start with the system.

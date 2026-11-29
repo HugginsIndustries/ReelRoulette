@@ -101,6 +101,7 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 - **Library plays give up after 10 seconds:** A library tile's play that the server doesn't answer within 10 seconds, as while a network share stalls, is now cancelled with "Playback failed: The server didn't answer in time.", instead of showing Loading… and ignoring every other tile until the server answers.
 - **Renaming a tag to change its capitals:** Edit Tag in the WebUI's Tags tab now saves a rename that only changes capitals, such as "beach" to "Beach", which it used to drop without saying so.
 - **Deleting a tag or category before saving it:** In the WebUI's Tags tab, deleting a tag or category you've added but not yet saved no longer makes Save fail with "That category doesn't exist." or "There's no tag named …"; it's simply dropped.
+- **Server settings survive a crash and a damaged file:** A crash or power loss while the server saves its settings no longer leaves `core-settings.json` cut short. A settings file the server can't read when it starts, such as one edited into invalid JSON, is now kept as `core-settings.json.unreadable`, with a warning in `last.log`, instead of being replaced with default settings without a word, and ReelRoulette says "Running with default settings" in a popup as it connects and in the bell's list for as long as that server run lasts, with how to get the saved settings back.
 
 ### Security
 

@@ -407,7 +407,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     {
         var directory = Path.Combine(_tempDir, Guid.NewGuid().ToString("N"));
         var settings = new CoreSettingsService(new ServerRuntimeOptions(), directory);
-        settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsSnapshot { BindOnLan = allowRemote });
+        settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsUpdateRequest { BindOnLan = allowRemote });
         return settings;
     }
 

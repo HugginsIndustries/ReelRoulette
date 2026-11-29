@@ -1,6 +1,9 @@
+using Microsoft.Extensions.DependencyInjection;
+using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace ReelRoulette.Core.Tests;
@@ -40,35 +43,20 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.False(control.DevChannelEnabled.GetValueOrDefault());
     }
 
+    // A post with every field saves each one as it always has: clamped, with blanks saved as their defaults.
     [Fact]
-    public void UpdateMethods_ShouldPersistRoundTrip()
+    public void FullPosts_SaveEveryField_ClampedAndNormalized()
     {
         Directory.CreateDirectory(_tempDir);
         var service = CreateService();
 
-        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsSnapshot
-        {
-            AutoRefreshEnabled = true,
-            AutoRefreshIntervalMinutes = 19,
-            ForceRescanLoudness = true,
-            ForceRescanDuration = true
-        });
-        service.UpdateBackupSettings(new ReelRoulette.Server.Contracts.BackupSettingsSnapshot
-        {
-            Enabled = false,
-            MinimumBackupGapMinutes = 480,
-            NumberOfBackups = 12
-        });
-        service.UpdateWebRuntimeSettings(new ReelRoulette.Server.Contracts.WebRuntimeSettingsSnapshot
-        {
-            Enabled = true,
-            Port = 51239,
-            BindOnLan = false,
-            MdnsEnabled = false,
-            LanHostname = "reeltest",
-            AuthMode = "Off",
-            SharedToken = null
-        });
+        Post(service, "refresh", """
+            {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":2,"forceRescanLoudness":true,"forceRescanDuration":true,"fingerprintScanMaxDegreeOfParallelism":40}
+            """);
+        Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":0,"numberOfBackups":500}""");
+        Post(service, "webRuntime", """
+            {"enabled":false,"port":0,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"  ","authMode":"","sharedToken":"  web-token  "}
+            """);
         var controlApply = service.UpdateControlRuntimeSettings(new ReelRoulette.Server.Contracts.ControlRuntimeSettingsSnapshot
         {
             AdminAuthMode = "TokenRequired",
@@ -83,23 +71,196 @@ public sealed class CoreSettingsServiceTests : IDisposable
         var web = reload.GetWebRuntimeSettings();
         var control = reload.GetControlRuntimeSettings();
 
-        Assert.True(refresh.AutoRefreshEnabled);
-        Assert.Equal(19, refresh.AutoRefreshIntervalMinutes);
+        Assert.False(refresh.AutoRefreshEnabled);
+        Assert.Equal(5, refresh.AutoRefreshIntervalMinutes);
         Assert.True(refresh.ForceRescanLoudness);
         Assert.True(refresh.ForceRescanDuration);
+        Assert.Equal(16, refresh.FingerprintScanMaxDegreeOfParallelism);
         Assert.False(backup.Enabled);
-        Assert.Equal(480, backup.MinimumBackupGapMinutes);
-        Assert.Equal(12, backup.NumberOfBackups);
-        Assert.True(web.Enabled);
-        Assert.Equal(51239, web.Port);
-        Assert.False(web.BindOnLan);
+        Assert.Equal(1, backup.MinimumBackupGapMinutes);
+        Assert.Equal(100, backup.NumberOfBackups);
+        Assert.False(web.Enabled);
+        Assert.Equal(45123, web.Port);
+        Assert.True(web.BindOnLan);
         Assert.False(web.MdnsEnabled);
-        Assert.Equal("reeltest", web.LanHostname);
-        Assert.Equal("Off", web.AuthMode);
-        Assert.Null(web.SharedToken);
+        Assert.Equal("reel", web.LanHostname);
+        Assert.Equal("TokenRequired", web.AuthMode);
+        Assert.Equal("web-token", web.SharedToken);
         Assert.Equal("TokenRequired", control.AdminAuthMode);
         Assert.Equal("admin-token", control.AdminSharedToken);
         Assert.True(control.DevChannelEnabled.GetValueOrDefault());
+    }
+
+    // A partial post changes the field it names and nothing else on disk: not the section's other fields, and not the
+    // other sections. Every setting starts away from its default, so a field written back at its default shows.
+    [Theory]
+    [InlineData("refresh", """{"autoRefreshIntervalMinutes":90}""", "autoRefreshIntervalMinutes", "90")]
+    [InlineData("refresh", """{"forceRescanLoudness":false}""", "forceRescanLoudness", "false")]
+    [InlineData("backup", """{"numberOfBackups":20}""", "numberOfBackups", "20")]
+    [InlineData("webRuntime", """{"mdnsEnabled":true}""", "mdnsEnabled", "true")]
+    [InlineData("webRuntime", """{"port":50000}""", "port", "50000")]
+    public void PartialPost_ChangesOnlyTheFieldItNames_OnDisk(string section, string body, string field, string savedJson)
+    {
+        var service = CreateServiceWithEverySettingChanged();
+        var before = ReadSettingsFile();
+
+        Post(service, section, body);
+
+        var expected = before.DeepClone();
+        expected[section]![field] = JsonNode.Parse(savedJson);
+        var after = ReadSettingsFile();
+        Assert.True(JsonNode.DeepEquals(expected, after), $"Expected {expected.ToJsonString()} but core-settings.json holds {after.ToJsonString()}.");
+    }
+
+    [Theory]
+    [InlineData("refresh")]
+    [InlineData("backup")]
+    [InlineData("webRuntime")]
+    public void EmptyPost_LeavesEverySettingUnchanged_OnDisk(string section)
+    {
+        var service = CreateServiceWithEverySettingChanged();
+        var before = ReadSettingsFile();
+
+        Post(service, section, "{}");
+
+        var after = ReadSettingsFile();
+        Assert.True(JsonNode.DeepEquals(before, after), $"Expected {before.ToJsonString()} but core-settings.json holds {after.ToJsonString()}.");
+    }
+
+    // The shared token follows the rule every field does, left out or null keeping it, and a blank value clears it.
+    [Theory]
+    [InlineData("""{"port":50000}""", "kept-token")]
+    [InlineData("""{"sharedToken":null}""", "kept-token")]
+    [InlineData("""{"sharedToken":"   "}""", null)]
+    [InlineData("""{"sharedToken":" new-token "}""", "new-token")]
+    public void WebRuntimePost_ClearsTheSharedTokenOnlyWithABlankValue(string body, string? savedToken)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+        Post(service, "webRuntime", """{"sharedToken":"kept-token"}""");
+
+        Post(service, "webRuntime", body);
+
+        Assert.Equal(savedToken, CreateService().GetWebRuntimeSettings().SharedToken);
+    }
+
+    // A crash part way through a write leaves the previous file whole: the write goes to a temporary file that only a
+    // finished write renames over it.
+    [Fact]
+    public void InterruptedWrite_LeavesThePreviousFile()
+    {
+        Directory.CreateDirectory(_tempDir);
+        Post(CreateService(), "refresh", """{"autoRefreshIntervalMinutes":45}""");
+        var before = File.ReadAllText(SettingsPath);
+        var interrupted = new CoreSettingsService(new ServerRuntimeOptions(), _tempDir, path => new CrashingStream(path, crashAfterBytes: 40));
+
+        Assert.Throws<IOException>(() => Post(interrupted, "refresh", """{"autoRefreshIntervalMinutes":90}"""));
+
+        Assert.Equal(before, File.ReadAllText(SettingsPath));
+        Assert.Equal(45, CreateService().GetRefreshSettings().AutoRefreshIntervalMinutes);
+    }
+
+    [Fact]
+    public void Write_ReplacesTheFileWhole_AndLeavesNoTemporaryFile()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+
+        Post(service, "backup", """{"numberOfBackups":12}""");
+
+        Assert.Equal(12, ReadSettingsFile()["backup"]!["numberOfBackups"]!.GetValue<int>());
+        Assert.Equal([SettingsPath], Directory.GetFiles(_tempDir, "core-settings.json*"));
+    }
+
+    // A settings file the server can't read is moved aside before anything is written, so the defaults saved in its
+    // place don't replace it, and last.log says where it went.
+    [Theory]
+    [InlineData("{ \"refresh\": { \"autoRefreshEnabled\": fal")]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("""{"webRuntime":{"port":"high"}}""")]
+    public void UnreadableFile_IsKeptAside_Logged_AndReplacedWithDefaults(string content)
+    {
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllText(SettingsPath, content);
+
+        var service = CreateService();
+
+        Assert.Equal(content, File.ReadAllText(Path.Combine(_tempDir, CoreSettingsService.UnreadableFileName)));
+        Assert.Equal(45123, service.GetWebRuntimeSettings().Port);
+        Assert.Equal(45123, ReadSettingsFile()["webRuntime"]!["port"]!.GetValue<int>());
+        var warning = Assert.Single(File.ReadAllLines(Path.Combine(_tempDir, "last.log")), line => line.Contains("[warn]", StringComparison.Ordinal));
+        Assert.Contains("Couldn't read core-settings.json, so the server started with default settings and kept the file as core-settings.json.unreadable", warning, StringComparison.Ordinal);
+        Assert.Equal(
+            "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable. To get your settings back, stop the server, copy the newest core-settings.json.backup file from the backups folder, which also holds the library's backups, over core-settings.json, and start it again.",
+            service.UnreadableMessage);
+    }
+
+    // The backups of the settings that were saved are how they come back, so a run that started with default settings
+    // after an unreadable file neither adds a copy of the defaults as the newest backup nor prunes those, as it starts
+    // or as it saves, though the gap since the last backup has passed and the defaults keep only three.
+    [Fact]
+    public void UnreadableFile_LeavesTheSettingsBackupsAsTheyWere_ForTheWholeRun()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var backupDir = Path.Combine(_tempDir, "backups");
+        Directory.CreateDirectory(backupDir);
+        string[] saved = ["a", "b", "c"];
+        for (var i = 0; i < saved.Length; i++)
+        {
+            var backup = Path.Combine(backupDir, $"core-settings.json.backup.{saved[i]}");
+            File.WriteAllText(backup, $"saved {saved[i]}");
+            SetBackupTimestampUtc(backup, DateTime.UtcNow.AddHours(-12 + i));
+        }
+
+        File.WriteAllText(SettingsPath, "{ \"refresh\": ");
+
+        var service = CreateService(minimumBackupGapMinutes: 60, numberOfBackups: 3);
+        Post(service, "refresh", """{"autoRefreshIntervalMinutes":45}""");
+
+        var after = Directory.GetFiles(backupDir).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(saved.Select(name => $"core-settings.json.backup.{name}").ToArray(), after);
+        Assert.All(saved, name => Assert.Equal($"saved {name}", File.ReadAllText(Path.Combine(backupDir, $"core-settings.json.backup.{name}"))));
+    }
+
+    [Fact]
+    public void ReadableOrMissingFile_LeavesNoUnreadableMessage()
+    {
+        Directory.CreateDirectory(_tempDir);
+        Assert.Null(CreateService().UnreadableMessage);
+
+        // The next start reads the file the first one saved.
+        Assert.Null(CreateService().UnreadableMessage);
+    }
+
+    [Fact]
+    public void UnreadableFile_KeepsOneKeptAsideBefore()
+    {
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllText(Path.Combine(_tempDir, CoreSettingsService.UnreadableFileName), "first");
+        File.WriteAllText(SettingsPath, "second");
+
+        var service = CreateService();
+
+        Assert.Equal("first", File.ReadAllText(Path.Combine(_tempDir, CoreSettingsService.UnreadableFileName)));
+        Assert.Equal("second", File.ReadAllText(Path.Combine(_tempDir, CoreSettingsService.UnreadableFileName + ".1")));
+        Assert.Contains("kept the file as core-settings.json.unreadable.1.", service.UnreadableMessage, StringComparison.Ordinal);
+    }
+
+    // The server app loads the settings before its host to choose its listen URL, and the host serves that instance, so
+    // the file is read once and what that read found stays known.
+    [Fact]
+    public void AddReelRouletteServer_KeepsTheSettingsTheHostLoaded()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var loaded = CreateService();
+        var services = new ServiceCollection();
+        services.AddSingleton(loaded);
+
+        services.AddReelRouletteServer();
+
+        using var provider = services.BuildServiceProvider();
+        Assert.Same(loaded, provider.GetRequiredService<CoreSettingsService>());
     }
 
     [Fact]
@@ -235,7 +396,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             DevChannelEnabled = true
         });
 
-        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsSnapshot
+        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 22,
@@ -318,7 +479,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         var service = CreateService(minimumBackupGapMinutes: 360, numberOfBackups: 3);
         var before = Directory.GetFiles(backupDir, "core-settings.json.backup.*").OrderBy(path => path).ToArray();
 
-        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsSnapshot
+        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 23,
@@ -348,7 +509,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         SetBackupTimestampUtc(backupC, DateTime.UtcNow.AddHours(-7));
 
         var service = CreateService(minimumBackupGapMinutes: 60, numberOfBackups: 3);
-        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsSnapshot
+        service.UpdateRefreshSettings(new ReelRoulette.Server.Contracts.RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 29,
@@ -375,6 +536,59 @@ public sealed class CoreSettingsServiceTests : IDisposable
             NumberOfBackups = numberOfBackups
         };
         return new CoreSettingsService(options, _tempDir);
+    }
+
+    /// <summary>A service whose every refresh, backup, and web runtime setting is away from its default.</summary>
+    private CoreSettingsService CreateServiceWithEverySettingChanged()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+        Post(service, "refresh", """
+            {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":45,"forceRescanLoudness":true,"forceRescanDuration":true,"fingerprintScanMaxDegreeOfParallelism":2}
+            """);
+        Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":120,"numberOfBackups":3}""");
+        Post(service, "webRuntime", """
+            {"enabled":false,"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
+            """);
+        return service;
+    }
+
+    /// <summary>Posts a JSON body to a settings section as its route does: read with the server's JSON options.</summary>
+    private static void Post(CoreSettingsService service, string section, string body)
+    {
+        var options = OpenApiSpec.ServerJsonOptions;
+        switch (section)
+        {
+            case "refresh":
+                service.UpdateRefreshSettings(JsonSerializer.Deserialize<RefreshSettingsUpdateRequest>(body, options)!);
+                break;
+            case "backup":
+                service.UpdateBackupSettings(JsonSerializer.Deserialize<BackupSettingsUpdateRequest>(body, options)!);
+                break;
+            case "webRuntime":
+                service.UpdateWebRuntimeSettings(JsonSerializer.Deserialize<WebRuntimeSettingsUpdateRequest>(body, options)!);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(section), section, null);
+        }
+    }
+
+    private string SettingsPath => Path.Combine(_tempDir, "core-settings.json");
+
+    private JsonNode ReadSettingsFile()
+    {
+        return JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+    }
+
+    /// <summary>A file stream that writes its first bytes and then fails, as a write the server was killed during.</summary>
+    private sealed class CrashingStream(string path, int crashAfterBytes) : FileStream(path, FileMode.Create, FileAccess.Write)
+    {
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            base.Write(buffer[..Math.Min(crashAfterBytes, buffer.Length)]);
+            base.Flush();
+            throw new IOException("The write was interrupted.");
+        }
     }
 
     private void SeedCoreSettingsFile(int minimumBackupGapMinutes = 360, int numberOfBackups = 8)

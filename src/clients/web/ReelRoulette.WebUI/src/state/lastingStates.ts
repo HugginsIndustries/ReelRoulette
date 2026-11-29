@@ -1,10 +1,16 @@
 import { computed, effect, type ReadonlySignal } from "@preact/signals";
 import type { AppStore } from "./appStore";
 
-/** The lasting states, in their precedence order: the player's indicator shows the first active one. */
-export type LastingStateId = "reconnecting" | "update" | "incompatible" | "nolibrary" | "loading" | "refresh";
+/**
+ * The lasting states, in their precedence order: the player's indicator shows the first active one that isn't
+ * list-only, and the list behind the bell shows every active one under Now.
+ */
+export type LastingStateId = "reconnecting" | "update" | "incompatible" | "nolibrary" | "settings" | "loading" | "refresh";
 
-export const LASTING_STATE_ORDER: readonly LastingStateId[] = ["reconnecting", "update", "incompatible", "nolibrary", "loading", "refresh"];
+export const LASTING_STATE_ORDER: readonly LastingStateId[] = ["reconnecting", "update", "incompatible", "nolibrary", "settings", "loading", "refresh"];
+
+/** The lasting state, and the popup as the page connects, while the server runs with default settings. */
+export const DEFAULT_SETTINGS_TITLE = "Running with default settings";
 
 /** What the Library tab says in place of the grid while the server runs without a library. */
 export function noLibraryText(libraryMessage: string | null): string {
@@ -56,6 +62,11 @@ export interface LastingState {
   detail: string | null;
   /** A tap on it, on the indicator or its row in Now, reloads the page, as the update notice's does. */
   reloads: boolean;
+  /**
+   * It shows only in the list's Now, never on the player's indicator, as default settings do: they don't keep the page
+   * from working, and would hold the indicator for the whole server run.
+   */
+  listOnly: boolean;
 }
 
 /** Reconnecting…'s second line in the list's Now. */
@@ -68,7 +79,7 @@ export const UPDATE_DETAIL = "The server has a newer version. Reloading the page
 export function activeLastingStates(store: AppStore): LastingState[] {
   const active: LastingState[] = [];
   if (store.reconnecting.value) {
-    active.push({ id: "reconnecting", icon: "sync", title: "Reconnecting…", progress: null, warning: false, spins: true, followsControls: false, detail: RECONNECTING_DETAIL, reloads: false });
+    active.push({ id: "reconnecting", icon: "sync", title: "Reconnecting…", progress: null, warning: false, spins: true, followsControls: false, detail: RECONNECTING_DETAIL, reloads: false, listOnly: false });
   } else if (store.differentBuild.value) {
     // Off while Reconnecting… shows: a reload while the server can't be reached lands on the browser's error page, which
     // an installed iOS app can't leave.
@@ -81,7 +92,8 @@ export function activeLastingStates(store: AppStore): LastingState[] {
       spins: false,
       followsControls: false,
       detail: UPDATE_DETAIL,
-      reloads: true
+      reloads: true,
+      listOnly: false
     });
   }
   if (store.compatibilityBlocked.value) {
@@ -94,7 +106,8 @@ export function activeLastingStates(store: AppStore): LastingState[] {
       spins: false,
       followsControls: false,
       detail: store.compatibilityMessage.value,
-      reloads: false
+      reloads: false,
+      listOnly: false
     });
   }
   if (store.noLibrary.value) {
@@ -107,11 +120,27 @@ export function activeLastingStates(store: AppStore): LastingState[] {
       spins: false,
       followsControls: false,
       detail: store.libraryMessage.value,
-      reloads: false
+      reloads: false,
+      listOnly: false
+    });
+  }
+  const settingsMessage = store.settingsMessage.value;
+  if (settingsMessage) {
+    active.push({
+      id: "settings",
+      icon: "warning",
+      title: DEFAULT_SETTINGS_TITLE,
+      progress: null,
+      warning: true,
+      spins: false,
+      followsControls: false,
+      detail: settingsMessage,
+      reloads: false,
+      listOnly: true
     });
   }
   if (store.loading.shown.value) {
-    active.push({ id: "loading", icon: "progress_activity", title: "Loading…", progress: null, warning: false, spins: true, followsControls: false, detail: null, reloads: false });
+    active.push({ id: "loading", icon: "progress_activity", title: "Loading…", progress: null, warning: false, spins: true, followsControls: false, detail: null, reloads: false, listOnly: false });
   }
   const refresh = store.refreshProgress.value;
   if (refresh) {
@@ -124,7 +153,8 @@ export function activeLastingStates(store: AppStore): LastingState[] {
       spins: true,
       followsControls: true,
       detail: refresh.line,
-      reloads: false
+      reloads: false,
+      listOnly: false
     });
   }
   return active;
@@ -136,12 +166,12 @@ export function lastingStateText(state: LastingState): string {
 }
 
 /**
- * The player's indicator: the first active lasting state, so it never alternates, or nothing while the server asks
- * for pairing, whose prompt is the thing to act on. Each state relays its text to `last.log` once, when it starts
- * showing, and a refresh once per stage.
+ * The player's indicator: the first active lasting state that isn't list-only, so it never alternates, or nothing while
+ * the server asks for pairing, whose prompt is the thing to act on. Each state relays its text to `last.log` once, when
+ * it starts showing, and a refresh once per stage.
  */
 export function createPlayerIndicator(store: AppStore): ReadonlySignal<LastingState | null> {
-  const indicator = computed(() => (store.pairingRequired.value ? null : activeLastingStates(store)[0] ?? null));
+  const indicator = computed(() => (store.pairingRequired.value ? null : activeLastingStates(store).find((state) => !state.listOnly) ?? null));
   let relayed: string | null = null;
   effect(() => {
     const state = indicator.value;

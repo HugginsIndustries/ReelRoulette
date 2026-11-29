@@ -14,6 +14,11 @@ public sealed class VersionResponse
     public string LibraryState { get; set; } = "ready";
     /// <summary>Why there is no library and what to do about it, or null while it is ready.</summary>
     public string? LibraryMessage { get; set; }
+    /// <summary>
+    /// Why the server runs with default settings, since it couldn't read its settings file as it started, and how to get
+    /// the saved ones back, or null while it runs with its saved settings.
+    /// </summary>
+    public string? SettingsMessage { get; set; }
 }
 
 public sealed class PresetResponse
@@ -570,11 +575,29 @@ public sealed class RefreshSettingsSnapshot
     public int FingerprintScanMaxDegreeOfParallelism { get; set; } = 4;
 }
 
+/// <summary>A refresh settings save: each field left out or null keeps its stored value.</summary>
+public sealed class RefreshSettingsUpdateRequest
+{
+    public bool? AutoRefreshEnabled { get; set; }
+    public int? AutoRefreshIntervalMinutes { get; set; }
+    public bool? ForceRescanLoudness { get; set; }
+    public bool? ForceRescanDuration { get; set; }
+    public int? FingerprintScanMaxDegreeOfParallelism { get; set; }
+}
+
 public sealed class BackupSettingsSnapshot
 {
     public bool Enabled { get; set; } = true;
     public int MinimumBackupGapMinutes { get; set; } = 360;
     public int NumberOfBackups { get; set; } = 8;
+}
+
+/// <summary>A backup settings save: each field left out or null keeps its stored value.</summary>
+public sealed class BackupSettingsUpdateRequest
+{
+    public bool? Enabled { get; set; }
+    public int? MinimumBackupGapMinutes { get; set; }
+    public int? NumberOfBackups { get; set; }
 }
 
 public sealed class WebRuntimeSettingsSnapshot
@@ -585,6 +608,20 @@ public sealed class WebRuntimeSettingsSnapshot
     public bool MdnsEnabled { get; set; } = true;
     public string LanHostname { get; set; } = "reel";
     public string AuthMode { get; set; } = "TokenRequired";
+    public string? SharedToken { get; set; }
+}
+
+/// <summary>A web runtime settings save: each field left out or null keeps its stored value.</summary>
+public sealed class WebRuntimeSettingsUpdateRequest
+{
+    public bool? Enabled { get; set; }
+    public int? Port { get; set; }
+    public bool? BindOnLan { get; set; }
+    public bool? MdnsEnabled { get; set; }
+    public string? LanHostname { get; set; }
+    public string? AuthMode { get; set; }
+
+    /// <summary>A blank value clears the token.</summary>
     public string? SharedToken { get; set; }
 }
 

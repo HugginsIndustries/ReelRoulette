@@ -17,23 +17,44 @@ public sealed class CoreSettingsService
     /// <summary>The only control auth mode: non-localhost control requests always need the control token.</summary>
     public const string ControlAuthMode = "TokenRequired";
 
+    private const string SettingsFileName = "core-settings.json";
+
+    /// <summary>The name a settings file the server couldn't read is kept under, with <c>.1</c>, <c>.2</c>… once taken.</summary>
+    public const string UnreadableFileName = SettingsFileName + ".unreadable";
+
     private readonly object _lock = new();
+    private readonly string _dataDirectory;
     private readonly string _settingsPath;
     private readonly string _backupDirectory;
+    private readonly Func<string, Stream> _openForWrite;
     private readonly RefreshSettingsSnapshot _refreshSettings;
     private readonly BackupSettingsSnapshot _backupSettings;
     private readonly WebRuntimeSettingsSnapshot _webRuntimeSettings;
     private readonly ControlRuntimeSettingsSnapshot _controlRuntimeSettings;
     public event Action<WebRuntimeSettingsSnapshot>? WebRuntimeSettingsChanged;
 
+    /// <summary>
+    /// What the user is told while the server runs with default settings because it couldn't read its settings file as it
+    /// started, or null when it read the file or there was none. It lasts for this server run: the next start reads the
+    /// defaults saved in its place.
+    /// </summary>
+    public string? UnreadableMessage { get; private set; }
+
     public CoreSettingsService(
         ServerRuntimeOptions options,
         string? appDataPathOverride = null)
+        : this(options, appDataPathOverride ?? ServerDataPaths.DataDirectory(), OpenForWrite)
     {
-        var roamingAppData = appDataPathOverride ?? ServerDataPaths.DataDirectory();
-        Directory.CreateDirectory(roamingAppData);
-        _settingsPath = Path.Combine(roamingAppData, "core-settings.json");
-        _backupDirectory = Path.Combine(roamingAppData, "backups");
+    }
+
+    /// <summary>Takes how a file is opened for writing, so a test can interrupt a settings write part way.</summary>
+    internal CoreSettingsService(ServerRuntimeOptions options, string dataDirectory, Func<string, Stream> openForWrite)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        _dataDirectory = dataDirectory;
+        _settingsPath = Path.Combine(dataDirectory, SettingsFileName);
+        _backupDirectory = Path.Combine(dataDirectory, "backups");
+        _openForWrite = openForWrite;
         var loaded = LoadSettings(options);
         (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings) = loaded.Settings;
         var needsPersist = loaded.NeedsStartupBackfillPersist;
@@ -72,16 +93,24 @@ public sealed class CoreSettingsService
         }
     }
 
-    public RefreshSettingsSnapshot UpdateRefreshSettings(RefreshSettingsSnapshot snapshot)
+    /// <summary>Saves the fields the request sends, each one left out or null keeping its stored value.</summary>
+    public RefreshSettingsSnapshot UpdateRefreshSettings(RefreshSettingsUpdateRequest request)
     {
         lock (_lock)
         {
-            _refreshSettings.AutoRefreshEnabled = snapshot.AutoRefreshEnabled;
-            _refreshSettings.AutoRefreshIntervalMinutes = Math.Clamp(snapshot.AutoRefreshIntervalMinutes, 5, 1440);
-            _refreshSettings.ForceRescanLoudness = snapshot.ForceRescanLoudness;
-            _refreshSettings.ForceRescanDuration = snapshot.ForceRescanDuration;
-            _refreshSettings.FingerprintScanMaxDegreeOfParallelism =
-                Math.Clamp(snapshot.FingerprintScanMaxDegreeOfParallelism, 1, 16);
+            _refreshSettings.AutoRefreshEnabled = request.AutoRefreshEnabled ?? _refreshSettings.AutoRefreshEnabled;
+            if (request.AutoRefreshIntervalMinutes is { } interval)
+            {
+                _refreshSettings.AutoRefreshIntervalMinutes = Math.Clamp(interval, 5, 1440);
+            }
+
+            _refreshSettings.ForceRescanLoudness = request.ForceRescanLoudness ?? _refreshSettings.ForceRescanLoudness;
+            _refreshSettings.ForceRescanDuration = request.ForceRescanDuration ?? _refreshSettings.ForceRescanDuration;
+            if (request.FingerprintScanMaxDegreeOfParallelism is { } parallelism)
+            {
+                _refreshSettings.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(parallelism, 1, 16);
+            }
+
             PersistSettings();
             return GetRefreshSettings();
         }
@@ -100,13 +129,22 @@ public sealed class CoreSettingsService
         }
     }
 
-    public BackupSettingsSnapshot UpdateBackupSettings(BackupSettingsSnapshot snapshot)
+    /// <summary>Saves the fields the request sends, each one left out or null keeping its stored value.</summary>
+    public BackupSettingsSnapshot UpdateBackupSettings(BackupSettingsUpdateRequest request)
     {
         lock (_lock)
         {
-            _backupSettings.Enabled = snapshot.Enabled;
-            _backupSettings.MinimumBackupGapMinutes = Math.Clamp(snapshot.MinimumBackupGapMinutes, 1, 10080);
-            _backupSettings.NumberOfBackups = Math.Clamp(snapshot.NumberOfBackups, 1, 100);
+            _backupSettings.Enabled = request.Enabled ?? _backupSettings.Enabled;
+            if (request.MinimumBackupGapMinutes is { } gap)
+            {
+                _backupSettings.MinimumBackupGapMinutes = Math.Clamp(gap, 1, 10080);
+            }
+
+            if (request.NumberOfBackups is { } count)
+            {
+                _backupSettings.NumberOfBackups = Math.Clamp(count, 1, 100);
+            }
+
             PersistSettings();
             return GetBackupSettings();
         }
@@ -129,32 +167,46 @@ public sealed class CoreSettingsService
         }
     }
 
-    public WebRuntimeSettingsSnapshot UpdateWebRuntimeSettings(WebRuntimeSettingsSnapshot snapshot)
+    /// <summary>
+    /// Saves the fields the request sends, each one left out or null keeping its stored value. A port of 0 or less, or a
+    /// blank hostname or auth mode, saves the default, and a blank shared token clears it.
+    /// </summary>
+    public WebRuntimeSettingsSnapshot UpdateWebRuntimeSettings(WebRuntimeSettingsUpdateRequest request)
     {
         WebRuntimeSettingsSnapshot updated;
         var changed = false;
         lock (_lock)
         {
-            var normalizedPort = snapshot.Port > 0 ? snapshot.Port : 45123;
-            var normalizedHost = string.IsNullOrWhiteSpace(snapshot.LanHostname) ? "reel" : snapshot.LanHostname.Trim();
-            var normalizedAuthMode = string.IsNullOrWhiteSpace(snapshot.AuthMode) ? "TokenRequired" : snapshot.AuthMode.Trim();
-            var normalizedSharedToken = string.IsNullOrWhiteSpace(snapshot.SharedToken) ? null : snapshot.SharedToken.Trim();
+            var current = _webRuntimeSettings;
+            var enabled = request.Enabled ?? current.Enabled;
+            var port = request.Port is { } requestedPort ? (requestedPort > 0 ? requestedPort : 45123) : current.Port;
+            var bindOnLan = request.BindOnLan ?? current.BindOnLan;
+            var mdnsEnabled = request.MdnsEnabled ?? current.MdnsEnabled;
+            var lanHostname = request.LanHostname is null
+                ? current.LanHostname
+                : string.IsNullOrWhiteSpace(request.LanHostname) ? "reel" : request.LanHostname.Trim();
+            var authMode = request.AuthMode is null
+                ? current.AuthMode
+                : string.IsNullOrWhiteSpace(request.AuthMode) ? "TokenRequired" : request.AuthMode.Trim();
+            var sharedToken = request.SharedToken is null
+                ? current.SharedToken
+                : string.IsNullOrWhiteSpace(request.SharedToken) ? null : request.SharedToken.Trim();
 
-            changed = _webRuntimeSettings.Enabled != snapshot.Enabled ||
-                      _webRuntimeSettings.Port != normalizedPort ||
-                      _webRuntimeSettings.BindOnLan != snapshot.BindOnLan ||
-                      _webRuntimeSettings.MdnsEnabled != snapshot.MdnsEnabled ||
-                      !string.Equals(_webRuntimeSettings.LanHostname, normalizedHost, StringComparison.Ordinal) ||
-                      !string.Equals(_webRuntimeSettings.AuthMode, normalizedAuthMode, StringComparison.Ordinal) ||
-                      !string.Equals(_webRuntimeSettings.SharedToken, normalizedSharedToken, StringComparison.Ordinal);
+            changed = current.Enabled != enabled ||
+                      current.Port != port ||
+                      current.BindOnLan != bindOnLan ||
+                      current.MdnsEnabled != mdnsEnabled ||
+                      !string.Equals(current.LanHostname, lanHostname, StringComparison.Ordinal) ||
+                      !string.Equals(current.AuthMode, authMode, StringComparison.Ordinal) ||
+                      !string.Equals(current.SharedToken, sharedToken, StringComparison.Ordinal);
 
-            _webRuntimeSettings.Enabled = snapshot.Enabled;
-            _webRuntimeSettings.Port = normalizedPort;
-            _webRuntimeSettings.BindOnLan = snapshot.BindOnLan;
-            _webRuntimeSettings.MdnsEnabled = snapshot.MdnsEnabled;
-            _webRuntimeSettings.LanHostname = normalizedHost;
-            _webRuntimeSettings.AuthMode = normalizedAuthMode;
-            _webRuntimeSettings.SharedToken = normalizedSharedToken;
+            current.Enabled = enabled;
+            current.Port = port;
+            current.BindOnLan = bindOnLan;
+            current.MdnsEnabled = mdnsEnabled;
+            current.LanHostname = lanHostname;
+            current.AuthMode = authMode;
+            current.SharedToken = sharedToken;
             if (changed)
             {
                 PersistSettings();
@@ -243,91 +295,120 @@ public sealed class CoreSettingsService
             AdminSharedToken = string.IsNullOrWhiteSpace(options.ControlAdminSharedToken) ? null : options.ControlAdminSharedToken.Trim()
         };
         var needsStartupBackfillPersist = !File.Exists(_settingsPath);
-        try
+        if (File.Exists(_settingsPath))
         {
-            if (File.Exists(_settingsPath))
+            try
             {
                 var text = File.ReadAllText(_settingsPath);
-                var parsed = JsonSerializer.Deserialize<CoreSettingsDocument>(text, JsonOptions);
-                if (parsed != null)
+                var parsed = JsonSerializer.Deserialize<CoreSettingsDocument>(text, JsonOptions)
+                    ?? throw new JsonException("The file holds no settings.");
+                needsStartupBackfillPersist |= HasMissingTopLevelSettingsSectionsOrFields(text);
+
+                if (parsed.Refresh != null)
                 {
-                    needsStartupBackfillPersist |= HasMissingTopLevelSettingsSectionsOrFields(text);
-
-                    if (parsed.Refresh != null)
-                    {
-                        refresh.AutoRefreshEnabled = parsed.Refresh.AutoRefreshEnabled;
-                        refresh.AutoRefreshIntervalMinutes = Math.Clamp(parsed.Refresh.AutoRefreshIntervalMinutes, 5, 1440);
-                        refresh.ForceRescanLoudness = parsed.Refresh.ForceRescanLoudness;
-                        refresh.ForceRescanDuration = parsed.Refresh.ForceRescanDuration;
-                        refresh.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(
-                            parsed.Refresh.FingerprintScanMaxDegreeOfParallelism > 0
-                                ? parsed.Refresh.FingerprintScanMaxDegreeOfParallelism
-                                : 4,
-                            1,
-                            16);
-                    }
-
-                    if (parsed.Backup != null)
-                    {
-                        backup.Enabled = parsed.Backup.Enabled;
-                        backup.MinimumBackupGapMinutes = Math.Clamp(parsed.Backup.MinimumBackupGapMinutes, 1, 10080);
-                        backup.NumberOfBackups = Math.Clamp(parsed.Backup.NumberOfBackups, 1, 100);
-                    }
-
-                    if (parsed.WebRuntime != null)
-                    {
-                        webRuntime.Enabled = parsed.WebRuntime.Enabled;
-                        webRuntime.Port = parsed.WebRuntime.Port > 0 ? parsed.WebRuntime.Port : 45123;
-                        webRuntime.BindOnLan = parsed.WebRuntime.BindOnLan;
-                        webRuntime.MdnsEnabled = WebRuntimeJsonHasMdnsEnabled(text)
-                            ? parsed.WebRuntime.MdnsEnabled
-                            : true;
-                        webRuntime.LanHostname = string.IsNullOrWhiteSpace(parsed.WebRuntime.LanHostname) ? "reel" : parsed.WebRuntime.LanHostname.Trim();
-                        webRuntime.AuthMode = string.IsNullOrWhiteSpace(parsed.WebRuntime.AuthMode) ? "TokenRequired" : parsed.WebRuntime.AuthMode.Trim();
-                        webRuntime.SharedToken = string.IsNullOrWhiteSpace(parsed.WebRuntime.SharedToken) ? null : parsed.WebRuntime.SharedToken.Trim();
-                    }
-
-                    if (parsed.ControlRuntime != null)
-                    {
-                        controlRuntime.AdminAuthMode = parsed.ControlRuntime.AdminAuthMode ?? string.Empty;
-                        controlRuntime.AdminSharedToken = string.IsNullOrWhiteSpace(parsed.ControlRuntime.AdminSharedToken)
-                            ? null
-                            : parsed.ControlRuntime.AdminSharedToken.Trim();
-                        controlRuntime.DevChannelEnabled = parsed.ControlRuntime.DevChannelEnabled ?? false;
-                    }
-
-                    return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
+                    refresh.AutoRefreshEnabled = parsed.Refresh.AutoRefreshEnabled;
+                    refresh.AutoRefreshIntervalMinutes = Math.Clamp(parsed.Refresh.AutoRefreshIntervalMinutes, 5, 1440);
+                    refresh.ForceRescanLoudness = parsed.Refresh.ForceRescanLoudness;
+                    refresh.ForceRescanDuration = parsed.Refresh.ForceRescanDuration;
+                    refresh.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(
+                        parsed.Refresh.FingerprintScanMaxDegreeOfParallelism > 0
+                            ? parsed.Refresh.FingerprintScanMaxDegreeOfParallelism
+                            : 4,
+                        1,
+                        16);
                 }
 
-                // Existing file present but not parseable as the current schema - rewrite to canonical schema.
+                if (parsed.Backup != null)
+                {
+                    backup.Enabled = parsed.Backup.Enabled;
+                    backup.MinimumBackupGapMinutes = Math.Clamp(parsed.Backup.MinimumBackupGapMinutes, 1, 10080);
+                    backup.NumberOfBackups = Math.Clamp(parsed.Backup.NumberOfBackups, 1, 100);
+                }
+
+                if (parsed.WebRuntime != null)
+                {
+                    webRuntime.Enabled = parsed.WebRuntime.Enabled;
+                    webRuntime.Port = parsed.WebRuntime.Port > 0 ? parsed.WebRuntime.Port : 45123;
+                    webRuntime.BindOnLan = parsed.WebRuntime.BindOnLan;
+                    webRuntime.MdnsEnabled = WebRuntimeJsonHasMdnsEnabled(text)
+                        ? parsed.WebRuntime.MdnsEnabled
+                        : true;
+                    webRuntime.LanHostname = string.IsNullOrWhiteSpace(parsed.WebRuntime.LanHostname) ? "reel" : parsed.WebRuntime.LanHostname.Trim();
+                    webRuntime.AuthMode = string.IsNullOrWhiteSpace(parsed.WebRuntime.AuthMode) ? "TokenRequired" : parsed.WebRuntime.AuthMode.Trim();
+                    webRuntime.SharedToken = string.IsNullOrWhiteSpace(parsed.WebRuntime.SharedToken) ? null : parsed.WebRuntime.SharedToken.Trim();
+                }
+
+                if (parsed.ControlRuntime != null)
+                {
+                    controlRuntime.AdminAuthMode = parsed.ControlRuntime.AdminAuthMode ?? string.Empty;
+                    controlRuntime.AdminSharedToken = string.IsNullOrWhiteSpace(parsed.ControlRuntime.AdminSharedToken)
+                        ? null
+                        : parsed.ControlRuntime.AdminSharedToken.Trim();
+                    controlRuntime.DevChannelEnabled = parsed.ControlRuntime.DevChannelEnabled ?? false;
+                }
+
+                return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                // Kept aside before anything is written, so the defaults saved next don't replace it.
+                KeepUnreadableFileAside(ex);
                 needsStartupBackfillPersist = true;
             }
-        }
-        catch
-        {
-            // fall back to runtime defaults
         }
 
         return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
     }
 
+    private void KeepUnreadableFileAside(Exception error)
+    {
+        var target = Path.Combine(_dataDirectory, UnreadableFileName);
+        for (var suffix = 1; File.Exists(target); suffix++)
+        {
+            target = Path.Combine(_dataDirectory, $"{UnreadableFileName}.{suffix}");
+        }
+
+        File.Move(_settingsPath, target);
+        var keptAs = Path.GetFileName(target);
+        UnreadableMessage =
+            $"The server couldn't read {SettingsFileName}, so it started with default settings and kept the file as {keptAs}. To get your settings back, stop the server, copy the newest {SettingsFileName}.backup file from the backups folder, which also holds the library's backups, over {SettingsFileName}, and start it again.";
+        new ServerLogService(_dataDirectory).Append(
+            "warn",
+            $"Couldn't read {SettingsFileName}, so the server started with default settings and kept the file as {keptAs}: {error.Message}");
+    }
+
+    /// <summary>
+    /// Writes the settings to a temporary file in the same folder and renames it over the settings file, so a crash
+    /// part way through a write leaves the previous file or the new one, never a truncated one.
+    /// </summary>
     private void PersistSettings(bool createBackup = true)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        Directory.CreateDirectory(_dataDirectory);
         if (createBackup)
         {
             CreateBackupIfNeeded();
         }
-        File.WriteAllText(
-            _settingsPath,
-            JsonSerializer.Serialize(new CoreSettingsDocument
-            {
-                Refresh = _refreshSettings,
-                Backup = _backupSettings,
-                WebRuntime = _webRuntimeSettings,
-                ControlRuntime = _controlRuntimeSettings
-            }, JsonOptions));
+
+        var content = JsonSerializer.SerializeToUtf8Bytes(new CoreSettingsDocument
+        {
+            Refresh = _refreshSettings,
+            Backup = _backupSettings,
+            WebRuntime = _webRuntimeSettings,
+            ControlRuntime = _controlRuntimeSettings
+        }, JsonOptions);
+        var temporaryPath = _settingsPath + ".tmp";
+        using (var stream = _openForWrite(temporaryPath))
+        {
+            stream.Write(content);
+            stream.Flush();
+        }
+
+        File.Move(temporaryPath, _settingsPath, overwrite: true);
     }
+
+    // Write-through, so the new file is on disk before the rename puts it in place.
+    private static Stream OpenForWrite(string path) =>
+        new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 4096, FileOptions.WriteThrough);
 
     private static bool HasMissingTopLevelSettingsSectionsOrFields(string json)
     {
@@ -411,7 +492,9 @@ public sealed class CoreSettingsService
 
     private void CreateBackupIfNeeded()
     {
-        if (!_backupSettings.Enabled || !File.Exists(_settingsPath))
+        // Not for the rest of a run that started with default settings after an unreadable file: a backup then would copy
+        // the defaults in as the newest one and could prune the saved settings' backups, which are how they come back.
+        if (UnreadableMessage != null || !_backupSettings.Enabled || !File.Exists(_settingsPath))
         {
             return;
         }
