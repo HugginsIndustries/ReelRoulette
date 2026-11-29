@@ -207,6 +207,7 @@ Last milestone completed: M12r
 - `dotnet test ReelRoulette.sln` passed: 886 Core tests and 26 ServerApp tests.
 - `node docs/mockups/reelroulette/build/check.mjs` passed after `build_pages.py`.
 - Docs: `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`.
+- The user's spot check on main at `f311dac5` passed: `/recovery` on the Linux desktop showed the Server facts, the update line, and the newest log lines.
 
 #### Operator retirement slice
 
@@ -245,6 +246,7 @@ Last milestone completed: M12r
 - `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and `ISSUES.md`'s mDNS steps no longer name the Operator.
 - `dotnet test ReelRoulette.sln` passed: 885 Core tests and 26 ServerApp tests; `npm run verify` passed: 2955 tests in 111 files.
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed against a freshly built AppImage, with its new WebUI, control check, and recovery page checks.
+- The user's spot check on main at `f311dac5` passed: the tray's Open ReelRoulette opened the app.
 
 #### Always-on WebUI slice
 
@@ -280,6 +282,7 @@ Last milestone completed: M12r
 - Admin's web access test and its fixture dropped `enabled`.
 - `docs/api.md`, `docs/dev-setup.md`, and `CONTEXT.md` describe the WebUI as always served, and `CHANGELOG.md`'s Operator page bullet says its Enable Web UI setting is gone.
 - With the review's fixes in, `dotnet test ReelRoulette.sln` passed: 886 Core tests and 33 ServerApp tests; `npm run verify` passed: 2955 tests in 111 files; and `node docs/mockups/reelroulette/build/check.mjs` and `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed.
+- The user's spot check on main at `f311dac5` passed: the server served ReelRoulette after a restart from main.
 
 #### Release checks
 
@@ -357,6 +360,7 @@ Last milestone completed: M12r
 - `npm run verify`: 111 files, 2,965 tests passed, and the build output check passed.
 - `python3 docs/mockups/reelroulette/build/build_pages.py` and `node docs/mockups/reelroulette/build/check.mjs`: all passed.
 - `CONTEXT.md` and `CHANGELOG.md` updated.
+- The user's first spot check on main at `9d3bebc4` found Refresh Now answering 404: `POST /api/refresh/start` bound an unused body, so routing passed over admin's body-less post and the fallback answered. `f311dac5` removed the body and added a routing test, and the spot check at `f311dac5` passed: Refresh Now and the Sources card's Refresh Sources started a refresh, and a settings save worked.
 
 #### Backup slice
 
@@ -402,6 +406,7 @@ Last milestone completed: M12r
 - `dotnet test ReelRoulette.sln`: 918 Core and 19 ServerApp tests passed.
 - `npm run verify`: 111 files, 2,967 tests passed, and the build output check passed.
 - `docs/api.md`, `CONTEXT.md`, and `CHANGELOG.md` updated.
+- The user's spot check on main at `f311dac5` passed: the Backups card showed the settings, with Days of daily backups kept at 0.
 
 #### Duplicate contract slice
 
@@ -433,6 +438,7 @@ Last milestone completed: M12r
 - Server tests: `ScanDuplicates_SendsEachFilesRatingDateCreatedSizeAndTags` (the rating in stars, the write time as `dateCreatedUtc`, the size, tags in name order ignoring case, and an unrated, undated, unsized item's JSON without those fields), and `DuplicateScan_ResponseMatchesSpec` in `OpenApiRouteContractTests.cs`, for a full item and one with only the required fields.
 - `npm run verify:contracts` passes within `npm run verify`.
 - `dotnet test ReelRoulette.sln`: 922 Core and 19 ServerApp tests passed.
+- The user's spot check on main at `f311dac5` passed through the Duplicate review slice's scan.
 
 #### Duplicate review slice
 
@@ -504,6 +510,7 @@ Last milestone completed: M12r
 - `dotnet test ReelRoulette.sln`: 922 Core and 19 ServerApp tests passed.
 - `python3 docs/mockups/reelroulette/build/build_pages.py` and `node docs/mockups/reelroulette/build/check.mjs`: all passed.
 - `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, and `CHANGELOG.md` updated, and the Release checks copied to the testing checklist.
+- The user's spot check on main at `f311dac5` passed: a scan of the whole library and its review worked, with nothing deleted.
 
 #### Release checks
 
