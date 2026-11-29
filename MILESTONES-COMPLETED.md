@@ -6,6 +6,234 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M12q - Admin Refresh, Backup, and Duplicate Review
+
+- **Status**: ✅ Complete
+- **Goal**: The admin section starts a refresh, edits refresh and backup settings, reviews and applies duplicates, and clears the whole library's playback stats, so each works from any device.
+- **Depends on**: WebUI Admin Section and Server Settings Robustness, so a settings save sends only the fields it changes, and Item Ratings, whose ratings duplicate review shows and Select Best compares, and WebUI Context Menus, whose menu and long press a file card's menu uses, and Library Refresh Progress and Summary, whose progress line and summary the Library refresh card shows, and WebUI Update Notice, whose time formatters the Library refresh card's time uses.
+- **Design**: `docs/mockups/reelroulette/`.
+
+#### Decisions
+
+- Everything this milestone adds is gated like the rest of the admin section.
+- The refresh and backup fields use the field validation pattern: a value outside the range the server enforces is flagged as it is typed, and Save can't proceed while one is.
+- The admin section's refresh and backup settings saves send only the fields that changed. The refresh and backup settings routes assigned every field from the posted snapshot, so a partial post wrote defaults; Server Settings Robustness makes them change only the fields a post sends.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Refresh | ✅ Complete | Refresh Now with the refresh status, the refresh settings, and clearing the whole library's playback stats from the Library refresh card. |
+| Backup | ✅ Complete | The backup settings, and daily retention in catalog backup rotation with its days setting. |
+| Duplicate contract | ✅ Complete | Each duplicate group file's rating, size (`fileSizeBytes`), and tag names (`tags`, in place of `tagCount`), and its modified time renamed `dateCreatedUtc`, in OpenAPI and the generated WebUI types. |
+| Duplicate review | ✅ Complete | Scanning for duplicates, reviewing each group with each file's rating, Select Best preferring the highest-rated file, and deleting the files not kept after a confirmation. |
+
+#### Refresh slice
+
+**Scope**
+
+- Refresh Now with the refresh status.
+- The Library refresh card has one status line, which ends in an ellipsis where it doesn't fit, with the whole line as its tooltip.
+- While a refresh runs, the line shows its stage, its percent, and the progress line the bell's Now entry shows, as Library Refresh Progress and Summary words them, such as "Generating thumbnails (24%) · 12,000 of 49,455 files".
+- Otherwise the line reads "Last refresh finished {time} · {summary}" or "Last refresh failed {time} · {stage} failed.", with the time as the bell shows times, or "No refresh since the server started." before the server's first refresh.
+- Refresh Now is disabled with "A refresh is running." while one runs, and with "Running without a library." while the server runs without one.
+- A refresh's result pops up as WebUI Notifications' Library refresh popup, a warning when it fails.
+- The refresh settings: auto-refresh and its interval (5–1440 minutes), forced loudness and duration rescans on the next refresh, and fingerprint scan parallelism (1–16).
+- Clear playback stats for the whole library, which the desktop offered from its Playback menu through `POST /api/playback/clear-stats`. It is an admin action, in the admin view's library section: a red Clear All Playback Stats… button under Playback stats in the Library refresh card.
+- Clear All Playback Stats… sends `allItems: true`, since the route refuses a request that names neither `allItems` nor any item id.
+- Clear All Playback Stats… asks "Clear the playback stats of every item in the library? Plays and last played go back to none." with a red Clear, and a Your actions popup then says "Cleared the library's playback stats.".
+
+**Traps**
+
+- Desktop Client Removal leaves `POST /api/refresh/start` and `/api/refresh/settings` with no caller. The routes exist, so this needs no contract change (measured before promotion).
+- The tray can also start a refresh (measured).
+- The server keeps the refresh status only in memory (`RefreshPipelineService.cs`), so after a restart it has no last refresh until one runs.
+- The interval and parallelism ranges are the ones the server already clamps to.
+- Before WebUI Multi-Select and Bulk Actions, which clears a selection's playback stats by ids, the WebUI never called `POST /api/playback/clear-stats` (measured).
+- `POST /api/refresh/start` answers a refresh that is already running with 409 and the sentence "A refresh is already running." (`ServerHostComposition.cs`, `RefreshPipelineService.cs`).
+
+**Acceptance**
+
+- Refresh Now starts a refresh, its card shows the refresh's stage, percent, and progress line while it runs and its last refresh's summary afterwards, and its result pops up, in admin section UI tests.
+- Refresh settings load and save, and saving one field leaves the others as they were on the server, in admin section UI tests.
+- Each refresh field accepts the range the server enforces, in admin section UI tests.
+- A refresh value outside its range is flagged with the field validation pattern as it is typed, and Save can't proceed until it is corrected, in admin section UI tests of each refresh field.
+- The whole library's playback stats can be cleared from the admin view's Library refresh card, after a confirmation, in admin section UI tests of clearing all playback stats.
+- The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `npm run verify` passes, and one quick spot check of a refresh.
+
+**Evidence**
+
+- Library refresh card (`src/ui/AdminLibraryCards.tsx`), placed after Control in the default order, with its line, Refresh Now, the refresh settings, and Clear All Playback Stats… under Playback stats; admin reads `GET /api/refresh/status` as it opens with a library and takes each run's status from the connection's `refreshCompleted`, which now carries the run's status.
+- The line's running text is the store's refresh progress, as the indicator and the bell show it; its last-refresh text comes from `refreshOutcome`, with the time from `whenText` and the bell's Show seconds setting.
+- The settings fields hold only the user's edits over the settings as last read, Save sends only the fields that differ, and admin reads the settings again when a refresh finishes or fails while it shows, so a forced rescan the server cleared unticks.
+- Refresh Now and Refresh Sources share one disabled reason, and `admin.refreshSources` is renamed `startRefresh`, since both call it.
+- Clear All Playback Stats… is also disabled with "Running without a library." without a library, since the route answers 503 then; the mockup's button follows, with no review stop, as it follows the existing disabled-with-reason pattern.
+- `RefreshSettingsSnapshot`'s forced rescans and fingerprint parallelism are required in OpenAPI, since the server always sends them, and the generated WebUI types follow.
+- `wholeNumberProblem` words every admin range field, the port's included.
+- Admin section UI tests (`src/test/screens/admin.test.ts`, "admin Library refresh"): the last refresh's lines and the no-refresh line, Refresh Now with the running line, the popup, and the summary afterwards, the no-library reasons with no status read, a one-field save's body and a changed-back field left out, each field's accepted and flagged values with their messages, Save held by each flagged field, naming it, sending nothing, and moving to it, and disabled by an emptied field, the forced rescan unticking after a refresh while an edit stays, and Clear All's confirmation, red Clear, body, popup, and Cancel.
+- The partial-save and settings-reread tests fail with their code broken (measured: the save sending the interval always, and no reread after a refresh), and pass restored.
+- Model tests (`src/test/adminModel.test.ts`): the range message with a unit, the no-refresh line for a cancelled run, and a running refresh before its stage counts work.
+- The Edit Layout tests size their grid to one 380 px column per card, so each card added only adds its measured height; the layout unit tests' saved layouts include the new card.
+- `npm run verify`: 111 files, 2,965 tests passed, and the build output check passed.
+- `python3 docs/mockups/reelroulette/build/build_pages.py` and `node docs/mockups/reelroulette/build/check.mjs`: all passed.
+- `CONTEXT.md` and `CHANGELOG.md` updated.
+- The user's first spot check on main at `9d3bebc4` found Refresh Now answering 404: `POST /api/refresh/start` bound an unused body, so routing passed over admin's body-less post and the fallback answered. `f311dac5` removed the body and added a routing test, and the spot check at `f311dac5` passed: Refresh Now and the Sources card's Refresh Sources started a refresh, and a settings save worked.
+
+#### Backup slice
+
+**Scope**
+
+- The backup settings: server backups on or off, the time between backups (1–10080 minutes), the number kept (1–100), and the days of daily backups kept (0–365, 0 by default, which turns daily retention off).
+- Daily retention: on top of the existing count limit, catalog backup rotation keeps one backup per date for a number of days set in the server's backup settings.
+- Daily retention applies to current- and older-version backups alike, so older-version backups, which rotation keeps and does not count today, age out with their dates.
+- Newer-version backups and files rotation does not recognize are never touched.
+- The days setting adds a field to the backup settings, a contract change that only adds.
+- The days setting defaults to 0, which turns daily retention off and keeps today's rotation, so upgrading changes nothing until it is set.
+- Like the other settings fields after Server Settings Robustness, the days field is nullable in the request, and a post without it keeps the stored value.
+
+**Traps**
+
+- Desktop Client Removal leaves `/api/backup/settings` with no caller. The route exists (measured before promotion).
+- The ranges for the time between backups and the number kept are the ones the server already clamps to.
+
+**Acceptance**
+
+- Backup settings load and save, and saving one field leaves the others as they were on the server, in admin section UI tests.
+- Each backup field accepts the range the server enforces, and the days of daily backups accept 0 to 365, where 0, the default, turns daily retention off, in admin section UI tests.
+- A backup value outside its range is flagged with the field validation pattern as it is typed, and Save can't proceed until it is corrected, in admin section UI tests of each backup field.
+- With the days at 0, rotation keeps and deletes exactly the backups it does today, and a backup settings post without the days field keeps the stored value, in server tests.
+- With daily retention set to a number of days, rotation keeps the count limit's newest current-version backups plus the newest backup of each date in that window, current-version or older-version, and deletes older-version backups whose dates fall outside it, in server tests of the window and of older-version backups aging out.
+- Newer-version backups and unrecognized files in `backups/` are byte-identical after rotation, with daily retention on or off, in server tests.
+- The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `dailyBackupDays` (0–365, default 0) is in `BackupSettingsSnapshot` and, nullable, in `BackupSettingsUpdateRequest`, in OpenAPI, the C# contracts, `CoreSettingsService` (clamped on load and save, a post without it keeping it, and added to the fields an older `core-settings.json` gains at startup), `ServerRuntimeOptions`, `appsettings.json`, and `LibraryCatalogBackup.ReadSettings`, which reads `core-settings.json` itself.
+- Rotation (`LibraryCatalogBackup.Rotate`) runs today's count trim unchanged with the days at 0; with days above 0 it keeps the count limit's newest current-version backups plus the newest current- or older-version backup of each date from today back that many days, and deletes every other current- and older-version backup.
+- A backup's date is the instant its file name records (`BackupFileNaming.TryParseBackupSuffix`, the formatter's inverse) in the server's time zone, or its file time where the name records none, since copying a backups folder changes file times.
+- Rotation takes a `TimeProvider` through an internal `TryCreate` overload, for "now", today's date, and the new backup's name; the scheduled retry checks still read the system clock.
+- Daily retention covers catalog backups only; settings backups keep their count limit, as `docs/api.md` says.
+- `LibraryCatalogBackup.ReadSettings` now reads a number only from a JSON number, so a non-number value takes its default instead of failing that backup attempt.
+- Server tests (`LibraryOperationsServiceTests.cs`): the days missing or 0 keeping today's rotation, the window keeping the count limit and each date's newest, older-version backups aging out, newer-version, not-a-catalog, unreadable, and unrecognized files byte-identical with the days at 0 and at 3, a date from the name's instant across time zones, the file-time fallback, and `ReadSettings` clamping and defaulting the days; `CoreSettingsServiceTests.cs`: defaults, full and partial posts, a post without the days keeping them, and an older file gaining them at startup; `BackupFileNamingTests.cs`: the suffix's round trip and refusals.
+- The server tests fail with their code broken (measured, by the implementer: dating by the name's wall-clock date, leaving older-version backups out, removing the window's keep loop, and letting rotation touch other files), and pass restored.
+- Backups card (`src/ui/AdminLibraryCards.tsx`), after Library refresh, with its fields holding only the user's edits and Save sending only the changed ones, as Library refresh's; the two cards share their settings-edits hook, number field, and Save.
+- The Backups card is a plain card in this milestone: the mockup's Restore list, which makes it a list card, is Admin Library Catalog Transfer's, so the mockup needs no change, and the Duplicate review slice's run of `node docs/mockups/reelroulette/build/check.mjs` covers this slice's state of it.
+- Admin section UI tests ("admin Backups"): load, two partial saves' bodies, each field's accepted and flagged values with their messages, Save held by each flagged field, naming it, sending nothing, and moving to it, and disabled by an emptied field; the partial-save test fails with every save sending the days (measured), and passes restored.
+- `dotnet test ReelRoulette.sln`: 918 Core and 19 ServerApp tests passed.
+- `npm run verify`: 111 files, 2,967 tests passed, and the build output check passed.
+- `docs/api.md`, `CONTEXT.md`, and `CHANGELOG.md` updated.
+- The user's spot check on main at `f311dac5` passed: the Backups card showed the settings, with Days of daily backups kept at 0.
+
+#### Duplicate contract slice
+
+**Scope**
+
+- Each file in a duplicate group carries its rating, in stars, when it is rated, as library items do.
+- `DuplicateGroupItemResponse`'s `LastWriteTimeUtc` is renamed `DateCreatedUtc`, sent as `dateCreatedUtc`, matching the file read.
+- Each file also carries its size, `fileSizeBytes`, and its tag names, `tags`, in place of `tagCount`, since duplicate review's file cards show both.
+- OpenAPI and generated WebUI types.
+
+**Traps**
+
+- `DuplicateGroupItemResponse` carries each file's item id, full path, source id, favorite, blacklisted, play count, tag count, and last write time, and no rating, size, or tag names.
+- The duplicate scan never sets `LastWriteTimeUtc`, since its catalog read doesn't select the write time, so every scan item sends it as null, and OpenAPI's `DuplicateGroupItemResponse` doesn't name it (measured).
+- Desktop Client Removal leaves `/api/duplicates/scan` with no caller.
+
+**Acceptance**
+
+- A duplicate scan returns each rated file's rating and leaves it out for an unrated one, in server tests of the duplicate scan.
+- A duplicate scan sends each file's modified time as `dateCreatedUtc` and no `lastWriteTimeUtc`, in server tests of the duplicate scan.
+- OpenAPI and the generated WebUI types carry the rating and `dateCreatedUtc`, in contract tests, and `npm run verify:contracts` passes.
+- `dotnet test ReelRoulette.sln` passes.
+
+**Evidence**
+
+- The scan's catalog read (`LibraryCatalogSession.ReadDuplicateScanItems`) selects each item's rating, write time, and size, and reads the scanned items' tag names in a second query in the same read transaction, in place of the tag count.
+- `DuplicateGroupItemResponse` carries `tags`, ordered by name ignoring case, and `rating`, `dateCreatedUtc`, and `fileSizeBytes`, each left out of the JSON when there is none; `tagCount` and `LastWriteTimeUtc` are gone.
+- The contract adds the size and the tag names beside the rating and the rename, since the review's file cards show them as the mockup does.
+- Server tests: `ScanDuplicates_SendsEachFilesRatingDateCreatedSizeAndTags` (the rating in stars, the write time as `dateCreatedUtc`, the size, tags in name order ignoring case, and an unrated, undated, unsized item's JSON without those fields), and `DuplicateScan_ResponseMatchesSpec` in `OpenApiRouteContractTests.cs`, for a full item and one with only the required fields.
+- `npm run verify:contracts` passes within `npm run verify`.
+- `dotnet test ReelRoulette.sln`: 922 Core and 19 ServerApp tests passed.
+- The user's spot check on main at `f311dac5` passed through the Duplicate review slice's scan.
+
+#### Duplicate review slice
+
+**Scope**
+
+- Scan the whole library, all enabled sources, or one source.
+- Show each group with thumbnails, the comparison details the desktop showed (file name, plays, tags, favorite, and blacklisted), and each file's rating.
+- Choose Keep All or a file to keep per group.
+- Each group starts at Keep All or Select Best, from a per-device preference.
+- Select Best keeps the highest-rated file, an unrated file counting below any rating, then the one with the most plays, then the newest.
+- The preference is chosen in duplicate review rather than the Settings tab, since nothing else uses it. It starts at Keep All, as on the desktop, and survives a page refresh in the per-device store that WebUI Responsive Layout and Panels adds.
+- Apply deletes the files not kept from disk after a plain confirmation that says so and names the groups and files to delete, as the desktop's did, without its step of typing DELETE.
+- Duplicate review opens within the admin overlay, not as a panel tab.
+- The Duplicates card has the scan's scope (the whole library, all enabled sources, or one source), Scan, and the default, labeled "Each group starts at".
+- The Duplicates card has one status line, which ends in an ellipsis where it doesn't fit, with the whole line as its tooltip: "No scan yet." until a scan, then "Found {n} groups with {n} files.", and Scan is disabled with "Running without a library." while the server runs without one.
+- Review replaces the admin view's contents and has its own bar, with a back arrow to admin, the title Duplicate review, and the group count.
+- Each group, headed "Group {n} of {total}" with Keep All beside it, shows its files as cards with a thumbnail, the file name, its folder and size, its rating, plays with Favorite or Blacklisted, tags, and "Keep this one".
+- The kept file's card is outlined green, and the others red with a dimmed thumbnail.
+- A footer sums up "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
+- The confirmation says "This permanently deletes the duplicate files you didn't keep from disk.", then "Groups to process: {n}" and "Files to delete: {n}", with a red Delete {n} Files.
+- Afterwards the card's status line says "Deleted {n} files." and a Your actions popup "Deleted {n} duplicate files.".
+- A count of one is singular, such as "Delete 1 File".
+- A file card's context menu holds Keep this one, Copy path, and Show in File Manager while the version check lists `api.showInFileManager`.
+- Duplicate apply skips any file to delete whose path is the kept file's, and skips a whole group whose kept file isn't on disk and readable (`MediaFileProbe`), so it never deletes the kept file or every copy.
+
+**Traps**
+
+- `ApplyDuplicateSelection` (`LibraryOperationsService.cs`) deletes every selected item except `keepItemId`, without comparing their paths with the kept item's, checking that the kept file is still on disk, or checking their fingerprints again.
+- Overlapping sources can give one file two rows, since refresh compares files only with their own source's items (`RefreshPipelineService.cs`, where `DistinctRefreshItemsByPath` exists for that reason), and those two rows form a duplicate group whose apply would delete the kept file (inferred).
+- A kept file moved or deleted since the scan leaves apply deleting every other copy, so no copy is left (inferred).
+- Duplicate apply gives a file it couldn't delete the reason `failure.Error?.Message ?? "File not found"` (`LibraryOperationsService.cs`), which isn't a sentence written for users, so it needs one once the admin section shows it.
+- Desktop Client Removal leaves `/api/duplicates/scan` and `/api/duplicates/apply` with no caller. The routes exist, so this slice needs no contract change beyond the Duplicate contract slice's rating, `dateCreatedUtc`, `fileSizeBytes`, and `tags` (measured before promotion).
+- `POST /api/duplicates/apply` takes the `/control` routes' check, as delete files does: from another machine without a control session it answers 403 with `control_token_required`, not 401. It publishes `itemsRemoved` for the items it removed.
+- The scan request's `scope` already takes `CurrentSource`, `AllEnabledSources`, and `AllSources` (`DuplicateScanRequest`) (measured).
+- The desktop decided Select Best in `DuplicateGroupViewModel` (`DuplicatesDialog.axaml.cs`, in git history from before Desktop Client Removal): the file with the most plays, then the newest. The server and the WebUI have no keep rule.
+- Each group's files carry their `fullPath` (`DuplicateGroupItemResponse` in `shared/api/openapi.yaml`).
+- The approved mockup's scope dropdown has no "All enabled sources", and its file cards show no rating.
+
+**Acceptance**
+
+- Duplicate review opens within the admin section, in admin section UI tests.
+- The Duplicates card scans the whole library, all enabled sources, or one source, sending that scope, in admin section UI tests of each scope.
+- Duplicate apply deletes only the files not kept, from disk, after a confirmation that names the groups and files to delete and asks for nothing to be typed, and Keep All deletes nothing in that group, in admin section UI tests.
+- The duplicate default is chosen in duplicate review, starts at Keep All, is kept per device, and survives a page refresh, in admin section UI tests.
+- Each file's card shows its rating, and Select Best keeps the highest-rated file, then the most played, then the newest, with an unrated file below any rating, in admin section UI tests.
+- A file card's context menu keeps that file, copies its path, and shows it in the file manager while the server lists it, in admin section UI tests.
+- Duplicate apply never deletes the kept file's path and deletes nothing in a group whose kept file is missing, in server tests of duplicate apply with two items on one path and with a kept file that is gone.
+- The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass, and one quick spot check of a duplicate scan.
+
+**Evidence**
+
+- Duplicate apply (`LibraryOperationsService.ApplyDuplicateSelection`) collects each selection's kept item and its others under the lock, probes the kept file with `MediaFileProbe` outside it, and deletes nothing in a group whose kept file isn't readable; it never deletes an item on the kept item's path, ignoring case.
+- Each item it didn't delete is a failure with a sentence for the user: "It is the same file as the one to keep.", "The file to keep isn't on disk or can't be read, so this group was left as it is.", "The file isn't on disk.", or "The file couldn't be deleted.", the exception still going to `last.log` without paths; skipped items add one `last.log` warning with their counts.
+- Server tests: `ApplyDuplicateSelection_NeverDeletesTheKeptFilesPath` (a second row on the kept file's path, and one in other casing, leave the kept file on disk) and `ApplyDuplicateSelection_DeletesNothingInAGroupWhoseKeptFileIsGone` (both copies stay, while a healthy group in the same request applies), with every file in the test's temp folder; both fail with their check broken (measured, by the implementer) and pass restored. `DuplicateApplyFailure_CarriesTheItemId` now has a real kept file, so it still tests the missing copy.
+- The row in other casing expects the same-file reason, so the test catches a case-sensitive comparison on every file system: on Linux, where that path isn't on disk, such a comparison gives it the not-on-disk reason instead.
+- Duplicates card (`src/ui/AdminLibraryCards.tsx`), after Sources, and duplicate review (`src/admin/duplicateReview.ts`, `src/ui/DuplicateReview.tsx`), which takes the place of admin's bar and tabs, keeping them rendered so card edits stay; Escape and Android's back gesture go back from review before closing admin, and closing admin ends review.
+- A scan that finds no groups doesn't open review; the line says "Found 0 groups with 0 files.".
+- Scan is also disabled with "A scan is running." while its answer is awaited, following the disabled-with-reason pattern, and an answer that comes after review closed, as when admin closes meanwhile, is dropped, so the next open shows no review.
+- Admin reads the library's totals again on `itemsRemoved` and `resyncRequired` while it shows, so after an apply, or a delete on another device, the Server card's Library line and the Sources card's counts drop the deleted files.
+- Thumbnails use `buildThumbnailUrl` without a version, since the scan sends none, and a file without one shows the empty art box.
+- `fileLocation` joins the app's services, so a file card's menu uses the library's Copy path and Show in File Manager items.
+- Files Apply didn't delete show in the notice, "{n} files weren't deleted." with each file's name and reason, and `last.log` gets only the first line.
+- The mockup gains "All enabled sources" in the scope dropdown, a rating line on each file card, and the file card's menu, Keep this one, Copy path, and Show in File Manager on the server machine, and its Mockup tab's "A duplicate scan takes a few seconds" shows Scan's "A scan is running.", all following existing patterns with no review stop; its Select Best data keeps the highest-rated file.
+- Admin section UI tests ("admin duplicate review"): each scope's request, review opening within admin with each file's details and rating, the back arrow, Cancel, and Escape, the default starting at Keep All and Select Best kept on the device across a page load and keeping the rated file over a newer one with more plays and the older file with the most plays over a newer one with fewer, Apply's confirmation without typing, its body with a Keep All group left out, its line and popup, Cancel sending nothing, the notice for files not deleted, a file card's menu with and without Show in File Manager and Show in File Manager's request for the card's item, Escape over a card's menu closing only the menu, a card's unsaved edit kept through a review, the Sources card's counts read again after `itemsRemoved` and `resyncRequired`, a scan's answer after admin closed dropped, and Scan's no-library reason.
+- Model tests (`src/test/duplicateReview.test.ts`): Select Best's order, an older file with more plays over a newer one with fewer, an unrated file below any rating, a file without a date counting oldest, the first among equals, the counts and singular wording, folders from either separator, and sizes.
+- The Apply test fails with Keep All groups sent too, the Select Best tests with ratings ignored and with the date before the plays, the totals test without the two events, and the late-answer test without the drop (measured), and all pass restored.
+- `npm run verify`: 112 files, 2,983 tests passed, and the build output check passed.
+- `dotnet test ReelRoulette.sln`: 922 Core and 19 ServerApp tests passed.
+- `python3 docs/mockups/reelroulette/build/build_pages.py` and `node docs/mockups/reelroulette/build/check.mjs`: all passed.
+- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, and `CHANGELOG.md` updated, and the Release checks copied to the testing checklist.
+- The user's spot check on main at `f311dac5` passed: a scan of the whole library and its review worked, with nothing deleted.
+
+#### Release checks
+
+- Manual: From the admin section, start a refresh, change refresh and backup settings, scan and apply duplicates with Keep All and with a chosen file, and clear all playback stats, and the library updates.
+
 ### M12o3 - Recovery Page and Operator Retirement
 
 - **Status**: ✅ Complete
