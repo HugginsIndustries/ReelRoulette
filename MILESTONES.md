@@ -575,7 +575,7 @@ Last milestone completed: M12r
 - Each scenario shows its expected message under it, labeled "Expected message:": the lasting state the player's indicator shows, or the popup the WebUI sends. The mockup leaves the messages to this milestone, which takes them from WebUI Notifications' per-event messages.
 - If the redesign changes the scenarios the testing routes under `/control` take, that is a contract change that doesn't only add, and OpenAPI and the admin section change together.
 - The API version mismatch and capability mismatch scenarios go, with their flags in the testing contract and the server's handling of them in `ServerHostComposition.cs` and `OperatorTestingService.cs`, since Server and WebUI Cleanup removes the WebUI's compatibility check they exercise. The suite keeps API unavailable, missing media, and SSE disconnect.
-- The testing suite's names that still say Operator become plain testing names, since the Operator page is gone: `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, the generated WebUI types, and their tests. That is a contract change too, made with the routes' other changes.
+- The testing suite's names that still say Operator become plain testing names, since the Operator page is gone: `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, the OpenAPI descriptions of the testing routes that say "operator", the generated WebUI types, and their tests. That is a contract change too, made with the routes' other changes.
 
 **Traps**
 
