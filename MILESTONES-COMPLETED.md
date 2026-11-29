@@ -6,6 +6,149 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M12o3 - Recovery Page and Operator Retirement
+
+- **Status**: ✅ Complete
+- **Goal**: The server keeps a minimal recovery page for when the WebUI's files are broken, always serves the WebUI, and retires the Operator page.
+- **Depends on**: WebUI Admin Section and Log Viewer Redesign, so the Operator page goes only once the admin section offers everything it does.
+- **Design**: `docs/mockups/reelroulette/`, including its recovery page.
+
+#### Decisions
+
+- Server tests call the handlers and gating as functions over `DefaultHttpContext`, as the library route gate's tests do. `Microsoft.AspNetCore.TestHost` is not added, and no test project has an HTTP test host.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Recovery page | ✅ Complete | A minimal built-in recovery page with restart, stop, a Log Viewer, and updates, that works without the WebUI's files. |
+| Operator retirement | ✅ Complete | The Operator page and its `/operator` route are removed, the tray's item opens ReelRoulette, and the smoke script and the checklist's Smoke item check the admin section. |
+| Always-on WebUI | ✅ Complete | The server always serves the WebUI, and the web runtime settings' `enabled` field is gone. |
+
+#### Recovery page slice
+
+**Scope**
+
+- The server keeps a minimal built-in page with restart, stop, a log tail named Log Viewer, and updates, at a fixed path such as `/recovery`.
+- It is plain, in the WebUI's theme colors, and titled "ReelRoulette Recovery", laid out as the mockup's recovery page shows.
+- `logo-icon.svg` sits beside its title and is its page icon. The icon is built into the page, since the page loads none of the WebUI's files.
+- It does not load the WebUI's files, so it works when they are missing or broken.
+- It has the same control-token gating.
+- It renders settings and status text without `innerHTML` interpolation.
+
+**Traps**
+
+- The Operator HTML page interpolates user input via `innerHTML`.
+
+**Acceptance**
+
+- The recovery page is titled "ReelRoulette Recovery", in server tests.
+- The recovery page names its logs Log Viewer, and nowhere Server Logs, in server tests.
+- With the WebUI's files removed, the server still serves the recovery page, in server tests that the recovery page is served without WebUI assets.
+- The recovery page keeps control-token gating, in server tests.
+- The recovery page renders settings, status, and log text without `innerHTML` interpolation, checked by reading the page's source.
+- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `dotnet test ReelRoulette.sln` passes.
+
+**Evidence**
+
+- The page is `src/core/ReelRoulette.ServerApp/Hosting/RecoveryPage.html`, served at `/recovery` by `RecoveryPage.cs`, which builds the WebUI's `src/styles.css`, without its `@font-face`, and `assets/logo/logo-icon.svg` into it from embedded resources, so its controls use the WebUI's shared classes and it loads no file.
+- Without the WebUI's folder or its `index.html`, any path but `/api` and `/control` that no route or file takes redirects to `/recovery`, and the server writes one warning to `last.log` at its start saying which is missing, so the page's Log Viewer shows why; `WebUiStaticServing.cs` holds both, and the mockup's sample log lines are ones the server writes.
+- The page follows the theme kept on the device, `rr_device.appearance.theme`, as the WebUI's `index.html` applies it.
+- Its update line and its Download and Apply confirmations use admin's wording, and the mockup's text changed to match: "Up to date." and "{version} is ready to apply." in place of the mockup's earlier stand-in text.
+- Its control token prompt disables Continue while the token is empty or refused, as the WebUI's control-token prompt does, and the mockup's gate changed to match; a wrong token flags the field with the server's reason.
+- Its error mark is an inline SVG, since the icon font is one of the WebUI's files.
+- `RecoveryPageTests` (6 tests): the title and heading, the logs named Log Viewer, the page served by its handler with every `src`, `href`, and `url()` a `data:` address and every path its scripts name a `/control` or `/api` route, no markup writers or browser dialogs, every control route the page's script names refusing another machine without a control session and accepting one with it, `/control/pair` open, and `/api/library/stats` accepting the control session.
+- `ReverseProxyAccessTests` loads `/recovery` for an unpaired device on the LAN with pairing on, so the control token prompt can show.
+- `WebUiStaticServingTests` (4 tests): `index.html` served, never cached, with the WebUI's files; a redirect to `/recovery` without the WebUI's folder; 404 for `/api/x` with `index.html` missing; and the startup warning for a missing folder or `index.html`, and none with both there.
+- Each was shown to fail with what it guards broken from a scratch copy: a changed title, the logs' heading renamed, a stylesheet link, the icon font left in, a request for a WebUI file, `innerHTML` for the status line, the control gate letting every caller in, `/recovery` needing pairing, the API check, the redirect, and `no-store` dropped from the fallback, and the `index.html` warning left out.
+- Deviation: no test checks that the page never says Server Logs, since `AGENTS.md` rules out tests that only check an old name stays gone.
+- `OpenApiRouteContractTests` lists `GET /recovery` with the routes left out of OpenAPI.
+- The page's own look was not checked in a browser; the user's spot check on main covers it.
+- `dotnet test ReelRoulette.sln` passed: 886 Core tests and 26 ServerApp tests.
+- `node docs/mockups/reelroulette/build/check.mjs` passed after `build_pages.py`.
+- Docs: `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`.
+- The user's spot check on main at `f311dac5` passed: `/recovery` on the Linux desktop showed the Server facts, the update line, and the newest log lines.
+
+#### Operator retirement slice
+
+**Scope**
+
+- The Operator page and its `/operator` route are removed from `src/core/ReelRoulette.ServerApp/Program.cs`, with no redirect.
+- The tray's Open Operator UI item becomes **Open ReelRoulette** and opens the WebUI's main page.
+- `verify-linux-packaged-server-smoke.sh` checks the recovery page and the admin section entry instead of `/operator`.
+- The testing checklist's Smoke item checks the admin section instead of the Operator page.
+- `README.md` names the admin section and the tray's Open ReelRoulette wherever it names the Operator: What This Repo Runs, Quick Start's introduction, the Windows Quick Start's start and upgrade steps, the Linux Quick Start's upgrade step, the HTTPS proxy steps, the Windows and Linux runtime notes, the packaging section's update flow, and the packaged server smoke's checks.
+
+**Traps**
+
+- The tray's Open Operator UI item is in `AvaloniaTrayHostUi.cs`.
+- Besides `Program.cs`, `/operator` is named by `appsettings.json`'s `OperatorUiPath` and by three tests, `LibraryUnavailableServerTests` (the library route gate leaving it open), `ReverseProxyAccessTests`, and `TrayMenuWindowTests`, which change with the route (measured before promotion).
+- `README.md` names the Operator in What This Repo Runs (among the served surfaces, and where the control token shows), Quick Start's introduction (updates from the Operator, and the Operator among what the server hosts), the Windows Quick Start's start and upgrade steps, the Linux Quick Start's upgrade step only, the HTTPS proxy section's remote connection and token steps, the Windows and Linux runtime notes on the tray and Launch Server on Startup, the packaging section's Check → Download → Apply, and the packaged server smoke's list of what it checks.
+
+**Acceptance**
+
+- The tray's Open ReelRoulette opens the WebUI's main page, checked by reading `AvaloniaTrayHostUi.cs`.
+- `README.md` no longer names the Operator, in a search of it for "operator" ignoring case.
+- The Operator page and its `/operator` route are gone from the server, checked by searching the server's code for them, and the packaged Linux server smoke passes against the recovery page.
+- `dotnet test ReelRoulette.sln` and `./tools/scripts/verify-linux-packaged-server-smoke.sh` pass.
+
+**Evidence**
+
+- The Operator page, its `/operator` route, `ServerAppOptions.OperatorUiPath`, `appsettings.json`'s `OperatorUiPath`, and `ServerRuntimeOptions.GetListenScheme`, which only the Operator page used, are gone, with no redirect; a search of `src/`, `shared/`, and `tools/` for "operator" finds only the testing suite's `OperatorTesting*` names and the three OpenAPI descriptions of its routes, which Testing Suite Overhaul renames.
+- OpenAPI's update status summary and the event stream's `deviceName` description, which named the Operator, now name admin, the recovery page, and `/control/status`, and the generated WebUI types follow.
+- The tray's item is **Open ReelRoulette**, opening `BuildAppUrl`'s address, the server's main page on this machine, as `AvaloniaTrayHostUi.cs` reads; `TrayMenuWindowTests` lists the new label.
+- Found while implementing: the remote connections refusal ended "Turn on Allow remote connections in the Operator on the server machine." and now says "in Admin", in `RemoteConnectionsGate`, `ReverseProxyAccessTests`, and the WebUI's `test/serverReasons.ts`.
+- Found while implementing: the update apply message dropped "The operator UI will disconnect.", and the restart, stop, and startup routes log "control-requested" in place of "operator-requested".
+- `LibraryUnavailableServerTests` and `ReverseProxyAccessTests` dropped their `/operator` cases, with no test that it stays gone.
+- `verify-linux-packaged-server-smoke.sh` checks that `/` serves the WebUI's main page, `/control/access` answers 204 for this machine, and `/recovery` serves the recovery page.
+- The testing checklist's Smoke item checks that the admin section opens and shows the server's version and running time.
+- `README.md` names the admin section, the recovery page, and the tray's Open ReelRoulette in each place the entry lists, and a search of it for "operator" ignoring case finds nothing.
+- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, and `ISSUES.md`'s mDNS steps no longer name the Operator.
+- `dotnet test ReelRoulette.sln` passed: 885 Core tests and 26 ServerApp tests; `npm run verify` passed: 2955 tests in 111 files.
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed against a freshly built AppImage, with its new WebUI, control check, and recovery page checks.
+- The user's spot check on main at `f311dac5` passed: the tray's Open ReelRoulette opened the app.
+
+#### Always-on WebUI slice
+
+**Scope**
+
+- The server always serves the WebUI from this release, since the admin section lives there.
+- The web runtime settings' `enabled` field leaves the contract and the settings, and an `enabled` of off stored in `core-settings.json` is ignored.
+- OpenAPI and the generated WebUI types drop the field.
+- `docs/api.md` and `docs/dev-setup.md` stop describing the WebUI as optional.
+
+**Traps**
+
+- Turned off, the `enabled` field stops the server serving the WebUI's files and `/runtime-config.json` from its next start, and stops mDNS advertising.
+- Turned off from the admin section, `enabled` would remove the admin section itself, and the recovery page has no way to turn it back on.
+- The Operator page reads and writes the field, as its `webEnabled` checkbox, until the Operator retirement slice retires it.
+- The field is in both `WebRuntimeSettingsSnapshot` and the web runtime settings post's own `WebRuntimeSettingsUpdateRequest`.
+
+**Acceptance**
+
+- A `core-settings.json` saved by an earlier version, which still holds the old `enabled` field, loads with its other settings, and the server serves the WebUI and `/runtime-config.json`, in server tests of such a file and of the WebUI's static serving.
+- mDNS advertises only while remote connections and mDNS are both on, in server tests.
+- `enabled` is gone from OpenAPI and the web runtime settings, in contract tests.
+- `dotnet test ReelRoulette.sln` passes.
+
+**Evidence**
+
+- `enabled` is gone from `WebRuntimeSettingsSnapshot`, `WebRuntimeSettingsUpdateRequest`, `CoreSettingsService`, which no longer counts it among the fields a stored file must have, `shared/api/openapi.yaml`, and the generated WebUI types.
+- `Program.cs` serves the WebUI's files and `/runtime-config.json` with no setting checked; the runtime config's response moved into `WebRuntimeConfig.Serve`, and mDNS's choice into `WebUiMdnsService.ShouldAdvertise`, so tests can call them.
+- `WebUiAlwaysOnTests` loads a `core-settings.json` an earlier version saved, still holding `enabled`: the file isn't moved aside, its other settings load, and `/runtime-config.json` answers with its URLs; its mDNS cases advertise with remote connections and mDNS on, and not with either off.
+- `WebUiStaticServingTests` serves `index.html` with no setting read.
+- They were shown to fail with the settings loader refusing unknown fields and with mDNS ignoring remote connections, each from a scratch copy.
+- `OpenApiRouteContractTests`' web runtime settings tests, which compare the snapshot and the post's fields with OpenAPI, cover `enabled` leaving both.
+- Admin's web access test and its fixture dropped `enabled`.
+- `docs/api.md`, `docs/dev-setup.md`, and `CONTEXT.md` describe the WebUI as always served, and `CHANGELOG.md`'s Operator page bullet says its Enable Web UI setting is gone.
+- With the review's fixes in, `dotnet test ReelRoulette.sln` passed: 886 Core tests and 33 ServerApp tests; `npm run verify` passed: 2955 tests in 111 files; and `node docs/mockups/reelroulette/build/check.mjs` and `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed.
+- The user's spot check on main at `f311dac5` passed: the server served ReelRoulette after a restart from main.
+
+#### Release checks
+
+- Manual: With the WebUI files removed, opening ReelRoulette lands on the recovery page, which restarts, stops, shows logs, and applies an update, on Linux and Windows.
+
 ### M12r - Admin Source Management
 
 - **Status**: ✅ Complete
