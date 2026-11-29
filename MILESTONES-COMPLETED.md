@@ -6,6 +6,203 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M12r - Admin Source Management
+
+- **Status**: ✅ Complete
+- **Goal**: Manage sources from the WebUI admin section, with server routes for what no client can do today, and every open WebUI follows source changes without a reload.
+- **Depends on**: WebUI Admin Section, Browser-Playable Filter, whose Filter tab reload on `sourceStateChanged` the new source events reuse, and WebUI Multi-Select and Bulk Actions, whose Core item removal (`DeleteItems`) and `itemsRemoved` event removing a source reuses, but not its delete-files route, which deletes the files from disk, and Library Profiles, whose profiles' source lists a removed source leaves, and WebUI Context Menus, whose menu and long press a source row's menu uses.
+- **Design**: `docs/mockups/reelroulette/`.
+
+#### Decisions
+
+- Everything this milestone adds is gated like the rest of the admin section: localhost, or the control token from other machines.
+- Adding a folder takes a path on the server machine. The admin section takes a plain typed path, with no autocomplete or folder browser, and the server checks it as it is typed: a folder on the server that is not already a source, inside one, or holding one, since a refresh compares a file only with its own source's files and would give shared files a second row.
+- Adding a source only adds it to the source list and starts a refresh at once, so files enter the library only through the refresh pipeline, and `POST /api/sources/import`'s direct insert of files goes.
+- Adding or removing a source while a refresh runs cancels that run and starts a new one, since a run reads the source list at its start and, in its source stage, would add a removed folder's files back as items of no source. Work the canceled run already saved stays, and the canceled run isn't reported as a failure.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ✅ Complete | Server routes to rename and remove a source and check a typed source path, adding a source that starts a refresh in place of import, and `POST /api/presets/add` in place of `POST /api/presets/create`, with events for source changes, in OpenAPI and the generated WebUI types. |
+| Manage Sources | ✅ Complete | The admin section's source list with statistics, adding by server path, Edit Source with rename and Remove, enable and disable, and one Refresh. |
+| WebUI source sync | ✅ Complete | Every open WebUI reloads its library window and Filter tab source list on a source event, with one resync in flight at a time. |
+
+#### Contract slice
+
+**Scope**
+
+- Server routes to rename a source and remove a source (its items leave the catalog; files stay on disk).
+- Enabling and disabling a source take the admin check too, so every source write is an admin action.
+- An admin-only route that checks a typed path: a folder on the server that is not already a source, inside one, or holding one. A contract change that only adds.
+- `POST /api/sources/import` becomes `POST /api/sources/add`, and `POST /api/presets/create` and `POST /api/profiles/create` become `POST /api/presets/add` and `POST /api/profiles/add`, so the API uses one verb for adding.
+- Adding a source adds it, enabled, and starts a refresh, keeping import's root normalization, its matching of a root's slash variants, and its display-name default.
+- Each refresh run gets a cancellation of its own, linked to the server's shutdown, so adding a source can cancel the run and start a new one once it has stopped, and the canceled run's end never writes over the new run's status.
+- `last.log` records each source added and each refresh it canceled.
+- `ImportSourceFolder`, the helpers only it uses, the file listing in `LibraryOperationsService` only import uses, import's tests, and its OpenAPI schemas go, and `docs/api.md`, CONTEXT.md, and `docs/domain-inventory.md` stop describing import.
+- Source changes publish events so connected clients update, adding a source included.
+- Removing a source also removes it from every profile's chosen list of sources in the same transaction, and publishes `profilesChanged` when a profile changed.
+- A source added later joins only the profiles that follow all sources, as Library Profiles sets out.
+- OpenAPI and generated WebUI types for the new routes.
+
+**Traps**
+
+- No route renames or removes a source.
+- The path check is a new admin-only route, a contract change that only adds (inferred).
+- Only enabling or disabling a source publishes an event (`sourceStateChanged`), and `POST /api/sources/import` publishes nothing.
+- `POST /api/presets/create` is mapped in `ServerHostComposition.cs`, named in OpenAPI and `docs/api.md`, called by the Filter tab's Add Preset (`src/filter/filterDialog.ts`), and answered by the WebUI tests' preset server (`src/test/fakePresetServer.ts`) and the Tags screen tests.
+- Library Profiles keeps a profile's chosen sources in `profile_sources`, and the catalog has no foreign keys, so removing a source doesn't remove its rows there by itself.
+- `POST /api/sources/import` inserts every media file of the folder in one transaction, with no size or modified time, starts no refresh, and publishes nothing. It looks each path up across all sources and moves a row it finds onto the new source (`ImportSourceFolder`).
+- `InsertSource` has no caller but `ImportSourceFolder`, so the add path is the only thing left that creates a source row.
+- Only tests, the generated WebUI types, and docs name the import route or `ImportSourceFolder` (measured).
+- The only way to stop a refresh is the service-wide `_shutdown` cancellation (`RefreshPipelineService.cs`), and canceling it stops every later run, so a cancel per run is new.
+- A manual run starts as a task nobody keeps, an automatic run is awaited inside the background loop, and `TryReserveRun` refuses a new run until the old run's `finally` clears `_isRunLoopActive`, so starting after a cancel needs the old run's task or a pending restart.
+- A canceled run's catch writes `IsRunning = false` onto whatever status is current, so a new run reserved before it runs would show as stopped (inferred).
+- A run notices a cancel between files and stages, not during a source's folder walk or one file's hash, so on a large NAS source a cancel can lag by a whole walk (inferred), which `ISSUES.md` records as "Stopping mid-refresh waits for a file's hash".
+- A run reads the source list once, at its start, so it never sees a source added while it runs.
+- A canceled run already ends with neither `completedUtc` nor `failed`, which the WebUI shows as idle, with no notice and no `refreshCompleted` reload (`ShutdownCancel_ShouldStopManualRunWithoutRecordingAFailure`), so the rows it saved show once the new run finishes.
+- Every refresh write commits on its own, per item, or per 1,000 name sort keys, so a canceled run keeps what it wrote.
+- The refresh compares a new path only with its own source's items, and `items.full_path_fold` has no unique index, so a source inside another, or holding one, would get a second row for each shared file (inferred).
+- The refresh skips a disabled source, or one whose folder is missing, with no status entry.
+- The refresh writes no `last.log` line for its start, end, failure, or cancel; failure and cancel go only to `ILogger`.
+- `POST /api/sources/{sourceId}/enabled` answers "sourceId is required" and "source not found" (`ServerHostComposition.cs`), and import answers "rootPath is required." and "Directory not found: {path}" (`LibraryOperationsService.cs`), none of them sentences written for users, so the routes the admin section calls need such sentences.
+
+**Acceptance**
+
+- Removing a source removes its items from the catalog and leaves its files, in server tests of the route.
+- Removing a source removes it from every profile's chosen list and publishes `profilesChanged`, in server tests of the route.
+- The path check route flags a typed path that is not a folder on the server, is already a source, is inside one, or holds one, in server tests of the route.
+- Adding a source adds it and starts a refresh that brings in its files, and nothing inserts files outside the refresh, in server tests of the add route.
+- Adding a source while a refresh runs cancels it and starts a new one, the canceled run's saved rows stay, and it ends with neither a completion nor an error, in refresh pipeline tests.
+- Adding, renaming, removing, enabling, and disabling a source each publish an event, in server tests of the event each source change publishes.
+- Add Preset creates a preset through `POST /api/presets/add`, in Filter screen tests.
+- New routes are in OpenAPI, and neither the import route, `POST /api/presets/create`, nor `POST /api/profiles/create` is, and `npm run verify:contracts` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `POST /api/sources/check-path`, `POST /api/sources/add`, `POST /api/sources/{sourceId}/rename`, and `POST /api/sources/{sourceId}/remove` are served and in OpenAPI, and `POST /api/sources/import`, `POST /api/presets/create`, and `POST /api/profiles/create` are neither (`OpenApiRouteContractTests.ReplacedAddRoutes_AreNeitherServedNorSpecified`).
+- `POST /api/presets/add` takes `AddPresetRequest`, and the Filter tab's Add Preset, the WebUI tests' preset server, and the Tags screen tests use it; the Filter screen test "Add Preset needs a new name, adds the working filter, and Apply creates it" fails when Add Preset posts to the old route.
+- `POST /api/profiles/add` takes `AddProfileRequest`, and the profile dialog's Save for a new profile and the Profiles screen tests use it.
+- Every source route but the list takes the `/control` check, answering 403 `control_token_required` with "Managing sources is an admin action, which needs the server's control token."; delete files and duplicate apply share the refusal (`RefuseNonAdmin`).
+- `LibrarySourceService` holds the source list, the folder check, add, rename, enable and disable, and remove, moved out of `ServerStateService`.
+- The path rule is Core's `LibrarySourcePath.ResolveTypedRootPath` and `Relate`; the server words each problem, and add refuses with the same sentence.
+- Removing a source is `LibraryCatalogSession.RemoveSource`, one transaction over the source, its items and their tags, and `profile_sources`, matching ids ignoring case as chosen lists can hold them.
+- `ImportSourceFolder`, its catalog helpers, `CatalogSourceImportFile` and `CatalogSourceImportResult`, `LibraryOperationsService`'s file listing, the `SourceImport*` contracts and schemas, `LibrarySourcePath.RootPathsEqual`, and import's tests are gone; the capability `api.sources.import` is now `api.sources.manage`.
+- Adding, renaming, enabling or disabling, and removing a source publish `sourceAdded`, `sourceRenamed`, `sourceStateChanged`, and `sourceRemoved`; removing also publishes `itemsRemoved` and, through `WriteTrackingVisibility`, whose change check now covers chosen sources, `profilesChanged`.
+- Each refresh run has a cancellation linked to shutdown, and `RefreshPipelineService.RestartForSourceChange` cancels a running run and starts a `manual` run on the same task once the canceled one has ended, so its end can't write over the new run's status; the cancel goes through `CancelAsync`, so the canceled run's continuations don't run on the request's thread inside the run lock.
+- Removing a source restarts a running refresh as adding does, and enabling and disabling take the admin check, both beyond the planned Scope, which now names them.
+- The path check's sentences beyond Manage Sources' are "No folder on the server has that path." and, on Windows, "Use a full path on the server, starting with a drive letter, such as D:\."; the mockup's path field gets the first before Manage Sources' app code.
+- New tests: `SourceRouteTests` (12), `LibrarySourcePathTests` for the path rule (7), `LibraryCatalogSessionTests` for the removal (2), and three refresh pipeline tests for the restart, with no run, and shutdown during a pending restart.
+- Breaking each guard fails its tests (measured): the chosen-list delete, the chosen sources in the profile change check, the admin check, add's refresh start, remove's restart, the inside check, and the restart itself.
+- `dotnet build ReelRoulette.sln` has 0 warnings, `dotnet test ReelRoulette.sln` passes 853 Core and 19 ServerApp tests, `npm run verify` passes 2,889 tests in 109 files, and SystemChecks pass.
+- `docs/api.md`, CONTEXT.md, and `docs/domain-inventory.md` describe the source routes and the restart and no longer describe import; `CHANGELOG.md`'s browser-playable bullet no longer names import.
+- The refresh inserts a file it found through `LibraryCatalogSession.InsertDiscoveredItem`, which inserts only while the item's source exists, in the same statement, so a source removed while its source stage inserts its files gets no item back; `SourceRouteTests.Remove_WhileTheSourceStageInsertsItsFiles_LeavesNoItemWithoutASource` holds the stage inside its insert loop, and fails without the check (measured).
+- Delete files, duplicate apply, and source removal publish `itemsRemoved` through one `ServerStateService.PublishItemsRemoved`.
+- The user's spot check on main at `de8cea06` passed through the Sources card, without adding or removing a real source, which tests cover.
+
+#### Manage Sources slice
+
+**Scope**
+
+- List sources with the statistics the desktop dialog showed: total media, videos, photos, total duration, and videos with and without audio.
+- Add a folder, rename, remove, enable and disable, and refresh.
+- The list has one Refresh for all sources, not one per source, since the refresh route takes no source id.
+- Each source row has an enable switch, the source's name, path, and statistics, and an Edit button (`edit_note`, "Edit source").
+- Edit opens an Edit Source dialog with the name, built as Edit Tag, Edit Category, and Edit Preset are.
+- The name uses the field validation pattern: a name another source has, ignoring case, is flagged with "Use a name no other source has.", and Save is disabled while the name is taken or empty, as WebUI In-App Dialogs sets out for the fields of a dialog. An empty name is not flagged.
+- Edit Source has **Remove**, not Delete, since the source's files stay on disk. It asks `Remove the source "{name}"? Its items leave the library; its files stay on disk.` in a dialog stacked above, with a red Remove.
+- The path field uses the field validation pattern, with the server's sentence. A path that isn't a full path is flagged with "Use a full path on the server, starting with /." (on a Windows server, "starting with a drive letter, such as D:\."), one that no folder on the server has with "No folder on the server has that path.", one that is already a source with "That folder is already a source.", one inside a source with `That folder is inside the source "{name}".`, and one holding a source with `That folder contains the source "{name}".`. An empty path is not flagged.
+- Add Source sits beside the path field, so it is disabled while the path is empty or flagged, with no icon on the button, as WebUI In-App Dialogs sets out for an action whose fields sit right next to it.
+- A Your actions popup acknowledges each change: "Source renamed.", "Source added. Refreshing the library…", "{name} enabled." or "{name} disabled.", and "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open.".
+- A source row's context menu holds Enable or Disable (`visibility` or `visibility_off`), then Edit… (`edit_note`) and Remove… (`remove`, red), the action first as in a preset's and a profile's menus, which act as the row's switch, its Edit button, and Edit Source's Remove do.
+
+**Traps**
+
+- Folder import, enable and disable, and refresh routes already exist.
+- The per-source statistics already come from the `sources` list of `GET /api/library/stats`, so they need no contract change.
+- The refresh route takes no source id.
+- A browser folder picker returns paths on the browser's machine (inferred).
+- The desktop's Import Folder sent its own folder picker's path to the server, so it only worked on the server machine.
+
+**Acceptance**
+
+- From the admin section, sources can be added by server path, renamed, removed, enabled, disabled, and refreshed, with per-source statistics, and one Refresh covers the whole list, in admin section UI tests for Manage Sources.
+- A typed path that is not a folder on the server, is already a source, is inside one, or holds one, is flagged with the field validation pattern as it is typed, and Add Source is disabled without an icon on it until the path is corrected, as it is while the path is empty, in admin section UI tests for Manage Sources.
+- An Edit Source name another source has, ignoring case, is flagged with the field validation pattern, and Save is disabled without an icon on it while the name is taken or empty, in admin section UI tests for Manage Sources.
+- Edit Source's button and its confirmation's button say Remove, not Delete, in admin section UI tests for Manage Sources.
+- A source row's context menu opens Edit Source, enables or disables the source, and removes it after the same confirmation, in admin section UI tests for Manage Sources.
+- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- `npm run verify` passes.
+
+**Evidence**
+
+- The user approved the Sources card in the mockup at `a5de9ac5` in their review on their devices: the path field's "No folder on the server has that path.", and a source row's menu with the action first, then Edit… and Remove…, with its icons as mocked.
+- The admin Sources card (`SourcesCard` in `AdminCards.tsx`) is a list card before the Testing suite (`ADMIN_CARDS`, 25 steps), its rows from the library stats admin already reads, which list every source in the order added, so it needs no new request.
+- The path is checked 300 ms after typing stops, an answer for a path no longer typed, or for the sources as they were before a change, is dropped, a check that fails leaves the path unflagged for add to check again, and add's refusal flags the path with its sentence.
+- Edit Source is `NameDialog`, which takes a `deleteLabel` for its Remove; the row menu is `useMenuSurface`.
+- The control request helper treats an admin route's 403 `control_token_required` as an ended control session, so admin asks for the token again, and resolves a success with no body.
+- While admin shows, it reads the stats again on the four source events and on a finished refresh; the server connection passes on `sourceAdded`, `sourceRenamed`, and `sourceRemoved`.
+- Refresh Sources is disabled with "A refresh is running." while one runs, a deviation found during implementation that the mockup now shows too, and `POST /api/refresh/start` refuses an overlap with "A refresh is already running.".
+- The row's switch is the app's standard checkbox, as admin's other checkboxes are, and the mockup no longer sizes it by a rule of its own, which the shared-classes rule forbids.
+- The stats line says "1 video" and "1 photo" for counts of one, through the app's `countText`.
+- A source change the server refuses names what failed in the notice, shows the source as the server has it again, and leaves Edit Source open, in an admin screen test.
+- `node docs/mockups/reelroulette/build/check.mjs` passes on the mockup as shipped, and `npm run verify` passed 2,913 tests in 110 files when the slice landed.
+- New tests: the admin screen tests for Manage Sources (rows and stats, the switch, the path field's five sentences, empty and pending paths, stale answers, add and its refusal, Edit Source's rename, duplicate and empty names, Remove, the row menu, Refresh Sources, no library, the token prompt on a 403, and the reloads on events), `controlRequest.test.ts`, and additions to the admin model, layout, and server connection tests; the Edit Layout tests take the fifth card.
+- Breaking each guard fails its tests (measured): the stale-answer drop, the beside rule on Add Source, the duplicate-name check, the 403 mapping, and the reload on events.
+- The user's spot check on main at `de8cea06` passed: admin's Sources card listed the sources with their counts, and unticking a source and ticking it again worked.
+
+#### WebUI source sync slice
+
+**Scope**
+
+- On a source event, reload the loaded library window, keeping the scroll position as the desktop did, and refresh the profile dialog's Sources tab.
+- The Filter tab reloads on the new source events as it does on `sourceStateChanged`.
+- Overlapping resyncs: keep one in flight and coalesce events that arrive meanwhile, since this milestone adds source events that reload every open WebUI.
+- Selected items that a disabled or removed source takes out of the results leave the selection, through the check of the selected ids that follows each reload of the library window.
+
+**Traps**
+
+- The server already applies source state: the list query, random selection, and item play only use enabled sources.
+- The WebUI keeps no source authority of its own; its source checkboxes are a filter choice.
+- Browser-Playable Filter has the Filter tab reload on `sourceStateChanged` as opening it does, keeping its unsaved changes, and the rest of the WebUI ignores the event.
+- Each WebUI module that keeps server state registers its own `resyncRequired` handler with the server connection (`src/state/serverConnection.ts`), nine in all, from the library and the Filter and Tags tabs to the Stats tab and the player.
+- Each handler starts its own reload, so a source event's reload could overlap another and finish out of order (inferred).
+- Each reload of the library window while selection lasts checks the selected ids against the results (`checkSelection` in `src/library/library.ts`), so a source event's reload needs nothing more to drop a disabled or removed source's items from the selection.
+
+**Acceptance**
+
+- Adding, renaming, removing, enabling, or disabling a source from the admin section updates every open WebUI's library window, Filter tab source list, and profile dialog's Sources tab without a reload, in WebUI tests for source event handling.
+- Overlapping resync events cause one reload at a time, in WebUI tests for overlapping resyncs.
+- Disabling or removing a source drops its items from another WebUI's selection, in WebUI tests for source event handling.
+- `npm run verify` passes, and one quick spot check of an admin section source toggle seen in another WebUI tab.
+
+**Evidence**
+
+- The library window's reloads on the four source events, `refreshCompleted`, and `itemsRemoved` go through one `createCoalescedRefresh` in `library.ts`: a burst shares one reload, and one is in flight at a time; `itemsRemoved` still takes its ids out of the selection at once.
+- `resyncRequired` still calls `session.resync()` at once, replacing a reload in flight, since library queries have no timeout and a reconnect must recover from one that stalled, as on a phone waking with a request open; a library test holds an event reload's query and shows a resync replaces it, which fails when the resync waits for the coalesced run (measured).
+- The source list (`sourceList.ts`) loads `store.sources` again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows; a failed load keeps the list and relays `sources=event-load-failed` to `last.log`.
+- The Filter tab loads again on `sourceAdded`, `sourceRenamed`, and `sourceRemoved`, as it does on `sourceStateChanged`, keeping its unsaved changes.
+- The Stats tab and the loudness baseline are unchanged: a removal's `itemsRemoved` or resync reloads them, an added source has no items until its refresh completes, and a rename changes no totals.
+- Ten modules register `resyncRequired` handlers, not nine (measured).
+- New tests: library screen tests for each source event's reload keeping the scroll, overlapping events making one reload at a time, and a disabled or removed source's items leaving another WebUI's selection; a library test for a resync in a burst; source list tests for bursts and failed loads; the Filter tab's event tests with the three new events and a screen test keeping its unsaved change; and a profiles screen test for an open Sources tab following added, renamed, and removed sources.
+- The foundation screen tests of a finished refresh now wait for its gathered reload, which still checks one reload per run and keeps it from reaching the next test's page.
+- Breaking each guard fails its tests (measured): the library's coalescing, its resync flag, its `sourceStateChanged` registration, the Filter tab's `sourceRenamed` registration, and the source list's subscriptions.
+- `npm run verify` passes 2,961 tests in 111 files, and `dotnet test ReelRoulette.sln` 892 Core and 19 ServerApp tests; the spot check of a source toggle seen in another tab is the user's, on main.
+- The user's spot check on main at `de8cea06` passed: unticking a source in admin on the Linux desktop took its items out of the iPad's open library without a reload, and ticking it again brought them back.
+
+#### Release checks
+
+- Manual: On Linux and Windows, from the admin section, add a source by its server path, then rename, disable, refresh, and remove it, and other open WebUI sessions update without a reload.
+
+#### Not included
+
+- Deleting items' files and removing those items from the library, which is WebUI Multi-Select and Bulk Actions.
+- Duplicate review, which is Admin Refresh, Backup, and Duplicate Review.
+- Moving source management behind admin accounts, which is Auth Cutover for API and Admin.
+- Per-user source visibility, which is Per-User Source Permissions.
+- Browsing for a source folder, which is Desktop App Shell.
+
 ### M12p - Server Settings Robustness
 
 - **Status**: ✅ Complete
