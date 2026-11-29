@@ -3,7 +3,7 @@ import { ControlSessionEnded, createControlRequests } from "../api/controlReques
 import { HttpStatusError } from "../api/serverRequest";
 
 function answering(response: Response) {
-  return createControlRequests({ requestAroundPairing: async () => response });
+  return createControlRequests({ requestAroundPairing: async () => response, url: (path) => path });
 }
 
 function json(body: unknown, status = 200): Response {

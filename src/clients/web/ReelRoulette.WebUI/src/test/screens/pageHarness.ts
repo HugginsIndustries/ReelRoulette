@@ -548,6 +548,101 @@ export function stubElementProperty(element: Element, name: string, value: unkno
   Object.defineProperty(element, name, { configurable: true, value });
 }
 
+/** The page's file uploads, which go through `XMLHttpRequest` for their progress, as `stubUploads` answers them. */
+export interface FakeUploads {
+  /** The bodies sent, oldest first. */
+  readonly sent: Blob[];
+  /** Holds each upload from now on at half sent until `release`. */
+  hold(): void;
+  /** Lets the uploads held go on. */
+  release(): void;
+}
+
+/**
+ * Stands in for `XMLHttpRequest`, which the page uploads files with, since `fetch` reports no upload progress. Each
+ * upload reports half, then all of its body sent, and then answers as the stubbed `fetch` does, so the fake server's
+ * routes answer it and `requests` lists it, without its body, which the fake server doesn't read. A `fetch` that
+ * throws fails it as a request that couldn't reach the server. `abort` ends it at once, as the browser's does, before
+ * it reaches the fake server if it hasn't yet, and its answer is dropped if it has.
+ */
+export function stubUploads(): FakeUploads {
+  const sent: Blob[] = [];
+  let held: Promise<void> | null = null;
+  let release: () => void = () => {};
+
+  class FakeXMLHttpRequest {
+    readonly upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    ontimeout: (() => void) | null = null;
+    status = 0;
+    responseText = "";
+    private method = "GET";
+    private url = "";
+    private readonly headers: Record<string, string> = {};
+    private answer: Response | null = null;
+    private aborted = false;
+
+    open(method: string, url: string): void {
+      this.method = method;
+      this.url = url;
+    }
+
+    setRequestHeader(name: string, value: string): void {
+      this.headers[name] = value;
+    }
+
+    getResponseHeader(name: string): string | null {
+      return this.answer?.headers.get(name) ?? null;
+    }
+
+    send(body: Blob): void {
+      sent.push(body);
+      const progress = (loaded: number) => this.upload.onprogress?.({ lengthComputable: true, loaded, total: 100 });
+      void (async () => {
+        await Promise.resolve();
+        if (this.aborted) return;
+        progress(50);
+        if (held) await held;
+        if (this.aborted) return;
+        progress(100);
+        let answer: Response;
+        try {
+          answer = await fetch(this.url, { method: this.method, headers: this.headers, body });
+        } catch {
+          if (!this.aborted) this.onerror?.();
+          return;
+        }
+        const text = await answer.clone().text();
+        if (this.aborted) return;
+        this.answer = answer;
+        this.status = answer.status;
+        this.responseText = text;
+        this.onload?.();
+      })();
+    }
+
+    abort(): void {
+      if (this.aborted || this.answer) return;
+      this.aborted = true;
+      this.onabort?.();
+    }
+  }
+
+  vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
+  return {
+    sent,
+    hold() {
+      held = new Promise<void>((resolve) => (release = resolve));
+    },
+    release() {
+      held = null;
+      release();
+    }
+  };
+}
+
 /**
  * Gives every rendered element a layout size, which happy-dom does not compute, so the library grid renders its
  * tiles. An element that is not in the page, or is inside one that is `hidden` or has `display: none`, has no

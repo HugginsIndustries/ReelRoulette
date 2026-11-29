@@ -167,6 +167,18 @@ public sealed class LibraryPlaybackService
         return true;
     }
 
+    /// <summary>
+    /// Forgets every device's random pick memory, after an import replaced the catalog, whose items the memories name by
+    /// id.
+    /// </summary>
+    internal void ForgetPicks()
+    {
+        lock (_randomizationLock)
+        {
+            _deviceRandomPickMemories.Clear();
+        }
+    }
+
     /// <summary>Clears the device's Shuffle memory and its last pick. A device without a memory has nothing to clear.</summary>
     public void ResetRandom(string? clientId)
     {

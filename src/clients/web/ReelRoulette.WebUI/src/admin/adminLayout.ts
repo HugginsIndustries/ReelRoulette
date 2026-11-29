@@ -15,7 +15,8 @@ export const ADMIN_CARDS: ReadonlyArray<{ key: string; height?: number }> = [
   { key: "web" },
   { key: "control" },
   { key: "refresh" },
-  { key: "backups" },
+  { key: "transfer" },
+  { key: "backups", height: 31 },
   { key: "sources", height: 25 },
   { key: "duplicates" },
   { key: "testing", height: 17 }

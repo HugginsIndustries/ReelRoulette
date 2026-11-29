@@ -1125,6 +1125,10 @@ paths:
         for the user: it must be a full path to a folder on the server that is not a source already, inside one, or
         holding one, since a refresh compares a file only with its own source's files. Without `message`, it can.
         Paths compare ignoring case and trailing separators, with `.` and `..` resolved.
+
+        With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full
+        path to a folder on the server, since the import replaces the sources it would be compared with. It then
+        works while the server runs without a library.
       operationId: postSourceCheckPath
       requestBody:
         required: true
@@ -1147,8 +1151,6 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
           $ref: "#/components/responses/SourceManagementNeedsControlToken"
-        "503":
-          $ref: "#/components/responses/LibraryUnavailable"
 
   /api/sources/add:
     post:
@@ -1494,8 +1496,9 @@ paths:
     get:
       summary: Download a standalone catalog checkpoint
       description: |
-        Returns a SQLite database of the live catalog, produced while `library.db` is open.
-        The file does not depend on a WAL sidecar.
+        An admin action. Returns a SQLite database of the live catalog, produced while `library.db` is open, as
+        admin's Export Library downloads it. The file does not depend on a WAL sidecar. Its `Content-Disposition`
+        names it `library-{date}.db`, dated by the server's local date, such as `library-2026-10-08.db`.
       operationId: getLibraryCatalogCheckpoint
       responses:
         "200":
@@ -1505,10 +1508,182 @@ paths:
               schema:
                 type: string
                 format: binary
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/LibraryExportNeedsControlToken"
         "500":
           description: The checkpoint could not be written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/library/import/upload:
+    post:
+      summary: Upload a library to import
+      description: |
+        An admin action, which works while the server runs without a library. The body is the file, streamed to a
+        file beside the catalog rather than held in memory, up to 1 GiB. The server keeps it until it is imported,
+        canceled, or replaced by the next upload, or the server restarts, and answers its source folders, which the
+        import can point at folders on this server. A file that isn't a library database is deleted and refused.
+      operationId: postLibraryImportUpload
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The file is a library, kept for the import
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryImportUploadResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/LibraryTransferNeedsControlToken"
+        "409":
+          description: |
+            Another upload is being saved, or an import or a restore is replacing the library, as "The library is
+            being replaced."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: The file is larger than an import takes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: |
+            The file isn't a library this server can import: code `not_a_library` for a file that isn't a ReelRoulette
+            library, and `library_newer` for one a newer version saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: The server couldn't save or read the file, as "The server couldn't save the file."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/library/import:
+    post:
+      summary: Replace the library with the uploaded one, or with one of the server's backups
+      description: |
+        An admin action, which works while the server runs without a library. It replaces the library while the
+        server runs: with the backup `backup` names, which restores it, or otherwise with the uploaded file, each
+        source folder in `remap` pointed at its new folder and every other one keeping its path. Settings and backups
+        stay as they are.
+
+        Before the replace, the server takes a catalog backup of the current library, whatever the backup settings,
+        named as taken before an import or a restore. Requests that read or write the library wait while it replaces it, and a
+        `resyncRequired` event then makes every client read the library again. The library that was replaced stays
+        aside until the new one opens, and a replace that fails leaves it in place.
+      operationId: postLibraryImport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryImportRequest"
+      responses:
+        "204":
+          description: The library was replaced
+        "400":
+          description: No upload is waiting to be imported, or the backup named isn't one a restore can open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/LibraryTransferNeedsControlToken"
+        "409":
+          description: |
+            The library can't be replaced now: a refresh runs ("A refresh is running."), the library is already being
+            replaced ("The library is being replaced."), or requests in flight didn't finish within a minute ("The
+            library is busy. Try again in a moment.").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The library on the server was saved by a newer version, or can't be read now, so it is left as it is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: The replace failed, which left the library as it was
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/library/backups:
+    get:
+      summary: List the backups a restore can open
+      description: |
+        An admin action, which works while the server runs without a library. Lists the catalog backups at this
+        version or an older one: the backups taken before an import or a restore first, then the others, each newest
+        first. A backup kept only by daily retention, beyond the backups kept, is `daily`.
+      operationId: getLibraryBackups
+      responses:
+        "200":
+          description: The backups a restore can open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryBackupListResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/LibraryTransferNeedsControlToken"
+
+  /api/library/import/cancel:
+    post:
+      summary: Cancel an import
+      description: An admin action. Deletes the uploaded file waiting to be imported, if there is one.
+      operationId: postLibraryImportCancel
+      responses:
+        "204":
+          description: No upload is waiting any more
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/LibraryTransferNeedsControlToken"
 
   /api/sources/{sourceId}/enabled:
     post:
@@ -2450,7 +2625,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/RefreshStartResponse"
         "409":
-          description: A refresh is running, and `error` says so, as a sentence for the user
+          description: |
+            No refresh can start now, and `error` says why, as a sentence for the user: a refresh is running ("A
+            refresh is already running.", with that run's `runId`), or an import or a restore is replacing the library
+            ("The library is being replaced.", without `runId`).
           content:
             application/json:
               schema:
@@ -3567,6 +3745,79 @@ components:
           type: string
           nullable: true
           description: A folder on the server machine, as the user typed it.
+        forImport:
+          type: boolean
+          description: Checks only that the folder is a full path to a folder on the server, for an import's source folder.
+
+    LibraryImportUploadResponse:
+      type: object
+      required:
+        - sourceFolders
+      properties:
+        sourceFolders:
+          type: array
+          description: The uploaded library's source folders, as their paths on the machine it came from, sorted.
+          items:
+            type: string
+
+    LibraryImportRequest:
+      type: object
+      properties:
+        backup:
+          type: string
+          description: |
+            The file name of a backup `GET /api/library/backups` lists, which restores it in place of an upload. A
+            restore takes no `remap`.
+        remap:
+          type: array
+          description: The source folders to point at folders on this server. A source folder not named keeps its path.
+          items:
+            $ref: "#/components/schemas/SourceRemap"
+
+    LibraryBackupListResponse:
+      type: object
+      required:
+        - backups
+      properties:
+        backups:
+          type: array
+          items:
+            $ref: "#/components/schemas/LibraryBackupResponse"
+
+    LibraryBackupResponse:
+      type: object
+      required:
+        - name
+        - createdAt
+        - daily
+      properties:
+        name:
+          type: string
+          description: The backup's file name, which a restore names it by.
+        createdAt:
+          type: string
+          format: date-time
+          description: When it was made, from its file name, with the server's UTC offset then.
+        takenBefore:
+          type: string
+          enum: [import, restore]
+          description: What the backup came before, for one an import or a restore took. Left out for any other.
+        daily:
+          type: boolean
+          description: Kept only by daily retention, beyond the backups kept.
+
+    SourceRemap:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+          description: A source folder as the upload names it.
+        to:
+          type: string
+          description: The folder on this server it points at.
 
     SourcePathCheckResponse:
       type: object
@@ -4508,10 +4759,10 @@ components:
       type: object
       description: |
         Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
-        for a revision gap, and published to every stream when clear-stats clears stats, or in place of a
-        `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's
-        `itemTagsChanged` that would list more than 1,000 items. A tag rename's or delete's `itemTagsChanged` is
-        never replaced.
+        for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
+        library (reason `libraryReplaced`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
+        `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list more than 1,000 items. A
+        tag rename's or delete's `itemTagsChanged` is never replaced.
       required:
         - reason
         - lastEventId
@@ -5912,6 +6163,32 @@ components:
             controlTokenRequired:
               value:
                 error: Managing sources is an admin action, which needs the server's control token.
+                code: control_token_required
+    LibraryExportNeedsControlToken:
+      description: >
+        The request came from another machine without a control session or the control token (code
+        control_token_required), or from another device while remote connections are off.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            controlTokenRequired:
+              value:
+                error: Exporting the library is an admin action, which needs the server's control token.
+                code: control_token_required
+    LibraryTransferNeedsControlToken:
+      description: >
+        The request came from another machine without a control session or the control token (code
+        control_token_required), or from another device while remote connections are off.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            controlTokenRequired:
+              value:
+                error: Replacing the library is an admin action, which needs the server's control token.
                 code: control_token_required
     LibraryUnavailable:
       description: >

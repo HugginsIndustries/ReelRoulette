@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.FileProviders;
 using ReelRoulette.ServerApp;
 using ReelRoulette.ServerApp.Hosting;
@@ -62,10 +61,6 @@ static async Task RunAsync(string[] args)
         builder.Services.AddHostedService<UpdateHostedService>();
         builder.Services.AddHostedService<WebUiMdnsService>();
         builder.Services.AddReelRouletteServer();
-        builder.Services.Configure<FormOptions>(options =>
-        {
-            options.MultipartBodyLengthLimit = 512L * 1024 * 1024;
-        });
 
         var app = builder.Build();
         app.MapReelRouletteEndpoints(runtimeOptions);

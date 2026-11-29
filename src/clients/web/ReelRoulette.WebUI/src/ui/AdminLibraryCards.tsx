@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   backupCountProblem,
   backupGapProblem,
@@ -17,15 +17,17 @@ import {
   type RefreshValues
 } from "../admin/adminModel";
 import type { DuplicateScope } from "../admin/duplicateReview";
+import { backupLabel, importLineText, importReason, type LibraryBackup } from "../admin/libraryTransfer";
 import { noLibraryText } from "../state/lastingStates";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
 import { ReasonButton, type CardRef } from "./AdminCards";
 import { useApp } from "./appContext";
 import { HeldButton, ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
+import { useMenuSurface } from "./Menu";
 
-// Admin's library cards: Library refresh, Backups, and Duplicates. Like the other cards, each always shows the same
-// lines and controls.
+// Admin's library cards: Library refresh, Library transfer, Backups, and Duplicates. Like the other cards, each always
+// shows the same lines and controls.
 
 /**
  * A settings card's fields: only the user's edits over `loaded`, the settings as last read, so a read that changes a
@@ -208,6 +210,63 @@ export function RefreshCard({ cardRef }: { cardRef: CardRef }) {
   );
 }
 
+// ---- Library transfer ----
+
+/** What the library transfer card's hint says export and import do. */
+export const TRANSFER_HINT =
+  "Export saves the whole library: items, tags, presets, profiles, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens.";
+
+/**
+ * Library transfer: Export Library, which downloads the server's copy of the library; Import Library…, which uploads a
+ * library file chosen on this device and replaces the library with it, and works without a library, since it brings
+ * one back; and the import line, which says where an import is or how the last one ended.
+ */
+export function TransferCard({ cardRef }: { cardRef: CardRef }) {
+  const { admin, store, notifications } = useApp();
+  const transfer = admin.transfer;
+  const { status } = admin.data.value;
+  const noLibrary = status !== null && status.libraryState !== "ready";
+  const line = importLineText(transfer.line.value, Date.now(), notifications.showSeconds.value);
+  const picker = useRef<HTMLInputElement>(null);
+
+  return (
+    <section class="card" id="admin-card-transfer" ref={cardRef}>
+      <h3>
+        <Icon name="swap_vert" />
+        Library transfer
+      </h3>
+      <p class="setting-hint">{TRANSFER_HINT}</p>
+      <div class="card-row">
+        <ReasonButton id="admin-export" reason={noLibrary ? noLibraryText(null) : null} onClick={() => void transfer.exportLibrary()}>
+          <Icon name="download" />
+          Export Library
+        </ReasonButton>
+        <ReasonButton id="admin-import" reason={importReason(store.refreshProgress.value !== null, transfer.busy.value)} onClick={() => picker.current?.click()}>
+          <Icon name="upload" />
+          Import Library…
+        </ReasonButton>
+        <input
+          ref={picker}
+          type="file"
+          id="admin-import-file"
+          accept=".db"
+          hidden
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0];
+            // Cleared, so choosing the same file again imports it again.
+            input.value = "";
+            if (file) void transfer.importLibrary(file);
+          }}
+        />
+      </div>
+      <p id="admin-import-line" class="card-status" title={line}>
+        {line}
+      </p>
+    </section>
+  );
+}
+
 // ---- Backups ----
 
 type BackupField = "gap" | "count" | "dailyDays";
@@ -215,10 +274,20 @@ const BACKUP_FIELDS: readonly BackupField[] = ["gap", "count", "dailyDays"];
 const BACKUP_FIELD_NAMES: Record<BackupField, string> = { gap: "the time between backups", count: "the backups kept", dailyDays: "the days of daily backups kept" };
 const NO_BACKUP_VALUES: BackupValues = { enabled: false, gap: "", count: "", dailyDays: "" };
 
-/** Backups: server backups on or off, the time between them, how many are kept, and the days of daily backups kept. */
-export function BackupsCard({ cardRef }: { cardRef: CardRef }) {
-  const { admin } = useApp();
+/**
+ * Backups: server backups on or off, the time between them, how many are kept, and the days of daily backups kept; then
+ * the restore list, the backups a restore can open, each with Restore…. Its list grows, so the card has a height of its
+ * own, which its bottom edge resizes in Edit Layout, `resizable`.
+ */
+export function BackupsCard({ cardRef, resizable = false }: { cardRef: CardRef; resizable?: boolean }) {
+  const { admin, store, notifications } = useApp();
   const backup = admin.data.value.backup;
+  const transfer = admin.transfer;
+  const backups = transfer.backups.value ?? [];
+  // A restore replaces the library as an import does, so it waits for the same things.
+  const restoreReason = importReason(store.refreshProgress.value !== null, transfer.busy.value);
+  const now = Date.now();
+  const seconds = notifications.showSeconds.value;
   const { values, edit, clear } = useSettingsEdits(backup ? backupValues(backup) : null, NO_BACKUP_VALUES);
   const reveal = useMemo(() => createFieldReveal<BackupField>(), []);
   const problems: Record<BackupField, FieldProblem | null> = {
@@ -231,7 +300,7 @@ export function BackupsCard({ cardRef }: { cardRef: CardRef }) {
   }
 
   return (
-    <section class="card" id="admin-card-backups" ref={cardRef}>
+    <section class="card is-sized" id="admin-card-backups" ref={cardRef}>
       <h3>
         <Icon name="storage" />
         Backups
@@ -263,7 +332,32 @@ export function BackupsCard({ cardRef }: { cardRef: CardRef }) {
         onInput={(dailyDays) => edit({ dailyDays })}
       />
       <SettingsSave id="admin-backup-save" fields={BACKUP_FIELDS} problems={problems} names={BACKUP_FIELD_NAMES} reveal={reveal} loaded={backup !== null} onSave={() => void save()} />
+      <div class="card-head card-subhead">
+        <h4>Restore</h4>
+      </div>
+      <div class="list card-fill themed-scrollbar" id="admin-backup-list">
+        {backups.map((entry) => (
+          <BackupRow key={entry.name} backup={entry} label={backupLabel(entry, now, seconds)} reason={restoreReason} />
+        ))}
+      </div>
+      {resizable ? <div class="resize-handle" title="Drag to resize"></div> : null}
     </section>
+  );
+}
+
+/** A backup's row in the restore list: its label and Restore…, which its menu holds too. */
+function BackupRow({ backup, label, reason }: { backup: LibraryBackup; label: string; reason: string | null }) {
+  const { admin } = useApp();
+  const row = useRef<HTMLDivElement>(null);
+  const restore = () => void admin.transfer.restore(backup, label);
+  useMenuSurface(row, () => [[{ label: "Restore…", icon: "settings_backup_restore", disabledReason: reason, onPick: restore }]]);
+  return (
+    <div class="list-row menu-surface" ref={row}>
+      <span class="list-row-main">{label}</span>
+      <ReasonButton reason={reason} onClick={restore}>
+        Restore…
+      </ReasonButton>
+    </div>
   );
 }
 

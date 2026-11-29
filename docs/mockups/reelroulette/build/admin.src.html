@@ -244,10 +244,10 @@
 
         <section class="card" id="transfer">
           <h3><span class="material-symbol-icon">swap_vert</span>Library transfer</h3>
-          <p class="hint" style="margin:0 0 10px">Export saves the whole library: items, tags, presets, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens.</p>
+          <p class="hint" style="margin:0 0 10px">Export saves the whole library: items, tags, presets, profiles, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens.</p>
           <div class="row">
             <button class="btn" type="button" id="export"><span class="material-symbol-icon">download</span>Export Library</button>
-            <label class="btn" for="import-file"><span class="material-symbol-icon">upload</span>Import Library…</label>
+            <button class="btn" type="button" id="import"><span class="material-symbol-icon">upload</span>Import Library…</button>
             <input type="file" id="import-file" accept=".db" hidden>
           </div>
           <p class="status-line" id="import-state" style="margin:10px 0 0" title="No import in progress.">No import in progress.</p>
@@ -422,6 +422,7 @@ const adminOverlay = (() => {
     renderUpdates();
     renderRefreshNow();
     setReason($("clear-all-stats"), noLibrary() ? "Running without a library." : null);
+    setReason($("export"), noLibrary() ? "Running without a library." : null);
     renderScan();
     placeAllTips();
   }
@@ -441,6 +442,7 @@ const adminOverlay = (() => {
     setEditing(false);
     showLogFilters(false);
     closeReview();
+    cancelUpload();
     state.admin = false;
     $("admin").hidden = true;
     toastsHome.append($("toasts"));
@@ -603,6 +605,7 @@ const adminOverlay = (() => {
     const reason = noLibrary() ? "Running without a library." : refreshRunning ? "A refresh is running." : null;
     setReason($("refresh-now"), reason);
     setReason($("sources-refresh"), reason);
+    renderImport();
   }
   // The refresh is the main page's, which its Mockup tab's Lasting states starts too, and it ends as the Mockup tab
   // picks. The card follows each step and the end.
@@ -636,32 +639,64 @@ const adminOverlay = (() => {
   // A plain download in every browser, with no save picker. A browser doesn't say when a download finishes, so the
   // popup says it has started.
   $("export").addEventListener("click", () => status("Downloading library-2026-10-08.db."));
+  // Import works without a library, since it brings one back. It waits for a refresh, and one import or restore runs at
+  // a time; a restore, below, waits for the same things.
+  let importing = false;
+  let restoring = false;
+  const replaceReason = () => (refreshRunning ? "A refresh is running." : importing ? "An import is running." : restoring ? "A restore is running." : null);
+  function renderImport() {
+    setReason($("import"), replaceReason());
+    $("backup-list").querySelectorAll(".list-row button").forEach((button) => setReason(button, replaceReason()));
+  }
+  $("import").addEventListener("click", () => $("import-file").click());
   $("import-file").addEventListener("change", () => {
     if ($("import-file").files.length) uploadLibrary($("import-file").files[0].name, true);
     $("import-file").value = "";
   });
   $("mock-bad-import").addEventListener("click", () => uploadLibrary("notes.db", false));
+  function importEnded() {
+    importing = false;
+    renderImport();
+  }
   // The file uploads first, its progress on the card's import line. The server then reads its source folders, or rejects
   // a file that isn't a library and leaves the library as it is. The line keeps how the last import ended.
   const importLine = (text) => showLine("import-state", text);
+  // The upload's next step, and its file, while a file uploads.
+  let uploadTimer = null;
+  let uploadingFile = null;
   function uploadLibrary(fileName, isLibrary) {
+    importing = true;
+    renderImport();
+    uploadingFile = fileName;
     let percent = 0;
     const step = () => {
       importLine(`Uploading ${fileName}: ${percent}%`);
       if (percent >= 100) {
+        uploadTimer = null;
+        uploadingFile = null;
         if (isLibrary) {
           importLine(`Uploaded ${fileName}. Choose its source folders to import it.`);
           importLibrary(fileName);
         } else {
           importLine(`${fileName} isn't a ReelRoulette library. The library wasn't changed.`);
           noticeDialog({ message: `${fileName} isn't a ReelRoulette library. The library wasn't changed.` });
+          importEnded();
         }
         return;
       }
       percent += 20;
-      setTimeout(step, 250);
+      uploadTimer = setTimeout(step, 250);
     };
     step();
+  }
+  // Closing admin ends an import whose file is still uploading, so its dialog never opens over the player.
+  function cancelUpload() {
+    if (uploadTimer === null) return;
+    clearTimeout(uploadTimer);
+    uploadTimer = null;
+    importLine(`Import of ${uploadingFile} canceled. The library wasn't changed.`);
+    uploadingFile = null;
+    importEnded();
   }
   function importLibrary(fileName) {
     const body = document.createElement("form");
@@ -670,12 +705,11 @@ const adminOverlay = (() => {
     body.innerHTML = `<h3 id="import-title"></h3>
       <p class="dialog-message">Its source folders were on another machine. Point each one at its folder on this server, or leave it to keep the path.</p>`;
     body.querySelector("h3").textContent = `Import ${fileName}`;
-    const fields = [["/Volumes/Media/videos", "/media/videos"], ["D:\\Phone", "/media/phone"]].map(([from, to], i) => {
+    const fields = ["/Volumes/Media/videos", "D:\\Phone"].map((from, i) => {
       const wrap = document.createElement("div");
       wrap.className = "field";
       wrap.innerHTML = `<label for="remap-${i}"></label><span class="vfield"><input class="ctl" type="text" id="remap-${i}" autocomplete="off"><span class="vfield-icon material-symbol-icon">error</span></span>`;
       wrap.querySelector("label").textContent = from;
-      wrap.querySelector("input").value = to;
       body.append(wrap);
       return wrap.querySelector("input");
     });
@@ -689,13 +723,18 @@ const adminOverlay = (() => {
     go.append(iconSpan("error", "btn-problem"));
     actions.append(spacer, cancel, go);
     body.append(actions);
-    const validated = fields.map((input) => new ValidatedField(input, (value) => (value.trim().startsWith("/") ? null : { message: "Use a full path on the server, starting with /." })));
+    // Each field starts empty, which keeps the folder's path. The app's server checks a typed path for a folder on it;
+    // the mockup checks only that it is a full path.
+    const validated = fields.map((input) => new ValidatedField(input, (value) => (!value.trim() || value.trim().startsWith("/") ? null : { message: "Use a full path on the server, starting with /." })));
     const { close } = openDialog({
       content: body,
       labelledBy: "import-title",
       onClose: (imported) => {
         validated.forEach((field) => field.dispose());
-        if (!imported) importLine(`Import of ${fileName} canceled. The library wasn't changed.`);
+        if (!imported) {
+          importLine(`Import of ${fileName} canceled. The library wasn't changed.`);
+          importEnded();
+        }
       }
     });
     validated.forEach((field) => field.update());
@@ -707,9 +746,13 @@ const adminOverlay = (() => {
       if (validated.some((field) => field.holds)) return;
       if (!(await confirmDialog({ message: `Replace the library with ${fileName}? The current library is kept aside until the new one opens.`, confirmLabel: "Replace", danger: true }))) return;
       close(true);
-      addSafetyBackup("import");
-      importLine(`Imported ${fileName} at ${whenText(Date.now())}.`);
-      status(`Imported ${fileName}. Connected clients reload the library.`);
+      importLine(`Importing ${fileName}…`);
+      setTimeout(() => {
+        addSafetyBackup("import");
+        importLine(`Imported ${fileName} at ${whenText(Date.now())}.`);
+        status(`Imported ${fileName}. Connected clients reload the library.`);
+        importEnded();
+      }, 800);
     });
   }
 
@@ -737,19 +780,29 @@ const adminOverlay = (() => {
     [...SAFETY_BACKUPS, ...BACKUPS, ...(savedBackupDays > 0 ? DAILY_BACKUPS : [])].forEach((label) => {
       const row = document.createElement("div");
       row.className = "list-row";
+      row.dataset.label = label;
       row.innerHTML = '<span class="grow"></span>';
       row.firstChild.textContent = label;
       const restore = dialogButton("Restore…");
-      restore.addEventListener("click", async () => {
-        if (await confirmDialog({ message: `Restore the backup from ${label}? The current library is kept aside until the backup opens.`, confirmLabel: "Restore", danger: true })) {
-          addSafetyBackup("restore");
-          status(`Restored the backup from ${label}.`);
-        }
-      });
+      restore.addEventListener("click", () => restoreBackup(label));
       row.append(restore);
       $("backup-list").append(row);
     });
+    renderImport();
   }
+  async function restoreBackup(label) {
+    if (replaceReason()) return;
+    if (!(await confirmDialog({ message: `Restore the backup from ${label}? The current library is kept aside until the backup opens.`, confirmLabel: "Restore", danger: true }))) return;
+    restoring = true;
+    renderImport();
+    setTimeout(() => {
+      restoring = false;
+      addSafetyBackup("restore");
+      status(`Restored the backup from ${label}.`);
+    }, 800);
+  }
+  // A backup row's menu holds Restore…, which asks first, as the row's button does.
+  contextMenu.add("#backup-list .list-row", (row) => [[menuItem("settings_backup_restore", "Restore…", () => restoreBackup(row.dataset.label), { reason: replaceReason() })]]);
   renderBackups();
   $("backup-form").addEventListener("submit", () => {
     if (rangeCheck(0, 365, " days")($("backup-days").value)) return;

@@ -72,6 +72,8 @@ public sealed class RefreshPipelineService : BackgroundService
     private CancellationTokenSource? _runCancel;
     // A source change canceled the running run, and a new run starts once it has stopped.
     private bool _restartPending;
+    // An import is replacing the catalog, so no run starts: by hand, automatically, or for a source change.
+    private bool _runsHeld;
     private readonly TaskCompletionSource _toolCheckEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _toolCheckHold;
     private Func<DateTimeOffset> _progressClock = () => DateTimeOffset.UtcNow;
@@ -142,12 +144,14 @@ public sealed class RefreshPipelineService : BackgroundService
         {
             lock (_runLock)
             {
-                return new RefreshStartResponse
-                {
-                    Accepted = false,
-                    Message = "A refresh is already running.",
-                    RunId = _status.RunId
-                };
+                return _runsHeld
+                    ? new RefreshStartResponse { Accepted = false, Message = ReplaceRunningMessage }
+                    : new RefreshStartResponse
+                    {
+                        Accepted = false,
+                        Message = "A refresh is already running.",
+                        RunId = _status.RunId
+                    };
             }
         }
 
@@ -158,6 +162,60 @@ public sealed class RefreshPipelineService : BackgroundService
             Message = "started",
             RunId = runId
         };
+    }
+
+    /// <summary>
+    /// Why a refresh doesn't start while an import or a restore replaces the catalog, worded for both, since a restore
+    /// goes through the import.
+    /// </summary>
+    public const string ReplaceRunningMessage = "The library is being replaced.";
+
+    /// <summary>
+    /// For an import that replaces the catalog: holds every refresh back until the answer is disposed, or answers null
+    /// while a refresh runs, since a run keeps the catalog's items in memory through each stage and writes back by id.
+    /// </summary>
+    internal IDisposable? TryHoldRuns()
+    {
+        lock (_runLock)
+        {
+            if (_runsHeld || _isRunLoopActive || _status.IsRunning)
+            {
+                return null;
+            }
+
+            _runsHeld = true;
+            return new RunHold(this);
+        }
+    }
+
+    /// <summary>
+    /// For an import that replaced the catalog, while it holds refreshes back: the status of the last run described the
+    /// library before it, its counts and its sources included, so the status starts over as no refresh since the server
+    /// started, and goes to every client.
+    /// </summary>
+    internal void ForgetLastRun()
+    {
+        lock (_runLock)
+        {
+            _status = new RefreshStatusSnapshot();
+            PublishStatusLocked();
+        }
+    }
+
+    private sealed class RunHold(RefreshPipelineService refresh) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                lock (refresh._runLock)
+                {
+                    refresh._runsHeld = false;
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -209,6 +267,7 @@ public sealed class RefreshPipelineService : BackgroundService
                                 refreshSettings.AutoRefreshEnabled &&
                                 !_status.IsRunning &&
                                 !_isRunLoopActive &&
+                                !_runsHeld &&
                                 DateTimeOffset.UtcNow >= _nextAutoRunUtc;
                 }
 
@@ -377,7 +436,7 @@ public sealed class RefreshPipelineService : BackgroundService
     {
         lock (_runLock)
         {
-            if (_isRunLoopActive || _status.IsRunning)
+            if (_runsHeld || _isRunLoopActive || _status.IsRunning)
             {
                 runId = null;
                 return false;

@@ -99,7 +99,10 @@ flowchart LR
   - Its stars set the file's rating with `POST /api/rating`, a key's change once the keys pause, and show another device's change from `itemRatingChanged`, which also loads the tab again.
   - The player's star, the stars it opens, and the rating keys set the playing file's rating the same way, sharing the Stats tab's one change waiting to be sent.
 - The WebUI must not add local authoritative mutation fallbacks for server-owned domains.
-- `GET /api/library/catalog-checkpoint` writes a standalone copy of the live `library.db`. No client exports or imports a library, so `LibraryCatalogStore`'s replace methods have no caller; `Open` still recovers an interrupted replace on every start.
+- `GET /api/library/catalog-checkpoint` writes a standalone copy of the live `library.db`, which admin's Export Library downloads.
+- An import replaces the catalog while the server runs (`LibraryCatalogTransferService`), through `LibraryCatalogStore`'s replace, which keeps the old `library.db` aside until the new one is in place; `Open` recovers an interrupted replace on every start.
+  - Nothing reads the catalog during the renames: requests pass `LibraryCatalogGate`, which the import holds while new requests wait, refreshes are held back, and backups are deferred. Catalog connections are unpooled and last one call, so none is then open, as Windows needs to rename the file.
+  - The catalog host then holds a new session on the new file, the presets and random pick memories are read again or cleared, and `resyncRequired` makes every client read the library again.
 
 ## Contracts and Compatibility
 

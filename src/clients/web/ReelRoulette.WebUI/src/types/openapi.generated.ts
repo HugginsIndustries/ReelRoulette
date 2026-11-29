@@ -605,6 +605,10 @@ export interface paths {
          *     for the user: it must be a full path to a folder on the server that is not a source already, inside one, or
          *     holding one, since a refresh compares a file only with its own source's files. Without `message`, it can.
          *     Paths compare ignoring case and trailing separators, with `.` and `..` resolved.
+         *
+         *     With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full
+         *     path to a folder on the server, since the import replaces the sources it would be compared with. It then
+         *     works while the server runs without a library.
          */
         post: operations["postSourceCheckPath"];
         delete?: never;
@@ -836,12 +840,106 @@ export interface paths {
         };
         /**
          * Download a standalone catalog checkpoint
-         * @description Returns a SQLite database of the live catalog, produced while `library.db` is open.
-         *     The file does not depend on a WAL sidecar.
+         * @description An admin action. Returns a SQLite database of the live catalog, produced while `library.db` is open, as
+         *     admin's Export Library downloads it. The file does not depend on a WAL sidecar. Its `Content-Disposition`
+         *     names it `library-{date}.db`, dated by the server's local date, such as `library-2026-10-08.db`.
          */
         get: operations["getLibraryCatalogCheckpoint"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/import/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a library to import
+         * @description An admin action, which works while the server runs without a library. The body is the file, streamed to a
+         *     file beside the catalog rather than held in memory, up to 1 GiB. The server keeps it until it is imported,
+         *     canceled, or replaced by the next upload, or the server restarts, and answers its source folders, which the
+         *     import can point at folders on this server. A file that isn't a library database is deleted and refused.
+         */
+        post: operations["postLibraryImportUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the library with the uploaded one, or with one of the server's backups
+         * @description An admin action, which works while the server runs without a library. It replaces the library while the
+         *     server runs: with the backup `backup` names, which restores it, or otherwise with the uploaded file, each
+         *     source folder in `remap` pointed at its new folder and every other one keeping its path. Settings and backups
+         *     stay as they are.
+         *
+         *     Before the replace, the server takes a catalog backup of the current library, whatever the backup settings,
+         *     named as taken before an import or a restore. Requests that read or write the library wait while it replaces it, and a
+         *     `resyncRequired` event then makes every client read the library again. The library that was replaced stays
+         *     aside until the new one opens, and a replace that fails leaves it in place.
+         */
+        post: operations["postLibraryImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the backups a restore can open
+         * @description An admin action, which works while the server runs without a library. Lists the catalog backups at this
+         *     version or an older one: the backups taken before an import or a restore first, then the others, each newest
+         *     first. A backup kept only by daily retention, beyond the backups kept, is `daily`.
+         */
+        get: operations["getLibraryBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/import/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an import
+         * @description An admin action. Deletes the uploaded file waiting to be imported, if there is one.
+         */
+        post: operations["postLibraryImportCancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1894,6 +1992,46 @@ export interface components {
         SourcePathRequest: {
             /** @description A folder on the server machine, as the user typed it. */
             rootPath?: string | null;
+            /** @description Checks only that the folder is a full path to a folder on the server, for an import's source folder. */
+            forImport?: boolean;
+        };
+        LibraryImportUploadResponse: {
+            /** @description The uploaded library's source folders, as their paths on the machine it came from, sorted. */
+            sourceFolders: string[];
+        };
+        LibraryImportRequest: {
+            /**
+             * @description The file name of a backup `GET /api/library/backups` lists, which restores it in place of an upload. A
+             *     restore takes no `remap`.
+             */
+            backup?: string;
+            /** @description The source folders to point at folders on this server. A source folder not named keeps its path. */
+            remap?: components["schemas"]["SourceRemap"][];
+        };
+        LibraryBackupListResponse: {
+            backups: components["schemas"]["LibraryBackupResponse"][];
+        };
+        LibraryBackupResponse: {
+            /** @description The backup's file name, which a restore names it by. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When it was made, from its file name, with the server's UTC offset then.
+             */
+            createdAt: string;
+            /**
+             * @description What the backup came before, for one an import or a restore took. Left out for any other.
+             * @enum {string}
+             */
+            takenBefore?: "import" | "restore";
+            /** @description Kept only by daily retention, beyond the backups kept. */
+            daily: boolean;
+        };
+        SourceRemap: {
+            /** @description A source folder as the upload names it. */
+            from: string;
+            /** @description The folder on this server it points at. */
+            to: string;
         };
         SourcePathCheckResponse: {
             /** @description Why the folder can't be added, as a sentence for the user; absent or null when it can. */
@@ -2454,10 +2592,10 @@ export interface components {
         };
         /**
          * @description Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
-         *     for a revision gap, and published to every stream when clear-stats clears stats, or in place of a
-         *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's
-         *     `itemTagsChanged` that would list more than 1,000 items. A tag rename's or delete's `itemTagsChanged` is
-         *     never replaced.
+         *     for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
+         *     library (reason `libraryReplaced`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
+         *     `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list more than 1,000 items. A
+         *     tag rename's or delete's `itemTagsChanged` is never replaced.
          */
         ResyncRequiredPayload: {
             /**
@@ -3171,6 +3309,24 @@ export interface components {
     responses: {
         /** @description The request came from another machine without a control session or the control token (code control_token_required), or from another device while remote connections are off. */
         SourceManagementNeedsControlToken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The request came from another machine without a control session or the control token (code control_token_required), or from another device while remote connections are off. */
+        LibraryExportNeedsControlToken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The request came from another machine without a control session or the control token (code control_token_required), or from another device while remote connections are off. */
+        LibraryTransferNeedsControlToken: {
             headers: {
                 [name: string]: unknown;
             };
@@ -4726,7 +4882,6 @@ export interface operations {
                 };
             };
             403: components["responses"]["SourceManagementNeedsControlToken"];
-            503: components["responses"]["LibraryUnavailable"];
         };
     };
     postSourceAdd: {
@@ -5107,14 +5262,232 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["LibraryExportNeedsControlToken"];
             /** @description The checkpoint could not be written */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postLibraryImportUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The file is a library, kept for the import */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryImportUploadResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["LibraryTransferNeedsControlToken"];
+            /**
+             * @description Another upload is being saved, or an import or a restore is replacing the library, as "The library is
+             *     being replaced."
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The file is larger than an import takes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description The file isn't a library this server can import: code `not_a_library` for a file that isn't a ReelRoulette
+             *     library, and `library_newer` for one a newer version saved.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server couldn't save or read the file, as "The server couldn't save the file." */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postLibraryImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryImportRequest"];
+            };
+        };
+        responses: {
+            /** @description The library was replaced */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No upload is waiting to be imported, or the backup named isn't one a restore can open */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["LibraryTransferNeedsControlToken"];
+            /**
+             * @description The library can't be replaced now: a refresh runs ("A refresh is running."), the library is already being
+             *     replaced ("The library is being replaced."), or requests in flight didn't finish within a minute ("The
+             *     library is busy. Try again in a moment.").
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The library on the server was saved by a newer version, or can't be read now, so it is left as it is */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The replace failed, which left the library as it was */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getLibraryBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backups a restore can open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryBackupListResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["LibraryTransferNeedsControlToken"];
+        };
+    };
+    postLibraryImportCancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No upload is waiting any more */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: components["responses"]["LibraryTransferNeedsControlToken"];
         };
     };
     postSourceEnabled: {
@@ -6154,7 +6527,11 @@ export interface operations {
                     "application/json": components["schemas"]["RefreshStartResponse"];
                 };
             };
-            /** @description A refresh is running, and `error` says so, as a sentence for the user */
+            /**
+             * @description No refresh can start now, and `error` says why, as a sentence for the user: a refresh is running ("A
+             *     refresh is already running.", with that run's `runId`), or an import or a restore is replacing the library
+             *     ("The library is being replaced.", without `runId`).
+             */
             409: {
                 headers: {
                     [name: string]: unknown;

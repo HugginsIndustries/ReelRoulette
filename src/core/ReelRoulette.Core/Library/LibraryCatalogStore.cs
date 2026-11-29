@@ -1387,6 +1387,53 @@ public static class LibraryCatalogStore
         }
     }
 
+    /// <summary>What an uploaded file is to an import.</summary>
+    public enum UploadInspection
+    {
+        /// <summary>A catalog at this build's schema version or an older one the import upgrades.</summary>
+        Library,
+        NotALibrary,
+
+        /// <summary>A catalog a newer build wrote.</summary>
+        Newer
+    }
+
+    /// <summary>An uploaded file as an import reads it: what it is, and a library's source folders.</summary>
+    public sealed class UploadRead
+    {
+        public UploadInspection Inspection { get; init; }
+
+        /// <summary>A library's source folders, as their paths on the machine it came from, sorted.</summary>
+        public IReadOnlyList<string> SourceRoots { get; init; } = [];
+    }
+
+    /// <summary>
+    /// Reads a file uploaded for an import. A database is made standalone first, as exports and backups are, so one
+    /// copied with its write-ahead log folded in reads the same; anything that isn't a catalog is not a library.
+    /// </summary>
+    public static UploadRead InspectUpload(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        try
+        {
+            CheckpointStandalone(path);
+        }
+        catch (SqliteException)
+        {
+            return new UploadRead { Inspection = UploadInspection.NotALibrary };
+        }
+
+        switch (InspectCatalogFile(path))
+        {
+            case CatalogFileInspection.Usable or CatalogFileInspection.Older:
+                return new UploadRead { Inspection = UploadInspection.Library, SourceRoots = ReadSourceRootPaths(path) };
+            case CatalogFileInspection.Newer:
+                return new UploadRead { Inspection = UploadInspection.Newer };
+            default:
+                return new UploadRead { Inspection = UploadInspection.NotALibrary };
+        }
+    }
+
     /// <summary>Whether this build may change the catalog files, and if not, why.</summary>
     private enum CatalogFilesCheck
     {

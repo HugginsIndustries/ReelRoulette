@@ -350,6 +350,10 @@ html.theme-light .app-dialog {
 .dialog-body > .ctl {
   width: 100%;
 }
+/* A field's label in a dialog, above its field: a long name or path with no spaces wraps rather than widening it. */
+.dialog-body > label {
+  overflow-wrap: anywhere;
+}
 .dialog-message {
   margin: 0 0 4px;
   line-height: 1.45;
@@ -2386,6 +2390,9 @@ html.theme-light .panel {
 .card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .card-row + .card-row, .card-status + .card-row, .card-fill + .card-row, .card-fill + .setting { margin-top: 8px; }
 .card-row + .setting { margin-top: 12px; }
+/* The library transfer card: its hint, then its buttons, then its import line. */
+#admin-card-transfer > .setting-hint + .card-row { margin-top: 10px; }
+#admin-card-transfer > .card-row + .card-status { margin-top: 10px; }
 .card-row-tight { flex-wrap: nowrap; gap: 4px; }
 .card-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .card.is-sized { display: flex; flex-direction: column; }

@@ -110,7 +110,7 @@ For the pre-release pass, use `docs/checklists/testing-checklist.md` and `pwsh .
 - Control routes trust localhost and need the control token from any other address; see the control-plane auth rules in `docs/api.md`. The token is `controlRuntime.adminSharedToken` in `core-settings.json` under the data folder below, generated on first start when none is set.
 - Browser-client cookie behavior is controlled by `CoreServer` settings. The WebUI and the API share one origin, directly or through a proxy, so the server has no CORS policy.
 - Some settings changes require restart to fully apply (for example listen/auth/WebUI availability changes); use `/control/restart` or restart the process.
-- `FormOptions.MultipartBodyLengthLimit` is set to **512 MB** in `src/core/ReelRoulette.ServerApp/Program.cs` for any future multipart endpoints; **no shipped API route currently uses multipart uploads**, so this is host-level configuration only for now.
+- Requests keep Kestrel's default body limit of about 30 MB, except the library import's upload (`POST /api/library/import/upload`), which sets its own limit of 1 GiB.
 
 ## Reverse proxy and HTTPS
 
@@ -202,7 +202,8 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 - The upgrade from version 3 clears every stored peak, so the next refresh scans every video with audio again to measure its true peak, one video at a time, which takes hours for a large library on a network share.
 - After a newer build has opened a data folder, do not run v0.14.0 against it: v0.14.0 moves a catalog it does not recognize aside and then deletes its backups.
 - Presets, profiles, and thumbnail revision, width, and height live in the catalog. Core settings stay in `core-settings.json`.
-- `GET /api/library/catalog-checkpoint` writes a standalone copy of `library.db`, with presets, profiles, and thumbnail metadata; no client exports or imports a library.
+- `GET /api/library/catalog-checkpoint` writes a standalone copy of `library.db`, with presets, profiles, and thumbnail metadata, which admin's Export Library downloads.
+- Admin's Import Library… replaces `library.db` while the server runs, and the Backups card's Restore replaces it with one of the server's backups; each backs up the library it replaces first, as `library.db.backup.*.before-import` or `.before-restore`.
 - Server catalog backups are `library.db.backup.*` files in `backups/`.
 
 When the server cannot use its catalog, it keeps running without a library instead of stopping:
@@ -222,14 +223,18 @@ Without a library:
 - Library API routes answer 503 with that message.
 - Catalog backups and refresh do not run.
 - Settings, logs, restart, stop, and in-app update keep working.
+- Admin's Import Library… and the Backups card's Restore keep working, and either one brings a library back while the server runs.
 
 - Catalog backup rotation deletes valid current-version backups beyond the backup count, oldest first.
+- The backups taken before an import or a restore count toward neither the backup count nor the time between backups; the newest two of them stay.
 - Backups at another schema version, such as backups from before an upgrade, count toward neither the backup count nor the time between backups.
 - With the days of daily backups kept at 0, the default, rotation deletes nothing else, so older-version backups stay in `backups/` until you remove them by hand.
 - With it above 0, rotation also keeps the newest current- or older-version backup of each of that many dates, today included, and deletes every other current- and older-version backup, so older-version backups age out with their dates.
 - Newer-version backups and files rotation does not recognize always stay.
 
 ### Restoring a catalog backup by hand
+
+Admin's Backups card restores a backup while the server runs, with or without a library, and backs up the library it replaces first, so use it when admin opens. Restore by hand only when it can't:
 
 1. Stop the server.
 2. In the data folder, move `library.db`, `library.db.previous`, and `library.db.incoming`, each with any `-wal` and `-shm` file beside it, and any `library.db.refused*` files somewhere outside the data folder. Keep them until the restored library looks right.

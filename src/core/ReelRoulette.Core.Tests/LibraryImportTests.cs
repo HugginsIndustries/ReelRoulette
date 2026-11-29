@@ -1,0 +1,679 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using ReelRoulette.Core.Library;
+using ReelRoulette.Server.Auth;
+using ReelRoulette.Server.Contracts;
+using ReelRoulette.Server.Hosting;
+using ReelRoulette.Server.Services;
+using Xunit;
+
+namespace ReelRoulette.Core.Tests;
+
+/// <summary>
+/// Importing a library while the server runs: the upload, its refusal when it isn't a library, the replace with its
+/// source folder remap and the backup it takes first, recovery from a replace stopped part way, and how it keeps apart
+/// from refreshes and from the requests that read the catalog.
+/// </summary>
+public sealed class LibraryImportTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "rr-library-import-tests", Guid.NewGuid().ToString("N"));
+    private readonly string _serverDir;
+    private readonly string _otherDir;
+    private readonly string _videos;
+    private readonly TestClock _clock = new(new DateTimeOffset(2026, 11, 29, 14, 32, 0, TimeSpan.Zero));
+
+    public LibraryImportTests()
+    {
+        _serverDir = Path.Combine(_root, "server");
+        _otherDir = Path.Combine(_root, "other");
+        _videos = Path.Combine(_root, "media", "videos");
+        Directory.CreateDirectory(_serverDir);
+        Directory.CreateDirectory(_otherDir);
+        Directory.CreateDirectory(_videos);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task Import_ReplacesTheRunningServersLibrary_AndLeavesSettingsBackupsAndThumbnailsAlone()
+    {
+        SeedServerLibrary();
+        var settingsFile = Path.Combine(_serverDir, "core-settings.json");
+        File.WriteAllText(settingsFile, """{"backup":{"enabled":true,"minimumBackupGapMinutes":360}}""");
+        var thumbnail = Path.Combine(_serverDir, "thumbnails", "x1.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(thumbnail)!);
+        File.WriteAllBytes(thumbnail, [0xFF, 0xD8, 0xFF]);
+        var server = Server();
+        var backupsBefore = BackupNames();
+        Assert.Single(backupsBefore);
+        Pick(server.Playback);
+        Assert.Equal(1, server.Playback.RandomPickDeviceCount);
+        var revision = server.State.GetCurrentRevision();
+        var settingsBefore = File.ReadAllBytes(settingsFile);
+
+        var uploaded = await UploadAsync(server.Transfer, ExportOtherLibrary());
+
+        Assert.Equal(StatusCodes.Status200OK, uploaded.StatusCode);
+        Assert.Equal(["/old/phone", "/old/videos"], uploaded.Upload!.SourceFolders);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(uploaded.Upload), "LibraryImportUploadResponse");
+        Assert.True(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
+
+        // The typed folder is stored resolved, as adding a source stores one, so a refresh compares paths with it.
+        var typed = " " + Path.Combine(_root, "media", "other", "..", "videos") + Path.DirectorySeparatorChar + " ";
+        var imported = await server.Transfer.ImportAsync(new LibraryImportRequest { Remap = [new SourceRemap { From = "/old/videos", To = typed }] });
+
+        Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
+        var session = server.Host.Session;
+        Assert.Equal(
+            [("src-phone", "/old/phone"), ("src-videos", _videos)],
+            session.ReadSources().Select(source => (source.Id, source.RootPath)).OrderBy(source => source.Id).ToList());
+        var item = session.ReadListedItem("y1")!;
+        Assert.Equal(Path.Combine(_videos, "clip.mp4"), item.FullPath);
+        Assert.Equal(("r1", 320, 180), (item.ThumbnailRevision, item.ThumbnailWidth, item.ThumbnailHeight));
+        Assert.Empty(session.ReadItemsByIds(["x1"]));
+        Assert.Equal(["New"], server.State.GetPresetCatalogSnapshot().Select(preset => preset.Name));
+        Assert.Contains(server.Profiles.GetProfileList().Profiles, profile => profile.Name == "Kids");
+
+        // Settings, backups, and thumbnails stay where they are, and the backup before the import holds the old library.
+        Assert.Equal(settingsBefore, File.ReadAllBytes(settingsFile));
+        Assert.True(File.Exists(thumbnail));
+        var backups = BackupNames();
+        Assert.Contains(backupsBefore[0], backups);
+        var safety = Assert.Single(backups, name => name.EndsWith(".before-import", StringComparison.Ordinal));
+        Assert.Equal("library.db.backup.2026-11-29_14-32-00_p0000.before-import", safety);
+        Assert.Equal(["x1"], LibraryCatalogStore.Read(Path.Combine(_serverDir, "backups", safety)).Items.Select(row => row.Id));
+
+        // The upload, and the files the replace used, are gone, and every client reads the library again.
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.IncomingFileName)));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName)));
+        var resync = Assert.Single(server.State.GetReplayAfter(revision).Events, envelope => envelope.EventType == "resyncRequired");
+        Assert.Equal("libraryReplaced", ((ResyncRequiredPayload)resync.Payload).Reason);
+        Assert.Equal(0, server.Playback.RandomPickDeviceCount);
+    }
+
+    [Fact]
+    public async Task Upload_ThatIsntALibrary_IsRefusedAndDeleted_AndTheLibraryStays()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        var notes = Path.Combine(_root, "notes.db");
+        File.WriteAllBytes(notes, Encoding.ASCII.GetBytes(new string('x', 40_000)));
+        var otherDatabase = Path.Combine(_root, "other.db");
+        using (var connection = new SqliteConnection($"Data Source={otherDatabase};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT);";
+            command.ExecuteNonQuery();
+        }
+
+        foreach (var file in new[] { notes, otherDatabase })
+        {
+            var refused = await UploadAsync(server.Transfer, file);
+
+            Assert.Equal((StatusCodes.Status422UnprocessableEntity, "The file isn't a ReelRoulette library.", "not_a_library"), (refused.StatusCode, refused.Error, refused.Code));
+            Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
+        }
+
+        var import = await server.Transfer.ImportAsync(null);
+        Assert.Equal((StatusCodes.Status400BadRequest, "There's no uploaded file to import. Upload it again."), (import.StatusCode, import.Error));
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Upload_ANewerVersionSaved_IsRefused()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        var newer = ExportOtherLibrary();
+        SetSchemaVersion(newer, LibraryCatalogStore.SchemaVersion + 1);
+
+        var refused = await UploadAsync(server.Transfer, newer);
+
+        Assert.Equal((StatusCodes.Status422UnprocessableEntity, "library_newer"), (refused.StatusCode, refused.Code));
+    }
+
+    [Theory]
+    [InlineData(true, "x1")]
+    [InlineData(false, "y1")]
+    public async Task Import_StoppedPartWay_LeavesThePreviousLibraryOrTheNewOne_NeverAPartialOne(bool afterMovingPrevious, string expectedItem)
+    {
+        SeedServerLibrary();
+        var server = Server();
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        server.Transfer.ReplaceStop = afterMovingPrevious
+            ? new LibraryCatalogReplaceOptions { StopAfterMovingPrevious = true }
+            : new LibraryCatalogReplaceOptions { StopAfterPublishingIncoming = true };
+
+        await server.Transfer.ImportAsync(null);
+
+        // As the server starts again after a crash at that point.
+        var reopened = LibraryCatalogStore.Open(_serverDir);
+        Assert.Equal(LibraryCatalogOpenStatus.Opened, reopened.Status);
+        Assert.Equal([expectedItem], reopened.Snapshot()!.Items.Select(item => item.Id));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.IncomingFileName)));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName)));
+    }
+
+    [Fact]
+    public async Task Import_BacksUpTheCurrentLibraryFirst_EvenWithBackupsOffAndInsideTheGap()
+    {
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":false,"minimumBackupGapMinutes":10080}}""");
+        SeedServerLibrary();
+        // A backup made a minute ago, well inside the week's gap.
+        var recent = Path.GetFileName(PlaceBackup(ExportOtherLibrary(), _clock.Now.AddMinutes(-1)));
+        var server = Server();
+        Assert.Equal([recent], BackupNames());
+
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        var imported = await server.Transfer.ImportAsync(null);
+
+        Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
+        Assert.Contains(recent, BackupNames());
+        var safety = Assert.Single(BackupNames(), name => name != recent);
+        Assert.EndsWith(".before-import", safety, StringComparison.Ordinal);
+        Assert.Equal(["x1"], LibraryCatalogStore.Read(Path.Combine(_serverDir, "backups", safety)).Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Import_DuringARefresh_IsRefusedAndTheLibraryStays_AndNoRefreshStartsDuringAnImport()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.Refresh.HoldNextToolCheck(hold.Task);
+        Assert.True(server.Refresh.TryStartManual().Accepted);
+        await server.Refresh.ToolCheckEntered.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var refused = await server.Transfer.ImportAsync(null);
+
+        Assert.Equal((StatusCodes.Status409Conflict, "A refresh is running."), (refused.StatusCode, refused.Error));
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.IncomingFileName)));
+        // The admin section offers no retry, so the upload goes.
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
+        server.Refresh.CancelRunsForShutdown();
+        hold.SetResult();
+
+        // An import's hold refuses a refresh started by hand with a reason that fits a restore too.
+        var server2 = Server();
+        using (server2.Refresh.TryHoldRuns())
+        {
+            var start = server2.Refresh.TryStartManual();
+            Assert.Equal((false, "The library is being replaced."), (start.Accepted, start.Message));
+        }
+
+        Assert.True(server2.Refresh.TryStartManual().Accepted);
+        server2.Refresh.CancelRunsForShutdown();
+    }
+
+    [Fact]
+    public async Task Import_WaitsForABackupInFlight_ThenBacksUpTheLibraryAndReplacesIt()
+    {
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":true,"minimumBackupGapMinutes":60}}""");
+        SeedServerLibrary();
+        var server = Server();
+        // The startup backup is made two hours old, by its name and its file times, so the next catalog write starts a
+        // scheduled backup at once.
+        var twoHoursAgo = DateTimeOffset.Now.AddHours(-2);
+        var startupPath = PlaceBackup(Path.Combine(_serverDir, "backups", Assert.Single(BackupNames())), twoHoursAgo);
+        File.Delete(Path.Combine(_serverDir, "backups", BackupNames().Single(name => Path.Combine(_serverDir, "backups", name) != startupPath)));
+        var startup = Path.GetFileName(startupPath);
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        LibraryCatalogBackup.HoldNextAttempt(server.Host.Session.DatabasePath, hold.Task, entered);
+        server.Host.Session.SetItemsFlag(["x1"], CatalogItemFlag.Favorite, true);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var import = Task.Run(() => server.Transfer.ImportAsync(null));
+        await Task.Delay(150);
+        Assert.False(import.IsCompleted);
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
+        Assert.DoesNotContain(BackupNames(), name => name.EndsWith(".before-import", StringComparison.Ordinal));
+
+        hold.SetResult();
+        Assert.Equal(StatusCodes.Status204NoContent, (await import.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
+
+        // The scheduled backup copied the library it was started for, the favorite included, before the import replaced it.
+        var scheduled = Assert.Single(BackupNames(), name => name != startup && !name.EndsWith(".before-import", StringComparison.Ordinal));
+        var copied = Assert.Single(LibraryCatalogStore.Read(Path.Combine(_serverDir, "backups", scheduled)).Items);
+        Assert.Equal(("x1", true), (copied.Id, copied.IsFavorite));
+        var safety = Assert.Single(BackupNames(), name => name.EndsWith(".before-import", StringComparison.Ordinal));
+        Assert.Equal(["x1"], LibraryCatalogStore.Read(Path.Combine(_serverDir, "backups", safety)).Items.Select(item => item.Id));
+        Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task SafetyBackups_StayOutOfTheBackupsKept_AndTheNewestTwoOfThemStay()
+    {
+        // Eight scheduled backups, the default count, all inside a week's gap, so no new one is taken.
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":true,"minimumBackupGapMinutes":10080,"numberOfBackups":8}}""");
+        SeedServerLibrary();
+        var export = ExportOtherLibrary();
+        var scheduled = Enumerable.Range(1, 8).Select(hours => Path.GetFileName(PlaceBackup(export, DateTimeOffset.Now.AddHours(-hours)))).ToList();
+        var olderSafety = Path.GetFileName(PlaceBackup(export, _clock.Now.AddHours(-2), ".before-import"));
+        var newerSafety = Path.GetFileName(PlaceBackup(export, _clock.Now.AddHours(-1), ".before-restore"));
+        var server = Server();
+
+        // Restoring the oldest scheduled backup keeps it and the other seven, and the third safety backup drops the oldest.
+        var restored = await server.Transfer.ImportAsync(new LibraryImportRequest { Backup = scheduled[^1] });
+
+        Assert.Equal(StatusCodes.Status204NoContent, restored.StatusCode);
+        Assert.Equal(
+            [.. scheduled, newerSafety, "library.db.backup.2026-11-29_14-32-00_p0000.before-restore"],
+            BackupNames().OrderBy(name => name.Contains(".before-", StringComparison.Ordinal) ? 1 : 0).ThenBy(name => scheduled.IndexOf(name)).ThenBy(name => name, StringComparer.Ordinal).ToList());
+        Assert.DoesNotContain(olderSafety, BackupNames());
+    }
+
+    [Fact]
+    public async Task Restore_OfTheOlderSafetyBackup_ThatFails_KeepsThatBackup()
+    {
+        SeedServerLibrary();
+        var export = ExportOtherLibrary();
+        var older = Path.GetFileName(PlaceBackup(export, _clock.Now.AddHours(-2), ".before-import"));
+        var newer = Path.GetFileName(PlaceBackup(export, _clock.Now.AddHours(-1), ".before-restore"));
+        var server = Server();
+        server.Transfer.ReplaceStop = new LibraryCatalogReplaceOptions { StopAfterMovingPrevious = true };
+
+        var failed = await server.Transfer.ImportAsync(new LibraryImportRequest { Backup = older });
+
+        // The backups are rotated only once a replace has succeeded, so the backup a failed restore read stays.
+        Assert.Equal(StatusCodes.Status500InternalServerError, failed.StatusCode);
+        Assert.Contains(older, BackupNames());
+        Assert.Contains(newer, BackupNames());
+    }
+
+    [Fact]
+    public async Task Import_WithTheReplacedLibraryLeftAsideByAnEarlierOne_StillReplacesTheLibrary()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        // As when deleting the file an earlier import moved aside failed, as a virus scan holding it briefly can make it.
+        File.Copy(ExportOtherLibrary(), Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName));
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+
+        var imported = await server.Transfer.ImportAsync(null);
+
+        Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
+        Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName)));
+    }
+
+    [Fact]
+    public async Task Import_AttachesBackupsToTheNewLibrary_BeforeRequestsWaitingAtTheGateGoIn()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        bool? attachedAsRequestsGoIn = null;
+        server.Transfer.RequestsLetIn = () => attachedAsRequestsGoIn = server.Host.Session.AfterSuccessfulWrite != null;
+
+        Assert.Equal(StatusCodes.Status204NoContent, (await server.Transfer.ImportAsync(null)).StatusCode);
+
+        // A write that waited at the gate commits on the new library, so its backup follows it.
+        Assert.True(attachedAsRequestsGoIn);
+    }
+
+    [Fact]
+    public void ScheduledBackup_IsntHeldBackByARecentSafetyBackup()
+    {
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":true,"minimumBackupGapMinutes":60}}""");
+        SeedServerLibrary();
+        var export = ExportOtherLibrary();
+        PlaceBackup(export, _clock.Now.AddHours(-3));
+        PlaceBackup(export, _clock.Now.AddMinutes(-5), ".before-import");
+
+        LibraryCatalogBackup.TryCreate(Path.Combine(_serverDir, "library.db"), _serverDir, NullLogger.Instance, _clock);
+
+        Assert.Contains("library.db.backup.2026-11-29_14-32-00_p0000", BackupNames());
+    }
+
+    [Fact]
+    public async Task Import_StartsTheRefreshStatusOver_SinceTheLastRunDescribedTheLibraryBefore()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        Assert.True(server.Refresh.TryStartManual().Accepted);
+        var ran = await WaitForRefreshAsync(server.Refresh);
+        Assert.NotNull(ran.CompletedUtc);
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        var revision = server.State.GetCurrentRevision();
+
+        Assert.Equal(StatusCodes.Status204NoContent, (await server.Transfer.ImportAsync(null)).StatusCode);
+
+        var status = server.Refresh.GetStatus();
+        Assert.Equal((false, (string?)null, (DateTimeOffset?)null), (status.IsRunning, status.RunId, status.CompletedUtc));
+        Assert.Contains(server.State.GetReplayAfter(revision).Events, envelope => envelope.EventType == "refreshStatusChanged");
+    }
+
+    [Fact]
+    public void CatalogGate_IsEnteredByCatalogRoutes_AndNotByTheStreamsTheExportOrTheImport()
+    {
+        foreach (var path in new[] { "/api/events", "/api/media/token-1", "/api/thumbnail/item-1", "/api/library/catalog-checkpoint", "/api/library/import", "/api/library/import/upload", "/api/library/import/cancel" })
+        {
+            Assert.False(LibraryRouteGate.EntersCatalogGate(new PathString(path)), path);
+        }
+
+        foreach (var path in new[] { "/api/library/query", "/api/random", "/api/presets", "/api/library/backups" })
+        {
+            Assert.True(LibraryRouteGate.EntersCatalogGate(new PathString(path)), path);
+        }
+
+        Assert.False(LibraryRouteGate.EntersCatalogGate(new PathString("/control/status")));
+    }
+
+    [Fact]
+    public async Task Import_WaitsForTheRequestsInFlight_AndHoldsNewOnesUntilTheNewLibraryOpens()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        var inFlight = await server.Gate.EnterAsync(CancellationToken.None);
+
+        var import = server.Transfer.ImportAsync(null);
+        await Task.Delay(100);
+        Assert.False(import.IsCompleted);
+        var arriving = server.Gate.EnterAsync(CancellationToken.None).AsTask();
+        await Task.Delay(50);
+        Assert.False(arriving.IsCompleted);
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
+
+        inFlight.Dispose();
+        Assert.Equal(StatusCodes.Status204NoContent, (await import.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
+        using (await arriving.WaitAsync(TimeSpan.FromSeconds(10)))
+        {
+            Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
+        }
+    }
+
+    [Fact]
+    public async Task Import_ThatRequestsInFlightKeepWaiting_IsRefusedAndTheLibraryStays()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        server.Transfer.RequestWait = TimeSpan.FromMilliseconds(50);
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+
+        using (await server.Gate.EnterAsync(CancellationToken.None))
+        {
+            var refused = await server.Transfer.ImportAsync(null);
+            Assert.Equal((StatusCodes.Status409Conflict, "The library is busy. Try again in a moment."), (refused.StatusCode, refused.Error));
+        }
+
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.IncomingFileName)));
+        Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
+        // A request that comes after goes straight in.
+        using var entry = await server.Gate.EnterAsync(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task Import_IntoAServerWithoutALibrary_OpensTheImportedOne()
+    {
+        // Only backups are left, so the server runs without a library.
+        Directory.CreateDirectory(Path.Combine(_serverDir, "backups"));
+        File.Copy(ExportOtherLibrary(), Path.Combine(_serverDir, "backups", "library.db.backup.2026-11-28_06-00-00_p0000"));
+        var server = Server();
+        Assert.False(server.Host.HasLibrary);
+
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        var imported = await server.Transfer.ImportAsync(null);
+
+        Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
+        Assert.Equal(("ready", true), (server.Host.StateName, server.Host.HasLibrary));
+        Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
+        Assert.Equal(["New"], server.State.GetPresetCatalogSnapshot().Select(preset => preset.Name));
+        Assert.DoesNotContain(BackupNames(), name => name.EndsWith(".before-import", StringComparison.Ordinal));
+        Assert.Null(LibraryRouteGate.Refusal(new PathString("/api/library/query"), server.Host));
+    }
+
+    [Fact]
+    public void ImportRoutes_FromAnotherMachine_NeedAControlSessionOrTheControlToken()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        var options = new ServerRuntimeOptions();
+        var settings = new CoreSettingsService(options, _serverDir);
+        var logs = new ServerLogService(_serverDir);
+
+        var refused = ServerHostComposition.CancelLibraryImport(Lan(), options, new ServerSessionStore(), settings, logs, server.Transfer);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, ((IStatusCodeHttpResult)refused).StatusCode);
+        var body = OpenApiSpec.SerializeAsServer(((IValueHttpResult)refused).Value);
+        Assert.Equal("Replacing the library is an admin action, which needs the server's control token.", body.GetProperty("error").GetString());
+        Assert.Equal("control_token_required", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void SourcePathCheck_ForAnImport_ChecksOnlyThatTheFolderIsOnTheServer_WithOrWithoutALibrary()
+    {
+        CatalogSeed.Write(_serverDir, sources: [new SeedSource("src-videos", _videos, "Videos")]);
+        var server = Server();
+
+        Assert.Equal("That folder is already a source.", server.Sources.CheckPath(_videos));
+        Assert.Null(server.Sources.CheckPath(_videos, forImport: true));
+        Assert.Equal("No folder on the server has that path.", server.Sources.CheckPath(Path.Combine(_root, "missing"), forImport: true));
+        Assert.StartsWith("Use a full path on the server", server.Sources.CheckPath("videos", forImport: true));
+
+        Directory.Delete(_serverDir, recursive: true);
+        Directory.CreateDirectory(Path.Combine(_serverDir, "backups"));
+        File.WriteAllBytes(Path.Combine(_serverDir, "backups", "library.db.backup.2026-11-28_06-00-00_p0000"), [1]);
+        var withoutLibrary = Server();
+        Assert.False(withoutLibrary.Host.HasLibrary);
+        Assert.Null(withoutLibrary.Sources.CheckPath(_videos, forImport: true));
+    }
+
+    [Fact]
+    public void BackupList_PutsTheBackupsTakenBeforeAReplaceFirst_ThenTheOthersNewestFirst_AndMarksTheOnesKeptOnlyDaily()
+    {
+        // Backups off, so the server takes no startup backup; the list doesn't depend on it.
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":false,"numberOfBackups":2,"dailyBackupDays":7}}""");
+        SeedServerLibrary();
+        var export = ExportOtherLibrary();
+        PlaceBackup(export, At(25, 6));
+        PlaceBackup(export, At(28, 18));
+        PlaceBackup(export, At(29, 5), ".before-import");
+        PlaceBackup(export, At(29, 6));
+        var newer = PlaceBackup(export, At(27, 6));
+        SetSchemaVersion(newer, LibraryCatalogStore.SchemaVersion + 1);
+        File.WriteAllText(Path.Combine(_serverDir, "backups", "library.db.backup.notes"), "not a catalog");
+        File.WriteAllText(Path.Combine(_serverDir, "backups", "core-settings.json.backup.2026-11-29_06-00-00_p0000"), "{}");
+        var server = Server();
+
+        var list = server.Transfer.ListBackups();
+
+        // The one before the import comes first, though a scheduled backup came after it. It is kept apart from the count,
+        // which keeps the two newest scheduled backups, and daily retention keeps 11-25 beyond them.
+        Assert.Equal(
+            [
+                ("library.db.backup.2026-11-29_05-00-00_p0000.before-import", At(29, 5), "import", false),
+                ("library.db.backup.2026-11-29_06-00-00_p0000", At(29, 6), null, false),
+                ("library.db.backup.2026-11-28_18-00-00_p0000", At(28, 18), null, false),
+                ("library.db.backup.2026-11-25_06-00-00_p0000", At(25, 6), null, true)
+            ],
+            list.Backups.Select(backup => (backup.Name, backup.CreatedAt, backup.TakenBefore, backup.Daily)).ToList());
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(list), "LibraryBackupListResponse");
+    }
+
+    [Fact]
+    public async Task Restore_ReplacesTheLibraryWithTheBackup_AfterBackingUpTheCurrentOne_EvenWithBackupsOff()
+    {
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":false}}""");
+        SeedServerLibrary();
+        var server = Server();
+        var backup = Path.GetFileName(PlaceBackup(ExportOtherLibrary(), At(28, 6)));
+        var revision = server.State.GetCurrentRevision();
+
+        var restored = await server.Transfer.ImportAsync(new LibraryImportRequest { Backup = backup, Remap = [new SourceRemap { From = "/old/videos", To = _videos }] });
+
+        Assert.Equal(StatusCodes.Status204NoContent, restored.StatusCode);
+        Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
+        // A backup is the server's own, so its source folders keep their paths.
+        Assert.Contains(server.Host.Session.ReadSources(), source => source.RootPath == "/old/videos");
+        var list = server.Transfer.ListBackups().Backups;
+        Assert.Equal(("library.db.backup.2026-11-29_14-32-00_p0000.before-restore", "restore"), (list[0].Name, list[0].TakenBefore));
+        Assert.Equal(["x1"], LibraryCatalogStore.Read(Path.Combine(_serverDir, "backups", list[0].Name)).Items.Select(item => item.Id));
+        Assert.Contains(list, entry => entry.Name == backup);
+        Assert.Contains(server.State.GetReplayAfter(revision).Events, envelope => envelope.EventType == "resyncRequired");
+    }
+
+    [Theory]
+    [InlineData("library.db.backup.2026-11-01_06-00-00_p0000")]
+    [InlineData("../library.db")]
+    [InlineData("core-settings.json.backup.2026-11-29_06-00-00_p0000")]
+    public async Task Restore_OfABackupARestoreCantOpen_IsRefusedAndTheLibraryStays(string name)
+    {
+        SeedServerLibrary();
+        var server = Server();
+        Directory.CreateDirectory(Path.Combine(_serverDir, "backups"));
+        File.WriteAllText(Path.Combine(_serverDir, "backups", "core-settings.json.backup.2026-11-29_06-00-00_p0000"), "{}");
+
+        var refused = await server.Transfer.ImportAsync(new LibraryImportRequest { Backup = name });
+
+        Assert.Equal((StatusCodes.Status400BadRequest, "That backup is no longer on the server."), (refused.StatusCode, refused.Error));
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
+    }
+
+    /// <summary>The server's library: one source and one item, x1, with the preset Old.</summary>
+    private void SeedServerLibrary()
+    {
+        CatalogSeed.Write(
+            _serverDir,
+            sources: [new SeedSource("src-a", "/media/a")],
+            items: [new SeedItem("x1", "/media/a/x1.mp4") { SourceId = "src-a", RelativePath = "x1.mp4" }],
+            presets: [new SeedPreset("Old", """{"favoritesMode":"only"}""")]);
+    }
+
+    /// <summary>
+    /// Another machine's library, exported: two sources, an item y1 with its thumbnail revision and size, the preset New,
+    /// and the profile Kids.
+    /// </summary>
+    private string ExportOtherLibrary()
+    {
+        var directory = Path.Combine(_otherDir, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        CatalogSeed.Write(
+            directory,
+            sources: [new SeedSource("src-videos", "/old/videos"), new SeedSource("src-phone", "/old/phone")],
+            items: [new SeedItem("y1", "/old/videos/clip.mp4") { SourceId = "src-videos", RelativePath = "clip.mp4", ThumbnailRevision = "r1", ThumbnailWidth = 320, ThumbnailHeight = 180 }],
+            presets: [new SeedPreset("New", """{"blacklistedMode":"only"}""")]);
+        var session = CatalogOpen.Open(directory).Session!;
+        session.CreateProfile(new LibraryCatalogProfile { Id = "kids", Name = "Kids", Color = "#3e7bfa" });
+        var export = Path.Combine(directory, "export.db");
+        LibraryCatalogStore.WriteCheckpoint(session.DatabasePath, export);
+        return export;
+    }
+
+    private static DateTimeOffset At(int day, int hour) => new(2026, 11, day, hour, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Copies <paramref name="catalog"/> into the server's backups, named and dated as a backup made <paramref name="when"/>.</summary>
+    private string PlaceBackup(string catalog, DateTimeOffset when, string nameEnding = "")
+    {
+        var directory = Path.Combine(_serverDir, "backups");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "library.db.backup." + ReelRoulette.Core.Storage.BackupFileNaming.FormatForBackupSuffix(when) + nameEnding);
+        File.Copy(catalog, path);
+        File.SetCreationTimeUtc(path, when.UtcDateTime);
+        File.SetLastWriteTimeUtc(path, when.UtcDateTime);
+        return path;
+    }
+
+    private static void SetSchemaVersion(string path, int version)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA user_version = {version};";
+        command.ExecuteNonQuery();
+    }
+
+    private static async Task<RefreshStatusSnapshot> WaitForRefreshAsync(RefreshPipelineService refresh)
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var status = refresh.GetStatus();
+            if (!status.IsRunning && status.CompletedUtc != null)
+            {
+                // The run's own end, which lets an import hold refreshes again.
+                await Task.Delay(50);
+                return status;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("The refresh didn't finish.");
+    }
+
+    private static async Task<LibraryTransferOutcome> UploadAsync(LibraryCatalogTransferService transfer, string file)
+    {
+        await using var body = File.OpenRead(file);
+        return await transfer.StageUploadAsync(body, CancellationToken.None);
+    }
+
+    private string[] BackupNames()
+    {
+        var directory = Path.Combine(_serverDir, "backups");
+        return Directory.Exists(directory)
+            ? [.. Directory.GetFiles(directory, "library.db.backup.*").Select(path => Path.GetFileName(path)!).Order(StringComparer.Ordinal)]
+            : [];
+    }
+
+    private static void Pick(LibraryPlaybackService playback)
+    {
+        var request = JsonSerializer.Deserialize<RandomRequest>("""{"filterState":{},"clientId":"device"}""", new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.True(playback.TrySelectRandom(request, [], out _, out var statusCode, out var error), $"{statusCode} {error}");
+    }
+
+    private static DefaultHttpContext Lan()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/api/library/import/cancel";
+        context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.90");
+        context.Connection.LocalIpAddress = IPAddress.Parse("192.168.1.10");
+        return context;
+    }
+
+    private sealed record ServerParts(
+        LibraryCatalogHost Host,
+        ServerStateService State,
+        LibraryPlaybackService Playback,
+        LibraryProfileService Profiles,
+        RefreshPipelineService Refresh,
+        LibrarySourceService Sources,
+        LibraryCatalogGate Gate,
+        LibraryCatalogTransferService Transfer);
+
+    /// <summary>The server's catalog and the services an import resets, as the server starts with them.</summary>
+    private ServerParts Server()
+    {
+        var host = CatalogOpen.ServerHost(_serverDir);
+        var log = new ServerLogService(_serverDir);
+        var state = new ServerStateService(null, host, log);
+        var playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, log, new Random(1));
+        var profiles = new LibraryProfileService(host, state, log);
+        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, new CoreSettingsService(new ServerRuntimeOptions(), _serverDir), host, _serverDir);
+        refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
+        var sources = new LibrarySourceService(host, state, profiles, refresh, log);
+        var gate = new LibraryCatalogGate();
+        var transfer = new LibraryCatalogTransferService(host, gate, refresh, state, playback, profiles, log, _clock);
+        return new ServerParts(host, state, playback, profiles, refresh, sources, gate, transfer);
+    }
+}

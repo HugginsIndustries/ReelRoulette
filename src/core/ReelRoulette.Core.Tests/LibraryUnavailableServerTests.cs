@@ -96,7 +96,12 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             "POST /api/backup/settings",
             "GET /api/refresh/settings",
             "POST /api/refresh/settings",
-            "POST /api/logs/client"
+            "POST /api/logs/client",
+            "POST /api/library/import/upload",
+            "POST /api/library/import",
+            "POST /api/library/import/cancel",
+            "GET /api/library/backups",
+            "POST /api/sources/check-path"
         };
 
         var open = new SortedSet<string>(StringComparer.Ordinal);

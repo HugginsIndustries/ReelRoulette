@@ -38,7 +38,7 @@ type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
 export type CardRef = Ref<HTMLElement>;
 
 /** A text button disabled with `reason` as its tooltip while it can't be used, red with `danger`. */
-export function ReasonButton(props: { id: string; reason: string | null; danger?: boolean; onClick: () => void; children: ComponentChildren }) {
+export function ReasonButton(props: { id?: string; reason: string | null; danger?: boolean; onClick: () => void; children: ComponentChildren }) {
   const { id, reason, danger = false, onClick, children } = props;
   return (
     <button id={id} type="button" class={danger ? "btn btn-danger" : "btn"} disabled={reason !== null} title={reason ?? undefined} onClick={onClick}>

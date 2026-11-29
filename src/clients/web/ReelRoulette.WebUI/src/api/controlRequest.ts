@@ -1,5 +1,6 @@
 import type { AppApi } from "../state/appApi";
 import { HttpStatusError, readJson, refusalError } from "./serverRequest";
+import { sendUpload } from "./upload";
 
 /** The code of an admin route's 403 from another machine without a control session, such as a source route's. */
 export const CONTROL_TOKEN_REQUIRED = "control_token_required";
@@ -26,9 +27,17 @@ export class ControlSessionEnded extends HttpStatusError {
 export interface ControlRequests {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
+  /** A GET whose success is a file rather than JSON, as the library export's: its response, refused as `get` refuses. */
+  file(path: string): Promise<Response>;
+  /**
+   * Posts a file, as the library import's upload does, reporting how much of it has gone with `onProgress`, from 0 to
+   * 1, and reads its answer and refuses as `post` does. Aborting `signal` ends the upload, which then throws the
+   * signal's reason.
+   */
+  upload<T>(path: string, body: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T>;
 }
 
-export function createControlRequests(api: Pick<AppApi, "requestAroundPairing">): ControlRequests {
+export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" | "url">): ControlRequests {
   async function refusal(response: Response): Promise<HttpStatusError> {
     const error = await refusalError(response.clone());
     if (error.reason) return error;
@@ -41,20 +50,35 @@ export function createControlRequests(api: Pick<AppApi, "requestAroundPairing">)
     return error;
   }
 
-  async function send<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await api.requestAroundPairing(path, init);
+  /** The response of a success, or the refusal `ControlRequests` describes. */
+  async function accepted(response: Response): Promise<Response> {
     if (response.status === 401) throw new ControlSessionEnded();
     if (!response.ok) {
       const error = await refusal(response);
       if (response.status === 403 && error.code === CONTROL_TOKEN_REQUIRED) throw new ControlSessionEnded(403);
       throw error;
     }
+    return response;
+  }
+
+  async function respond(path: string, init?: RequestInit): Promise<Response> {
+    return accepted(await api.requestAroundPairing(path, init));
+  }
+
+  /** A success's JSON, or undefined for one with no body. */
+  async function read<T>(response: Response): Promise<T> {
     if (!(await response.clone().text()).trim()) return undefined as T;
     return readJson<T>(response);
   }
 
+  async function send<T>(path: string, init?: RequestInit): Promise<T> {
+    return read<T>(await respond(path, init));
+  }
+
   return {
     get: (path) => send(path),
+    file: (path) => respond(path),
+    upload: async (path, body, onProgress, signal) => read(await accepted(await sendUpload(api.url(path), body, onProgress, signal))),
     post: (path, body) =>
       send(path, body === undefined ? { method: "POST" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   };

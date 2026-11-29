@@ -135,6 +135,52 @@ public sealed class UpdateSourceEnabledRequest
 public sealed class SourcePathRequest
 {
     public string? RootPath { get; set; }
+
+    /// <summary>Checks only that the folder is a full path to a folder on the server, for an import's source folder.</summary>
+    public bool ForImport { get; set; }
+}
+
+/// <summary>An uploaded library, kept for its import: its source folders, as their paths on the machine it came from, sorted.</summary>
+public sealed class LibraryImportUploadResponse
+{
+    public IReadOnlyList<string> SourceFolders { get; set; } = [];
+}
+
+/// <summary>
+/// An import: of one of the server's backups, by its name, which restores it, or of the uploaded library, with the source
+/// folders to point at folders on this server.
+/// </summary>
+public sealed class LibraryImportRequest
+{
+    public string? Backup { get; set; }
+    public List<SourceRemap>? Remap { get; set; }
+}
+
+/// <summary>The backups a restore can open, those taken before an import or a restore first, then the others, newest first.</summary>
+public sealed class LibraryBackupListResponse
+{
+    public List<LibraryBackupResponse> Backups { get; set; } = [];
+}
+
+/// <summary>A backup a restore can open: its file name, when it was made, and what kept it or what it came before.</summary>
+public sealed class LibraryBackupResponse
+{
+    public string Name { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>"import" or "restore" for the backup taken before one, left out for any other.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TakenBefore { get; set; }
+
+    /// <summary>Kept only by daily retention, beyond the backups kept.</summary>
+    public bool Daily { get; set; }
+}
+
+/// <summary>A source folder of an imported library, pointed at a folder on this server.</summary>
+public sealed class SourceRemap
+{
+    public string From { get; set; } = string.Empty;
+    public string To { get; set; } = string.Empty;
 }
 
 /// <summary>Whether a typed folder can be added as a source.</summary>

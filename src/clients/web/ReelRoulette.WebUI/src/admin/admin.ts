@@ -11,6 +11,7 @@ import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
 import { CLEAR_ALL_STATS_MESSAGE, removeSourceMessage, sourceName, updateView, type TestingFlag } from "./adminModel";
 import { createDuplicateReview, type DuplicateReview } from "./duplicateReview";
+import { createLibraryTransfer, type LibraryTransfer } from "./libraryTransfer";
 import { createLogViewer, type LogViewer } from "./logViewer";
 
 type Schemas = components["schemas"];
@@ -101,12 +102,17 @@ export interface Admin {
   readonly logViewer: LogViewer;
   /** The Duplicates card's scan and the review it opens over admin's contents. */
   readonly duplicates: DuplicateReview;
+  /** The library transfer card's export and import, and the Backups card's restore list. */
+  readonly transfer: LibraryTransfer;
   /**
    * Opens admin: on the server machine or with a control session at once, and otherwise once the control-token prompt
    * accepts the token; nothing shows before.
    */
   show(): Promise<void>;
-  /** Back to the player, ending Edit Layout and duplicate review. A download under way goes on. */
+  /**
+   * Back to the player, ending Edit Layout and duplicate review, and canceling an import waiting for its source
+   * folders. A download under way goes on.
+   */
   close(): void;
   showPage(page: AdminPage): void;
   /** Refresh Status: reads the server's status, its update status, and the library's totals again. */
@@ -123,8 +129,9 @@ export interface Admin {
   /**
    * Asks the server whether the folder at `rootPath` can be added, and answers why not, as the sentence for the path
    * field, or null when it can. A check that fails answers null, so Add Source, which the server checks again, decides.
+   * With `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder.
    */
-  checkSourcePath(rootPath: string): Promise<string | null>;
+  checkSourcePath(rootPath: string, options?: { forImport?: boolean }): Promise<string | null>;
   /** Adds the folder at `rootPath` as a source, which starts a refresh. */
   addSource(rootPath: string): Promise<AddSourceResult>;
   /** Renames a source, answering whether it was renamed, so Edit Source can close. */
@@ -143,7 +150,7 @@ export interface Admin {
 }
 
 export interface AdminOptions {
-  api: Pick<AppApi, "requestAroundPairing">;
+  api: Pick<AppApi, "requestAroundPairing" | "url">;
   controlAccess: Pick<ControlAccess, "ensure">;
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
@@ -190,6 +197,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   let regaining = false;
   const logViewer = createLogViewer({ control, failed });
   const duplicates = createDuplicateReview({ control, dialogs, device, done, failed });
+  const transfer = createLibraryTransfer({ control, dialogs, done, failed });
 
   /** The Log Viewer reads the log while admin shows its Activity tab, and not while it asks for the token again. */
   function syncLogViewer(): void {
@@ -291,6 +299,15 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     });
   }
 
+  // After an import or a restore, here or on another device, the backup of the library it replaced heads the restore
+  // list, which works with or without a library, and the server's refresh status starts over, so with a library the
+  // Library refresh card reads it again.
+  connection.on("resyncRequired", () => {
+    if (!open.peek()) return;
+    void transfer.loadBackups(true);
+    if (data.peek().status?.libraryState === "ready") void loadRefresh();
+  });
+
   // A finished or failed refresh is the Library refresh card's last refresh, and it may have cleared a forced rescan,
   // which the server does once that stage ends, so the settings are read again.
   connection.on("refreshCompleted", (snapshot) => {
@@ -354,7 +371,15 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   }
 
   async function loadAll(): Promise<void> {
-    await Promise.all([loadStatus(false), loadUpdate(false), loadSettings(), loadRefreshSettings(false), loadBackupSettings(), loadTesting()]);
+    await Promise.all([
+      loadStatus(false),
+      loadUpdate(false),
+      loadSettings(),
+      loadRefreshSettings(false),
+      loadBackupSettings(),
+      transfer.loadBackups(false),
+      loadTesting()
+    ]);
   }
 
   function startPolling(): void {
@@ -373,6 +398,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     batch(() => {
       layout.setEditing(false);
       duplicates.close();
+      transfer.cancelImport();
       open.value = false;
     });
     syncLogViewer();
@@ -426,6 +452,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     layout,
     logViewer,
     duplicates,
+    transfer,
 
     async show() {
       if (open.peek()) return;
@@ -584,9 +611,10 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       }
     },
 
-    async checkSourcePath(rootPath) {
+    async checkSourcePath(rootPath, options) {
+      const body: Schemas["SourcePathRequest"] = options?.forImport ? { rootPath, forImport: true } : { rootPath };
       try {
-        const answer = await control.post<SourcePathCheckResponse>("/api/sources/check-path", { rootPath });
+        const answer = await control.post<SourcePathCheckResponse>("/api/sources/check-path", body);
         return answer.message?.trim() || null;
       } catch (error) {
         failed("Checking the path failed", error, true);

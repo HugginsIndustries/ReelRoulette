@@ -30,13 +30,30 @@ public static class LibraryCatalogBackup
 
     internal static void WaitForPending()
     {
-        Task pending;
+        WaitForPendingAsync().GetAwaiter().GetResult();
+    }
+
+    /// <summary>Completes once every scheduled backup started so far has finished, however it ended.</summary>
+    internal static Task WaitForPendingAsync()
+    {
         lock (ScheduleGate)
         {
-            pending = _pending;
+            return _pending;
         }
+    }
 
-        pending.GetAwaiter().GetResult();
+    /// <summary>
+    /// For tests: the next scheduled backup of <paramref name="databasePath"/> sets <paramref name="entered"/> as its
+    /// attempt starts, then waits for <paramref name="hold"/> before it copies the catalog.
+    /// </summary>
+    internal static void HoldNextAttempt(string databasePath, Task hold, TaskCompletionSource entered)
+    {
+        lock (ScheduleGate)
+        {
+            var schedule = Get(databasePath);
+            schedule.AttemptHold = hold;
+            schedule.AttemptEntered = entered;
+        }
     }
 
     private static void Queue(string databasePath, string appDataDirectory, ILogger logger)
@@ -50,6 +67,83 @@ public static class LibraryCatalogBackup
             schedule.Dirty = true;
             ConsiderStart(databasePath, schedule);
         }
+    }
+
+    /// <summary>What a safety backup came before, which its file name ends with and the restore list labels it by.</summary>
+    internal enum TakenBefore
+    {
+        Import,
+        Restore
+    }
+
+    private static string NameEnding(TakenBefore takenBefore) => takenBefore == TakenBefore.Import ? ".before-import" : ".before-restore";
+
+    /// <summary>
+    /// Backs up the catalog before an import or a restore replaces it, whatever the backup settings and the gap, so a
+    /// mistaken replace can be undone from the backups. It doesn't rotate them: the import does with <see cref="Rotate(string, TimeProvider)"/>
+    /// once the replace has succeeded, so a failed restore never loses the backup it read. Its name is
+    /// a scheduled backup's with what it came before at the end, such as
+    /// <c>library.db.backup.2026-11-29_14-32-00_p0100.before-import</c>. Answers its path; a failure throws.
+    /// </summary>
+    internal static string CreateSafetyBackup(string databasePath, string appDataDirectory, TakenBefore takenBefore, ILogger logger, TimeProvider timeProvider)
+    {
+        var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
+        lock (Gate)
+        {
+            Directory.CreateDirectory(backupDirectory);
+            var backupPath = Path.Combine(
+                backupDirectory,
+                LibraryCatalogStore.BackupFilePrefix + BackupFileNaming.FormatForBackupSuffix(timeProvider.GetLocalNow()) + NameEnding(takenBefore));
+            LibraryCatalogStore.WriteCheckpoint(databasePath, backupPath);
+            AppendLog(appDataDirectory, logger, "info", $"Catalog backup before {(takenBefore == TakenBefore.Import ? "an import" : "a restore")} written to {backupPath}.");
+            return backupPath;
+        }
+    }
+
+    /// <summary>Rotates the backups as a scheduled backup does, after an import or a restore has replaced the catalog.</summary>
+    internal static void Rotate(string appDataDirectory, TimeProvider timeProvider)
+    {
+        var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
+        lock (Gate)
+        {
+            if (Directory.Exists(backupDirectory))
+            {
+                Rotate(backupDirectory, ReadSettings(appDataDirectory), timeProvider);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads a catalog backup's file name: the instant it records and, for a safety backup, what it came before. False
+    /// for a name that isn't a backup's, such as one written by hand.
+    /// </summary>
+    internal static bool TryParseBackupName(string fileName, out DateTimeOffset when, out TakenBefore? takenBefore)
+    {
+        when = default;
+        takenBefore = null;
+        if (!fileName.StartsWith(LibraryCatalogStore.BackupFilePrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var suffix = fileName[LibraryCatalogStore.BackupFilePrefix.Length..];
+        foreach (var kind in Enum.GetValues<TakenBefore>())
+        {
+            if (suffix.EndsWith(NameEnding(kind), StringComparison.Ordinal))
+            {
+                suffix = suffix[..^NameEnding(kind).Length];
+                takenBefore = kind;
+                break;
+            }
+        }
+
+        if (BackupFileNaming.TryParseBackupSuffix(suffix, out when))
+        {
+            return true;
+        }
+
+        takenBefore = null;
+        return false;
     }
 
     public static void TryCreate(string databasePath, string appDataDirectory, ILogger logger)
@@ -106,6 +200,21 @@ public static class LibraryCatalogBackup
 
     private static void RunAttempt(string databasePath, string appDataDirectory, ILogger logger)
     {
+        Task? hold;
+        TaskCompletionSource? entered;
+        lock (ScheduleGate)
+        {
+            var schedule = Get(databasePath);
+            (hold, entered) = (schedule.AttemptHold, schedule.AttemptEntered);
+            (schedule.AttemptHold, schedule.AttemptEntered) = (null, null);
+        }
+
+        if (hold != null)
+        {
+            entered?.TrySetResult();
+            hold.GetAwaiter().GetResult();
+        }
+
         var result = CreateBackup(databasePath, appDataDirectory, logger, TimeProvider.System);
         lock (ScheduleGate)
         {
@@ -374,6 +483,8 @@ public static class LibraryCatalogBackup
         public string? FolderSignature { get; set; }
         public CancellationTokenSource? GapRetry { get; set; }
         public DateTime? RetryAtUtc { get; set; }
+        public Task? AttemptHold { get; set; }
+        public TaskCompletionSource? AttemptEntered { get; set; }
     }
 
     private sealed class DeferScope : IDisposable
@@ -469,14 +580,20 @@ public static class LibraryCatalogBackup
                element.TryGetInt32(out value);
     }
 
+    /// <summary>How many of the backups taken before an import or a restore are kept, apart from the scheduled ones.</summary>
+    internal const int SafetyBackupsKept = 2;
+
     /// <summary>
-    /// Trims the backups after a new one is written. Only valid current-version backups count toward the limit, which
-    /// keeps the newest of them. With daily retention on, the newest current- or older-version backup of each date in
-    /// its window is kept too, and every other current- or older-version backup goes. Newer-version backups, files that
-    /// are not a catalog, and files that cannot be read are never touched.
+    /// Trims the backups after a new one is written. Only valid current-version scheduled backups count toward the
+    /// limit, which keeps the newest of them. With daily retention on, the newest current- or older-version scheduled
+    /// backup of each date in its window is kept too, and every other current- or older-version scheduled backup goes.
+    /// The backups taken before an import or a restore are kept apart: the newest two of them stay, whatever the
+    /// count. Newer-version backups, files that are not a catalog, and files that cannot be read are never touched.
+    /// Answers the scheduled backups the count kept, oldest first.
     /// </summary>
     private static List<FileInfo> Rotate(string backupDirectory, BackupSettings settings, TimeProvider timeProvider)
     {
+        TrimSafetyBackups(backupDirectory);
         var limit = Math.Max(1, settings.NumberOfBackups);
         if (settings.DailyBackupDays <= 0)
         {
@@ -491,32 +608,10 @@ public static class LibraryCatalogBackup
             return existing;
         }
 
-        var backups = ListBackups(backupDirectory)
-            .Where(backup => backup.Inspection is LibraryCatalogStore.CatalogFileInspection.Usable or LibraryCatalogStore.CatalogFileInspection.Older)
-            .ToList();
-        var current = backups
-            .Where(backup => backup.Inspection == LibraryCatalogStore.CatalogFileInspection.Usable)
-            .Select(backup => backup.File)
-            .ToList();
-        var keep = new HashSet<string>(current.TakeLast(limit).Select(file => file.FullName), StringComparer.Ordinal);
-
-        var zone = timeProvider.LocalTimeZone;
-        var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
-        var firstDay = today.AddDays(-(settings.DailyBackupDays - 1));
-        var newestOfEachDate = backups
-            .Select(backup => (backup.File, When: GetBackupInstant(backup.File)))
-            .GroupBy(backup => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(backup.When, zone).DateTime))
-            .Where(date => date.Key >= firstDay && date.Key <= today)
-            .Select(date => date
-                .OrderByDescending(backup => backup.When)
-                .ThenByDescending(backup => backup.File.Name, StringComparer.Ordinal)
-                .First()
-                .File);
-        foreach (var file in newestOfEachDate)
-        {
-            keep.Add(file.FullName);
-        }
-
+        var backups = Scheduled(RestorableBackups(backupDirectory));
+        var current = CurrentVersion(backups);
+        var keep = KeptByCount(current, settings);
+        keep.UnionWith(KeptByDate(backups, settings, timeProvider));
         foreach (var backup in backups.Where(backup => !keep.Contains(backup.File.FullName)))
         {
             DeleteCheckpoint(backup.File.FullName);
@@ -525,14 +620,152 @@ public static class LibraryCatalogBackup
         return current.Where(file => keep.Contains(file.FullName)).ToList();
     }
 
+    /// <summary>Keeps the newest <see cref="SafetyBackupsKept"/> backups taken before an import or a restore, by the instant in their names.</summary>
+    private static void TrimSafetyBackups(string backupDirectory)
+    {
+        var older = RestorableBackups(backupDirectory)
+            .Where(backup => IsSafetyBackup(backup.File))
+            .OrderByDescending(backup => GetBackupInstant(backup.File))
+            .ThenByDescending(backup => backup.File.Name, StringComparer.Ordinal)
+            .Skip(SafetyBackupsKept);
+        foreach (var backup in older)
+        {
+            DeleteCheckpoint(backup.File.FullName);
+        }
+    }
+
+    /// <summary>Whether a backup was taken before an import or a restore, as its name says.</summary>
+    private static bool IsSafetyBackup(FileInfo file)
+    {
+        return TryParseBackupName(file.Name, out _, out var takenBefore) && takenBefore != null;
+    }
+
+    /// <summary>The scheduled backups among <paramref name="backups"/>: every one but those taken before an import or a restore.</summary>
+    private static List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> Scheduled(
+        IEnumerable<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups)
+    {
+        return backups.Where(backup => !IsSafetyBackup(backup.File)).ToList();
+    }
+
+    /// <summary>The current- and older-version backups, the ones a restore can open and rotation may delete, oldest first.</summary>
+    private static List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> RestorableBackups(string backupDirectory)
+    {
+        return ListBackups(backupDirectory)
+            .Where(backup => backup.Inspection is LibraryCatalogStore.CatalogFileInspection.Usable or LibraryCatalogStore.CatalogFileInspection.Older)
+            .ToList();
+    }
+
+    private static List<FileInfo> CurrentVersion(IEnumerable<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups)
+    {
+        return backups
+            .Where(backup => backup.Inspection == LibraryCatalogStore.CatalogFileInspection.Usable)
+            .Select(backup => backup.File)
+            .ToList();
+    }
+
+    /// <summary>The newest current-version backups the count keeps, by path, from <paramref name="current"/>, oldest first.</summary>
+    private static HashSet<string> KeptByCount(IEnumerable<FileInfo> current, BackupSettings settings)
+    {
+        return new HashSet<string>(current.TakeLast(Math.Max(1, settings.NumberOfBackups)).Select(file => file.FullName), StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The backups daily retention keeps, by path: the newest current- or older-version backup of each date in its window,
+    /// today included, by the instant in its name in the server's time zone. None while daily retention is off.
+    /// </summary>
+    private static HashSet<string> KeptByDate(
+        IEnumerable<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups,
+        BackupSettings settings,
+        TimeProvider timeProvider)
+    {
+        if (settings.DailyBackupDays <= 0)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        var zone = timeProvider.LocalTimeZone;
+        var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+        var firstDay = today.AddDays(-(settings.DailyBackupDays - 1));
+        return backups
+            .Select(backup => (backup.File, When: GetBackupInstant(backup.File)))
+            .GroupBy(backup => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(backup.When, zone).DateTime))
+            .Where(date => date.Key >= firstDay && date.Key <= today)
+            .Select(date => date
+                .OrderByDescending(backup => backup.When)
+                .ThenByDescending(backup => backup.File.Name, StringComparer.Ordinal)
+                .First()
+                .File.FullName)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>A backup a restore can open, as the restore list shows it.</summary>
+    internal sealed record ListedBackup(string Name, DateTimeOffset CreatedAt, TakenBefore? TakenBefore, bool Daily);
+
+    /// <summary>
+    /// The backups a restore can open, the current- and older-version ones: the ones taken before an import or a restore
+    /// first, then the others, each newest first. One kept only by daily retention, by the rule rotation keeps it by, is
+    /// daily.
+    /// </summary>
+    internal static IReadOnlyList<ListedBackup> ListRestorable(string appDataDirectory, TimeProvider timeProvider)
+    {
+        var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
+        if (!Directory.Exists(backupDirectory))
+        {
+            return [];
+        }
+
+        var settings = ReadSettings(appDataDirectory);
+        List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups;
+        lock (Gate)
+        {
+            // Under the gate, so a backup still being written isn't listed.
+            backups = RestorableBackups(backupDirectory);
+        }
+
+        // Only the scheduled backups are counted and kept by date, as rotation keeps them.
+        var scheduled = Scheduled(backups);
+        var byCount = KeptByCount(CurrentVersion(scheduled), settings);
+        var byDate = KeptByDate(scheduled, settings, timeProvider);
+        return backups
+            .Select(backup =>
+            {
+                TryParseBackupName(backup.File.Name, out _, out var takenBefore);
+                var path = backup.File.FullName;
+                return new ListedBackup(backup.File.Name, GetBackupInstant(backup.File), takenBefore, byDate.Contains(path) && !byCount.Contains(path));
+            })
+            .OrderBy(backup => backup.TakenBefore == null ? 1 : 0)
+            .ThenByDescending(backup => backup.CreatedAt)
+            .ThenByDescending(backup => backup.Name, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// The path of the backup named <paramref name="name"/>, a file name alone, when a restore can open it, or null when
+    /// it is gone, isn't a backup's name, or is at a newer version or not a catalog.
+    /// </summary>
+    internal static string? RestorablePath(string appDataDirectory, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) ||
+            Path.GetFileName(name) != name ||
+            !name.StartsWith(LibraryCatalogStore.BackupFilePrefix, StringComparison.Ordinal) ||
+            IsSidecar(name))
+        {
+            return null;
+        }
+
+        var path = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName, name);
+        return LibraryCatalogStore.InspectCatalogFile(path) is LibraryCatalogStore.CatalogFileInspection.Usable or LibraryCatalogStore.CatalogFileInspection.Older
+            ? path
+            : null;
+    }
+
     /// <summary>
     /// When a backup was written: the instant its name records, which survives copying the backups folder, or its file
     /// time where the name doesn't hold one.
     /// </summary>
     private static DateTimeOffset GetBackupInstant(FileInfo file)
     {
-        if (file.Name.StartsWith(LibraryCatalogStore.BackupFilePrefix, StringComparison.Ordinal) &&
-            BackupFileNaming.TryParseBackupSuffix(file.Name[LibraryCatalogStore.BackupFilePrefix.Length..], out var named))
+        if (TryParseBackupName(file.Name, out var named, out _))
         {
             return named;
         }
@@ -541,14 +774,14 @@ public static class LibraryCatalogBackup
     }
 
     /// <summary>
-    /// Valid current-version catalog backups, oldest first. Only these count toward the backup limit
-    /// and gap, and only these are trimmed by the limit. Backups at another schema version, files that are not a
-    /// catalog, and files that cannot be read stay where they are.
+    /// Valid current-version scheduled catalog backups, oldest first. Only these count toward the backup limit and
+    /// gap, and only these are trimmed by the limit. Backups taken before an import or a restore, backups at another
+    /// schema version, files that are not a catalog, and files that cannot be read are left out.
     /// </summary>
     private static List<FileInfo> ListCatalogBackups(string backupDirectory)
     {
         return ListBackups(backupDirectory)
-            .Where(backup => backup.Inspection == LibraryCatalogStore.CatalogFileInspection.Usable)
+            .Where(backup => backup.Inspection == LibraryCatalogStore.CatalogFileInspection.Usable && !IsSafetyBackup(backup.File))
             .Select(backup => backup.File)
             .ToList();
     }

@@ -23,10 +23,19 @@ public static class ServerHostComposition
     /// <summary>The reason a route that deletes files gives a caller the <c>/control</c> routes don't accept.</summary>
     internal const string FileDeletionNeedsControlToken = "Deleting files is an admin action, which needs the server's control token.";
 
+    /// <summary>The reason the library export gives a caller the <c>/control</c> routes don't accept.</summary>
+    internal const string LibraryExportNeedsControlToken = "Exporting the library is an admin action, which needs the server's control token.";
+
+    /// <summary>The reason a library transfer route gives a caller the <c>/control</c> routes don't accept.</summary>
+    internal const string LibraryTransferNeedsControlToken = "Replacing the library is an admin action, which needs the server's control token.";
+
     /// <summary>The reason a route that changes or checks sources gives a caller the <c>/control</c> routes don't accept.</summary>
     internal const string SourceManagementNeedsControlToken = "Managing sources is an admin action, which needs the server's control token.";
     internal const string BulkFlagFavorite = "favorite";
     internal const string BulkFlagBlacklist = "blacklist";
+
+    /// <summary>The reason an export gives when the server couldn't write its copy of the library.</summary>
+    internal const string ExportFailed = "The server couldn't write the library's export.";
 
     /// <summary>The reason for a 404 about an item id the catalog doesn't hold, as after a refresh removed its file.</summary>
     internal const string ItemNotInLibrary = "The file is no longer in the library.";
@@ -41,16 +50,19 @@ public static class ServerHostComposition
         {
             var logger = sp.GetRequiredService<ILogger<ServerStateService>>();
             var catalog = sp.GetRequiredService<LibraryCatalogHost>();
-            return new ServerStateService(logger, catalog.HasLibrary ? catalog : null, sp.GetRequiredService<ServerLogService>());
+            return new ServerStateService(logger, catalog, sp.GetRequiredService<ServerLogService>());
         });
         // A host that loaded the settings itself, as the server app does to choose its listen URL, registers that instance first.
         services.TryAddSingleton(sp => new CoreSettingsService(sp.GetRequiredService<ServerRuntimeOptions>(), ServerDataPaths.DataDirectory()));
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<ServerMediaTokenStore>();
         services.AddSingleton<LibraryPlaybackService>();
         services.AddSingleton<RefreshPipelineService>();
         services.AddSingleton<LibraryOperationsService>();
         services.AddSingleton<LibraryProfileService>();
         services.AddSingleton<LibrarySourceService>();
+        services.AddSingleton<LibraryCatalogGate>();
+        services.AddSingleton<LibraryCatalogTransferService>();
         services.AddSingleton<ServerSessionStore>();
         services.AddSingleton<ApiTelemetryService>();
         services.AddSingleton<ConnectedClientTracker>();
@@ -65,6 +77,7 @@ public static class ServerHostComposition
     /// </summary>
     internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, ILogger logger)
     {
+        LibraryCatalogTransferService.DiscardStaleFiles(appDataRoot);
         var host = LibraryCatalogHost.Open(appDataRoot);
         if (!host.HasLibrary)
         {
@@ -173,9 +186,14 @@ public static class ServerHostComposition
             return new ServerPairingAuthMiddleware(next, options, sessions, settings).InvokeAsync(context);
         });
 
-        // After pairing, so a caller that is not paired still gets 401 rather than the library state.
+        // After pairing, so a caller that is not paired still gets 401 rather than the library state. A request that may
+        // read or write the catalog enters the catalog gate first, so it waits while an import replaces the catalog and
+        // then sees the new one.
         app.Use(async (context, next) =>
         {
+            using var entry = LibraryRouteGate.EntersCatalogGate(context.Request.Path)
+                ? await context.RequestServices.GetRequiredService<LibraryCatalogGate>().EnterAsync(context.RequestAborted)
+                : null;
             var catalog = context.RequestServices.GetRequiredService<LibraryCatalogHost>();
             var refusal = LibraryRouteGate.Refusal(context.Request.Path, catalog);
             if (refusal == null)
@@ -269,25 +287,15 @@ public static class ServerHostComposition
 
         app.MapGet("/api/library/stats", GetLibraryStats);
 
-        app.MapGet("/api/library/catalog-checkpoint", (LibraryOperationsService operations) =>
-        {
-            var temp = Path.Combine(Path.GetTempPath(), "rr-checkpoint-" + Guid.NewGuid().ToString("N") + ".db");
-            try
-            {
-                operations.WriteCatalogCheckpoint(temp);
-                var stream = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose);
-                return Results.Stream(stream, "application/octet-stream", "library.db");
-            }
-            catch (Exception ex)
-            {
-                if (File.Exists(temp))
-                {
-                    File.Delete(temp);
-                }
+        app.MapGet("/api/library/catalog-checkpoint", ExportCatalog);
 
-                return Results.Problem(ex.Message);
-            }
-        });
+        app.MapPost("/api/library/import/upload", UploadLibrary);
+
+        app.MapPost("/api/library/import", ImportLibrary);
+
+        app.MapPost("/api/library/import/cancel", CancelLibraryImport);
+
+        app.MapGet("/api/library/backups", ListLibraryBackups);
 
         app.MapPost("/api/presets/add", AddPreset);
 
@@ -1052,6 +1060,150 @@ public static class ServerHostComposition
             statusCode: StatusCodes.Status403Forbidden);
     }
 
+    /// <summary>
+    /// <c>GET /api/library/catalog-checkpoint</c>: a standalone copy of the live catalog, written while the server has it
+    /// open, as a download named by the server's local date, such as <c>library-2026-10-08.db</c>, for an admin caller.
+    /// The copy waits beside the catalog while it downloads and goes once the download ends.
+    /// </summary>
+    internal static async Task<IResult> ExportCatalog(
+        HttpContext context,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibraryOperationsService operations,
+        LibraryCatalogHost catalog,
+        LibraryCatalogGate gate,
+        TimeProvider clock)
+    {
+        if (RefuseNonAdmin(context, "Library export", LibraryExportNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        {
+            return refused;
+        }
+
+        var temp = LibraryCatalogTransferService.NewExportPath(catalog.DataDirectory);
+        try
+        {
+            // The checkpoint holds a connection to the catalog only while it writes, so the gate holds it no longer.
+            using (await gate.EnterAsync(context.RequestAborted))
+            {
+                operations.WriteCatalogCheckpoint(temp);
+            }
+
+            var stream = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose);
+            return Results.Stream(stream, "application/octet-stream", ExportFileName(clock.GetLocalNow()));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The checkpoint logged its failure to last.log.
+            if (File.Exists(temp))
+            {
+                File.Delete(temp);
+            }
+
+            return Results.Json(new { error = ExportFailed }, statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    /// <summary>The name an export suggests for its download: the library and the date it was exported.</summary>
+    internal static string ExportFileName(DateTimeOffset localNow) =>
+        "library-" + localNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".db";
+
+    /// <summary>
+    /// <c>POST /api/library/import/upload</c>: saves the uploaded file beside the catalog as it streams in, up to the
+    /// import's own limit, and answers its source folders, for an admin caller.
+    /// </summary>
+    internal static async Task<IResult> UploadLibrary(
+        HttpContext context,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibraryCatalogTransferService transfer)
+    {
+        if (RefuseNonAdmin(context, "Library import", LibraryTransferNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        {
+            return refused;
+        }
+
+        // Kestrel's own limit, about 30 MB, would refuse a library of a few thousand files.
+        if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        {
+            limit.MaxRequestBodySize = LibraryCatalogTransferService.UploadLimitBytes;
+        }
+
+        if (context.Request.ContentLength > LibraryCatalogTransferService.UploadLimitBytes)
+        {
+            return TransferResult(LibraryTransferOutcome.Refused(StatusCodes.Status413PayloadTooLarge, LibraryCatalogTransferService.UploadTooLarge));
+        }
+
+        return TransferResult(await transfer.StageUploadAsync(context.Request.Body, context.RequestAborted));
+    }
+
+    /// <summary>
+    /// <c>POST /api/library/import</c>: replaces the library while the server runs with the uploaded one, or with one of
+    /// the server's backups, which restores it, for an admin caller.
+    /// </summary>
+    internal static async Task<IResult> ImportLibrary(
+        HttpContext context,
+        LibraryImportRequest? request,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibraryCatalogTransferService transfer)
+    {
+        if (RefuseNonAdmin(context, "Library import", LibraryTransferNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        {
+            return refused;
+        }
+
+        return TransferResult(await transfer.ImportAsync(request));
+    }
+
+    /// <summary><c>POST /api/library/import/cancel</c>: deletes the upload waiting for its import, for an admin caller.</summary>
+    internal static IResult CancelLibraryImport(
+        HttpContext context,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibraryCatalogTransferService transfer)
+    {
+        if (RefuseNonAdmin(context, "Library import cancel", LibraryTransferNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        {
+            return refused;
+        }
+
+        transfer.CancelUpload();
+        return Results.NoContent();
+    }
+
+    /// <summary><c>GET /api/library/backups</c>: the backups a restore can open, for an admin caller.</summary>
+    internal static IResult ListLibraryBackups(
+        HttpContext context,
+        ServerRuntimeOptions options,
+        ServerSessionStore sessions,
+        CoreSettingsService settings,
+        ServerLogService logs,
+        LibraryCatalogTransferService transfer)
+    {
+        return RefuseNonAdmin(context, "Backup list", LibraryTransferNeedsControlToken, options, sessions, settings, logs)
+            ?? Results.Ok(transfer.ListBackups());
+    }
+
+    private static IResult TransferResult(LibraryTransferOutcome outcome)
+    {
+        if (outcome.Upload != null)
+        {
+            return Results.Ok(outcome.Upload);
+        }
+
+        return outcome.Error == null
+            ? Results.StatusCode(outcome.StatusCode)
+            : Results.Json(new { error = outcome.Error, code = outcome.Code }, statusCode: outcome.StatusCode);
+    }
+
     /// <summary>Why a typed folder can't be added as a source, or no message when it can, for an admin caller.</summary>
     internal static IResult CheckSourcePath(
         HttpContext context,
@@ -1063,7 +1215,7 @@ public static class ServerHostComposition
         LibrarySourceService sources)
     {
         return RefuseSourceManagement(context, "Source path check", options, sessions, settings, logs)
-            ?? Results.Ok(new SourcePathCheckResponse { Message = sources.CheckPath(request?.RootPath) });
+            ?? Results.Ok(new SourcePathCheckResponse { Message = sources.CheckPath(request?.RootPath, request?.ForImport == true) });
     }
 
     /// <summary>Adds a folder on the server as a source and starts a refresh, for an admin caller.</summary>

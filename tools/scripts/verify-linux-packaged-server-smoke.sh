@@ -260,6 +260,19 @@ if [[ "$recovery_page" != *'<title>ReelRoulette Recovery</title>'* ]]; then
   exit 1
 fi
 
+# A library import's upload larger than Kestrel's default request limit, about 30 MB, gets the answer for a file that
+# isn't a library rather than a refusal for its size, since the import route sets its own limit.
+import_url="${listen_url}/api/library/import/upload"
+large_upload="$work/not-a-library.bin"
+import_answer="$work/import-upload.json"
+head -c 31457280 /dev/zero >"$large_upload"
+import_status="$(curl -sS --max-time 60 -o "$import_answer" -w '%{http_code}' -H 'Content-Type: application/octet-stream' --data-binary "@$large_upload" "$import_url" || true)"
+if [[ "$import_status" != "422" ]] || ! grep -q '"not_a_library"' "$import_answer"; then
+  echo "Expected POST $import_url with a 30 MB file that isn't a library to answer 422 with not_a_library, got $import_status: $(cat "$import_answer" 2>/dev/null || true)" >&2
+  exit 1
+fi
+rm -f "$large_upload"
+
 for _ in $(seq 1 30); do
   if [[ -f "$isolated_data_home/applications/reelroulette-server.desktop" ]]; then
     break

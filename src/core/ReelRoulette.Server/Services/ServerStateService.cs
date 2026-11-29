@@ -73,14 +73,10 @@ public sealed class ServerStateService
         ServerLogService? serverLog = null)
     {
         _logger = logger ?? NullLogger<ServerStateService>.Instance;
-        // Without a catalog, nothing touches disk.
+        // Without a catalog, as in tests, nothing touches disk.
         _catalog = catalog;
         _serverLog = serverLog;
-
-        if (_catalog != null)
-        {
-            BootstrapFromDisk();
-        }
+        ReloadPresets();
     }
 
     public VersionResponse GetVersion()
@@ -707,11 +703,15 @@ public sealed class ServerStateService
         return root != null;
     }
 
-    private void BootstrapFromDisk()
+    /// <summary>
+    /// Reads the presets from the catalog, as the server starts and after an import replaces the catalog. Without a
+    /// library the presets stay as they are.
+    /// </summary>
+    internal void ReloadPresets()
     {
         try
         {
-            if (_catalog != null)
+            if (_catalog is { HasLibrary: true })
             {
                 var storedPresets = _catalog.Session.ReadPresets()
                     .Where(preset => !string.IsNullOrWhiteSpace(preset.Name))

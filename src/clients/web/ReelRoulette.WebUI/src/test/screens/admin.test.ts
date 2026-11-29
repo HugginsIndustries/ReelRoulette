@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
 import { SOURCE_PATH_CHECK_MS } from "../../admin/adminModel";
+import { requestFailure, ServerUnreachableError } from "../../api/serverRequest";
 import { whenText } from "../../time/timeText";
 import { LOG_LINES_READ, LOG_POLL_LINES, LOG_POLL_MS, LOG_TEXT_DELAY_MS, parseLogLine } from "../../admin/logViewer";
 import { refreshStatus } from "../refreshStatus";
@@ -38,6 +39,7 @@ import {
   stubClipboard,
   stubElementProperty,
   stubScroller,
+  stubUploads,
   tokenPrompt,
   typeToken,
   type FetchCall,
@@ -165,7 +167,11 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "POST /api/playback/clear-stats": () => json({ count: 1284 }),
     "GET /api/backup/settings": () => json(BACKUP_SETTINGS),
     // The route keeps each setting a save leaves out.
-    "POST /api/backup/settings": (call) => json({ ...BACKUP_SETTINGS, ...call.body })
+    "POST /api/backup/settings": (call) => json({ ...BACKUP_SETTINGS, ...call.body }),
+    "POST /api/library/import/upload": () => json({ sourceFolders: [] }),
+    "POST /api/library/import": () => status(204),
+    "POST /api/library/import/cancel": () => status(204),
+    "GET /api/library/backups": () => json({ backups: [] })
   };
   for (const [route, reply] of Object.entries({ ...defaults, ...routes })) {
     const [method, path] = route.split(" ") as [string, string];
@@ -722,6 +728,616 @@ describe("admin Backups", () => {
     const save = byId<HTMLButtonElement>("admin-backup-save");
     await type(days, "");
     expect([save.disabled, problemOf(days)]).toEqual([true, null]);
+  });
+});
+
+describe("admin Backups restore", () => {
+  const HOUR = 3600_000;
+  /** Backups as the server lists them: the ones before an import or a restore first, then the others, each newest first. */
+  function backups(now: number) {
+    return [
+      { name: "library.db.backup.a.before-import", createdAt: new Date(now - HOUR).toISOString(), takenBefore: "import", daily: false },
+      { name: "library.db.backup.d.before-restore", createdAt: new Date(now - 1.5 * HOUR).toISOString(), takenBefore: "restore", daily: false },
+      { name: "library.db.backup.b", createdAt: new Date(now - 2 * HOUR).toISOString(), daily: false },
+      { name: "library.db.backup.c", createdAt: new Date(now - 72 * HOUR).toISOString(), daily: true }
+    ];
+  }
+
+  function rows(): HTMLElement[] {
+    return [...byId("admin-backup-list").querySelectorAll<HTMLElement>(".list-row")];
+  }
+
+  function labelText(row: HTMLElement): string {
+    return row.querySelector(".list-row-main")?.textContent ?? "";
+  }
+
+  function rowLabels(): string[] {
+    return rows().map(labelText);
+  }
+
+  /** The restore list's row labeled `label`. */
+  function rowLabeled(label: string): HTMLElement {
+    const row = rows().find((candidate) => labelText(candidate) === label);
+    if (!row) throw new Error(`No backup row reads "${label}".`);
+    return row;
+  }
+
+  function restoreButton(row: HTMLElement): HTMLButtonElement {
+    return within(row).getByRole("button", { name: "Restore…" }) as HTMLButtonElement;
+  }
+
+  function labelOf(entry: { createdAt: string }, note = ""): string {
+    return `${whenText(Date.parse(entry.createdAt), Date.now())}${note}`;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("lists the server's backups under Restore in the server's order, each named by when it was made and what it came before or kept it", async () => {
+    const listed = backups(Date.now());
+    const server = serveAdmin(new FakeServer(), { "GET /api/library/backups": () => json({ backups: listed }) });
+    await mountAdmin(server);
+    await openAdmin();
+
+    expect(rowLabels()).toEqual([labelOf(listed[0]!, " (before import)"), labelOf(listed[1]!, " (before restore)"), labelOf(listed[2]!), labelOf(listed[3]!, " (daily)")]);
+    expect(rows().every((row) => !restoreButton(row).disabled)).toBe(true);
+  });
+
+  it("restores a backup after asking, from its Restore… button and from its menu, and reads the backups again", async () => {
+    const listed = backups(Date.now());
+    const server = serveAdmin(new FakeServer(), { "GET /api/library/backups": () => json({ backups: listed }) });
+    await mountAdmin(server);
+    await openAdmin();
+    const label = labelOf(listed[2]!);
+    const question = `Restore the backup from ${label}? The current library is kept aside until the backup opens.`;
+    const reads = server.requests("GET", "/api/library/backups").length;
+
+    await click(restoreButton(rowLabeled(label)));
+    await click(buttonIn(dialogWith(question), "Cancel"));
+    expect(server.requests("POST", "/api/library/import")).toEqual([]);
+
+    await click(restoreButton(rowLabeled(label)));
+    const confirm = dialogWith(question);
+    expect(buttonIn(confirm, "Restore").classList.contains("btn-danger")).toBe(true);
+    await click(buttonIn(confirm, "Restore"));
+    await settle();
+    expect(server.requests("POST", "/api/library/import").map((call) => call.body)).toEqual([{ backup: "library.db.backup.b" }]);
+    expect(popupsShown()).toContain(`Restored the backup from ${label}.`);
+    expect(server.requests("GET", "/api/library/backups").length).toBe(reads + 1);
+
+    const daily = labelOf(listed[3]!, " (daily)");
+    rightClick(rowLabeled(daily));
+    await click(menuItemIn(contextMenuShown()!, "Restore…"));
+    await click(buttonIn(dialogWith(`Restore the backup from ${daily}? The current library is kept aside until the backup opens.`), "Restore"));
+    await settle();
+    expect(server.requests("POST", "/api/library/import").map((call) => call.body)).toEqual([{ backup: "library.db.backup.b" }, { backup: "library.db.backup.c" }]);
+  });
+
+  it("shows a refused restore in the notice with the server's reason", async () => {
+    const listed = backups(Date.now());
+    const server = serveAdmin(new FakeServer(), {
+      "GET /api/library/backups": () => json({ backups: listed }),
+      "POST /api/library/import": () => json({ error: "That backup is no longer on the server." }, 400)
+    });
+    await mountAdmin(server);
+    await openAdmin();
+    const label = labelOf(listed[2]!);
+
+    await click(restoreButton(rowLabeled(label)));
+    await click(buttonIn(dialogWith(`Restore the backup from ${label}? The current library is kept aside until the backup opens.`), "Restore"));
+
+    await waitFor(() => expect(openNotices()).toContain(`Restoring the backup from ${label} failed: That backup is no longer on the server.`));
+  });
+
+  it("disables Restore… while a refresh runs and while a restore runs, and lists the backups without a library", async () => {
+    const listed = backups(Date.now());
+    let finish!: (response: Response) => void;
+    const server = serveAdmin(new FakeServer(), {
+      "GET /control/status": () => json(controlStatus({ libraryState: "missing", libraryMessage: "Only backups are left." })),
+      "GET /api/library/backups": () => json({ backups: listed }),
+      "POST /api/library/import": () => new Promise<Response>((resolve) => (finish = resolve))
+    });
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    const beforeImport = labelOf(listed[0]!, " (before import)");
+    const regular = labelOf(listed[2]!);
+    const daily = labelOf(listed[3]!, " (daily)");
+    expect(rowLabels()).toHaveLength(4);
+
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ isRunning: true, runId: "run-1", currentStage: "sourceRefresh" }) });
+    await flush();
+    expect([restoreButton(rowLabeled(beforeImport)).disabled, restoreButton(rowLabeled(beforeImport)).title]).toEqual([true, "A refresh is running."]);
+    expect(byId<HTMLButtonElement>("admin-import").title).toBe("A refresh is running.");
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: new Date().toISOString() }) });
+    await flush();
+
+    await click(restoreButton(rowLabeled(regular)));
+    await click(buttonIn(dialogWith(`Restore the backup from ${regular}? The current library is kept aside until the backup opens.`), "Restore"));
+    expect([restoreButton(rowLabeled(daily)).disabled, restoreButton(rowLabeled(daily)).title]).toEqual([true, "A restore is running."]);
+    expect(byId<HTMLButtonElement>("admin-import").title).toBe("A restore is running.");
+    finish(status(204));
+    await settle();
+    expect(restoreButton(rowLabeled(daily)).disabled).toBe(false);
+  });
+
+  it("reads the backups and the last refresh again on a resync while admin shows, as after an import on another device", async () => {
+    const listed = backups(Date.now());
+    let shown = listed.slice(2);
+    let refresh = refreshStatus({ runId: "run-1", completedUtc: new Date().toISOString() });
+    const server = serveAdmin(new FakeServer(), {
+      "GET /api/library/backups": () => json({ backups: shown }),
+      "GET /api/refresh/status": () => json(refresh)
+    });
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    const regular = labelOf(listed[2]!);
+    const daily = labelOf(listed[3]!, " (daily)");
+    expect(rowLabels()).toEqual([regular, daily]);
+    expect(byId("admin-refresh-line").textContent).toMatch(/^Last refresh finished /);
+    const reads = server.requests("GET", "/api/library/backups").length;
+
+    // The import resets the server's refresh status, and its backup heads the list.
+    shown = [listed[0]!, ...listed.slice(2)];
+    refresh = refreshStatus();
+    emitEvent(page, "resyncRequired", { reason: "libraryReplaced" });
+
+    await waitFor(() => expect(rowLabels()).toEqual([labelOf(listed[0]!, " (before import)"), regular, daily]));
+    expect(server.requests("GET", "/api/library/backups").length).toBe(reads + 1);
+    await waitFor(() => expect(byId("admin-refresh-line").textContent).toBe("No refresh since the server started."));
+  });
+});
+
+describe("admin Library transfer", () => {
+  const EXPORT_NAME = "library-2026-10-08.db";
+
+  /** The export as the server sends it: the file, named by the server's date, as ASP.NET Core names a download. */
+  function exportedFile(): Response {
+    return new Response(new Blob(["SQLite format 3\u0000"]), {
+      headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename=${EXPORT_NAME}; filename*=UTF-8''${EXPORT_NAME}` }
+    });
+  }
+
+  /** The files the page saved, by the name and object URL of the link each save clicked. */
+  function stubSaving(): Array<{ name: string; url: string }> {
+    const saved: Array<{ name: string; url: string }> = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:export-1");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push({ name: this.download, url: this.getAttribute("href") ?? "" });
+    });
+    return saved;
+  }
+
+  function reason(id: string): [boolean, string] {
+    const button = byId<HTMLButtonElement>(id);
+    return [button.disabled, button.title];
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("exports the library: downloads the server's copy, pops up the name the server gave it, and saves it under that name", async () => {
+    const server = serveAdmin(new FakeServer(), { "GET /api/library/catalog-checkpoint": () => exportedFile() });
+    const saved = stubSaving();
+    await mountAdmin(server);
+    await openAdmin();
+
+    await click(byId("admin-export"));
+
+    await waitFor(() => expect(popupsShown()).toContain(`Downloading ${EXPORT_NAME}.`));
+    await waitFor(() => expect(saved).toEqual([{ name: EXPORT_NAME, url: "blob:export-1" }]));
+    expect(server.requests("GET", "/api/library/catalog-checkpoint")).toHaveLength(1);
+  });
+
+  it("asks for the control token again, with no notice, when the export finds the control session ended", async () => {
+    let session = true;
+    const server = serveAdmin(new FakeServer(), {
+      "GET /control/access": () => (session ? status(204) : json({ error: "Unauthorized" }, 401)),
+      "GET /api/library/catalog-checkpoint": () =>
+        json({ error: "Exporting the library is an admin action, which needs the server's control token.", code: "control_token_required" }, 403)
+    });
+    const saved = stubSaving();
+    await mountAdmin(server);
+    await openAdmin();
+
+    session = false;
+    await click(byId("admin-export"));
+
+    await waitFor(() => expect(tokenPrompt()).not.toBeNull());
+    expect(openNotices()).toEqual([]);
+    expect(popupsShown().filter((text) => text.startsWith("Downloading"))).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
+  it("shows an export the server couldn't write in a notice with the server's reason, and saves nothing", async () => {
+    const server = serveAdmin(new FakeServer(), {
+      "GET /api/library/catalog-checkpoint": () => json({ error: "The server couldn't write the library's export." }, 500)
+    });
+    const saved = stubSaving();
+    await mountAdmin(server);
+    await openAdmin();
+
+    await click(byId("admin-export"));
+
+    await waitFor(() => expect(openNotices()).toContain("Exporting the library failed: The server couldn't write the library's export."));
+    expect(popupsShown().filter((text) => text.startsWith("Downloading"))).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
+  it("words an export whose download the connection dropped as one that couldn't reach the server, and saves nothing", async () => {
+    const server = serveAdmin(new FakeServer(), {
+      "GET /api/library/catalog-checkpoint": () => {
+        const response = exportedFile();
+        vi.spyOn(response, "blob").mockRejectedValue(new TypeError("NetworkError when attempting to fetch resource."));
+        return response;
+      }
+    });
+    const saved = stubSaving();
+    await mountAdmin(server);
+    await openAdmin();
+
+    await click(byId("admin-export"));
+
+    const expected = requestFailure("Exporting the library failed", new ServerUnreachableError()).text;
+    await waitFor(() => expect(openNotices()).toEqual([expected]));
+    expect(saved).toEqual([]);
+  });
+
+  it("says the server runs without a library on Export Library, and leaves Import Library… enabled, since an import brings one back", async () => {
+    const server = serveAdmin(new FakeServer(), { "GET /control/status": () => json(controlStatus({ libraryState: "missing", libraryMessage: "Only backups are left." })) });
+    await mountAdmin(server);
+    await openAdmin();
+
+    expect(reason("admin-export")).toEqual([true, "Running without a library."]);
+    expect(reason("admin-import")).toEqual([false, ""]);
+  });
+
+  const IMPORT_NAME = "travel-library.db";
+  const FOLDERS = ["/Volumes/Media/videos", "D:\\Phone"];
+  const REMAP_MESSAGE = "Its source folders were on another machine. Point each one at its folder on this server, or leave it to keep the path.";
+  const REPLACE_QUESTION = `Replace the library with ${IMPORT_NAME}? The current library is kept aside until the new one opens.`;
+
+  /** The card's import line and its tooltip, which holds it whole. */
+  function importLine(): [string, string] {
+    const element = byId("admin-import-line");
+    return [element.textContent ?? "", element.title];
+  }
+
+  /** Chooses `name` in Import Library…'s file picker, as the browser's picker does. */
+  async function chooseFile(name = IMPORT_NAME): Promise<void> {
+    const input = byId<HTMLInputElement>("admin-import-file");
+    stubElementProperty(input, "files", [new File(["SQLite format 3\u0000"], name)]);
+    fireEvent.change(input);
+    await flush();
+  }
+
+  function importDialog(): HTMLDialogElement | null {
+    return findDialog(`Import ${IMPORT_NAME}`);
+  }
+
+  function folderField(dialog: HTMLElement, folder: string): HTMLInputElement {
+    return within(dialog).getByLabelText(folder) as HTMLInputElement;
+  }
+
+  /** Types in a source folder's field, then waits for typing to rest and the server's check to answer. */
+  async function typeFolder(field: HTMLInputElement, value: string): Promise<void> {
+    await type(field, value);
+    await new Promise((resolve) => setTimeout(resolve, SOURCE_PATH_CHECK_MS + 30));
+    await settle();
+  }
+
+  /** Whether the button shows a held or problem icon. */
+  function showsIcon(button: HTMLButtonElement): boolean {
+    return button.classList.contains("shows-problem") || button.querySelector(".btn-problem") !== null;
+  }
+
+  it("opens the file picker from Import Library…, and says no import is in progress until one starts", async () => {
+    await mountAdmin();
+    await openAdmin();
+    const picked = vi.spyOn(byId<HTMLInputElement>("admin-import-file"), "click").mockImplementation(() => undefined);
+
+    expect(importLine()).toEqual(["No import in progress.", "No import in progress."]);
+    expect(byId<HTMLInputElement>("admin-import-file").accept).toBe(".db");
+    await click(byId("admin-import"));
+    expect(picked).toHaveBeenCalledTimes(1);
+  });
+
+  it("imports a library: shows its upload's progress, asks for its source folders, checks each path typed, and replaces the library with the folders filled in", async () => {
+    const refused = "Use a full path on the server, starting with /.";
+    let finish!: (response: Response) => void;
+    const server = serveAdmin(new FakeServer(), {
+      "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }),
+      "POST /api/sources/check-path": (call) => json({ message: call.body.rootPath.startsWith("/") ? null : refused }),
+      "POST /api/library/import": () => new Promise<Response>((resolve) => (finish = resolve))
+    });
+    const uploads = stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+
+    uploads.hold();
+    await chooseFile();
+    expect(importLine()).toEqual([`Uploading ${IMPORT_NAME}: 50%`, `Uploading ${IMPORT_NAME}: 50%`]);
+    uploads.release();
+    await waitFor(() => expect(importDialog()).not.toBeNull());
+    expect(server.requests("POST", "/api/library/import/upload").map((call) => call.headers.get("Content-Type"))).toEqual(["application/octet-stream"]);
+    expect(uploads.sent.map((body) => (body as File).name)).toEqual([IMPORT_NAME]);
+    expect(importLine()[0]).toBe(`Uploaded ${IMPORT_NAME}. Choose its source folders to import it.`);
+
+    const dialog = importDialog()!;
+    expect(dialog.querySelector(".dialog-message")?.textContent).toBe(REMAP_MESSAGE);
+    const [videos, phone] = FOLDERS.map((folder) => folderField(dialog, folder)) as [HTMLInputElement, HTMLInputElement];
+    expect([videos.value, phone.value]).toEqual(["", ""]);
+    const importButton = buttonIn(dialog, "Import");
+    expect(importButton.disabled).toBe(false);
+
+    await typeFolder(videos, "media/videos");
+    expect(server.requests("POST", "/api/sources/check-path").map((call) => call.body)).toEqual([{ rootPath: "media/videos", forImport: true }]);
+    expect([problemOf(videos), importButton.disabled, showsIcon(importButton)]).toEqual([refused, true, false]);
+    await typeFolder(videos, " /media/videos ");
+    expect([problemOf(videos), problemOf(phone), importButton.disabled]).toEqual([null, null, false]);
+
+    await click(importButton);
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Replace"));
+    expect(importDialog()).toBeNull();
+    expect(server.requests("POST", "/api/library/import").map((call) => call.body)).toEqual([{ remap: [{ from: "/Volumes/Media/videos", to: "/media/videos" }] }]);
+    expect(importLine()[0]).toBe(`Importing ${IMPORT_NAME}…`);
+
+    finish(status(204));
+    await settle();
+    const imported = `Imported ${IMPORT_NAME} at ${whenText(Date.now(), Date.now())}.`;
+    expect(importLine()).toEqual([imported, imported]);
+    expect(popupsShown()).toContain(`Imported ${IMPORT_NAME}. Connected clients reload the library.`);
+    expect(server.requests("POST", "/api/library/import/cancel")).toEqual([]);
+  });
+
+  it("shows the backup taken before the import first in the restore list once the import is done, labeled (before import)", async () => {
+    const now = Date.now();
+    const regular = { name: "library.db.backup.b", createdAt: new Date(now - 7200_000).toISOString(), daily: false };
+    const safety = { name: "library.db.backup.a.before-import", createdAt: new Date(now).toISOString(), takenBefore: "import", daily: false };
+    let imported = false;
+    const server = serveAdmin(new FakeServer(), {
+      "GET /api/library/backups": () => json({ backups: imported ? [safety, regular] : [regular] }),
+      "POST /api/library/import": () => {
+        imported = true;
+        return status(204);
+      }
+    });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+    const labels = () => [...byId("admin-backup-list").querySelectorAll(".list-row-main")].map((label) => label.textContent);
+    expect(labels()).toEqual([whenText(Date.parse(regular.createdAt), Date.now())]);
+
+    await chooseFile();
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Replace"));
+    await settle();
+
+    expect(labels()).toEqual([`${whenText(now, Date.now())} (before import)`, whenText(Date.parse(regular.createdAt), Date.now())]);
+  });
+
+  it("disables Import while a path typed waits for the server's check, and leaves an empty field unchecked", async () => {
+    let answer!: (response: Response) => void;
+    const server = serveAdmin(new FakeServer(), {
+      "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }),
+      "POST /api/sources/check-path": () => new Promise<Response>((resolve) => (answer = resolve))
+    });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+    await chooseFile();
+    await waitFor(() => expect(importDialog()).not.toBeNull());
+    const dialog = importDialog()!;
+    const videos = folderField(dialog, FOLDERS[0]!);
+    const importButton = buttonIn(dialog, "Import");
+
+    await typeFolder(videos, "   ");
+    expect(server.requests("POST", "/api/sources/check-path")).toEqual([]);
+    expect([problemOf(videos), importButton.disabled]).toEqual([null, false]);
+
+    await typeFolder(videos, "/media/videos");
+    expect([problemOf(videos), importButton.disabled, showsIcon(importButton)]).toEqual([null, true, false]);
+    answer(json({ message: null }));
+    await settle();
+    expect(importButton.disabled).toBe(false);
+    // Canceled while this test's server answers, rather than by the page closing admin as it unmounts.
+    await click(buttonIn(dialog, "Cancel"));
+  });
+
+  it("goes back to the import dialog, its fields as typed, on Cancel at the question, and cancels the import from the dialog's Cancel", async () => {
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+    await chooseFile();
+    await waitFor(() => expect(importDialog()).not.toBeNull());
+    const dialog = importDialog()!;
+    await typeFolder(folderField(dialog, FOLDERS[1]!), "/media/phone");
+
+    await click(buttonIn(dialog, "Import"));
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Cancel"));
+    expect(findDialog(REPLACE_QUESTION)).toBeNull();
+    expect(importDialog()).toBe(dialog);
+    expect(folderField(dialog, FOLDERS[1]!).value).toBe("/media/phone");
+    expect(server.requests("POST", "/api/library/import")).toEqual([]);
+
+    await click(buttonIn(dialog, "Cancel"));
+    expect(importDialog()).toBeNull();
+    expect(server.requests("POST", "/api/library/import/cancel")).toHaveLength(1);
+    expect(server.requests("POST", "/api/library/import")).toEqual([]);
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} canceled. The library wasn't changed.`);
+    expect(reason("admin-import")).toEqual([false, ""]);
+  });
+
+  it("asks straight away to replace the library with a file that has no source folders, and cancels the import from that question's Cancel", async () => {
+    const server = await mountAdmin();
+    stubUploads();
+    await openAdmin();
+
+    await chooseFile();
+    await waitFor(() => expect(findDialog(REPLACE_QUESTION)).not.toBeNull());
+    expect(importDialog()).toBeNull();
+    // With no source folders to choose, the line keeps the upload's last state while the question shows.
+    expect(importLine()[0]).toBe(`Uploading ${IMPORT_NAME}: 100%`);
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Cancel"));
+    expect(server.requests("POST", "/api/library/import/cancel")).toHaveLength(1);
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} canceled. The library wasn't changed.`);
+
+    await chooseFile();
+    await waitFor(() => expect(findDialog(REPLACE_QUESTION)).not.toBeNull());
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Replace"));
+    await settle();
+    expect(server.requests("POST", "/api/library/import").map((call) => call.body)).toEqual([{ remap: [] }]);
+    expect(importLine()[0]).toBe(`Imported ${IMPORT_NAME} at ${whenText(Date.now(), Date.now())}.`);
+  });
+
+  it("says a file that isn't a ReelRoulette library is one, in the line and a notice, and imports nothing", async () => {
+    const notLibrary = `notes.db isn't a ReelRoulette library. The library wasn't changed.`;
+    const server = serveAdmin(new FakeServer(), {
+      "POST /api/library/import/upload": () => json({ error: "The file isn't a ReelRoulette library.", code: "not_a_library" }, 422)
+    });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+
+    await chooseFile("notes.db");
+    await waitFor(() => expect(openNotices()).toEqual([notLibrary]));
+    expect(importLine()).toEqual([notLibrary, notLibrary]);
+    expect(findDialog("Import notes.db")).toBeNull();
+    expect(findDialog("Replace the library with notes.db? The current library is kept aside until the new one opens.")).toBeNull();
+    expect(server.requests("POST", "/api/library/import")).toEqual([]);
+    expect(reason("admin-import")).toEqual([false, ""]);
+  });
+
+  it("shows an import the server refused in a notice with its reason, and says it failed in the line", async () => {
+    const server = serveAdmin(new FakeServer(), {
+      "POST /api/library/import": () => json({ error: "The library couldn't be replaced. The library wasn't changed." }, 500)
+    });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+
+    await chooseFile();
+    await waitFor(() => expect(findDialog(REPLACE_QUESTION)).not.toBeNull());
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Replace"));
+    await waitFor(() => expect(openNotices()).toContain(`Importing ${IMPORT_NAME} failed: The library couldn't be replaced. The library wasn't changed.`));
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} failed. The library wasn't changed.`);
+    expect(popupsShown().filter((text) => text.startsWith("Imported"))).toEqual([]);
+  });
+
+  it("shows an upload the server refused in a notice with its reason, and says the import failed in the line", async () => {
+    const server = serveAdmin(new FakeServer(), {
+      "POST /api/library/import/upload": () => json({ error: "The file is larger than the 1 GB an import takes." }, 413)
+    });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+
+    await chooseFile();
+    await waitFor(() => expect(openNotices()).toContain(`Importing ${IMPORT_NAME} failed: The file is larger than the 1 GB an import takes.`));
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} failed. The library wasn't changed.`);
+    expect(findDialog(REPLACE_QUESTION)).toBeNull();
+  });
+
+  it("disables Import Library… while a refresh runs and while this page's import is under way", async () => {
+    const server = serveAdmin(new FakeServer());
+    const page = mountPage({ server });
+    const uploads = stubUploads();
+    await pageReady(server);
+    await openAdmin();
+    expect(reason("admin-import")).toEqual([false, ""]);
+
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ isRunning: true, runId: "run-1", currentStage: "sourceRefresh" }) });
+    await flush();
+    expect(reason("admin-import")).toEqual([true, "A refresh is running."]);
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: new Date().toISOString() }) });
+    await waitFor(() => expect(reason("admin-import")).toEqual([false, ""]));
+
+    uploads.hold();
+    await chooseFile();
+    expect(reason("admin-import")).toEqual([true, "An import is running."]);
+    uploads.release();
+    await waitFor(() => expect(findDialog(REPLACE_QUESTION)).not.toBeNull());
+    expect(reason("admin-import")).toEqual([true, "An import is running."]);
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Replace"));
+    await settle();
+    expect(reason("admin-import")).toEqual([false, ""]);
+  });
+
+  it("shows the import dialog over admin when the upload finishes while the Activity tab shows, its fields ready to type in", async () => {
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    const uploads = stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+
+    uploads.hold();
+    await chooseFile();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    uploads.release();
+    await waitFor(() => expect(importDialog()).not.toBeNull());
+
+    const dialog = importDialog()!;
+    expect(dialog.closest("[hidden]")).toBeNull();
+    const videos = folderField(dialog, FOLDERS[0]!);
+    await typeFolder(videos, "/media/videos");
+    expect([videos.value, problemOf(videos)]).toEqual(["/media/videos", null]);
+    await click(buttonIn(dialog, "Cancel"));
+  });
+
+  it("cancels the import when admin closes during its upload: the server drops the file, and admin opens again with Import Library… enabled and no dialog", async () => {
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    const uploads = stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+
+    uploads.hold();
+    await chooseFile();
+    await click(byId("admin-close"));
+    uploads.release();
+    await settle();
+
+    expect(server.requests("POST", "/api/library/import/cancel")).toHaveLength(1);
+    expect(server.requests("POST", "/api/library/import")).toEqual([]);
+    expect(openNotices()).toEqual([]);
+    await openAdmin();
+    expect(importDialog()).toBeNull();
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} canceled. The library wasn't changed.`);
+    expect(reason("admin-import")).toEqual([false, ""]);
+  });
+
+  it("cancels the import when admin closes while the import dialog asks for its source folders", async () => {
+    const server = serveAdmin(new FakeServer(), { "POST /api/library/import/upload": () => json({ sourceFolders: FOLDERS }) });
+    stubUploads();
+    await mountAdmin(server);
+    await openAdmin();
+    await chooseFile();
+    await waitFor(() => expect(importDialog()).not.toBeNull());
+
+    await click(byId("admin-close"));
+    await settle();
+
+    expect(server.requests("POST", "/api/library/import/cancel")).toHaveLength(1);
+    expect(server.requests("POST", "/api/library/import")).toEqual([]);
+    await openAdmin();
+    expect(importDialog()).toBeNull();
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} canceled. The library wasn't changed.`);
+    expect(reason("admin-import")).toEqual([false, ""]);
+  });
+
+  it("keeps the import line while admin closes and opens again", async () => {
+    stubUploads();
+    await mountAdmin();
+    await openAdmin();
+    await chooseFile();
+    await waitFor(() => expect(findDialog(REPLACE_QUESTION)).not.toBeNull());
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Cancel"));
+
+    await click(byId("admin-close"));
+    await openAdmin();
+    expect(importLine()[0]).toBe(`Import of ${IMPORT_NAME} canceled. The library wasn't changed.`);
   });
 });
 
@@ -1784,9 +2400,9 @@ describe("admin Edit Layout", () => {
    * Each card's height as measured, each list card's with its list at its least: the Testing suite's 190 px, which rounds
    * up to 10 steps, 200 px, and Sources' 220 px, 11 steps.
    */
-  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, backups: 420, sources: 220, duplicates: 240, testing: 190 };
+  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, sources: 220, duplicates: 240, testing: 190 };
   /** The cards in their default order. */
-  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "backups", "sources", "duplicates", "testing"];
+  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "sources", "duplicates", "testing"];
   // One column of 380 px for each card, with 12 px gaps, so the default layout gives each card a column of its own.
   const WIDTH = DEFAULT_ORDER.length * 380 + (DEFAULT_ORDER.length - 1) * 12;
   const LEFTS = DEFAULT_ORDER.map((_, i) => i * 392);
@@ -1904,7 +2520,7 @@ describe("admin Edit Layout", () => {
     await release(500, 401);
 
     // The emptied column goes on the drop.
-    expect(saved()).toEqual({ columns: [["web", "server"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25, testing: 17 } });
+    expect(saved()).toEqual({ columns: [["web", "server"], ...DEFAULT_COLUMNS.slice(2)], heights: { backups: 31, sources: 25, testing: 17 } });
     expect(spotOf("web")).toEqual([LEFTS[0], 0]);
     expect(spotOf("server")).toEqual([LEFTS[0], 532]);
     expect(spotOf("control")).toEqual([LEFTS[1], 0]);
@@ -1913,7 +2529,7 @@ describe("admin Edit Layout", () => {
 
   it("makes a new column where a card is dropped between two columns, or past the last", async () => {
     // Four columns, so the fifth slot is free.
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server"], ["web"], ["control", "refresh", "backups", "sources", "duplicates"], ["testing"]], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "duplicates"], ["testing"]], heights: { sources: 25, testing: 17 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
@@ -1924,13 +2540,13 @@ describe("admin Edit Layout", () => {
     await moveTo(360, 101);
     expect(document.querySelector(".drop-spot")!.classList.contains("is-bar")).toBe(true);
     await release(360, 101);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["testing"], ["web"], ["control", "refresh", "backups", "sources", "duplicates"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["testing"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "duplicates"]]);
 
     await press(card("server"), 100, 100);
     await moveTo(1700, 50);
     await moveTo(1700, 51);
     await release(1700, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["testing"], ["web"], ["control", "refresh", "backups", "sources", "duplicates"], ["server"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["testing"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "duplicates"], ["server"]]);
   });
 
   it("closes up the dragged card's own column behind it while it is dragged", async () => {
@@ -2004,13 +2620,13 @@ describe("admin Edit Layout", () => {
     await moveTo(1300, 442);
     await release(1300, 442);
     expect(card("testing").style.height).toBe("440px");
-    expect(saved()).toEqual({ columns: DEFAULT_COLUMNS, heights: { sources: 25, testing: 22 } });
+    expect(saved()).toEqual({ columns: DEFAULT_COLUMNS, heights: { backups: 31, sources: 25, testing: 22 } });
 
     await press(card("testing").querySelector(".resize-handle")!, 1300, 435);
     await moveTo(1300, -200);
     await release(1300, -200);
     expect(card("testing").style.height).toBe("200px");
-    expect((saved() as { heights: Record<string, number> }).heights).toEqual({ sources: 25, testing: 10 });
+    expect((saved() as { heights: Record<string, number> }).heights).toEqual({ backups: 31, sources: 25, testing: 10 });
   });
 
   it("asks before Reset Layout, which is disabled while the layout is the default, and goes back to the default", async () => {

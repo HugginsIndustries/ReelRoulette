@@ -156,6 +156,8 @@ These need a person, real devices, or the Windows VM.
 - [ ] On the iPad, Edit Layout moves a card after a short hold, and a quick swipe over the cards scrolls.
 - [ ] In Firefox on the Linux desktop, admin's Activity tab shows the Log Viewer on the left; Filters narrows it to warnings, and scrolling down shows Paused until Resume.
 - [ ] On the Linux desktop, saving admin's Web access card keeps the server's other settings, and they are still there after the server restarts.
+- [ ] Export the library from the admin section and import it into a fresh server, on Linux and Windows.
+- [ ] In Firefox on the Linux desktop, after an import, restore the backup listed first in the Backups card as "(before import)", and the library is back as it was.
 
 ## Release Flow
 

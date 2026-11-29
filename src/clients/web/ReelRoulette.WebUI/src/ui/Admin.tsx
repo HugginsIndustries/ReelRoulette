@@ -6,10 +6,11 @@ import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } fro
 import { autoScrollStep, dragStarts, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, TestingCard, WebAccessCard, type CardRef } from "./AdminCards";
-import { BackupsCard, DuplicatesCard, RefreshCard } from "./AdminLibraryCards";
+import { BackupsCard, DuplicatesCard, RefreshCard, TransferCard } from "./AdminLibraryCards";
 import { DuplicateReview } from "./DuplicateReview";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
+import { ImportDialog } from "./ImportDialog";
 import { LogViewer } from "./LogViewer";
 import { LONG_PRESS_MOVE_PX } from "./longPress";
 import { Popups } from "./Notifications";
@@ -35,7 +36,8 @@ export function Admin() {
  * Its bar has the Admin and Activity tabs, the Admin tab's Edit Layout, and Close, which takes focus as it opens.
  * Escape and Android's back gesture close it as Close does, or go back from duplicate review, which takes the place of
  * the bar and both tabs while it shows. Both tabs stay rendered, so a tab switch or a review keeps what a card's fields
- * hold.
+ * hold. The import dialog renders here rather than in its card, so it shows whichever tab or review is showing when an
+ * upload finishes, and the card's own styles, such as its heading's, stay off it.
  */
 function AdminView() {
   const { admin } = useApp();
@@ -43,6 +45,7 @@ function AdminView() {
   const page = admin.page.value;
   const editing = admin.layout.editing.value;
   const review = admin.duplicates.groups.value;
+  const remap = admin.transfer.remap.value;
   return (
     <Dialog id="admin" class="page-overlay" onCancel={() => (review ? admin.duplicates.close() : admin.close())} initialFocus={close} backdropCancels={false}>
       <div class="admin-bar" hidden={review !== null}>
@@ -67,6 +70,7 @@ function AdminView() {
       <AdminTab shown={page === "admin" && review === null} />
       <ActivityTab shown={page === "activity" && review === null} />
       {review ? <DuplicateReview groups={review} /> : null}
+      {remap ? <ImportDialog request={remap} /> : null}
       <Popups host="admin" />
     </Dialog>
   );
@@ -105,7 +109,8 @@ function AdminTab({ shown }: { shown: boolean }) {
           <WebAccessCard cardRef={cardLayout.card("web")} />
           <ControlCard cardRef={cardLayout.card("control")} />
           <RefreshCard cardRef={cardLayout.card("refresh")} />
-          <BackupsCard cardRef={cardLayout.card("backups")} />
+          <TransferCard cardRef={cardLayout.card("transfer")} />
+          <BackupsCard cardRef={cardLayout.card("backups")} resizable={editing} />
           <SourcesCard cardRef={cardLayout.card("sources")} resizable={editing} />
           <DuplicatesCard cardRef={cardLayout.card("duplicates")} />
           <TestingCard cardRef={cardLayout.card("testing")} resizable={editing} />

@@ -127,7 +127,7 @@ Reconnect/resync behavior:
 - Optional `clientId` / `sessionId` hints support continuity and self-event suppression.
 - Server replays buffered events newer than last revision when available.
 - If replay gap exceeds retention, server emits `resyncRequired`. A last event ID ahead of the current revision, as after a server restart, also gets `resyncRequired` with reason `revisionGap`, carrying the client's last event ID as `lastEventId` and the server's revision as `currentRevision`.
-- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
+- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
   - A tag rename's or delete's `itemTagsChanged` is never replaced, since other devices retarget their filters from it.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
@@ -182,7 +182,7 @@ Reconnect/resync behavior:
   - `library_damaged` (the catalog is not a database, is corrupt, or has another schema, and was moved aside to `library.db.refused`, or a refused file from an earlier start is still there).
   - `library_missing` (there is no catalog, but catalog backups exist).
   - `library_unreadable` (a catalog file could not be opened or read at the moment, for example because another program has it locked, and it was left unchanged).
-- Routes that work without a library stay open: `/api/version`, `/api/capabilities`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, and `/api/logs/client`.
+- Routes that work without a library stay open: `/api/version`, `/api/capabilities`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
 - Events, sources, and presets are refused too.
 - A caller that is not paired still gets **401** first.
 - `GET /api/version` and `GET /control/status` report the same state, and `/control/*` routes, including restart, stop, and update, keep working.
@@ -224,6 +224,10 @@ Reconnect/resync behavior:
 - `POST /api/sources/{sourceId}/rename`
 - `POST /api/sources/{sourceId}/enabled`
 - `POST /api/sources/{sourceId}/remove`
+- `POST /api/library/import/upload`
+- `POST /api/library/import`
+- `POST /api/library/import/cancel`
+- `GET /api/library/backups`
 
 #### Sources
 
@@ -232,6 +236,7 @@ Reconnect/resync behavior:
   - The folder must be a full path, a folder on the server, and not a source already, inside one, or holding one, since a refresh compares a file only with its own source's files and would give a shared file a second item.
   - Paths are trimmed and compared ignoring case and trailing separators, with `.` and `..` resolved, and on Windows either slash; Windows drive roots such as `D:\` stay a volume root.
   - A source whose folder is missing, such as an unmounted share, is still named as a source.
+  - With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full path to a folder on the server, since the import replaces the sources it would be compared with. It then works without a library.
 - `POST /api/sources/add` (`{ rootPath }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, named after its folder, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, folder, and name, and starts a refresh, which is how its files enter the library.
   - A refresh that runs is canceled and starts again once it has stopped, as the refresh pipeline section describes.
   - A new source joins only the profiles that follow all sources.
@@ -244,6 +249,35 @@ Reconnect/resync behavior:
   - A filter or preset naming the removed source keeps the id, so one naming only removed sources finds nothing.
 - Rename, enable, and remove answer **404** with "That source is no longer in the library." for an id no source has, matched ignoring case; each change that succeeds writes a `last.log` line.
 - `GET /api/sources` and `GET /api/library/stats` return the folder name when the stored `displayName` is empty; they do not write it into the catalog.
+
+#### Library import
+
+- The import routes and the backup list are admin actions, as the source routes are: any other caller gets **403** with `control_token_required` and "Replacing the library is an admin action, which needs the server's control token.". They work without a library.
+- `POST /api/library/import/upload` takes the file as its body (`application/octet-stream`) and streams it to `library.db.upload` beside the catalog, not into memory. One upload is saved at a time, and one sent while another is saved, or while an import or a restore replaces the library, answers **409** "The library is being replaced.".
+  - It has its own body limit, 1 GiB, in place of Kestrel's default of about 30 MB, and a larger file answers **413** "The file is larger than the 1 GB an import takes.".
+  - A library, current or from an older version, answers its source folders as `{ sourceFolders }`, their paths on the machine it came from, sorted, and waits for its import.
+  - A file that isn't a ReelRoulette library answers **422** with `not_a_library`, and one a newer version saved **422** with `library_newer`; either is deleted.
+  - A file the server can't save or read answers **500** "The server couldn't save the file.".
+  - The upload stays until an import takes it, whether that import succeeds or fails, until it is canceled or replaced by the next upload, or until the server restarts, which deletes it.
+  - The server isn't left with an unconfirmed library: the upload isn't the catalog store's incoming file, which the store's recovery would promote after a restart without a live library.
+- `POST /api/library/import` (`{ remap: [{ from, to }] }`) replaces the library with the upload while the server runs, and answers **204**; with `{ backup }`, a file name the backup list gives, it replaces it with that backup instead, which is how admin restores one.
+  - A restore takes no remap, since a backup's source folders are this server's, and a backup that is gone, isn't a backup's name, or is at a newer version answers **400** "That backup is no longer on the server.".
+  - Each source folder named in `remap` points at its new folder, through the catalog store's remap, stored resolved as adding a source stores a folder, and every other one keeps its path; an entry whose folder isn't a full path is left out.
+  - It refuses with **409** while a refresh runs ("A refresh is running.") or another import or restore runs ("The library is being replaced."), and with **400** when no upload waits ("There's no uploaded file to import. Upload it again.").
+  - While it runs, no refresh starts, by hand (**409** "The library is being replaced."), automatically, or from the tray, and an upload answers **409** with the same sentence.
+  - Requests that read or write the catalog finish first, up to a minute, after which it answers **409** "The library is busy. Try again in a moment.", and new ones wait until the new library opens. Events, media, and thumbnails don't wait, and the export waits only while it writes its copy.
+  - Backups are deferred, and a backup in flight finishes first.
+  - It then backs up the current library, whatever the backup settings and the gap, as `library.db.backup.{stamp}.before-import`, or `.before-restore` for a restore, which is kept apart from the backup count and the time between backups, the newest two of them staying.
+  - The catalog store moves `library.db` aside, puts the upload in its place, and deletes the one it replaced once the new one opens; a failure at any step leaves the library as it was and answers **500** with a sentence, and a crash between the renames leaves the previous library or the new one at the next start.
+  - A library on the server that a newer version saved, or that can't be read at the moment, is left as it is, with **422**.
+  - Afterwards the server reads the presets again, forgets every device's random pick memory, starts the refresh status over as no refresh since the server started, publishing `refreshStatusChanged`, publishes `resyncRequired` with reason `libraryReplaced`, and writes a `last.log` line with the new library's item count and the backup's name.
+  - Settings, backups, and thumbnail JPEGs stay where they are; the next refresh makes the thumbnails the new library lacks and deletes the ones it doesn't use.
+- `POST /api/library/import/cancel` deletes the upload, if one waits and no import is taking it, and answers **204**.
+- `GET /api/library/backups` lists the catalog backups a restore can open, at this version or an older one, as `{ backups: [{ name, createdAt, takenBefore, daily }] }`.
+  - The backups taken before an import or a restore come first, then the others, each newest first.
+  - `createdAt` is the instant in the backup's file name, with the server's UTC offset then, or its file time for a name without one.
+  - `takenBefore` is `import` or `restore` for a backup an import or a restore took, and is left out for any other.
+  - `daily` marks a backup kept only by daily retention, by the same rule rotation keeps it by.
 
 #### Random playback filter payload
 
@@ -468,7 +502,12 @@ Reconnect/resync behavior:
   - The WebUI's menus on one item it hasn't loaded read it: Selection actions on one selected item, and the player's menu while the playing item isn't a loaded tile.
   - A blank id returns **400**.
   - A missing item returns **404**.
-- `GET /api/library/catalog-checkpoint` — a standalone SQLite copy of the live catalog, produced while `library.db` is open. The response is `application/octet-stream` and does not depend on a WAL sidecar. No client calls it.
+- `GET /api/library/catalog-checkpoint` — a standalone SQLite copy of the live catalog, produced while `library.db` is open, which admin's Export Library downloads.
+  - It is an admin action, as the source routes are: any other caller gets **403** with `control_token_required` and "Exporting the library is an admin action, which needs the server's control token.".
+  - The copy is written beside the catalog as `library.db.export-*.db`, not in the temp folder, and is deleted once the download ends; a start deletes one left behind.
+  - The response is `application/octet-stream` and does not depend on a WAL sidecar.
+  - Its `Content-Disposition` names it `library-{date}.db`, dated by the server's local date, such as `library-2026-10-08.db`.
+  - A checkpoint the server can't write answers 500 with `error` "The server couldn't write the library's export.", and the reason goes to `last.log`.
 - `GET /api/library/stats` — global totals and per-source totals from one SQL pass grouped by source id and media type, plus `baselineLoudnessLufs`.
   - The global totals count only enabled sources, as lists and random picks do, and with `?profileId=` only that profile's, and include `rated`, the items with a rating.
   - Each source's own totals count all its items, a disabled source's included.

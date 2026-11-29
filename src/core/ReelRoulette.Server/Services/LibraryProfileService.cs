@@ -49,6 +49,18 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
+    /// Forgets which unknown profile ids <c>last.log</c> named, after an import replaced the catalog, so an id the new
+    /// catalog lacks is named once again.
+    /// </summary>
+    internal void ForgetUnknownIds()
+    {
+        lock (_loggedUnknownIds)
+        {
+            _loggedUnknownIds.Clear();
+        }
+    }
+
+    /// <summary>
     /// What a request's profile shows: its sources, or every source for a profile that follows all sources, and the tags
     /// and categories it hides. A request that names no profile sees everything, as the default profile does. An id the
     /// catalog doesn't have, such as a profile another device deleted, is read as the default profile, and

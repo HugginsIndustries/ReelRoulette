@@ -46,11 +46,12 @@ public sealed class LibrarySourceService
     /// <summary>
     /// Why a typed folder can't be added as a source, as a sentence for the user, or null when it can: it must be a full
     /// path to a folder on the server that is not a source already, inside one, or holding one, since a refresh compares
-    /// a file only with its own source's files and would give a shared file a second item.
+    /// a file only with its own source's files and would give a shared file a second item. For an import's source folder,
+    /// <paramref name="forImport"/>, only the full path and the folder count, since the import replaces the sources.
     /// </summary>
-    public string? CheckPath(string? typedPath)
+    public string? CheckPath(string? typedPath, bool forImport = false)
     {
-        return Check(typedPath, _catalog.Session.ReadSources(), out _);
+        return Check(typedPath, forImport || !_catalog.HasLibrary ? [] : _catalog.Session.ReadSources(), out _);
     }
 
     /// <summary>
