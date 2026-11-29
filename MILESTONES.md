@@ -962,6 +962,7 @@ Last milestone completed: M12o1
   - A new or changed look or behavior is described in the milestone's plan, built in the app, and reviewed in the user's spot check on main.
   - For a big new screen, a session may make a throwaway sketch under its worktree's `artifacts/scratch/`, served on port 8000 for one review on the user's devices, never committed, and deleted once approved.
 - `CLAUDE.md`'s stop for a mockup review becomes a stop for a sketch review, and "the approved mockup" leaves the list of what settles a decision.
+- `.claude/advisor.md` drops its rule that every UI change updates the mockup, and its round planning and held decisions speak of sketch reviews and the plan, not mockup reviews and the approved mockup.
 - `.claude/skills/pre-release/SKILL.md` drops the mockup gap audit, `.claude/agents/implementer.md` drops "design-mockup decision lists", and `.claude/hooks/setup-worktree.sh`'s comment drops the mockup's smoke check.
 - `MILESTONES.md`'s Entry Format and template keep the Design bullet for a design doc only.
 - Every active and planned entry that leans on the mockup is reworded to the new way: its Design line, its "the mockup matches what shipped" Acceptance item with `check.mjs`, and any "mockup first" step. These are Testing Suite Overhaul, Admin Log Viewer, Auth Cutover for API and Admin, Account and Profile Picker, Desktop App Shell, WebUI Volume Boost, WebUI Tooltips, Animations, Animation Settings and More Surfaces, Extended Metadata, Player Zoom and Pan, WebUI Ratings on Tiles, and WebUI Grid Scrollbar Seek.
@@ -988,7 +989,7 @@ Last milestone completed: M12o1
 
 #### Not included
 
-- The skills in the user's own Claude settings, outside the repo (mockup-create, mockup-iterate, and advisor), which stay as they are, since other projects use the mockup format in their early stages.
+- The skills in the user's own Claude settings, outside the repo (mockup-create, mockup-iterate, and advisor), which stay as they are and hold nothing specific to this repo: other projects use the mockup format in their early stages.
 
 ## Planned Milestones
 
