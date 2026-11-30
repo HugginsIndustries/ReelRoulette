@@ -1133,11 +1133,12 @@ ReelRoulette is a thin-client, API-first system:
 #### Field validation pattern
 
 - A field that holds a value that is not valid shows a red icon inside it on its right as it is typed.
+  - A date field's or a dropdown's icon sits just after it instead, since its calendar button or arrow is at its right end.
   - The tooltip says what the field expects and shows while the pointer is on the icon, after a tap on it, or while the field has focus.
   - There is no separate message line.
 - A field that may sit empty, such as a name typed for an action, is never flagged while it is empty, and the action that needs it is disabled, even while another field has a problem.
 - A field that must always hold a value for the app to work, such as Advance after, is flagged when it is emptied, so the user sees it.
-- A setting's field, for a setting that applies without Save and must always hold a value, such as Advance after, saves a valid value only on Enter or when the field loses focus, so a value passed through on the way, such as the "1" of "120", is never saved.
+- A setting's field, for a setting that applies without Save and must always hold a value, such as Advance after, saves a valid value only on Enter, or when the field loses focus or hides, so a value passed through on the way, such as the "1" of "120", is never saved.
   - While it has focus, a value that is not valid stays flagged.
   - Once it loses focus, or the Settings tab hides or the panel closes, it shows the value saved again, unflagged.
   - A save that changes the value shows a green check in the red icon's place for about two seconds.
@@ -1151,7 +1152,7 @@ ReelRoulette is a thin-client, API-first system:
   - The Filter tab's Apply turns its unsaved-changes dot red in place of the badge, and Add Preset and Update show a red dot where Apply's sits.
   - A Filter tab section with a flagged field shows the same badge on its tab's corner.
 - The Filter tab's durations, Favorites and Blacklisted pair, Only unrated and Min Rating pair, and sources use it:
-  - Favorites only with Blacklisted only is flagged on both dropdowns, with one icon after Blacklisted, and Only unrated with a minimum rating on the checkbox and the stars, with one icon after the Only unrated label, whose tooltip says "Nothing unrated has a minimum rating. Clear one of them."
+  - Favorites only with Blacklisted only is flagged on both dropdowns, with one icon after Blacklisted, and Only unrated with a minimum rating on the checkbox, not the stars, with one icon after the Only unrated label, whose tooltip says "Nothing unrated has a minimum rating. Clear one of them."
   - No source checked, among those the server has on, is flagged with "Check at least one source.", with one icon after the first source that is on.
     - It holds Apply with "Check at least one source to apply.", and Add Preset and Update with "Check at least one source first."
     - Meanwhile the working filter keeps its sources, and the tab counts it as a change.
