@@ -215,38 +215,15 @@ Last milestone completed: M12v
 
 - A file that moves to another source keeps its item. Its tags, favorite or blacklist mark, rating, play count, last played time, date added, duration, loudness, thumbnail, and place in each profile's shuffle cycle all stay. Only its source, path, name, size, and write time change, and its thumbnail is made again if the write time changed.
 - A refresh lists every source it covers, then matches missing files with new ones, and only then adds new files and removes missing items. So the order the sources were added in doesn't matter, and a refresh that stops while it matches adds and removes nothing.
-- It matches within each source first, as it does now, and then between sources.
+- It matches within each source first, and then between sources.
 - A match between sources takes the same proof as one within a source: the same media type, size, and fingerprint of the whole file, for an item whose fingerprint is ready. Only new files whose type and size fit such an item are read, each at most once.
-- Only an item the refresh would otherwise remove can match. Items in a disabled source, in one whose folder is missing, or in one whose folder lists no media files stay as they are, as they do now, and never match, since the drive may be offline and the new files may be copies.
-- A copy isn't a move: while an item's own file is still there, a copy in another source is added as a new item.
-- Once an item's file is gone and no new file matches it, the item takes the place of a copy, another item with the same media type, size, and fingerprint, and the copy's item is removed. A move between drives copies each file before its original goes, so a refresh in between adds the copy as an item of its own.
-- A copy the user has tagged, favorited, blacklisted, or rated is never used and stays its own item. This is checked again in the write that saves the move. When no other file could be the missing item, it's removed, as before.
-- Only an item whose file this refresh listed can be a copy, so never one in a disabled source, in one whose folder is missing, or in one whose folder lists no media files.
-- The missing item keeps everything it has. In the write that saves the move, before the copy's row is removed, it takes from the copy what would be lost with it.
-- The copy's plays are added to the item's. The later last played time stays, and so does the earlier date added. When only one of them has a time, that one stays.
-- The item gets the copy's pick in each profile's shuffle cycle (`profile_picks`), with the later time when both were picked. The last picks in `profile_recent_picks` stay as they are, as when an item is deleted.
-- The item takes the copy's duration only when its own still needs a scan and the copy's doesn't.
-- The item takes the copy's whole loudness result, with its audio, error, and analysis version, only when it's better than its own. A result that needs no scan is best, then a loudness that a scan may still replace, then only whether it has audio, as after a failed scan, and then none.
-- The refresh decides about both scans by its stages' own checks (`NeedsDuration` and `NeedsLoudness`). So a finished scan isn't repeated, an error never replaces a good result, and a loudness result never mixes the two items' values.
-- The copy's thumbnail isn't taken. Thumbnail files and their revisions go with the item's id, so the thumbnail stage makes one if it's needed.
-- So when one of two files with the same content is deleted outside the app, the one that's left, unless the user has marked it, gets the deleted file's tags, favorite or blacklist mark, and rating, a blacklist mark included. It has both files' plays and shuffle cycle picks, the later last played time, and the earlier date added, and is scanned again only if neither file's scan was finished.
-- A copy's ready fingerprint counts only while its file still has the size and write time stored with it. Otherwise the file is read like a new one.
-- A copy whose fingerprint is ready is checked only when its stored size fits the missing item. So it isn't used when that stored size was another one: when it was hashed while it was half copied, or when the missing item's file, though complete, was moved over its path, as with Replace in a file manager, or through a chain of renames.
-- A missing item that nothing matches is kept when another item took a file with its type, size, and fingerprint in the same refresh, as when an original and its copy are both missing. In the next refresh, it takes that item's place if it's unmarked, and is removed otherwise.
-- An item that a new file which couldn't be read could be takes no copy's place, so that file can still match it in the next refresh.
-- Before an item moves to another source, takes a copy's place, or is removed, the refresh lists the sources again. Moves to new files in the item's own source need no second listing, and an item taking a copy's place always does, even within one source.
-- After the second listing, an item stays as it is when its own path is listed again or a file that appeared since the first one could be it. A new file that was matched with it waits for the next refresh and isn't added.
-- A file counts as appeared when the second listing has it, unless the first pass used it: as a new file, or as the listed file of a present item, and without finding it gone. So a copy the first pass missed, as when its source or folder was briefly away, holds the items it could be for one refresh.
-- A file that appeared but is gone once its size is read could be any size, so it holds every waiting item of its type for that refresh. One that the first pass found gone too, as it always finds a permanent broken link, holds nothing.
-- A source drops out when its folder was there for the first listing but is missing for the second, when it listed media files then but lists none now, or when listing it again throws an `IOException` or `UnauthorizedAccessException`. Files may have moved there, so the whole refresh then saves no moves between sources, copy takeovers, or removals, and drops that source's partial listing.
-- With a source dropped out, moves within a source and other new files are still saved. What's held counts as unmatched, and one `last.log` warning names the source's folder. Cancellation isn't a drop-out, and a source that can't be listed the first time still fails the refresh.
-- A refresh leaves out every item whose file the app is deleting, in Delete files or duplicate apply, so it neither matches nor removes it. Otherwise it could give a kept file's place to an item whose row the app is about to remove.
-- The app registers those items before it deletes the first file, and clears them once it has removed their rows, even if something throws. The refresh checks for them only after it finds a file gone, so it needs no lock shared with the app.
-- When an in-app delete is cut short after its files are deleted but before their rows are removed, by a crash, a restart, or an error removing the rows, the next refresh treats those items as deleted outside the app.
-- A listed file is opened by its listed name, since paths compare ignoring case. An item's stored spelling isn't changed here, which is Ordinal Path Identity on Linux's work. An item that takes a copy's place gets the copy's listed path, since its stored spelling may not open the file.
-- A copy whose size can't be read counts by its stored size when its fingerprint is ready, and as any size otherwise.
-- A listed file that turns out not to be there, because it vanished or is a link whose target is gone, isn't added and isn't a possible match. One whose size can't be read for another reason still is.
-- A refresh writes at most one `last.log` warning for the new files and copies it couldn't read, with their count and one path.
+- Only an item the refresh would otherwise remove can match. Items in a disabled source, in one whose folder is missing, or in one whose folder lists no media files stay as they are and never match, since the drive may be offline and the new files may be copies.
+- A copy isn't a move: while an item's own file is still there, a copy in another source is added as a new item, and it stays an item of its own.
+- Copies get no protection during moves between drives. The user's sources share one NAS share, where a move normally just renames each file, and they turn automatic refresh off before reorganizing.
+- Admin's Library refresh card says "Turn this off while moving files around." under Refresh sources automatically, in the shared hint style.
+- Before it removes anything, a refresh lists the sources again. It keeps a missing item that could be a file which appeared since, and the missing items of a source whose folder is missing or lists no media files by then.
+- A new file that could be a listed item whose file has gone since isn't added until the next refresh. That item's file is checked by its listed name, since paths compare ignoring case. Its stored spelling isn't changed here, which is Ordinal Path Identity on Linux's work.
+- A listed file that isn't there, because it vanished or is a broken link, isn't added and holds nothing back.
 - A file moved between sources counts as moved in the refresh's summary.
 - Profiles and filters need no change of their own: a moved file shows wherever its new source does.
 
@@ -264,15 +241,14 @@ Last milestone completed: M12v
 - How `RunSourceRefreshAsync` in `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs` changes to list, match, add, and remove in that order, with one matching rule for both kinds of move.
 - What the stage's percent, its source and new file counts, and its "unmatched" count mean once matching covers every source, and whether the API contract, its descriptions, or what the WebUI shows changes.
 - What happens to a move whose new source is removed during the refresh, and to a new file that can't be read in full or changes while it's read.
-- Which file each missing item takes when several have the same content, so an item moved along with its folder takes the file of the same name where there is one.
-- What a refresh that runs during a move can still lose, including a move between drives, whose files are copied before they're removed and can be found half copied. It recommends whether to protect against that, such as by listing the sources again before anything is removed, and what that costs.
-- Measured on a copy of the live catalog: how many items share a type and size with another, and how long matching takes for about 50,000 items with nothing moved and with a large folder moved. The time to list each source comes from the copied logs where they show it.
+- Which file each missing item takes when several have the same content.
+- What a refresh that runs during a move can still lose, and what protecting against that would cost.
+- Measured on a copy of the live catalog: how many items share a type and size with another, and how long matching takes for about 50,000 items with nothing moved and with a large folder moved.
 
 **Traps**
 
 - The stage finishes each source before it starts the next, in the order they were added, and matches only within that source. So a file moved to another source is removed with everything kept with it, and added as new with a new id.
-- When the old source comes first, the item is removed before the new source is listed. When the new source comes first, the file is added before the old source finds it missing.
-- Fingerprints are the SHA-256 of the whole file. This stage reads its candidates one at a time, not with the fingerprint stage's parallelism, so a large move over a network share is read in full, one file after another.
+- Fingerprints are the SHA-256 of the whole file. This stage reads its candidates one at a time, so a large move over a network share is read in full, one file after another.
 - Listing the largest source on a CIFS mount normally takes 8.5–15 s, and it took 17 min 48 s while the share answered slowly (measured).
 - Adding or removing a source cancels a running refresh and starts a new one once it stops. Adding one also starts a refresh when none is running.
 
@@ -282,79 +258,53 @@ Last milestone completed: M12v
 
 **Evidence**
 
-- The report below was written before the Matching slice started, from reading the refresh, its tests, the catalog's writes, and what shows a refresh's progress. The review of the finished code then corrected what its protections cover and cost.
-- Its measurements used a copy of the live catalog, made-up files, and a prototype of the matching rule, in scratch folders. No media file or media drive was read.
-- Recommendation: protect a refresh that runs during a move in three ways, the first two for moves within a drive and the third for moves between drives.
-  - List again before saving: when an item would move to another source, take a copy's place, or be removed, the refresh lists the sources a second time. An item that could be a file that appeared since the first listing is kept, and the next refresh matches them. The Decisions say what else it holds.
-  - Check before adding: a new file that could be an item whose file was listed but has gone since is left for the next refresh, which matches them.
-  - Copies that outlive their original: a missing item that no new file matches takes the place of an item already in the library with the same type, size, and fingerprint, unless the user has tagged, favorited, blacklisted, or rated that item. The missing item takes from the replaced one what would be lost with its row, as the Decisions say.
-- What each protects:
-  - Sources are listed one after another, so a file renamed from one folder to another during the listing can be seen in neither place or in both. Seen in neither, its item is removed at once. Seen in both, its file is added as a new item, and the next refresh removes the first one.
-  - Listing again covers a file seen in neither, including one whose item would otherwise take its copy's place or move to another file with the same content, and checking before adding covers one seen in both, within a source and between sources. Adding a source starts a refresh, so moving files right after adding one is the likeliest time for this.
-  - A move between drives copies each file before it removes the original. `mv` between two filesystems copied all 20 files of a made-up folder before it removed the first one, and one of them was found part copied (measured).
-  - So a refresh during such a move adds every file copied so far as a new item, as a copy should be. Once the originals go, those files are no longer new, nothing can match them, and the first two protections don't help. With automatic refresh every 15 minutes, as on the user's server, a long move like this can lose nearly everything.
-  - Letting the missing item take the copy's place covers each of those files whose copy is hashed when it's complete, or isn't hashed yet. It doesn't cover every copy hashed while it was half copied: a copy with a ready fingerprint is read again only when its stored size fits the missing item, as when the copy's full size was set first.
-- What none of them protects:
-  - A copy the user tagged, favorited, blacklisted, or rated before the original went: each item is its own, and the original's is removed, as now.
+- The report's measurements used a copy of the live catalog, made-up files, and a prototype of the matching rule, in scratch folders. No media file or media drive was read.
+- Sources are listed one after another, so a file renamed during the listing can be seen in neither place or in both.
+  - Seen in neither, its item would be removed. Listing the sources again before anything is removed keeps it, and the next refresh matches it.
+  - Seen in both, its file would be added as a new item, and the next refresh would remove the first one. Checking listed items' files before adding new ones leaves the file for the next refresh, which matches it.
+- A move between drives copies each file before it removes the original. `mv` between two filesystems copied all 20 files of a made-up folder before it removed the first one, and one of them was found part copied (measured). A refresh in between adds the copies as new items, so once the originals go, nothing new matches their items, and they're removed. The Decisions say why nothing protects against this.
+- A refresh can also lose the data of:
   - An item whose fingerprint isn't ready, or a file whose content changed as it moved.
-  - A file whose item has a ready fingerprint and another stored size than the missing item's: only its stored size is compared, so it isn't checked again in time. That's a copy that was part copied when an earlier refresh hashed it and held still while it was read. It's also any complete file moved over another item's path, as with Replace in a file manager, and files in a chain of renames, each taking the name the next one had.
-  - A file that's in no enabled source when a refresh lists them, such as one moved to a folder that isn't a source yet. Adding the new source before moving files into it avoids this, as long as both sources stay available until a refresh has matched the files.
-  - A destination that's offline in both listings: when the source the files moved to can't be listed either time, their items are removed unless a listed file matches. One whose folder is missing, or lists no media files, only for the first listing is covered: its files appear in the second one and hold the items they could be. Adding that source first doesn't avoid this, so both sources have to stay available until the files are matched.
-  - An in-app delete that's cut short after its files are deleted but before their rows are removed, by a crash, a restart, or an error removing the rows. The next refresh treats those items as deleted outside the app, so one can take the place of an unmarked copy, the kept file included.
-  - Emptying a source, which isn't covered, since its folder then lists no media files, as an unmounted drive's does. Its items stay and never match, and the moved files are added as new. Removing the emptied source then deletes its items and their data.
-    - To recover, put one media file back in its original folder while both sources are available, then refresh before removing the source. Its items can then match new files, or take the place of unmarked copies.
-  - Turning off automatic refresh, and not starting one or adding or removing a source, until a move finishes avoids the marked copy and the half-copied one. It also avoids the file in no source when the new source is there by the next refresh. It doesn't avoid a file moved over another item's path, chained renames, changed content, an unready fingerprint, a destination that's offline in both listings of the next refresh, a delete that's cut short, or emptying a source.
-- What it costs:
-  - Listing again happens only when a refresh would move an item to another source, have one take a copy's place, or remove one, and not for moves within a source. It takes as long as the first listing: 8.5–15 s for the largest source normally, and almost 18 min while the share answered slowly, from the earlier measurements in this entry. The copied log held 8 lines and no listing times, so nothing newer is known.
-  - Checking before adding is one file check per listed item that a new file could be by type and size. That's none for most new files, and one per copied file while a copy or a move between drives runs, so about 2 min for 22,472 files at 4.2–5.6 ms each, an earlier figure for one file's check on the share (inferred).
-  - The copy pass checks each copy's size and write time once, and reads its file only when they differ from what was stored or its fingerprint isn't ready. It does nothing unless a missing item is still unmatched.
-- The refresh works in this order:
-  - List every enabled source whose folder exists. Each item in it is present, missing, or, where the folder lists no media files, kept. A missing item whose file still exists is kept too, before anything is matched, and never matches.
-  - Read the size and write time of every new file, after all the listing, so a file copied during it has its final size.
-  - Read the new files that could be a missing item, each once, and pair them. Then do the same with the copies, except for items that an unreadable new file could be.
-  - List the sources again if an item would move to another source, take a copy's place, or be removed, and hold what the Decisions say. Then check the new files before adding them.
-  - Save the moves, add the new files, and remove the missing items, checking each file once more before its item is removed. Nothing is saved before this, so a refresh stopped during the listing or matching changes nothing.
-- One rule pairs items and files for both kinds of move, in one pass over the files that share an item's fingerprint. Files in the item's own source come first, and then the file whose path ends most like the item's: the same name first, and after that the same folder names above it.
-  - So a file renamed within its source is still paired, and two items with the same content in folders that moved together each take the file from their own folder. Pairs that tie go in catalog and listing order, as now.
-  - The copied catalog has no two items with the same fingerprint (measured), so this choice doesn't come up in it today.
-- A new file whose size can't be read is now treated like one that can't be read in full: it's left for the next refresh, and a missing item it could be is kept. Until now it was added without a size, and the item it might have been was removed. A listed file that isn't there, because it vanished or is a link whose target is gone, is neither added nor waited for. .NET's `File.Exists` is true for such a link, and its size is the length of its target's path (measured).
-- As now, a missing item is also kept, for one refresh, when a new file has its type and size but other content. That now covers new files in every source. A copy that was read and has other content keeps nothing, since it would do so on every refresh.
-- A move is saved in one write with its new source, path, and name, and the size and write time of the file that was read, only while its new source is still in the catalog, checked in the same statement.
-  - If that source was removed during the refresh, the move isn't saved, and its item isn't removed in that refresh. The refresh that follows the removal finds the file in no source and removes the item, as it would have been removed with the source.
-  - The fingerprint stays ready, since it was read from that file. Until now a move that changed the file's write time had it read a second time.
-  - Up to 1,000 moves are saved in one commit, in place of up to 4 commits each.
+  - A file moved over another item's path, as with Replace in a file manager, or through a chain of renames, since that path isn't new.
+  - A file that's in no enabled source when a refresh lists them. Adding the new source before moving files into it avoids this.
+  - Files moved to a source whose folder is missing, or lists no media files, in both listings.
+- Emptying a source isn't covered, since its folder then lists no media files, as an unmounted drive's does. Its items stay, and the moved files are added as new. After that, removing the source, or refreshing with a media file back in it, removes its items and their data.
+- Turning automatic refresh off, and not starting a refresh or adding or removing a source until a move finishes, avoids what moves between drives and renames during the listing can lose, but not the other cases.
+- Listing again takes as long as the first listing: 8.5–15 s for the largest source normally, and almost 18 min while the share answered slowly, from the earlier measurements in this entry.
+- Checking before adding is one file check per listed item that a new file could be by type and size. That's none for most new files, and about 2 min for 22,472 copied files at 4.2–5.6 ms each, an earlier figure for one file's check on the share (inferred).
+- Every new file's size and write time are read after all the listing, so a file copied during it has its final size.
+- One rule pairs items and files for both kinds of move. Files in the item's own source come first, and then the file whose path ends most like the item's: the same name first, and after that the same folder names above it. So items with the same content that moved with their folders each take the file from their own folder.
+- The copied catalog has no two items with the same fingerprint (measured), so this choice doesn't come up in it today.
+- A new file whose size can't be read, or that can't be read in full or changes while it's read, is left for the next refresh, and a missing item it could be is kept.
+- A missing item is also kept, for one refresh, when a new file in any source has its type and size but other content, and that file is added.
+- .NET's `File.Exists` is true for a broken link, and the link's size is the length of its target's path (measured).
+- Up to 1,000 moves are saved in one commit, in place of up to 4 commits each. Each has the size and write time of the file that was read, so its fingerprint stays ready.
+- If a move's new source is removed during the refresh, the move isn't saved, and its item isn't removed in that refresh. The next refresh removes it, as it would have been removed with the source.
 - What the progress means:
-  - While it lists, `source` is the source being listed, and the percent follows the sources. Until now the count showed only after a source was listed.
-  - While it fingerprints, `newFilesFingerprinted` of `newFilesToFingerprint` covers every source, and the percent starts again at 0 and follows it, as the other stages' second phases do. A copy that has to be read counts as a new file there, since an earlier refresh added it, with both counts and the percent starting again for the copies. The counts stay at N of N until the sources are listed again or the stage ends. The WebUI's line shows "120 of 400 new files" alone, without the last source's number, since the files can be in any source.
-  - Listing again counts the sources from 1 again, with the percent from 0.
-  - `unmatched` also counts the new files and items that the first two protections leave for the next refresh, everything held when a source drops out included, so the summary's "left unmatched" covers them.
-  - The API contract's fields stay the same, and only their descriptions change. The summary doesn't change either.
+  - While it lists, `source` is the source being listed, and the percent follows the sources. Listing again starts both again.
+  - While it fingerprints, `newFilesFingerprinted` of `newFilesToFingerprint` covers every source, and the percent starts again at 0 and follows it. The counts stay at N of N until the sources are listed again or the stage ends. The WebUI's line shows "120 of 400 new files" alone, since the files can be in any source.
+  - `unmatched` also counts the items and new files the two protections leave for the next refresh.
+  - The API contract's fields and the summary stay the same, and only the fields' descriptions change.
 - Measured on the copied catalog: 49,693 items, all with a ready fingerprint and a size, in 5 enabled sources.
   - 1,550 items, 3.1%, share their type and size with another item, in 631 groups of at most 23, and 7 of those groups, 14 items, span two sources. So few files are ever read only because they share a size.
-  - The largest source holds 48,183 items and 910 GiB, and its largest top-level folder 22,472 items and 106 GiB. The newest source is empty.
-  - 42,282 items are tagged, favorited, blacklisted, or rated, and 7,136 have been played.
-- Measured on made-up small files with that catalog's folders and shared sizes, on a local disk, for the source stage alone:
-  - With nothing moved, the current code takes 230–379 ms over 8 runs, nearly all of it listing and reading the items, and the plan adds no matching work to that.
-  - With the 22,472-file folder moved within its source, the current code takes 15.5 min. Saving takes nearly all of it, at 26 moves a second, and comparing every item with every new file about 1 min.
-  - On the copied catalog, the prototype pairs those 22,472 items in 61–82 ms and saves them 1,000 to a commit in 1.5 s. Comparing 22,472 missing items with as many unrelated new files takes 0.7–0.9 s.
-- The time to read a moved folder over the network is unmeasured, since the log has no read times. Reading the 106 GiB folder at 100 MB/s would take about 19 min (inferred). It's still read one file at a time, and a refresh stopped while it reads starts the reading over, since nothing is saved until the matching ends.
-- The work stayed in one session, with no subagents, since each measurement depended on the one before it.
+  - The largest source holds 48,183 items and 910 GiB, and its largest top-level folder 22,472 items and 106 GiB.
+- The code before this milestone, on made-up small files with that catalog's folders and shared sizes, on a local disk, for the source stage alone:
+  - With nothing moved, it takes 230–379 ms over 8 runs.
+  - With the 22,472-file folder moved within its source, it takes 15.5 min. Saving takes nearly all of it, at 26 moves a second, and comparing every item with every new file about 1 min.
+- The time to read a moved folder over the network is unmeasured. Reading the 106 GiB folder at 100 MB/s would take about 19 min (inferred), and a refresh stopped while it reads starts the reading over, since nothing is saved until the matching ends.
 
 #### Matching slice
 
 **Scope**
 
 - `RunSourceRefreshAsync` works as the Decisions say, in the way the report settles.
-- The report's first two protections: a refresh lists the sources again before it moves an item to another source, has one take a copy's place, or removes one, and checks that a listed item's file is still there before it adds a new file that could be it.
-- `LibraryOperationsService` registers the items it's deleting in `ItemsBeingDeleted`, on the `LibraryCatalogHost` it shares with the refresh, as the Decisions say.
-- `LibraryCatalogSession.MoveItems` gives an item that takes a copy's place what the Decisions say, through `TakeFromCopy`, and the refresh tells it which scans to take.
-- Items and files are looked up by type and size in one place, `ByTypeAndSize` in `src/core/ReelRoulette.Server/Services/MovedFileMatching.cs`.
-- The report's third protection: a missing item that no new file matches takes the place of an unmarked copy, as the Decisions say.
+- One rule, `ItemsBySize` in `src/core/ReelRoulette.Server/Services/MovedFileMatching.cs`, says which items a file could be by type and size.
 - Up to 1,000 moves are saved in one commit, by one method on `LibraryCatalogSession` in place of `UpdateItemIdentity`, and Catalog Write Speed no longer lists a moved item's writes.
-- While new files are fingerprinted, the WebUI's line shows their count alone, such as "120 of 400 new files", and the descriptions of the source stage's counts say what they cover.
 - A move into another source is saved only while that source is still in the catalog, checked in the same statement, as `InsertDiscoveredItem` checks it for a new item.
+- While new files are fingerprinted, the WebUI's line shows their count alone, such as "120 of 400 new files", and the descriptions of the source stage's counts say what they cover.
+- Admin's Library refresh card gets its note, in `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`.
 - The comments and docs that say a refresh compares a file only with its own source's files change, such as the one on `CheckPath` in `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`. A source still can't be inside another one, since a file in both would still get two items.
-- `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, and the changelog say that a file keeps its data when it moves between sources.
+- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/domain-inventory.md`, and the changelog say that a file keeps its data when it moves between sources.
 
 **Traps**
 
@@ -372,63 +322,39 @@ Last milestone completed: M12v
 - A match within a source is used before one between sources, in a refresh pipeline test where a missing item could take either.
 - A copy in another source is added as a new item and the first item stays as it was, in a refresh pipeline test.
 - The items of a disabled source, of one whose folder is missing, and of one that lists no media files stay and don't match, in a refresh pipeline test of each.
-- Two missing items with the same content take two different new files, as the report settles, in a refresh pipeline test.
-- A candidate in another source that can't be read in full keeps its item, and the next refresh matches them, in a refresh pipeline test.
+- An item whose file is still there never matches, and one without a stored size can match a file of any size, in a refresh pipeline test of each.
+- Missing items with the same content each take a different new file, as the report settles, in a refresh pipeline test.
+- A candidate in another source that can't be read in full, or that changes while it's read, keeps its item, and the next refresh matches them, in a refresh pipeline test of each.
+- A new file whose size can't be read is left out and keeps only the missing items of its type, in a refresh pipeline test that doesn't run on Windows.
 - A move never leaves an item in a source removed during the refresh, in a refresh pipeline test.
 - A refresh stopped while it matches adds and removes nothing, and the next one matches the moved files, in a refresh pipeline test.
 - A file renamed while the sources are listed, and seen in neither place, keeps its item, and the next refresh matches them, in refresh pipeline tests within a source and between sources.
-- A file renamed while the sources are listed, and seen in both places, isn't added, and the next refresh matches them, in a refresh pipeline test.
-- A copy that a refresh added takes nothing from its original while that's still there. Once the original is gone, its item takes the copy's place with everything it kept, plus the copy's plays, in refresh pipeline tests that include a copy first found half copied.
-- A copy the user tagged, favorited, blacklisted, or rated stays its own item, in a refresh pipeline test of each, and so does one marked while the refresh matches, whose original isn't removed in that refresh, in another.
-- An unmarked copy in a disabled source, in one whose folder is missing, or in one that lists no media files is never used and doesn't change, and the missing item is removed, in a refresh pipeline test of each.
-- A copy that can't be read in full keeps the missing item until a later refresh matches them, an item of the same size with other content keeps nothing, and a new file is used before a copy, in a refresh pipeline test of each.
-- A refresh during Delete files or duplicate apply, after the files are deleted and before their items are removed, leaves the kept copy's item as it was, in a refresh pipeline test of each. A deletion that can't remove its items no longer counts them as being deleted, and two deletions can name the same item, in a test of each.
-- When an original and its copy are both missing, and the copy's file was renamed, moved to a third source, or gone with another copy left, the original's item is kept and takes the copy's place in the next refresh, in a refresh pipeline test of each. With a marked copy, the next refresh removes it, and an item of a taken file's size with other content is removed at once, in a refresh pipeline test of each.
-- A file renamed while the sources are listed, and seen in neither place, keeps its item instead of taking the place of a copy in another source or in its own, or moving to another new file with its content, and the next refresh matches them, in a refresh pipeline test of each.
-- An item whose own path is listed again stays as it was, whether it would move, take a copy's place, or be removed, in a refresh pipeline test of each, and so does one that a file could be when it appears at another missing item's path, or vanished and came back, in a refresh pipeline test of each.
-- When a source drops out before the second listing, with its folder missing, whether it listed media files before or was empty, or with no media files, an `IOException`, or an `UnauthorizedAccessException`, moves between sources, copy takeovers, and removals all wait, even for items from other sources. Moves within a source and other new files are saved, one warning names the source's folder, and the next refresh saves the rest, in a refresh pipeline test of each.
-- A refresh stopped during the second listing changes nothing and isn't a drop-out, and one that only moves files within a source lists the sources once, in a refresh pipeline test of each.
-- An item that an unreadable new file could be, with or without its size, takes no copy's place and matches that file in the next refresh, in a refresh pipeline test of each.
-- A new file whose size can't be read is left out and keeps only the missing items of its type. A hashed copy whose size can't be read keeps only those of its stored size. A file that vanished, or a broken link, holds nothing back. One warning gives the count of unreadable new files and copies with one path. A refresh pipeline test covers each, and those that need a folder which can't be opened, or a link, don't run on Windows.
-- After a name changes only its case on a case-sensitive disk, a new file of its size is added, an unhashed copy with the missing item's content is used by its listed name, and one with other content holds nothing back, in a refresh pipeline test of each, which checks nothing where names ignore case.
-- An item that takes a copy's place has both items' plays and the later last played time, whichever of them were played, in refresh pipeline tests.
-- It keeps the earlier date added, or the only one, with the older item missing and with the newer one missing, and an original keeps its older date after a move between drives, in refresh pipeline tests.
-- It has both items' shuffle cycle picks in two profiles, with the later time when both were picked, and the last picks stay as they were, with the older item missing and with the newer one missing, in refresh pipeline tests.
-- It takes the copy's duration only when it has none, and one whole loudness result, the better one, for each pair of results tested, including when neither item has one, with the older item missing and with the newer one missing, in refresh pipeline tests.
-- Neither its duration nor its loudness is scanned again when either item had the finished scan, and the copy's thumbnail isn't taken, with the older item missing and with the newer one missing, in refresh pipeline tests.
-- When only the second listing has a copy, because its source's folder was missing, its source listed no media files, its folder was skipped, or its file was listed but not found, its original is kept and takes its place in the next refresh, in a refresh pipeline test of each.
-- A file or a new broken link that appears in the second listing but is gone when it's read holds only the waiting items of its type, for one refresh. A broken link that both passes find holds nothing back, even when it's a copy's file. Both are in refresh pipeline tests, and the ones with a link don't run on Windows.
-- Two moves raise the catalog's revision by one, through a refresh and in `MoveItems`, and a read longer than the progress interval publishes its progress partway, in a refresh pipeline test of each.
-- An item whose file is still there never matches, and one without a stored size can match a file of any size, in a refresh pipeline test of each.
-- A moved file whose write time changed isn't read a second time, in a refresh pipeline test.
+- A file renamed while the sources are listed, and seen in both places, isn't added, and the next refresh matches them, in refresh pipeline tests within a source and between sources.
+- A source whose folder is missing, or lists no media files, when it's listed again keeps its items, in a refresh pipeline test of each, and a refresh with nothing to remove lists each source once, in another.
+- A file that vanishes once it's listed, or a broken link, isn't added and holds nothing back, in a refresh pipeline test of each. The one for a link doesn't run on Windows.
+- After an item's name changes only its case on a case-sensitive disk, a new file of its size is added, in a refresh pipeline test that checks nothing where names ignore case.
+- Two moves raise the catalog's revision by one, and a moved file whose write time changed isn't read a second time, in a refresh pipeline test of each.
 - Only new files that could be a missing item are read, each once, in a refresh pipeline test that counts the reads.
-- The percent and counts follow the listing, the fingerprinting, and the second listing, in a refresh pipeline test, and the WebUI's line shows the new files alone while they're fingerprinted, in the WebUI's tests.
+- The percent and counts follow the listing, the fingerprinting, and the second listing, and a read longer than the progress interval publishes its progress partway, in a refresh pipeline test of each. The WebUI's line shows the new files alone while they're fingerprinted, in the WebUI's tests.
+- The note shows under Refresh sources automatically, in the spot check.
 - With nothing moved, matching adds no noticeable time to a refresh, in a measurement on a copy of the live catalog before and after the change.
 - The existing refresh pipeline tests pass, apart from what the report changes.
 - `dotnet test ReelRoulette.sln`, the system checks, and `npm run verify` pass.
 
 **Evidence**
 
-- `RefreshPipelineServiceMovedFilesTests.cs` has a test for each new behavior in Acceptance, in 55 tests with 132 cases. Three test hooks reproduce what happens partway through a refresh: one for the listing, one for the reading, and one that pauses an in-app delete before it removes its items.
-- Each new test was shown to fail without its code. The code was broken in 127 ways, all but one of them one at a time, and each failed at least one test. The first 86 were made before the second listing's known files and what a takeover keeps changed, and the other 41 cover those changes. Each of the 132 cases failed under at least one break. The one break that undoes two fixes together is for the unhashed file that isn't a copy after a case-only rename, since either fix alone protects it. The WebUI's line test fails without its change.
-- That check found that the disabled source's case of the test for sources that may be offline passed without the code it covers, since its folder listed no media files and that alone kept the item. Its folder now keeps another file, and the case fails when disabled sources are listed.
+- `RefreshPipelineServiceMovedFilesTests.cs` has 23 tests with 31 cases. Two test hooks, one for the listing and one for the reading, reproduce what happens partway through a refresh.
+- Each test was shown to fail without its code. The code was broken in 43 ways, one at a time, and each break failed at least one test. Each of the 31 cases failed under at least one break, and the WebUI's line test fails without its change.
+- At first, no test caught two items taking the same file, so the test of items with the same content now renames one of their files.
+- In the test of sources that may be offline, the disabled source's folder keeps another file. Without it, the case passed even when disabled sources were listed, since the folder listed no media files.
 - `SourceStage_CountsEachEnabledSource_ItsRenamesAndUnmatchedFiles_AndTheNewFilesItFingerprints` changed, as the report says, for the order and meaning of the progress, and it also deletes a file, so it covers the second listing. The sort key test calls `MoveItems` in place of `UpdateItemIdentity`, and the WebUI's line test expects the new files alone. No other test from before this milestone changed what it expects.
-- Measured on a copy of the live catalog whose folders, files, sizes, and fingerprints were replaced by those of made-up files, keeping which items share a folder or a size, on a local disk, for the source stage alone, with the code before this milestone and this milestone's code. Only the copy step was timed again after the second review's fixes:
-  - With nothing moved, over three alternating rounds of 10 runs each, the median was 296–311 ms before and 273–302 ms after, so matching adds no noticeable time.
-  - The 22,472-file folder moved to the empty source takes 4.3 s in each of 3 runs, with all 22,472 files counted as moved and nothing added or removed. An earlier set of 3 runs of the same code took 3.4–3.5 s.
-  - With every one of those originals gone and its copy already an item, as after a move between drives with a refresh in between, the copy step takes 5.5–5.9 s over 3 runs, in turn with 3 of the code before a takeover kept more than plays and the last played time, which took 4.9–5.6 s. It leaves the library's 49,693 items, and the next refresh changes nothing. These copies' fingerprints were ready, so none of their files was read.
-  - In the heaviest case, where only the copies have scans and both items of each pair were picked in all 5 profiles, it takes 10.2–10.8 s over 3 runs. Every item then had its copy's duration and loudness, and one pick in each profile with the later time.
-  - The move between sources and the copy step include the second listing. Alone, it adds 50–55 ms to the median, 22–30 ms of it the listing, in the two quieter of three rounds that list once and then twice, 10 warm runs each. In the first round, whose runs varied more, listing twice was 33 ms faster than once. On the network, it takes as long as the first listing, as the report says.
-  - Before review, with the first version of this code, the same folder moved within its source took 3.5 s in place of 15.5 min. This wasn't timed again, since a move within a source needs no second listing.
-- The made-up library's files are small and local, so the time to read moved files over the network stays unmeasured.
-- Where the work differs from the plan:
-  - After a source drops out of the second listing, the whole refresh waits, not only that source's items. It includes a source that listed no media files before and whose folder is now missing, since an empty new source is where files are moved to.
-  - While files are fingerprinted, the progress is published when it starts, at most every half second, and when it ends, as in the other stages, in place of every 25 files.
-  - An item whose fingerprint isn't ready can be a copy whatever its stored size, since that may be from when its file was half copied.
-  - Review found that a refresh during an in-app delete could give a kept file's place to the deleted item, that copies renamed or moved before the next refresh cost their originals, and that the second listing didn't protect moves between sources or copy takeovers. It also found paths that could hold changes back on every refresh.
-  - A second review found that the second listing ignored copies the first pass couldn't see, and that deleting a newer copy outside the app gave the older item its date added, dropped its shuffle cycle picks, and could have it scanned again. The Decisions record the fixes to what both reviews found.
+- The note has no test of its own, since it's fixed text.
+- Timed with the first version of this code, before its review, against the code before this milestone. Both used a copy of the live catalog with made-up files on a local disk, keeping which items share a folder or a size, for the source stage alone. The final code lists, reads, and saves as that version does, and its matching, though simpler, follows the same rules. It wasn't timed again.
+  - With nothing moved, over three alternating rounds of 10 runs each, the median went from 233–242 ms to 253–259 ms, 11–24 ms more in each round, so matching adds no noticeable time.
+  - The 22,472-file folder moved within its source takes 3.5 s in place of 15.5 min. Moved to the empty source, it takes 3.4 s. Each time, all 22,472 files counted as moved, and nothing was added or removed.
+- One difference from the plan: while files are fingerprinted, the progress is published when it starts, at most every half second, and when it ends, as in the other stages, in place of every 25 files.
 - `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln`, the system checks, `npm run verify`, and `check-milestones.ps1` pass.
-- Updated `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, the API's descriptions and the types generated from them, `CHANGELOG.md`, and the testing checklist. Catalog Write Speed no longer lists a moved item's writes.
+- Updated `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/domain-inventory.md`, the API's descriptions and the types generated from them, `CHANGELOG.md`, and the testing checklist. Catalog Write Speed no longer lists a moved item's writes.
 
 #### Release checks
 
@@ -437,6 +363,9 @@ Last milestone completed: M12v
 #### Not included
 
 - Moving every file out of a source, since its folder then lists no media files and its drive may only be offline. Importing an exported library can point a whole source at a new folder instead.
+- Keeping files' data when they move between drives while refreshes run, since a refresh can add the copies before their originals go.
+- Keeping an item's data when its file moves over another item's path, its content changes as it moves, or its fingerprint isn't ready.
+- Keeping an item's data when its file is in no enabled source, or its new source's folder is missing or lists no media files, when a refresh runs.
 - Skipping hidden and recycled files, and keeping the items in folders the server can't read, which is Server Robustness Findings.
 
 ## Planned Milestones
@@ -641,7 +570,6 @@ Last milestone completed: M12v
 - Apart from Don't record plays in this profile, only the recovery of a video that had played and the recheck after a `404` send `recordPlayback: false`.
 - Don't record plays in this profile skips `POST /api/record-playback` for a random pick and sends `recordPlayback: false` for a library play and a history step, so with every play recorded through `POST /api/record-playback`, its one check moves there.
 - A file Safari rejected at load still counted a play: one file's only recorded play was its failed attempt (measured).
-- When a refresh gives a missing item a copy's place, `LibraryCatalogSession.MoveItems` deletes the copy's row and keeps only its plays, last played time, shuffle cycle picks, earlier date added, and any finished or better scan (`TakeFromCopy`), and a resume position isn't among the marks in `UnmarkedSql` that keep a copy from being used. This milestone has to decide whether a copy's resume position moves to the item that takes its place, and which one stays when both have one.
 
 #### Acceptance
 
@@ -707,7 +635,6 @@ Last milestone completed: M12v
 - Extended Metadata stores a title only when it is edited, and an item without one shows its file's name.
 - Item Ratings stores a rating as 1 to 10 half stars, with no value for unrated.
 - XMP's `xmp:Rating` is a real number from −1 to 5, where 0 is unrated and −1 rejected; Matroska's RATING tag allows decimals from 0 to 5; and Windows' Rating property is a 1–99 percentage that it shows as whole stars (inferred).
-- When a refresh gives a missing item a copy's place, `LibraryCatalogSession.MoveItems` deletes the copy's row and keeps only its plays, last played time, shuffle cycle picks, earlier date added, and any finished or better scan (`TakeFromCopy`). Any rating or tag keeps a copy from being used (`UnmarkedSql`), so if a refresh imports them from files, a copy of a tagged or rated file is never used, and its original's item is removed. This milestone has to decide whether imported values count as marks, how to tell them from the user's own, and whether a copy's imported metadata moves to the item that takes its place.
 
 #### Acceptance
 
@@ -759,7 +686,6 @@ Last milestone completed: M12v
 #### Traps
 
 - The catalog keeps only a play count and last-played time per item, so there is no history to chart yet.
-- When a refresh gives a missing item a copy's place, `LibraryCatalogSession.MoveItems` deletes the copy's row and keeps only its plays, last played time, shuffle cycle picks, earlier date added, and any finished or better scan (`TakeFromCopy`). Playback history isn't among the marks in `UnmarkedSql` that keep a copy from being used, so the copy's history would refer to a deleted item. This milestone has to decide whether that history moves to the item that takes its place, in the same write.
 
 #### Acceptance
 
@@ -1068,8 +994,8 @@ Last milestone completed: M12v
 
 #### Traps
 
-- The source stage lists the sources a second time before it moves an item to another source, has one take a copy's place, or removes one, and stops at a source that drops out (`ListSourcesAgain` in `RefreshPipelineService.cs`). Both listings' walks are timed, each entry says which listing it's from, and a slow walk in either logs the warning.
-- Refresh writes to `last.log` only its warnings for a source whose folder lists no media files, for one that drops out of the second listing, and for new files and copies it couldn't read, and an error line with the exception of a run that fails; its progress, and how a run ended, reach the log otherwise only as `status=` lines relayed by connected WebUI clients, once per client, and not at all when none is connected.
+- The source stage lists the sources a second time before it removes anything (`ListSources` in `RefreshPipelineService.cs`). Both listings' walks are timed, each entry says which listing it's from, and a slow walk in either logs the warning.
+- Refresh writes to `last.log` only its warning for a source whose folder lists no media files and an error line with the exception of a run that fails; its progress, and how a run ended, reach the log otherwise only as `status=` lines relayed by connected WebUI clients, once per client, and not at all when none is connected.
 - On a 49,100-item library, a refresh run takes 3.5–6.5 min, the largest source's walk 8.5–15 s, and the file checks 3.4–4.6 min (measured).
 - Kestrel answers `408` only when a request's headers don't finish within 30 s (`RequestHeadersTimeout`) or its body arrives slower than 240 bytes a second after a 5 s grace (`MinRequestBodyDataRate`), in ASP.NET Core 10.0.12's source.
 - A body timeout makes a minimal API answer `408` without running its handler, so the request writes no line of its own, in ASP.NET Core 10.0.12's source.
@@ -1587,7 +1513,6 @@ Last milestone completed: M12v
 - Every event goes to every subscriber through one shared history of 512 events (`ServerStateService.cs`), so sending events per account needs a filter per subscriber.
 - Each profile's shuffle cycle is in the catalog, keyed by its profile's id (`profile_picks` and `profile_recent_picks`), so it moves to an account with its profile.
 - Account Store keeps accounts out of `library.db`, so catalog export carries no PIN hashes and import doesn't replace accounts.
-- When a refresh gives a missing item a copy's place, `LibraryCatalogSession.MoveItems` deletes the copy's row and keeps only its plays, last played time, shuffle cycle picks, earlier date added, and any finished or better scan (`TakeFromCopy`), and only a favorite, a blacklist mark, a rating, or a tag keeps a copy from being used (`UnmarkedSql`). Once those are kept per account, this milestone has to decide whether any account's mark keeps a copy as its own item, and how each account's plays and last played time are combined.
 
 #### Acceptance
 
@@ -1695,7 +1620,7 @@ Last milestone completed: M12v
   - The walk (`EnumerateMediaFiles`) returns only paths and reads no size or write time.
   - Unreadable folder: a subfolder with permissions `000` makes the walk throw `UnauthorizedAccessException` (measured), and nothing catches it, so every refresh fails at "Refreshing sources failed." and no later stage runs for any source.
   - Setting `IgnoreInaccessible = true` alone would make the unreadable folder's items look missing, so refresh would remove them.
-  - Unreadable folder: the source stage can list the sources twice, and it can move a missing item to another source or have it take a copy's place, not only remove it. So items under a folder that can't be read in either listing must stay out of matching as well as removal. Until then, a folder that can't be read only in the second listing makes its source drop out, which holds every such change in that refresh.
+  - Unreadable folder: the source stage can list the sources twice, and it can move a missing item to another source, not only remove it. So items under a folder that can't be read in either listing must stay out of matching as well as removal. Until then, a folder that can't be read only in the second listing also fails the refresh, before it saves anything.
   - The tests also run on Windows in CI, where a folder can't be made unreadable with Unix permissions (inferred).
   - Hidden and recycled files: the walk and source import (`Directory.GetFiles` in `LibraryOperationsService.cs`) skip no folders. A walk returned `._d.mp4`, `.hidden/b.mp4`, `#recycle/c.mp4`, and `a.mp4` (measured).
   - A file deleted through the app, or on a NAS whose recycle bin is on, can come back from `#recycle` as a new or moved item, and an AppleDouble `._` file becomes a video that can't play (inferred).
@@ -2009,7 +1934,6 @@ Last milestone completed: M12v
 - `BuildOrderBy` sorts the other modes by `COALESCE({column}, 0)` and then the name key, which puts items without a value first ascending and last descending (measured).
 - Item Ratings gives the 2→3 step its own index SQL, and Rating Filter and Sort puts its sort indexes in their own constant, so this step's indexes go in theirs.
 - Library Profiles has the item events carry each item's `sourceId`, so a profile can leave out items in sources it hides.
-- When a refresh gives a missing item a copy's place, `LibraryCatalogSession.MoveItems` deletes the copy's row and keeps only its plays, last played time, shuffle cycle picks, earlier date added, and any finished or better scan (`TakeFromCopy`). Only a favorite, a blacklist mark, a rating, or a tag keeps a copy from being used (`UnmarkedSql`), so a copy's edited metadata would be lost. This milestone has to decide whether edited metadata also keeps a copy as its own item or moves to the item that takes its place.
 
 **Acceptance**
 

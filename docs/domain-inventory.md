@@ -83,16 +83,14 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`
   - unified refresh pipeline stage execution (including `nameSortKeys`, which fills missing name sort keys and recomputes every key after a key version change, and `fingerprintScan` for per-file SHA-256 backfill).
   - Each stage writes its own catalog columns as work finishes, and the source stage gives every file it adds the time the stage started as its date added.
-  - The source stage lists every source, matches files moved within a source or between sources so their items keep their data, then missing items with unmarked copies whose place they take, with what each would lose with its row, and only then saves moves, adds, and removes. It lists the sources again before it moves an item to another source, has one take a copy's place, or removes one, and it leaves out the items `ItemsBeingDeleted` holds.
+  - The source stage lists every source, matches files moved within a source or between sources so their items keep their data, and only then saves moves, adds, and removes. It lists the sources again before it removes anything.
   - Thumbnail reuse trusts the revision stored on the item and does not walk unchanged source files.
   - The stage writes that item's revision, width, and height as the item finishes, and a completed stage deletes a JPEG whose item is not in the catalog.
   - There is no thumbnail file-count or byte cap.
   - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap.
   - Overlap guards, status snapshots, duration/loudness scans (loudness one video at a time, with each result's loudness analysis version), server-scheduled **auto-refresh**, and **list-query thumbnail metadata enrichment** at serve time stay here.
-- `src/core/ReelRoulette.Server/Services/ItemsBeingDeleted.cs`
-  - the items whose files the app is deleting, which `LibraryOperationsService` registers on the shared `LibraryCatalogHost` and the refresh leaves out.
 - `src/core/ReelRoulette.Server/Services/MovedFileMatching.cs`
-  - the one rule that pairs a refresh's missing items with the files they moved to, within a source and between sources, or with their copies, the one lookup of items and files by type and size, and what the refresh reads of a file it found.
+  - the one rule that pairs a refresh's missing items with the files they moved to, within a source and between sources, the one rule for which items a file could be by type and size, and what the refresh reads of a file it found.
 - `src/core/ReelRoulette.Server/Services/ServerStateService.cs`
   - revisioned event publication, replay/resync behavior, state projection support.
 - `src/core/ReelRoulette.Server/Services/LibraryPresetService.cs`

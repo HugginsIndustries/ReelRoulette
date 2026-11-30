@@ -27,9 +27,6 @@ public sealed class LibraryCatalogHost
     /// <summary>The server's data folder, which holds <c>library.db</c>.</summary>
     public string DataDirectory { get; }
 
-    /// <summary>The items the app is deleting, which the refresh leaves alone.</summary>
-    public ItemsBeingDeleted ItemsBeingDeleted { get; } = new();
-
     /// <summary>Set when this open migrated the catalog from an older schema version, for <c>last.log</c>.</summary>
     public string? MigrationMessage { get; private init; }
 

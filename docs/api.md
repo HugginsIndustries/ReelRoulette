@@ -647,7 +647,7 @@ Reconnect/resync behavior:
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
   - The source stage adds, removes, moves, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
   - In that last case, `last.log` gets a warning naming the folder, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
-  - The list starts empty with each run and covers only the stage's first listing. When a source drops out of the second one, what's held back counts as unmatched instead, and `last.log` gets one warning naming its folder.
+  - The list starts empty with each run and covers only the stage's first listing. The items kept after the second one count as unmatched instead.
 - The loudness stage measures each video's integrated loudness and true peak with ffmpeg's `ebur128` filter, one video at a time, so a scan over a network share leaves room for playback from it.
   - A value the scan doesn't measure is stored as none, and a track it measures as digital silence, at the −70 LUFS floor with a `-inf` peak, counts as no audio, the same as a file without an audio track, in the audio filter, the library stats, and the baseline.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.
@@ -679,14 +679,12 @@ Reconnect/resync behavior:
   - `stages`, one object per stage, `sourceRefresh`, `nameSortKeys`, `fingerprintScan`, `durationScan`, `loudnessScan`, and `thumbnailGeneration`, each with its `percent` and `isComplete` and the counts below, as plain numbers with no wording, which the WebUI words. Every run starts them at 0.
 - The source stage lists every enabled source, matches missing files with new ones, within a source and between sources, and only then saves what changed.
   - It counts `source`, the source it is listing from 1, or the last one once it has listed them all, of `sourceCount`, and its percent follows them.
-  - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. Copies it has to read again are counted the same way after the new files, from 0 again. The counts stay at N of N until it lists the sources again or the stage ends.
-  - Before it moves an item to another source, has one take a copy's place, or removes one, it lists the sources again, and `source` and the percent start again.
+  - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. The counts stay at N of N until it lists the sources again or the stage ends.
+  - Before it removes anything, it lists the sources again, and `source` and the percent start again.
   - It counts `added`, `removed`, `renamed`, and `moved`, which counts a file moved between sources, and `unmatched`, what's left for the next refresh:
-    - missing files kept because a new file or an unreadable copy might be them, because a new file has their type and size but other content, which is added, or because another item took a file with their content,
-    - missing files whose own path was listed again, or that a file could be which the second listing has and the first pass didn't use,
-    - new files left out because they couldn't be read, might be files that were just moved, or wait with an item they matched,
-    - and, when a source drops out of the second listing, every move between sources, copy takeover, and removal it holds back.
-  - A missing file with a ready fingerprint that no new file matches takes the place of an item with the same content whose file this refresh listed, unless that item has a tag, a favorite or blacklist mark, or a rating. It counts as moved, or as renamed in the same folder, and the item it replaces isn't counted as removed. It keeps its own data, and takes from the copy its plays, the later last played time, the earlier date added, its shuffle cycle picks, and any duration it lacks or better loudness result, but not its thumbnail.
+    - missing files kept because an unmatched new file could be them by type and size, even one with other content, which is added,
+    - missing files kept because, when the sources were listed again, a file that could be them had appeared, or their source's folder was missing or listed no media files,
+    - and new files left out because they couldn't be read or might be files that were just moved.
 - The other stages count `processed` of `total` in the phase they're in, with `percent` following that count:
   - `nameSortKeys` counts the files whose key it writes.
   - `fingerprintScan` has `phase` `checking`, over every file, then `hashing`, over the files to hash, starting again at 0, and counts `changed`, files hashed again because their size or write time changed, apart from new files, and `failed` hashes.

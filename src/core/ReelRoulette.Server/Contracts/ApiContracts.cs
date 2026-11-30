@@ -922,7 +922,7 @@ public sealed class RefreshStatusSnapshot
     public RefreshStages Stages { get; set; } = new();
     /// <summary>
     /// The sources this run kept because their folder listed no media files, in the source stage's first listing, while
-    /// the library held items from them. What a source that drops out of the second one holds back counts as unmatched.
+    /// the library held items from them. The items kept after the second one count as unmatched.
     /// </summary>
     public List<RefreshKeptSource> KeptSources { get; set; } = [];
 }
@@ -962,8 +962,7 @@ public sealed record RefreshSourceStage : RefreshStageProgress
     public int SourceCount { get; set; }
     /// <summary>
     /// Every source's new files fingerprinted so far, of <see cref="NewFilesToFingerprint"/>, the ones that could be
-    /// missing files moved or renamed, then the same for copies it reads again. Both stay at the last count until the
-    /// sources are listed again or the stage ends.
+    /// missing files moved or renamed. Both stay at the last count until the sources are listed again or the stage ends.
     /// </summary>
     public int NewFilesFingerprinted { get; set; }
     public int NewFilesToFingerprint { get; set; }
@@ -972,11 +971,10 @@ public sealed record RefreshSourceStage : RefreshStageProgress
     public int Renamed { get; set; }
     public int Moved { get; set; }
     /// <summary>
-    /// Files left for the next refresh: missing files kept because a new file or an unreadable copy might be them, a
-    /// new file, which is added, has their type and size but other content, another item took a file with their content,
-    /// or the second listing has their own path or a file that appeared and could be them. Also new files left out because
-    /// they couldn't be read, might be files that were just moved, or wait with an item they matched. When a source drops
-    /// out of the second listing, every move between sources, copy takeover, and removal it holds back counts too.
+    /// Files left for the next refresh. They are missing files kept because an unmatched new file could be them by type
+    /// and size, even one with other content, which is added, or because, when the sources were listed again, a file that
+    /// could be them had appeared, or their source's folder was missing or listed no media files. They are also new files
+    /// left out because they couldn't be read or might be files that were just moved.
     /// </summary>
     public int Unmatched { get; set; }
 }

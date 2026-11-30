@@ -3255,7 +3255,7 @@ export interface components {
             /** @description True when the run had videos to scan for their duration, and ffprobe wasn't found. */
             ffprobeNotFound: boolean;
             stages: components["schemas"]["RefreshStages"];
-            /** @description The sources this run kept because their folder listed no media files while the library held items from them, such as a drive or share that isn't mounted. It covers only the source stage's first listing: what a source that drops out of the second one holds back counts as unmatched instead. Empty when the run kept none, and cleared when the next run starts. */
+            /** @description The sources this run kept because their folder listed no media files while the library held items from them, such as a drive or share that isn't mounted. It covers only the source stage's first listing: the items kept after the second one count as unmatched instead. Empty when the run kept none, and cleared when the next run starts. */
             keptSources: components["schemas"]["RefreshKeptSource"][];
         };
         /** @description Each stage's progress and counts, in the order the stages run. Every run starts them at 0. */
@@ -3267,7 +3267,7 @@ export interface components {
             loudnessScan: components["schemas"]["RefreshMediaScanStage"];
             thumbnailGeneration: components["schemas"]["RefreshThumbnailStage"];
         };
-        /** @description The source stage lists every enabled source's folder, fingerprints the new files that could be missing files moved or renamed, within a source or between sources, and only then saves what changed. A missing file with a ready fingerprint that no new file matches takes the place of an item with the same content whose file this refresh listed, unless that item has a tag, a favorite or blacklist mark, or a rating, and counts as moved, or as renamed in the same folder. It lists the sources again before it moves an item to another source, has one take a copy's place, or removes one. Its percent follows the sources it lists, then starts again at 0 for the new files it fingerprints, for the copies it reads again, and for the sources it lists again. */
+        /** @description The source stage lists every enabled source's folder, fingerprints the new files that could be missing files moved or renamed, within a source or between sources, and only then saves what changed. It lists the sources again before it removes anything. Its percent follows the sources it lists, then starts again at 0 for the new files it fingerprints and for the sources it lists again. */
         RefreshSourceStage: {
             /** Format: int32 */
             percent: number;
@@ -3284,12 +3284,12 @@ export interface components {
             sourceCount: number;
             /**
              * Format: int32
-             * @description How many of every source's new files the stage has fingerprinted, then of the copies it reads again, counted from 0 again. It's 0 until it fingerprints some, stays at the last count afterwards, and is 0 again once the stage lists the sources again or ends.
+             * @description How many of every source's new files the stage has fingerprinted. It's 0 until it fingerprints some, stays at the last count afterwards, and is 0 again once the stage lists the sources again or ends.
              */
             newFilesFingerprinted: number;
             /**
              * Format: int32
-             * @description How many of every source's new files the stage fingerprints, then of the copies it reads again. It's 0 until it fingerprints some, and again once the stage lists the sources again or ends.
+             * @description How many of every source's new files the stage fingerprints. It's 0 until it fingerprints some, and again once the stage lists the sources again or ends.
              */
             newFilesToFingerprint: number;
             /** Format: int32 */
@@ -3302,7 +3302,7 @@ export interface components {
             moved: number;
             /**
              * Format: int32
-             * @description Files left for the next refresh. They are missing files kept because a new file or an unreadable copy might be them, because a new file has their type and size but other content, which is added, because another item took a file with their content, or because the second listing has their own path or a file that appeared and could be them. They are also new files left out because they couldn't be read, might be files that were just moved, or wait with an item they matched. When a source drops out of the second listing, they include every move between sources, copy takeover, and removal held back.
+             * @description Files left for the next refresh. They are missing files kept because an unmatched new file could be them by type and size, even one with other content, which is added, or because, when the sources were listed again, a file that could be them had appeared, or their source's folder was missing or listed no media files. They are also new files left out because they couldn't be read or might be files that were just moved.
              */
             unmatched: number;
         };

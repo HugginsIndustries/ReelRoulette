@@ -168,6 +168,7 @@ export function RefreshCard({ cardRef }: { cardRef: CardRef }) {
         <CheckSetting id="admin-refresh-auto" checked={values.autoRefresh} onChange={(autoRefresh) => edit({ autoRefresh })}>
           Refresh sources automatically
         </CheckSetting>
+        <p class="setting-hint">Turn this off while moving files around.</p>
       </div>
       <NumberSetting
         id="admin-refresh-interval"

@@ -1882,11 +1882,6 @@ public sealed class LibraryCatalogSession
     /// Points each item at the file a refresh matched it with, in one write: its source, path, and name, and that file's
     /// size and write time. Each move is saved only while its new source is still in the catalog, checked in the same
     /// statement, so a source removed while the refresh runs gets no item. Returns the ids of the items it moved.
-    /// <para>
-    /// A move that takes a copy's place is saved only while the copy is still an item without marks of its own
-    /// (see <see cref="ReadUnmarkedItemIds"/>), checked in that statement too. The item keeps its own values, and before
-    /// the copy's row is removed, it gets from it (see <see cref="TakeFromCopy"/>) what would be lost with it.
-    /// </para>
     /// </summary>
     public IReadOnlySet<string> MoveItems(IReadOnlyList<CatalogItemMove> moves)
     {
@@ -1900,17 +1895,15 @@ public sealed class LibraryCatalogSession
                 if (LibraryCatalogStore.Execute(
                     connection,
                     transaction,
-                    $"""
+                    """
                     UPDATE items
                     SET source_id = $source, full_path = $full, full_path_fold = $fullFold,
                         relative_path = $relative, relative_path_fold = $relativeFold,
                         file_name = $file, file_name_fold = $fileFold, file_name_sort_key = $fileKey,
                         file_size_bytes = $size, last_write_time_utc = $write
-                    WHERE id = $id AND EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE)
-                      AND ($copy IS NULL OR EXISTS (SELECT 1 FROM items AS copy WHERE copy.id = $copy AND {UnmarkedSql("copy")}));
+                    WHERE id = $id AND EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE);
                     """,
                     ("$id", move.ItemId),
-                    ("$copy", (object?)move.Copy?.ItemId ?? DBNull.Value),
                     ("$source", move.SourceId),
                     ("$full", move.FullPath),
                     ("$fullFold", LibraryCatalogStore.Fold(move.FullPath)),
@@ -1920,16 +1913,9 @@ public sealed class LibraryCatalogSession
                     ("$fileFold", LibraryCatalogStore.Fold(move.FileName)),
                     ("$fileKey", LibraryCatalogNameSortKey.Compute(move.FileName)),
                     ("$size", move.FileSizeBytes),
-                    ("$write", move.LastWriteTimeUtc.ToUniversalTime().Ticks)) == 0)
+                    ("$write", move.LastWriteTimeUtc.ToUniversalTime().Ticks)) > 0)
                 {
-                    continue;
-                }
-
-                moved.Add(move.ItemId);
-                if (move.Copy is { } copy)
-                {
-                    TakeFromCopy(connection, transaction, move.ItemId, copy);
-                    DeleteItemRows(connection, transaction, [copy.ItemId]);
+                    moved.Add(move.ItemId);
                 }
             }
 
@@ -1937,94 +1923,6 @@ public sealed class LibraryCatalogSession
         });
         return moved;
     }
-
-    /// <summary>
-    /// Gives an item what a copy whose place it takes has: its plays added to the item's, the later last played time, the
-    /// earlier date added, its picks in each profile's shuffle cycle, with the later time of a pick both have, and the
-    /// scans the item takes. Thumbnails go with the item's id, and the last picks stay as deleting an item leaves them.
-    /// </summary>
-    private static void TakeFromCopy(SqliteConnection connection, SqliteTransaction transaction, string itemId, CatalogTakenCopy copy)
-    {
-        (string, object)[] ids = [("$id", itemId), ("$copy", copy.ItemId)];
-
-        // SQLite's MIN and MAX of two values are null when either is, so a time only one of them has is kept.
-        LibraryCatalogStore.Execute(
-            connection,
-            transaction,
-            """
-            UPDATE items
-            SET play_count = items.play_count + copy.play_count,
-                last_played_utc = COALESCE(MAX(items.last_played_utc, copy.last_played_utc), items.last_played_utc, copy.last_played_utc),
-                date_added_utc = COALESCE(MIN(items.date_added_utc, copy.date_added_utc), items.date_added_utc, copy.date_added_utc)
-            FROM (SELECT play_count, last_played_utc, date_added_utc FROM items WHERE id = $copy) AS copy
-            WHERE items.id = $id;
-            """,
-            ids);
-
-        // Naming the profiles too finds the picks by their key.
-        LibraryCatalogStore.Execute(
-            connection,
-            transaction,
-            """
-            INSERT INTO profile_picks (profile_id, item_id, picked_utc)
-            SELECT profile_id, $id, picked_utc
-            FROM profile_picks
-            WHERE profile_id IN (SELECT id FROM profiles) AND item_id = $copy
-            ON CONFLICT (profile_id, item_id) DO UPDATE SET picked_utc = MAX(picked_utc, excluded.picked_utc);
-            """,
-            ids);
-
-        if (copy.TakesDuration)
-        {
-            LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                "UPDATE items SET duration_ticks = (SELECT duration_ticks FROM items WHERE id = $copy) WHERE id = $id;",
-                ids);
-        }
-
-        if (copy.TakesLoudness)
-        {
-            LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                """
-                UPDATE items
-                SET (has_audio, integrated_loudness, peak_db, loudness_error, loudness_analysis_version) =
-                    (SELECT has_audio, integrated_loudness, peak_db, loudness_error, loudness_analysis_version FROM items WHERE id = $copy)
-                WHERE id = $id;
-                """,
-                ids);
-        }
-    }
-
-    /// <summary>
-    /// The ids, of these, of the items the user hasn't marked: without tags, a favorite or blacklist mark, or a rating.
-    /// </summary>
-    public IReadOnlySet<string> ReadUnmarkedItemIds(IReadOnlyList<string> ids)
-    {
-        var unmarked = new HashSet<string>(StringComparer.Ordinal);
-        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
-        ForEachIdChunk(
-            connection,
-            transaction: null,
-            DistinctIds(ids),
-            $"SELECT id FROM items WHERE id IN ({{0}}) AND {UnmarkedSql("items")};",
-            command =>
-            {
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
-                {
-                    unmarked.Add(reader.GetString(0));
-                }
-            });
-        return unmarked;
-    }
-
-    /// <summary>Whether a row of the items table, named <paramref name="item"/> in the query, is one the user hasn't marked.</summary>
-    private static string UnmarkedSql(string item) =>
-        $"{item}.is_favorite = 0 AND {item}.is_blacklisted = 0 AND {item}.rating IS NULL " +
-        $"AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item_tags.item_id = {item}.id)";
 
     public bool DeleteItem(string id)
     {
@@ -4139,10 +4037,7 @@ public sealed class CatalogRefreshItem
     public bool HasReadyFingerprint => FingerprintStatus == 1 && !string.IsNullOrWhiteSpace(Fingerprint);
 }
 
-/// <summary>
-/// An item a refresh matched with a file, and what its row takes from that file. <c>Copy</c> is the item that has the
-/// file already, whose place this one takes, or null for a new file.
-/// </summary>
+/// <summary>An item a refresh matched with a file, and what its row takes from that file.</summary>
 public sealed record CatalogItemMove(
     string ItemId,
     string SourceId,
@@ -4150,14 +4045,7 @@ public sealed record CatalogItemMove(
     string RelativePath,
     string FileName,
     long FileSizeBytes,
-    DateTime LastWriteTimeUtc,
-    CatalogTakenCopy? Copy = null);
-
-/// <summary>
-/// A copy whose place an item takes, and whether the item also takes its duration and its loudness scan, each as a whole.
-/// The refresh decides that by what its stages need to scan.
-/// </summary>
-public sealed record CatalogTakenCopy(string ItemId, bool TakesDuration, bool TakesLoudness);
+    DateTime LastWriteTimeUtc);
 
 public sealed class CatalogAutoTagAssignment
 {
