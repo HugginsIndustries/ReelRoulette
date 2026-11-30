@@ -145,66 +145,35 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 
 Last milestone completed: M12w
 
-### M12t - Testing Suite Overhaul
+### M12t - Testing Suite Removal
 
 - **Status**: ⏳ Planned
-- **Goal**: The testing suite produces clear results that match the WebUI's connection and status handling.
-- **Depends on**: WebUI Notifications, Server Shutdown Fixes, and WebUI Admin Section.
+- **Goal**: Admin's Testing suite and everything behind it are gone, since automated tests cover the kinds of failure it simulated.
 
-#### Slices
+#### Scope
 
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Report | ⏳ Planned | A report of what the WebUI shows, and how SSE disconnect closes and reconnects, for each scenario run several times against a running server. |
-| Scenarios | ⏳ Planned | The scenarios redesigned against current WebUI behavior, each with its expected WebUI message, checked as part of the suite. |
+- The Testing suite card leaves admin, with its place in the layout, its state and requests, its scenario list, and the tests that only cover it.
+- `GET /control/testing`, `POST /control/testing/update`, and `POST /control/testing/reset` go, with `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, and the generated WebUI types.
+- The server's fault checks go too: the API unavailable middleware, and the checks in `/api/version`, `/api/capabilities`, plays, media, and the event stream, with the parameters and tests that only serve them.
+- The admin layout keeps its other cards' default order and sizes, and a layout saved on a device still loads with its other cards as they were arranged.
+- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` no longer describe it.
+- `CHANGELOG.md`: the unreleased admin section bullet no longer lists the Testing suite. A short Removed bullet says that testing mode and its fault scenarios, which the Operator page had, are gone.
+- Other planned entries lose what this makes false: Auth Cutover for API and Admin's Traps about `OperatorTestingService` and `/control/testing/reset`, and the testing mode's exemption list in Server and WebUI Cleanup's Server helpers slice, in its Scope, Traps, and Acceptance.
 
-#### Report slice
+#### Traps
 
-**Scope**
+- The Testing suite is one of the cards a device's saved layout (`admin.layout`) can name, and it's the last one in the default order.
+- The server tests and the WebUI's admin tests that build the app with `OperatorTestingService` or answer `/control/testing` need only that setup removed, not their own checks.
+- The SSE disconnect scenario checked its flag only as an event stream opened, so it never closed one that was already open.
+- Server and WebUI Cleanup removes the compatibility check that two of the scenarios exercised. The check and its tests stay until then.
 
-- With a running server, which needs the user's approval to start, run each scenario against the WebUI several times.
-- Report what the WebUI shows and how SSE disconnect closes and reconnects on each run, so the redesign starts from measured behavior.
+#### Acceptance
 
-**Traps**
-
-- The suite predates the current client connection and status handling and no longer produces clear results.
-- With the API unavailable, the WebUI shows "library load failed: HTTP 503" only briefly before settling on "SSE reconnecting..." (measured before promotion).
-- WebUI Notifications replaces "SSE reconnecting..." with the indicator's Reconnecting…, and the library keeps its load failure in its body.
-- SSE disconnect behaves inconsistently and may need redesigning (measured before promotion).
-- The testing suite has five scenario flags: API version mismatch, capability mismatch, API unavailable, missing media, and SSE disconnect.
-
-**Acceptance**
-
-- The report of each scenario's behavior on a running server, naming what the WebUI shows and how SSE disconnect closes and reconnects on each run, is written before the Scenarios slice starts.
-
-#### Scenarios slice
-
-**Scope**
-
-- Redesign the scenarios against current WebUI behavior, define the expected WebUI message for each, and verify the WebUI's behavior as part of the suite.
-- The suite runs from the admin section.
-- Each scenario shows its expected message under it, labeled "Expected message:": the lasting state the player's indicator shows, or the popup the WebUI sends. The messages come from WebUI Notifications' per-event messages.
-- If the redesign changes the scenarios the testing routes under `/control` take, that is a contract change that doesn't only add, and OpenAPI and the admin section change together.
-- The API version mismatch and capability mismatch scenarios go, with their flags in the testing contract and the server's handling of them in `ServerHostComposition.cs` and `OperatorTestingService.cs`, since Server and WebUI Cleanup removes the WebUI's compatibility check they exercise. The suite keeps API unavailable, missing media, and SSE disconnect.
-- The testing suite's names that still say Operator become plain testing names, since the Operator page is gone: `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, the OpenAPI descriptions of the testing routes that say "operator", the generated WebUI types, and their tests. That is a contract change too, made with the routes' other changes.
-
-**Traps**
-
-- Server Shutdown Fixes changed how event streams close.
-- The WebUI doesn't call the testing routes under `/control`, and the Operator page is retired by then, so the admin section, which ships in the same build, is their only caller.
-
-**Acceptance**
-
-- Each scenario lists the expected WebUI message, and the WebUI shows it while the scenario is active, in automated tests that each scenario's simulated server responses make the WebUI show its expected message.
-- SSE disconnect behaves the same way on every run, in automated tests that it closes and reconnects the same way on repeated runs.
-- Running and resetting each scenario leaves the WebUI connected and working, in automated tests that each scenario sets and resets the server state it describes.
-- The testing routes take only the three remaining scenarios, in contract tests of their new shape.
-- No testing suite type, schema, or service is named after the Operator, checked by searching `src/` and `shared/` for "OperatorTesting".
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass, and one quick spot check of one scenario.
-
-#### Release checks
-
-- Manual: Every testing suite scenario shows its expected WebUI message, and resetting it leaves the WebUI connected.
+- A saved layout that names the Testing suite still loads, with its other cards as they were arranged and sized, in an admin layout test.
+- The WebUI's tests for Reconnecting…, missing files, and an incompatible server still pass unchanged.
+- The server's tests for plays, media, the event stream, and `/api/version` pass, changed only where they set up the testing suite or tested its faults.
+- Nothing in `src/`, `shared/`, or the current-state docs names the testing suite, its routes, or its service, checked by searching.
+- `dotnet test ReelRoulette.sln`, the system checks, and `npm run verify` pass, and a quick spot check shows admin without the card.
 
 ## Planned Milestones
 
