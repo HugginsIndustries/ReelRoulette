@@ -330,7 +330,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the Tags section's categories, each with the shared category header and its match mode select, named for its category.
     - Clear all filters in the footer, disabled while the filter is the default one, and while Apply is saving, saying why.
   - Basic Filters end with Only unrated, its icon after its label, and Min Rating, the label with the star control beside it, which wrap under the label on a narrow screen.
-  - The durations, the new preset name, the Favorites and Blacklisted pair, and the Only unrated and Min Rating pair, marked on the checkbox and not the stars, use the field validation pattern.
+  - The sources, the durations, the Custom range dates, the new preset name, the Favorites and Blacklisted pair, and the Only unrated and Min Rating pair, marked on the checkbox and not the stars, use the field validation pattern.
   - Choose Preset is followed by its Load and Update icon buttons, named "Load Default" and "Update Default" on Default.
   - Apply, Add Preset, and Update are held buttons, Add Preset and Update icon buttons with a red dot in place of the badge while held, and Add Preset is disabled while the new preset name is empty or taken.
   - Edit Preset renders after the dialog, not inside it, so the dialog's own styles apply, with Show in under its name.
