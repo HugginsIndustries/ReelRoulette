@@ -195,6 +195,7 @@ Last milestone completed: M12w
 - A search of `src/`, `shared/`, and the current-state docs finds the suite only in the new admin layout test, which needs the saved card's name.
 - Beyond the Scope, `README.md` no longer lists testing among the control routes, Auth Cutover for API and Admin's Scope and Acceptance no longer name testing routes, and the changelog's Operator page bullet no longer says admin does all the page did.
 - `dotnet build ReelRoulette.sln` (no warnings), `dotnet test ReelRoulette.sln` (1,020 core and 35 server app tests), the system checks, `npm run verify` (3,211 tests), `verify-web-deploy.ps1`, and `check-milestones.ps1` pass.
+- The user's spot check on main after `2413b501` passed: admin looked right without the card.
 
 ## Planned Milestones
 
