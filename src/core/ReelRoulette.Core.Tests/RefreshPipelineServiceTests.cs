@@ -12,7 +12,7 @@ using Xunit;
 
 namespace ReelRoulette.Core.Tests;
 
-public sealed class RefreshPipelineServiceTests
+public sealed partial class RefreshPipelineServiceTests
 {
     [Fact]
     public async Task TryStartManual_ShouldRejectOverlapWithConflictSemantics()
@@ -1093,7 +1093,8 @@ public sealed class RefreshPipelineServiceTests
         Directory.CreateDirectory(rootB);
         Directory.CreateDirectory(rootOff);
 
-        // In a, a file renamed on disk; in b, a missing file whose same-sized new neighbor has other content.
+        // In a, a file renamed on disk; in b, a missing file whose same-sized new neighbor has other content, and a
+        // missing file that no new file could be.
         var oldName = Path.Combine(rootA, "clip.mp4");
         await File.WriteAllTextAsync(oldName, "renamed-content");
         var renamedFingerprint = ComputeSha256(oldName);
@@ -1118,21 +1119,29 @@ public sealed class RefreshPipelineServiceTests
                 {
                     SourceId = "src-b", RelativePath = "gone.mp4", FileName = "gone.mp4",
                     Fingerprint = goneFingerprint, FingerprintStatus = 1, FileSizeBytes = "gone-content".Length
+                },
+                new SeedItem("deleted", Path.Combine(rootB, "deleted.mp4"))
+                {
+                    SourceId = "src-b", RelativePath = "deleted.mp4", FileName = "deleted.mp4",
+                    Fingerprint = new string('0', 64), FingerprintStatus = 1, FileSizeBytes = 1
                 }
             ]);
 
         var state = new ServerStateService();
         var service = CreateService(state, scope.RootPath);
+        var now = DateTimeOffset.UtcNow;
+        service.SetProgressClock(() => now);
         Assert.True(service.TryStartManual().Accepted);
         var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
 
         var source = final.Stages.SourceRefresh;
         Assert.Equal(
-            (2, 2, 1, 0, 1, 0, 1, 0, 0),
+            (2, 2, 1, 1, 1, 0, 1, 0, 0),
             (source.Source, source.SourceCount, source.Added, source.Removed, source.Renamed, source.Moved, source.Unmatched,
                 source.NewFilesFingerprinted, source.NewFilesToFingerprint));
 
-        // Each source starts at the share of sources before it, and moves on as it fingerprints its new files.
+        // Each source it lists starts at the share of sources before it. Then come every source's new files that could
+        // be a missing item, starting again at 0, and the sources again before it removes anything.
         var progress = state.GetReplayAfter(0).Events
             .Select(e => e.Payload)
             .OfType<RefreshStatusChangedPayload>()
@@ -1141,7 +1150,7 @@ public sealed class RefreshPipelineServiceTests
             .Select(stage => (stage.Source, stage.NewFilesFingerprinted, stage.NewFilesToFingerprint, stage.Percent))
             .ToList();
         Assert.Equal(
-            [(0, 0, 0, 0), (1, 0, 0, 0), (1, 1, 1, 50), (1, 0, 0, 50), (2, 0, 0, 50), (2, 1, 1, 100), (2, 0, 0, 100)],
+            [(0, 0, 0, 0), (1, 0, 0, 0), (2, 0, 0, 50), (2, 0, 2, 0), (2, 2, 2, 100), (1, 0, 0, 0), (2, 0, 0, 50)],
             progress);
     }
 

@@ -44,6 +44,8 @@ public sealed class LibraryOperationsService
     private readonly ServerLogService _serverLog;
     private readonly ILogger<LibraryOperationsService> _logger;
     private readonly LibraryCatalogHost _catalog;
+    private Task? _itemRemovalHold;
+    private readonly TaskCompletionSource _itemRemovalEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public LibraryOperationsService(
         LibraryCatalogHost catalog,
@@ -744,7 +746,8 @@ public sealed class LibraryOperationsService
 
     /// <summary>
     /// Deletes each item's file from disk outside the operations lock, since a share can be slow, and then removes the
-    /// items whose files it deleted in one write. A file that isn't on disk, or whose delete throws, is a failure
+    /// items whose files it deleted in one write. The items are registered in <see cref="ItemsBeingDeleted"/> meanwhile,
+    /// so a refresh that finds a file gone leaves its item alone. A file that isn't on disk, or whose delete throws, is a failure
     /// with that exception, or none for a missing file, and its item stays. It writes one <c>last.log</c> line, named
     /// <paramref name="action"/>, with the counts and the time since <paramref name="stopwatch"/> started, and when
     /// some files stay, a warning with how many were missing and the errors' types, both without paths.
@@ -753,31 +756,41 @@ public sealed class LibraryOperationsService
     {
         var deleted = new List<CatalogStoredItem>();
         var failures = new List<(CatalogStoredItem Item, Exception? Error)>();
-        foreach (var item in items)
-        {
-            try
-            {
-                if (!File.Exists(item.FullPath))
-                {
-                    failures.Add((item, null));
-                    continue;
-                }
-
-                File.Delete(item.FullPath);
-                deleted.Add(item);
-            }
-            catch (Exception ex)
-            {
-                failures.Add((item, ex));
-            }
-        }
-
         IReadOnlyList<string> removed = [];
-        if (deleted.Count > 0)
+        using (_catalog.ItemsBeingDeleted.Add(items.Select(item => item.Id)))
         {
-            lock (_lock)
+            foreach (var item in items)
             {
-                removed = _catalog.Session.DeleteItems(deleted.Select(item => item.Id).ToList());
+                try
+                {
+                    if (!File.Exists(item.FullPath))
+                    {
+                        failures.Add((item, null));
+                        continue;
+                    }
+
+                    File.Delete(item.FullPath);
+                    deleted.Add(item);
+                }
+                catch (Exception ex)
+                {
+                    failures.Add((item, ex));
+                }
+            }
+
+            var hold = Interlocked.Exchange(ref _itemRemovalHold, null);
+            if (hold != null)
+            {
+                _itemRemovalEntered.TrySetResult();
+                hold.GetAwaiter().GetResult();
+            }
+
+            if (deleted.Count > 0)
+            {
+                lock (_lock)
+                {
+                    removed = _catalog.Session.DeleteItems(deleted.Select(item => item.Id).ToList());
+                }
             }
         }
 
@@ -799,6 +812,14 @@ public sealed class LibraryOperationsService
 
         return new FileDeletionOutcome(deleted, removed, failures);
     }
+
+    /// <summary>The next deletion waits on <paramref name="hold"/> once its files are deleted, before it removes their items.</summary>
+    internal void HoldNextItemRemoval(Task hold)
+    {
+        _itemRemovalHold = hold ?? throw new ArgumentNullException(nameof(hold));
+    }
+
+    internal Task ItemRemovalEntered => _itemRemovalEntered.Task;
 
     private sealed record FileDeletionOutcome(
         IReadOnlyList<CatalogStoredItem> Deleted,

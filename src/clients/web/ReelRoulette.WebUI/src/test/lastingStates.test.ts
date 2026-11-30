@@ -213,7 +213,7 @@ describe("lasting states", () => {
     store.reconnecting.value = false;
     store.refreshProgress.value = { stage: "Refreshing sources", percent: 0, line: null };
     store.refreshProgress.value = { stage: "Refreshing sources", percent: 50, line: "Source 1 of 2" };
-    store.refreshProgress.value = { stage: "Refreshing sources", percent: 75, line: "Source 2 of 2 · 10 of 20 new files" };
+    store.refreshProgress.value = { stage: "Refreshing sources", percent: 75, line: "10 of 20 new files" };
     store.refreshProgress.value = { stage: "Scanning durations", percent: 0, line: null };
     store.refreshProgress.value = { stage: "Scanning durations", percent: 50, line: "20 of 40 videos" };
     // The second line, which the indicator never shows, relays nothing either.

@@ -48,20 +48,18 @@ function countLine(done: number, total: number, noun: string, lead = ""): string
 }
 
 /**
- * How far a stage has got: the source it is on, with that source's new files while it fingerprints them, then the
- * files or videos of each stage's phase. Null before the first stage and for a stage that hasn't counted its work.
+ * How far a stage has got: the source it is listing, or the new files once it fingerprints them, which can be in any
+ * source, until it lists the sources again or ends, then the files or videos of each stage's phase. Null before the
+ * first stage and for a stage that hasn't counted its work.
  */
 function refreshProgressLine(snapshot: RefreshStatusSnapshot): string | null {
   const { sourceRefresh, nameSortKeys, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
   switch (snapshot.currentStage) {
-    case "sourceRefresh": {
-      if (sourceRefresh.source === 0 || sourceRefresh.sourceCount === 0) {
-        return null;
-      }
-      const source = `Source ${ofText(sourceRefresh.source, sourceRefresh.sourceCount)}`;
-      const newFiles = countLine(sourceRefresh.newFilesFingerprinted, sourceRefresh.newFilesToFingerprint, "new file");
-      return newFiles ? `${source} · ${newFiles}` : source;
-    }
+    case "sourceRefresh":
+      return (
+        countLine(sourceRefresh.newFilesFingerprinted, sourceRefresh.newFilesToFingerprint, "new file") ??
+        (sourceRefresh.source > 0 ? `Source ${ofText(sourceRefresh.source, sourceRefresh.sourceCount)}` : null)
+      );
     case "nameSortKeys":
       return countLine(nameSortKeys.processed, nameSortKeys.total, "file");
     case "fingerprintScan":

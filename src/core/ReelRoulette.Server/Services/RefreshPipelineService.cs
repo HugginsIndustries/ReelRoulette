@@ -17,6 +17,7 @@ public sealed class RefreshPipelineService : BackgroundService
     private const int ThumbnailMaxEdge = 480;
     private static readonly TimeSpan ScanProgressInterval = TimeSpan.FromMilliseconds(500);
     private const int NameSortKeyBatchSize = 1000;
+    private const int MoveBatchSize = 1000;
 
     /// <summary>
     /// How many videos the loudness stage scans at once. Each scan reads its whole video, or ten minutes of a
@@ -80,6 +81,8 @@ public sealed class RefreshPipelineService : BackgroundService
     private (bool Ffmpeg, bool Ffprobe)? _toolAvailability;
     private Func<string, string, TimeSpan?, CancellationToken, Task<FileLoudnessInfo?>> _analyzeLoudness = AnalyzeLoudnessAsync;
     private Func<string, CancellationToken, Task<TimeSpan?>> _probeDuration = GetVideoDurationAsync;
+    private Func<string, IEnumerable<string>> _listMediaFiles = EnumerateMediaFiles;
+    private Func<string, FileFingerprintResult> _readCandidate;
 
     public RefreshPipelineService(
         ServerStateService state,
@@ -93,6 +96,7 @@ public sealed class RefreshPipelineService : BackgroundService
         _serverLog = new ServerLogService(appDataPathOverride ?? ServerDataPaths.DataDirectory(), logger);
         _coreSettings = coreSettings;
         _catalog = catalog;
+        _readCandidate = _fingerprintService.ComputeFingerprint;
 
         _thumbnailDir = LibraryCatalogHost.LocalThumbnailDirectory(appDataPathOverride);
         Directory.CreateDirectory(Path.GetDirectoryName(_thumbnailDir)!);
@@ -345,6 +349,26 @@ public sealed class RefreshPipelineService : BackgroundService
         _probeDuration = probe ?? throw new ArgumentNullException(nameof(probe));
     }
 
+    /// <summary>
+    /// Lists each source's media files in the source stage with <paramref name="list"/>, given the source's folder and
+    /// the listing itself, so a test can change files between two listings.
+    /// </summary>
+    internal void SetMediaFileLister(Func<string, Func<string, IEnumerable<string>>, IEnumerable<string>> list)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        _listMediaFiles = root => list(root, EnumerateMediaFiles);
+    }
+
+    /// <summary>
+    /// Reads each file the source stage matches by its fingerprint with <paramref name="read"/>, given the file's path
+    /// and the reading itself. The fingerprint stage reads its files as always.
+    /// </summary>
+    internal void SetCandidateReader(Func<string, Func<string, FileFingerprintResult>, FileFingerprintResult> read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        _readCandidate = path => read(path, _fingerprintService.ComputeFingerprint);
+    }
+
     internal void HoldNextFingerprintWrite(Task hold)
     {
         _fingerprintWriteHold = hold ?? throw new ArgumentNullException(nameof(hold));
@@ -595,6 +619,13 @@ public sealed class RefreshPipelineService : BackgroundService
         _nextAutoRunUtc = DateTimeOffset.UtcNow.AddMinutes(_coreSettings.GetRefreshSettings().AutoRefreshIntervalMinutes);
     }
 
+    /// <summary>
+    /// Lists every source, then matches the missing items with the files they moved to, within a source or between
+    /// sources, or else with their copies, and only then saves the moves, adds new files, and removes missing items. So a
+    /// run that stops before it saves changes nothing, and neither the sources' order nor which one a file moved to
+    /// matters. Whenever it can't tell whether a file moved, it leaves the item and the file as they are for the next
+    /// refresh.
+    /// </summary>
     private Task RunSourceRefreshAsync(CancellationToken cancellationToken)
     {
         StartStage(SourceRefreshStage);
@@ -604,294 +635,440 @@ public sealed class RefreshPipelineService : BackgroundService
         var sources = _catalog.Session.ReadRefreshSources()
             .Where(source => source.IsEnabled && !string.IsNullOrWhiteSpace(source.Id) && !string.IsNullOrWhiteSpace(source.RootPath))
             .ToList();
-        var items = _catalog.Session.ReadRefreshItems().ToList();
-        var defaultsChanged = new HashSet<CatalogRefreshItem>();
+        var items = _catalog.Session.ReadRefreshItems();
+        var itemsBySource = items.ToLookup(item => item.SourceId, StringComparer.OrdinalIgnoreCase);
 
-        int sourceNumber = 0;
-        int added = 0;
-        int removed = 0;
-        int renamed = 0;
-        int moved = 0;
-        int unmatched = 0;
+        var listed = ListSources(sources, cancellationToken);
+        var present = new List<PresentItem>();
+        var missing = new List<CatalogRefreshItem>();
+        foreach (var (source, paths) in listed)
+        {
+            var sourceItems = itemsBySource[source.Id].ToList();
 
-        // The percent follows the sources: source k starts at k - 1 of them, moves on as it fingerprints its new files,
-        // and ends at k.
-        void SetSourceCounts(RefreshStatusSnapshot status, double sourcesDone, int fingerprinted = 0, int toFingerprint = 0)
+            // A root that lists no media files while the library still holds items from it is far more likely a drive
+            // or share that isn't mounted than a source whose every file was deleted, so nothing is removed from it, and
+            // none of its items match, since a new file elsewhere may be a copy.
+            if (paths.Count == 0 && sourceItems.Count > 0)
+            {
+                _serverLog.Append(
+                    "warn",
+                    $"Source refresh root={source.RootPath} lists no media files but the library has {sourceItems.Count} items from it; none were removed. Check that its drive or share is mounted.");
+                RecordKeptSource(source.Id, sourceItems.Count);
+                continue;
+            }
+
+            foreach (var item in sourceItems)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (paths.TryGetValue(item.FullPath, out var path))
+                {
+                    present.Add(new PresentItem(source, item, path));
+                }
+                // An item whose file is still there, though it wasn't listed, stays as it is and never matches. So does
+                // one whose file the app is deleting, which is checked only once its file is found gone. The app
+                // registers an item before it deletes its file, and clears it once it has removed its row. So when the
+                // app deleted this file, either the item is still registered, or its row is gone and saving its move or
+                // removal changes nothing, or removing its row failed and nothing will remove it later. Such an item, like
+                // one whose delete was cut short by a crash or a restart, is then missing as if deleted outside the app.
+                else if (!File.Exists(item.FullPath) && !_catalog.ItemsBeingDeleted.Contains(item.Id))
+                {
+                    missing.Add(item);
+                }
+            }
+        }
+
+        // Their sizes are read once every source is listed, so a file copied meanwhile has its final size.
+        var newFiles = FindFiles(listed, items.ToLookup(item => item.SourceId, item => item.FullPath, StringComparer.OrdinalIgnoreCase));
+        var goneFiles = ReadInfo(newFiles, cancellationToken);
+
+        var matchable = missing.Where(item => item.HasReadyFingerprint).ToList();
+        var moves = MatchMoved(matchable, newFiles, cancellationToken);
+        var matchedNewFiles = moves.Values.ToHashSet();
+        var unmatchedNewFiles = newFiles.Where(file => !matchedNewFiles.Contains(file)).ToList();
+
+        // A move between drives copies each file before its original goes, so a refresh in between adds the copy as an
+        // item of its own. A missing item that no new file matches takes the place of such a copy, unless a new file
+        // that couldn't be read may be its own, which it waits for.
+        var unreadableNewFiles = MovedFileMatching.BySize(unmatchedNewFiles.Where(file => file.IsUnreadable));
+        matchable.RemoveAll(item => moves.ContainsKey(item) || unreadableNewFiles.ThatCouldBe(item).Any());
+        var copies = FindCopies(matchable, present);
+        goneFiles.AddRange(ReadInfo(copies, cancellationToken));
+        foreach (var (item, copy) in MatchMoved(matchable, copies, cancellationToken))
+        {
+            moves.Add(item, copy);
+        }
+
+        LogUnreadable(newFiles.Concat(copies).Where(file => file.IsUnreadable).ToList());
+
+        // A missing item is kept while it could be a copy or a new file that couldn't be read in full, or a new file of
+        // its type and size with other content, which is no longer new in the next refresh. It's also kept when another
+        // item took a file with its content: in the next refresh it can take that item's place.
+        var possibleFiles = MovedFileMatching.BySize(unmatchedNewFiles.Concat(copies.Where(copy => copy.IsUnreadable)));
+        var takenFiles = MovedFileMatching.BySize(moves.Values);
+        var gone = new List<CatalogRefreshItem>();
+        foreach (var item in missing)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var mayMatchLater = item.HasReadyFingerprint &&
+                (possibleFiles.ThatCouldBe(item).Any() || takenFiles.ThatCouldBe(item).Any(file => file.HasContentOf(item)));
+            if (!moves.ContainsKey(item) && !mayMatchLater)
+            {
+                gone.Add(item);
+            }
+        }
+
+        // A file that moved while the sources were listed may have been seen in neither place. So before an item moves to
+        // another source, takes a copy's place, or is removed, the sources are listed again, and it's kept as it is when
+        // its file may still be somewhere. A new file that was matched with it then waits too.
+        var waiting = moves
+            .Where(move => move.Value.Copy != null || !MovedFileMatching.IsWithinSource(move.Key, move.Value))
+            .Select(move => move.Key)
+            .Concat(gone)
+            .ToList();
+        var seenFiles = newFiles
+            .Select(file => (SourceId: file.Source.Id, file.Path))
+            .Concat(present.Select(listedItem => (SourceId: listedItem.Source.Id, listedItem.Path)));
+        var held = FindItemsToHold(waiting, sources, listed, seenFiles, goneFiles, cancellationToken);
+        gone.RemoveAll(held.Contains);
+        foreach (var item in held)
+        {
+            moves.Remove(item);
+        }
+
+        // It may also have been seen in both places, so a new file that could be a listed item whose file has gone since
+        // waits for the next refresh too, which finds that item missing.
+        var toAdd = unmatchedNewFiles.Where(file => !file.IsUnreadable).ToList();
+        if (toAdd.Count > 0)
+        {
+            var presentBySize = new ByTypeAndSize<PresentItem>(
+                present.Where(listedItem => listedItem.Item.HasReadyFingerprint),
+                listedItem => (listedItem.Item.MediaType, listedItem.Item.FileSizeBytes));
+            toAdd.RemoveAll(file =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return presentBySize.ThatCouldBe(file).Any(listedItem => !File.Exists(listedItem.Path));
+            });
+        }
+
+        var unmatchedItems = missing.Count - moves.Count - gone.Count;
+        var unmatchedFiles = newFiles.Count - moves.Values.Count(file => file.Copy == null) - toAdd.Count;
+
+        var renamed = 0;
+        var moved = 0;
+        foreach (var batch in moves.Chunk(MoveBatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var saved = SaveMoves(batch);
+            foreach (var (item, file) in batch.Where(move => saved.Contains(move.Key.Id)))
+            {
+                // Paths compare ignoring case, so a match in the same folder always has another name.
+                if (string.Equals(Path.GetDirectoryName(item.FullPath), Path.GetDirectoryName(file.Path), StringComparison.OrdinalIgnoreCase))
+                {
+                    renamed++;
+                }
+                else
+                {
+                    moved++;
+                }
+            }
+        }
+
+        var added = 0;
+        foreach (var file in toAdd)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (InsertDiscoveredItem(file, addedUtc))
+            {
+                added++;
+            }
+        }
+
+        var removed = 0;
+        foreach (var item in gone)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(item.FullPath))
+            {
+                DeleteRefreshItem(item);
+                removed++;
+            }
+        }
+
+        CompleteStage(SourceRefreshStage, status =>
         {
             var stage = status.Stages.SourceRefresh;
-            stage.Source = sourceNumber;
+            stage.Source = sources.Count;
             stage.SourceCount = sources.Count;
-            stage.NewFilesFingerprinted = fingerprinted;
-            stage.NewFilesToFingerprint = toFingerprint;
+            stage.NewFilesFingerprinted = 0;
+            stage.NewFilesToFingerprint = 0;
             stage.Added = added;
             stage.Removed = removed;
             stage.Renamed = renamed;
             stage.Moved = moved;
-            stage.Unmatched = unmatched;
-            stage.Percent = StagePercent(sourcesDone, sources.Count);
-        }
+            stage.Unmatched = unmatchedItems + unmatchedFiles;
+        });
+        return Task.CompletedTask;
+    }
 
-        foreach (var source in sources)
+    /// <summary>The media files in each source whose folder exists.</summary>
+    private List<ListedSource> ListSources(IReadOnlyList<CatalogRefreshSource> sources, CancellationToken cancellationToken)
+    {
+        var listed = new List<ListedSource>();
+        for (var index = 0; index < sources.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            sourceNumber++;
-            var sourceId = source.Id;
-            var rootPath = source.RootPath;
-            if (!Directory.Exists(rootPath))
+            if (ListSource(sources, index) is { } source)
             {
-                continue;
+                listed.Add(source);
+            }
+        }
+
+        return listed;
+    }
+
+    /// <summary>
+    /// Lists the sources a second time. Null, with a warning in <c>last.log</c>, as soon as one can't be listed or lists
+    /// no media files though it did before: its drive may have gone, and files may have moved there, so the listing
+    /// can't tell which have.
+    /// </summary>
+    private List<ListedSource>? ListSourcesAgain(
+        IReadOnlyList<CatalogRefreshSource> sources,
+        IReadOnlyList<ListedSource> listedBefore,
+        CancellationToken cancellationToken)
+    {
+        var listed = new List<ListedSource>();
+        for (var index = 0; index < sources.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var source = sources[index];
+            var before = listedBefore.FirstOrDefault(other => other.Source == source);
+            ListedSource? now = null;
+            string? problem = null;
+            try
+            {
+                now = ListSource(sources, index);
+                if (now == null && before != null)
+                {
+                    problem = "its folder is missing";
+                }
+                else if (now is { Paths.Count: 0 } && before is { Paths.Count: > 0 })
+                {
+                    problem = "it lists no media files";
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                problem = $"listing it failed with {ex.GetType().Name}";
             }
 
-            var discovered = EnumerateMediaFiles(rootPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var existingForSource = items
-                .Where(item => string.Equals(item.SourceId, sourceId, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            var existingPaths = existingForSource
-                .Select(item => item.FullPath)
-                .Where(path => !string.IsNullOrWhiteSpace(path))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            // A root that lists no media files while the library still holds items from it is far more likely a drive
-            // or share that isn't mounted than a source whose every file was deleted, so nothing is removed from it.
-            var rootListsNoMedia = discovered.Count == 0 && existingForSource.Count > 0;
-            if (rootListsNoMedia)
+            if (problem != null)
             {
                 _serverLog.Append(
                     "warn",
-                    $"Source refresh root={rootPath} lists no media files but the library has {existingForSource.Count} items from it; none were removed. Check that its drive or share is mounted.");
-                RecordKeptSource(sourceId, existingForSource.Count);
+                    $"Source refresh root={source.RootPath} dropped out when the sources were listed again: {problem}. Moves between sources, items taking a copy's place, and removals wait for the next refresh. Check that its drive or share is mounted.");
+                return null;
             }
 
-            var missingItems = rootListsNoMedia
-                ? []
-                : existingForSource
-                    .Where(item => !discovered.Contains(item.FullPath))
-                    .ToList();
-            var newPaths = discovered
-                .Where(path => !existingPaths.Contains(path))
-                .ToList();
-
-            UpdateStage(SourceRefreshStage, status => SetSourceCounts(status, sourceNumber - 1));
-
-            if (missingItems.Count == 0 && newPaths.Count == 0)
+            if (now != null)
             {
-                UpdateStage(SourceRefreshStage, status => SetSourceCounts(status, sourceNumber));
-                continue;
+                listed.Add(now);
             }
-
-            var newPathMediaType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var newPathFileName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var newPathSize = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            var newPathWrite = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-            foreach (var path in newPaths)
-            {
-                newPathMediaType[path] = SupportedMediaExtensions.IsVideoExtension(Path.GetExtension(path)) ? 0 : 1;
-                newPathFileName[path] = Path.GetFileName(path);
-                try
-                {
-                    var info = new FileInfo(path);
-                    newPathSize[path] = info.Length;
-                    newPathWrite[path] = info.LastWriteTimeUtc;
-                }
-                catch
-                {
-                    // best effort metadata read
-                }
-            }
-
-            var unresolvedMissingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var unresolvedNewPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var candidateNewPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var candidateNewFingerprints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var consumedNewPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            var missingReady = new List<CatalogRefreshItem>();
-            foreach (var missing in missingItems)
-            {
-                if (ApplyFingerprintDefaults(missing))
-                {
-                    defaultsChanged.Add(missing);
-                }
-
-                if (!string.IsNullOrWhiteSpace(missing.Fingerprint) && missing.FingerprintStatus == 1)
-                {
-                    missingReady.Add(missing);
-                }
-            }
-
-            foreach (var missing in missingReady)
-            {
-                foreach (var candidatePath in newPaths)
-                {
-                    if (consumedNewPaths.Contains(candidatePath))
-                    {
-                        continue;
-                    }
-
-                    if (!newPathMediaType.TryGetValue(candidatePath, out var candidateMediaType) || candidateMediaType != missing.MediaType)
-                    {
-                        continue;
-                    }
-
-                    if (missing.FileSizeBytes.HasValue &&
-                        (!newPathSize.TryGetValue(candidatePath, out var candidateSize) || candidateSize != missing.FileSizeBytes.Value))
-                    {
-                        continue;
-                    }
-
-                    candidateNewPaths.Add(candidatePath);
-                }
-            }
-
-            var fingerprintCount = candidateNewPaths.Count;
-            var fingerprintProcessed = 0;
-            foreach (var path in candidateNewPaths)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                fingerprintProcessed++;
-                var fpResult = _fingerprintService.ComputeFingerprint(path);
-                if (string.IsNullOrWhiteSpace(fpResult.Error) && fpResult.IsStableRead && !string.IsNullOrWhiteSpace(fpResult.Fingerprint))
-                {
-                    candidateNewFingerprints[path] = fpResult.Fingerprint!;
-                }
-                else
-                {
-                    unresolvedNewPaths.Add(path);
-                }
-
-                if (fingerprintProcessed % 25 == 0 || fingerprintProcessed == fingerprintCount)
-                {
-                    UpdateStage(SourceRefreshStage, status => SetSourceCounts(
-                        status,
-                        sourceNumber - 1 + fingerprintProcessed / (double)fingerprintCount,
-                        fingerprintProcessed,
-                        fingerprintCount));
-                }
-            }
-
-            var newPathsByFingerprint = candidateNewFingerprints
-                .GroupBy(kvp => kvp.Value, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.Select(kvp => kvp.Key).ToList(), StringComparer.OrdinalIgnoreCase);
-
-            foreach (var missing in missingReady)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(missing.Fingerprint))
-                {
-                    continue;
-                }
-
-                string? matchPath = null;
-                if (newPathsByFingerprint.TryGetValue(missing.Fingerprint, out var fingerprintMatches))
-                {
-                    foreach (var path in fingerprintMatches)
-                    {
-                        if (consumedNewPaths.Contains(path))
-                        {
-                            continue;
-                        }
-
-                        if (!newPathMediaType.TryGetValue(path, out var mediaType) || mediaType != missing.MediaType)
-                        {
-                            continue;
-                        }
-
-                        matchPath = path;
-                        break;
-                    }
-                }
-
-                if (string.IsNullOrWhiteSpace(matchPath))
-                {
-                    var hadCandidates = candidateNewPaths.Any(path =>
-                        !consumedNewPaths.Contains(path) &&
-                        newPathMediaType.TryGetValue(path, out var candidateMediaType) &&
-                        candidateMediaType == missing.MediaType &&
-                        (!missing.FileSizeBytes.HasValue || (newPathSize.TryGetValue(path, out var candidateSize) && candidateSize == missing.FileSizeBytes.Value)));
-
-                    if (hadCandidates)
-                    {
-                        unmatched++;
-                        if (!string.IsNullOrWhiteSpace(missing.FullPath))
-                        {
-                            unresolvedMissingPaths.Add(missing.FullPath);
-                        }
-                    }
-
-                    continue;
-                }
-
-                var priorPath = missing.FullPath;
-                var oldDir = Path.GetDirectoryName(priorPath) ?? string.Empty;
-                var newDir = Path.GetDirectoryName(matchPath) ?? string.Empty;
-                PersistMovedItem(missing, sourceId, rootPath, matchPath, defaultsChanged.Contains(missing));
-                defaultsChanged.Remove(missing);
-
-                // Paths compare ignoring case, so a match in the same folder always has another name.
-                if (!oldDir.Equals(newDir, StringComparison.OrdinalIgnoreCase))
-                {
-                    moved++;
-                }
-                else
-                {
-                    renamed++;
-                }
-
-                consumedNewPaths.Add(matchPath);
-            }
-
-            foreach (var path in newPaths.Where(path => !consumedNewPaths.Contains(path)))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (unresolvedNewPaths.Contains(path))
-                {
-                    unmatched++;
-                    continue;
-                }
-
-                if (InsertDiscoveredItem(
-                    items,
-                    sourceId,
-                    rootPath,
-                    path,
-                    newPathFileName[path],
-                    newPathMediaType[path],
-                    newPathSize,
-                    newPathWrite,
-                    candidateNewFingerprints,
-                    addedUtc))
-                {
-                    added++;
-                }
-            }
-
-            foreach (var missing in missingItems.ToList())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!string.IsNullOrWhiteSpace(missing.FullPath) && File.Exists(missing.FullPath))
-                {
-                    PersistFingerprintDefaults(missing, defaultsChanged.Remove(missing));
-                    continue;
-                }
-
-                if (!string.IsNullOrWhiteSpace(missing.FullPath) && unresolvedMissingPaths.Contains(missing.FullPath))
-                {
-                    PersistFingerprintDefaults(missing, defaultsChanged.Remove(missing));
-                    continue;
-                }
-
-                DeleteRefreshItem(missing);
-                items.Remove(missing);
-                defaultsChanged.Remove(missing);
-                removed++;
-            }
-
-            UpdateStage(SourceRefreshStage, status => SetSourceCounts(status, sourceNumber));
         }
 
-        CompleteStage(SourceRefreshStage, status => SetSourceCounts(status, sources.Count));
-        return Task.CompletedTask;
+        return listed;
+    }
+
+    /// <summary>
+    /// The media files in the source at <paramref name="index"/>, or null when its folder doesn't exist. The stage's
+    /// source count and percent follow it, from the start each time the sources are listed.
+    /// </summary>
+    private ListedSource? ListSource(IReadOnlyList<CatalogRefreshSource> sources, int index)
+    {
+        UpdateStage(SourceRefreshStage, status =>
+        {
+            var stage = status.Stages.SourceRefresh;
+            stage.Source = index + 1;
+            stage.SourceCount = sources.Count;
+            stage.NewFilesFingerprinted = 0;
+            stage.NewFilesToFingerprint = 0;
+            stage.Percent = StagePercent(index, sources.Count);
+        });
+        var source = sources[index];
+        return Directory.Exists(source.RootPath)
+            ? new ListedSource(source, _listMediaFiles(source.RootPath).ToHashSet(StringComparer.OrdinalIgnoreCase))
+            : null;
+    }
+
+    /// <summary>A source whose folder exists, and the media files in it.</summary>
+    private sealed record ListedSource(CatalogRefreshSource Source, HashSet<string> Paths);
+
+    /// <summary>
+    /// An item whose file was listed, with its path as it was listed. Paths compare ignoring case, so on a case-sensitive
+    /// disk the item's own spelling may not open the file.
+    /// </summary>
+    private sealed record PresentItem(CatalogRefreshSource Source, CatalogRefreshItem Item, string Path);
+
+    /// <summary>The listed files that aren't among their source's <paramref name="knownPaths"/>.</summary>
+    private static List<FoundFile> FindFiles(IEnumerable<ListedSource> listed, ILookup<string, string> knownPaths)
+    {
+        var found = new List<FoundFile>();
+        foreach (var (source, paths) in listed)
+        {
+            var known = knownPaths[source.Id].ToHashSet(StringComparer.OrdinalIgnoreCase);
+            found.AddRange(paths.Where(path => !known.Contains(path)).Select(path => new FoundFile(source, path)));
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Lists the sources again for the items <paramref name="waiting"/> to move to another source, take a copy's place,
+    /// or be removed, and returns those that must stay as they are: every one when a source has dropped out, and
+    /// otherwise each whose own path is listed now, or which a file that appeared since could be. Every listed file
+    /// appeared since unless the first pass used it: it's among <paramref name="seenFiles"/>, the new files and present
+    /// items' listed files, and isn't one of <paramref name="goneFiles"/>, which it found gone. So a copy that the first
+    /// pass couldn't see, as when its source or folder was briefly away, holds the items it could be.
+    /// </summary>
+    private HashSet<CatalogRefreshItem> FindItemsToHold(
+        IReadOnlyList<CatalogRefreshItem> waiting,
+        IReadOnlyList<CatalogRefreshSource> sources,
+        IReadOnlyList<ListedSource> listedBefore,
+        IEnumerable<(string SourceId, string Path)> seenFiles,
+        IReadOnlyList<FoundFile> goneFiles,
+        CancellationToken cancellationToken)
+    {
+        if (waiting.Count == 0)
+        {
+            return [];
+        }
+
+        if (ListSourcesAgain(sources, listedBefore, cancellationToken) is not { } listed)
+        {
+            return [.. waiting];
+        }
+
+        var gonePaths = goneFiles.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var knownPaths = seenFiles
+            .Where(seen => !gonePaths.Contains(seen.Path))
+            .ToLookup(seen => seen.SourceId, seen => seen.Path, StringComparer.OrdinalIgnoreCase);
+        var appeared = FindFiles(listed, knownPaths);
+
+        // One that's gone again may have moved on, so it could be any size, unless the first pass found it gone too, as
+        // it always finds a broken link.
+        appeared.AddRange(ReadInfo(appeared, cancellationToken).Where(file => !gonePaths.Contains(file.Path)));
+        var appearedBySize = MovedFileMatching.BySize(appeared);
+        var pathsBySource = listed.ToDictionary(source => source.Source.Id, source => source.Paths, StringComparer.OrdinalIgnoreCase);
+        var held = new HashSet<CatalogRefreshItem>();
+        foreach (var item in waiting)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (pathsBySource[item.SourceId].Contains(item.FullPath) ||
+                (item.HasReadyFingerprint && appearedBySize.ThatCouldBe(item).Any()))
+            {
+                held.Add(item);
+            }
+        }
+
+        return held;
+    }
+
+    /// <summary>Matches missing items with the files they moved to, and reads only the files that could be one of them.</summary>
+    private Dictionary<CatalogRefreshItem, FoundFile> MatchMoved(
+        IReadOnlyList<CatalogRefreshItem> missing,
+        IEnumerable<FoundFile> files,
+        CancellationToken cancellationToken)
+    {
+        var missingBySize = MovedFileMatching.BySize(missing);
+        var candidates = files.Where(file => !file.IsUnreadable && missingBySize.ThatCouldBe(file).Any()).ToList();
+        ReadFingerprints(candidates.Where(file => file.Fingerprint == null).ToList(), cancellationToken);
+        return MovedFileMatching.Pair(missing, candidates, cancellationToken);
+    }
+
+    /// <summary>
+    /// The listed items' files that could be a missing item's copy, leaving out items the user has marked, which stay
+    /// items of their own. An item whose fingerprint isn't ready may have been found half copied, so its stored size
+    /// doesn't rule it out.
+    /// </summary>
+    private List<FoundFile> FindCopies(IReadOnlyList<CatalogRefreshItem> missing, IReadOnlyList<PresentItem> present)
+    {
+        if (missing.Count == 0)
+        {
+            return [];
+        }
+
+        var missingBySize = MovedFileMatching.BySize(missing);
+        var possible = present
+            .Where(listed => !listed.Item.HasReadyFingerprint || missingBySize.ThatCouldBe(listed.Item).Any())
+            .ToList();
+        var unmarked = _catalog.Session.ReadUnmarkedItemIds(possible.Select(listed => listed.Item.Id).ToList());
+        return possible
+            .Where(listed => unmarked.Contains(listed.Item.Id))
+            .Select(listed => new FoundFile(listed.Source, listed.Path, listed.Item))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Reads each file's size and write time, takes those that turn out not to exist out of the list, and returns them.
+    /// </summary>
+    private static List<FoundFile> ReadInfo(List<FoundFile> files, CancellationToken cancellationToken)
+    {
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            file.ReadInfo();
+        }
+
+        var gone = files.Where(file => file.IsGone).ToList();
+        files.RemoveAll(file => file.IsGone);
+        return gone;
+    }
+
+    /// <summary>
+    /// Writes one warning for a run's new files and copies that couldn't be read in full, with one of them, so a library
+    /// with many doesn't fill <c>last.log</c>.
+    /// </summary>
+    private void LogUnreadable(IReadOnlyList<FoundFile> unreadable)
+    {
+        if (unreadable.Count > 0)
+        {
+            _serverLog.Append(
+                "warn",
+                $"Source refresh couldn't read new files or copies in full: count={unreadable.Count} example={unreadable[0].Path}. They and the missing files they could be wait for the next refresh.");
+        }
+    }
+
+    /// <summary>Reads each file once for its fingerprint. The stage's percent starts again at 0 and follows it.</summary>
+    private void ReadFingerprints(IReadOnlyList<FoundFile> files, CancellationToken cancellationToken)
+    {
+        var read = 0;
+        var throttle = new RefreshProgressThrottle(ScanProgressInterval, _progressClock);
+
+        void PublishProgress(bool force)
+        {
+            if (throttle.TryEnter(force))
+            {
+                UpdateStage(SourceRefreshStage, status =>
+                {
+                    var stage = status.Stages.SourceRefresh;
+                    stage.NewFilesFingerprinted = read;
+                    stage.NewFilesToFingerprint = files.Count;
+                    stage.Percent = StagePercent(read, files.Count);
+                });
+            }
+        }
+
+        if (files.Count > 0)
+        {
+            PublishProgress(force: true);
+        }
+
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            file.ReadFingerprint(_readCandidate);
+            read++;
+            PublishProgress(force: read == files.Count);
+        }
     }
 
     /// <summary>
@@ -1153,7 +1330,7 @@ public sealed class RefreshPipelineService : BackgroundService
         var videos = DistinctRefreshItemsByPath(_catalog.Session.ReadRefreshItems().Where(item => item.MediaType == 0));
         var filesToScan = forceFullRescan
             ? videos
-            : videos.Where(item => item.DurationTicks is not long ticks || ticks <= 0).ToList();
+            : videos.Where(NeedsDuration).ToList();
         var total = filesToScan.Count;
         var processed = 0;
         var changed = 0;
@@ -1555,100 +1732,38 @@ public sealed class RefreshPipelineService : BackgroundService
         return changed;
     }
 
-    private void PersistMovedItem(CatalogRefreshItem item, string sourceId, string rootPath, string matchPath, bool defaultsChanged)
+    /// <summary>
+    /// Saves where each item moved to, and returns the ids of those it saved, leaving out any whose new source was
+    /// removed, or whose copy was marked, since the run started. Each file's size and write time are the ones its
+    /// fingerprint belongs to, so the item's fingerprint stays ready.
+    /// </summary>
+    private IReadOnlySet<string> SaveMoves(IEnumerable<KeyValuePair<CatalogRefreshItem, FoundFile>> moves)
     {
-        var relative = GetRelativePath(rootPath, matchPath);
-        var fileName = Path.GetFileName(matchPath);
-        long? size = item.FileSizeBytes;
-        DateTime? write = item.LastWriteTimeUtc;
-        var haveStat = false;
-        try
-        {
-            var info = new FileInfo(matchPath);
-            size = info.Length;
-            write = info.LastWriteTimeUtc;
-            haveStat = true;
-        }
-        catch
-        {
-            // best effort metadata read
-        }
-
-        var status = item.FingerprintStatus;
-        var markStale = haveStat &&
-                        !string.IsNullOrWhiteSpace(item.Fingerprint) &&
-                        ((item.FileSizeBytes.HasValue && item.FileSizeBytes.Value != size) ||
-                         (item.LastWriteTimeUtc.HasValue && !SameUtc(item.LastWriteTimeUtc, write)));
-        if (markStale)
-        {
-            status = 3;
-        }
-
+        var rows = moves
+            .Select(move => new CatalogItemMove(
+                move.Key.Id,
+                move.Value.Source.Id,
+                move.Value.Path,
+                GetRelativePath(move.Value.Source.RootPath, move.Value.Path),
+                move.Value.FileName,
+                move.Value.SizeBytes!.Value,
+                move.Value.LastWriteTimeUtc!.Value,
+                move.Value.Copy is { } copy
+                    ? new CatalogTakenCopy(
+                        copy.Id,
+                        TakesDuration: NeedsDuration(move.Key) && !NeedsDuration(copy),
+                        TakesLoudness: LoudnessResult(copy) > LoudnessResult(move.Key))
+                    : null))
+            .ToList();
         lock (_catalogWriteLock)
         {
-            _catalog.Session.UpdateItemIdentity(item.Id, sourceId, matchPath, relative, fileName, item.MediaType);
-            if (haveStat && item.FileSizeBytes != size)
-            {
-                _catalog.Session.SetFileSize(item.Id, size);
-            }
-
-            if (haveStat && !SameUtc(item.LastWriteTimeUtc, write))
-            {
-                _catalog.Session.SetLastWriteTime(item.Id, write);
-            }
-
-            if (markStale || defaultsChanged)
-            {
-                _catalog.Session.SetFingerprint(
-                    item.Id,
-                    item.Fingerprint,
-                    item.FingerprintAlgorithm,
-                    item.FingerprintVersion,
-                    status,
-                    item.FingerprintLastUtc);
-            }
+            return _catalog.Session.MoveItems(rows);
         }
-
-        item.SourceId = sourceId;
-        item.FullPath = matchPath;
-        item.RelativePath = relative;
-        item.FileName = fileName;
-        if (haveStat)
-        {
-            item.FileSizeBytes = size;
-            item.LastWriteTimeUtc = write;
-        }
-
-        item.FingerprintStatus = status;
     }
 
     /// <summary>Inserts a file the source stage found, answering false when its source was removed since the run started.</summary>
-    private bool InsertDiscoveredItem(
-        List<CatalogRefreshItem> items,
-        string sourceId,
-        string rootPath,
-        string path,
-        string fileName,
-        int mediaType,
-        Dictionary<string, long> sizes,
-        Dictionary<string, DateTime> writes,
-        Dictionary<string, string> fingerprints,
-        DateTime addedUtc)
+    private bool InsertDiscoveredItem(FoundFile file, DateTime addedUtc)
     {
-        var id = Guid.NewGuid().ToString();
-        var relative = GetRelativePath(rootPath, path);
-        long? size = sizes.TryGetValue(path, out var knownSize) ? knownSize : null;
-        DateTime? write = writes.TryGetValue(path, out var knownWrite) ? knownWrite : null;
-        string? fingerprint = null;
-        var status = 0;
-        DateTime? fingerprintLast = null;
-        if (fingerprints.TryGetValue(path, out var hashed))
-        {
-            fingerprint = hashed;
-            status = 1;
-            fingerprintLast = DateTime.UtcNow;
-        }
-
         var hold = Interlocked.Exchange(ref _discoveredInsertHold, null);
         if (hold != null)
         {
@@ -1657,50 +1772,26 @@ public sealed class RefreshPipelineService : BackgroundService
         }
 
         // The run read its sources at its start, so a source removed since gets no item: the insert checks it still exists.
-        bool inserted;
         lock (_catalogWriteLock)
         {
-            inserted = _catalog.Session.InsertDiscoveredItem(new LibraryCatalogItem
+            return _catalog.Session.InsertDiscoveredItem(new LibraryCatalogItem
             {
-                Id = id,
-                SourceId = sourceId,
-                FullPath = path,
-                RelativePath = relative,
-                FileName = fileName,
-                MediaType = mediaType,
-                Fingerprint = fingerprint,
+                Id = Guid.NewGuid().ToString(),
+                SourceId = file.Source.Id,
+                FullPath = file.Path,
+                RelativePath = GetRelativePath(file.Source.RootPath, file.Path),
+                FileName = file.FileName,
+                MediaType = file.MediaType,
+                Fingerprint = file.Fingerprint,
                 FingerprintAlgorithm = "SHA-256",
                 FingerprintVersion = 1,
-                FingerprintStatus = status,
-                FileSizeBytes = size,
-                LastWriteTimeUtc = write,
-                FingerprintLastUtc = fingerprintLast,
+                FingerprintStatus = file.Fingerprint == null ? 0 : 1,
+                FileSizeBytes = file.SizeBytes,
+                LastWriteTimeUtc = file.LastWriteTimeUtc,
+                FingerprintLastUtc = file.Fingerprint == null ? null : DateTime.UtcNow,
                 DateAddedUtc = addedUtc
             });
         }
-
-        if (!inserted)
-        {
-            return false;
-        }
-
-        items.Add(new CatalogRefreshItem
-        {
-            Id = id,
-            SourceId = sourceId,
-            FullPath = path,
-            RelativePath = relative,
-            FileName = fileName,
-            MediaType = mediaType,
-            Fingerprint = fingerprint,
-            FingerprintAlgorithm = "SHA-256",
-            FingerprintVersion = 1,
-            FingerprintStatus = status,
-            FileSizeBytes = size,
-            LastWriteTimeUtc = write,
-            FingerprintLastUtc = fingerprintLast
-        });
-        return true;
     }
 
     private void DeleteRefreshItem(CatalogRefreshItem item)
@@ -1708,25 +1799,6 @@ public sealed class RefreshPipelineService : BackgroundService
         lock (_catalogWriteLock)
         {
             _catalog.Session.DeleteItem(item.Id);
-        }
-    }
-
-    private void PersistFingerprintDefaults(CatalogRefreshItem item, bool defaultsChanged)
-    {
-        if (!defaultsChanged)
-        {
-            return;
-        }
-
-        lock (_catalogWriteLock)
-        {
-            _catalog.Session.SetFingerprint(
-                item.Id,
-                item.Fingerprint,
-                item.FingerprintAlgorithm,
-                item.FingerprintVersion,
-                item.FingerprintStatus,
-                item.FingerprintLastUtc);
         }
     }
 
@@ -1794,6 +1866,17 @@ public sealed class RefreshPipelineService : BackgroundService
         _fingerprintWriteEntered.TrySetResult();
         hold.GetAwaiter().GetResult();
     }
+
+    private static bool NeedsDuration(CatalogRefreshItem item) => item.DurationTicks is not long ticks || ticks <= 0;
+
+    /// <summary>
+    /// How much an item has from its loudness scans: 3 when it needs no scan, 2 a loudness that a scan may still replace,
+    /// 1 only whether it has audio, as after a scan that failed, and 0 nothing.
+    /// </summary>
+    private static int LoudnessResult(CatalogRefreshItem item) =>
+        !NeedsLoudness(item) ? 3 :
+        item.IntegratedLoudness.HasValue ? 2 :
+        item.HasAudio.HasValue ? 1 : 0;
 
     private static bool NeedsLoudness(CatalogRefreshItem item)
     {
@@ -1905,7 +1988,7 @@ public sealed class RefreshPipelineService : BackgroundService
         return leftUtc.Ticks == rightUtc.Ticks;
     }
 
-    private IEnumerable<string> EnumerateMediaFiles(string rootPath)
+    private static IEnumerable<string> EnumerateMediaFiles(string rootPath)
     {
         var all = Directory.EnumerateFiles(rootPath, "*", SearchOption.AllDirectories);
         foreach (var path in all)
@@ -2194,8 +2277,8 @@ public sealed class RefreshPipelineService : BackgroundService
     /// <summary>
     /// A stage's percent: <paramref name="done"/> of <paramref name="total"/>, rounded, or 0 while it has counted no work.
     /// </summary>
-    internal static int StagePercent(double done, int total) =>
-        total <= 0 ? 0 : Math.Clamp((int)Math.Round(done / total * 100.0), 0, 100);
+    internal static int StagePercent(int done, int total) =>
+        total <= 0 ? 0 : Math.Clamp((int)Math.Round((double)done / total * 100.0), 0, 100);
 
     /// <summary>Sets a counted stage's <paramref name="processed"/> and <paramref name="total"/>, and its percent from them.</summary>
     private static void SetCount(RefreshCountedStageProgress stage, int processed, int total)

@@ -134,7 +134,7 @@ public sealed class LibraryCatalogNameSortKeyTests
         }));
         Assert.Equal(LibraryCatalogNameSortKey.Compute("ſecond.mp4"), ReadKey(session.DatabasePath, "item"));
 
-        Assert.True(session.UpdateItemIdentity("item", "on", "/media/Renamed.mp4", "Renamed.mp4", "Renamed.mp4", 0));
+        Assert.Equal(["item"], session.MoveItems([new CatalogItemMove("item", "on", "/media/Renamed.mp4", "Renamed.mp4", "Renamed.mp4", 1, DateTime.UnixEpoch)]));
 
         Assert.Equal(LibraryCatalogNameSortKey.Compute("Renamed.mp4"), ReadKey(session.DatabasePath, "item"));
     }

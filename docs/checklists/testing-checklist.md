@@ -155,6 +155,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] Export the library from the admin section and import it into a fresh server, on Linux and Windows.
 - [ ] In Firefox on the Linux desktop, after an import, restore the backup listed first in the Backups card as "(before import)", and the library is back as it was.
 - [ ] On the desktop and the phone, set different settings, randomization options, and filters in two profiles, and check that switching profiles and reloading on the other device show each profile's own, and that the shuffle cycle carries on after a server restart.
+- [ ] On the desktop, with automatic refresh off, move a folder of tagged, rated, and played files from one source into another, refresh, and check that they count as moved and keep their tags, ratings, and play counts.
 
 ## Release Flow
 

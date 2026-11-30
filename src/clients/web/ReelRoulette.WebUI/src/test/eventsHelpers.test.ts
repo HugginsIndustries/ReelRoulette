@@ -208,7 +208,7 @@ describe("event helpers", () => {
     expect(line({ currentStage: "sourceRefresh", stages: { sourceRefresh: { source: 2, sourceCount: 3 } } })).toBe("Source 2 of 3");
     expect(
       line({ currentStage: "sourceRefresh", stages: { sourceRefresh: { source: 2, sourceCount: 3, newFilesFingerprinted: 120, newFilesToFingerprint: 400 } } })
-    ).toBe("Source 2 of 3 · 120 of 400 new files");
+    ).toBe("120 of 400 new files");
     expect(line({ currentStage: "nameSortKeys", stages: { nameSortKeys: { processed: 1234, total: 49455 } } })).toBe(`${n(1234)} of ${n(49455)} files`);
     expect(line({ currentStage: "fingerprintScan", stages: { fingerprintScan: { phase: "checking", processed: 12000, total: 49455 } } })).toBe(
       `Checking ${n(12000)} of ${n(49455)} files`

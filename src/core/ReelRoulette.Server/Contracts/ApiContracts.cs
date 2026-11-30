@@ -920,7 +920,10 @@ public sealed class RefreshStatusSnapshot
     /// <summary>Whether the run had videos to probe for their duration while ffprobe wasn't found.</summary>
     public bool FfprobeNotFound { get; set; }
     public RefreshStages Stages { get; set; } = new();
-    /// <summary>The sources this run kept because their folder listed no media files while the library held items from them.</summary>
+    /// <summary>
+    /// The sources this run kept because their folder listed no media files, in the source stage's first listing, while
+    /// the library held items from them. What a source that drops out of the second one holds back counts as unmatched.
+    /// </summary>
     public List<RefreshKeptSource> KeptSources { get; set; } = [];
 }
 
@@ -954,17 +957,27 @@ public abstract record RefreshCountedStageProgress : RefreshStageProgress
 
 public sealed record RefreshSourceStage : RefreshStageProgress
 {
-    /// <summary>The enabled source the stage is on, from 1, or 0 before the first.</summary>
+    /// <summary>The enabled source the stage is listing, or the last one once it has listed them all, from 1, or 0 before the first.</summary>
     public int Source { get; set; }
     public int SourceCount { get; set; }
-    /// <summary>The current source's new files fingerprinted so far, of <see cref="NewFilesToFingerprint"/>, the ones that could be its missing files moved or renamed.</summary>
+    /// <summary>
+    /// Every source's new files fingerprinted so far, of <see cref="NewFilesToFingerprint"/>, the ones that could be
+    /// missing files moved or renamed, then the same for copies it reads again. Both stay at the last count until the
+    /// sources are listed again or the stage ends.
+    /// </summary>
     public int NewFilesFingerprinted { get; set; }
     public int NewFilesToFingerprint { get; set; }
     public int Added { get; set; }
     public int Removed { get; set; }
     public int Renamed { get; set; }
     public int Moved { get; set; }
-    /// <summary>Missing files kept because the new files that might be them matched no fingerprint, and new files left out because their fingerprint failed.</summary>
+    /// <summary>
+    /// Files left for the next refresh: missing files kept because a new file or an unreadable copy might be them, a
+    /// new file, which is added, has their type and size but other content, another item took a file with their content,
+    /// or the second listing has their own path or a file that appeared and could be them. Also new files left out because
+    /// they couldn't be read, might be files that were just moved, or wait with an item they matched. When a source drops
+    /// out of the second listing, every move between sources, copy takeover, and removal it holds back counts too.
+    /// </summary>
     public int Unmatched { get; set; }
 }
 

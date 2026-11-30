@@ -637,7 +637,7 @@ public sealed class LibraryCatalogSession
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, source_id, full_path, relative_path, file_name, media_type,
+            SELECT id, source_id, full_path, media_type,
                    duration_ticks, has_audio, integrated_loudness, peak_db,
                    fingerprint, fingerprint_algorithm, fingerprint_version,
                    file_size_bytes, last_write_time_utc, fingerprint_last_utc,
@@ -651,31 +651,29 @@ public sealed class LibraryCatalogSession
         var items = new List<CatalogRefreshItem>();
         while (reader.Read())
         {
-            var fingerprint = reader.IsDBNull(10) ? null : reader.GetString(10).Trim();
+            var fingerprint = reader.IsDBNull(8) ? null : reader.GetString(8).Trim();
             items.Add(new CatalogRefreshItem
             {
                 Id = reader.GetString(0),
                 SourceId = reader.GetString(1),
                 FullPath = reader.GetString(2),
-                RelativePath = reader.GetString(3),
-                FileName = reader.GetString(4),
-                MediaType = reader.GetInt32(5),
-                DurationTicks = reader.IsDBNull(6) ? null : reader.GetInt64(6),
-                HasAudio = reader.IsDBNull(7) ? null : reader.GetInt32(7) != 0,
-                IntegratedLoudness = reader.IsDBNull(8) ? null : reader.GetDouble(8),
-                PeakDb = reader.IsDBNull(9) ? null : reader.GetDouble(9),
+                MediaType = reader.GetInt32(3),
+                DurationTicks = reader.IsDBNull(4) ? null : reader.GetInt64(4),
+                HasAudio = reader.IsDBNull(5) ? null : reader.GetInt32(5) != 0,
+                IntegratedLoudness = reader.IsDBNull(6) ? null : reader.GetDouble(6),
+                PeakDb = reader.IsDBNull(7) ? null : reader.GetDouble(7),
                 Fingerprint = string.IsNullOrEmpty(fingerprint) ? null : fingerprint,
-                FingerprintAlgorithm = reader.IsDBNull(11) ? string.Empty : reader.GetString(11),
-                FingerprintVersion = reader.IsDBNull(12) ? 0 : reader.GetInt32(12),
-                FileSizeBytes = reader.IsDBNull(13) ? null : reader.GetInt64(13),
-                LastWriteTimeUtc = LibraryCatalogStore.ReadUtc(reader, 14),
-                FingerprintLastUtc = LibraryCatalogStore.ReadUtc(reader, 15),
-                FingerprintStatus = reader.IsDBNull(16) ? null : reader.GetInt32(16),
-                LoudnessError = reader.IsDBNull(17) ? null : reader.GetString(17),
-                ThumbnailRevision = reader.IsDBNull(18) ? null : reader.GetString(18),
-                ThumbnailWidth = reader.IsDBNull(19) ? null : reader.GetInt32(19),
-                ThumbnailHeight = reader.IsDBNull(20) ? null : reader.GetInt32(20),
-                LoudnessAnalysisVersion = reader.GetInt32(21)
+                FingerprintAlgorithm = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
+                FingerprintVersion = reader.IsDBNull(10) ? 0 : reader.GetInt32(10),
+                FileSizeBytes = reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                LastWriteTimeUtc = LibraryCatalogStore.ReadUtc(reader, 12),
+                FingerprintLastUtc = LibraryCatalogStore.ReadUtc(reader, 13),
+                FingerprintStatus = reader.IsDBNull(14) ? null : reader.GetInt32(14),
+                LoudnessError = reader.IsDBNull(15) ? null : reader.GetString(15),
+                ThumbnailRevision = reader.IsDBNull(16) ? null : reader.GetString(16),
+                ThumbnailWidth = reader.IsDBNull(17) ? null : reader.GetInt32(17),
+                ThumbnailHeight = reader.IsDBNull(18) ? null : reader.GetInt32(18),
+                LoudnessAnalysisVersion = reader.GetInt32(19)
             });
         }
 
@@ -1880,35 +1878,153 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    public bool UpdateItemIdentity(string id, string sourceId, string fullPath, string relativePath, string fileName, int mediaType)
+    /// <summary>
+    /// Points each item at the file a refresh matched it with, in one write: its source, path, and name, and that file's
+    /// size and write time. Each move is saved only while its new source is still in the catalog, checked in the same
+    /// statement, so a source removed while the refresh runs gets no item. Returns the ids of the items it moved.
+    /// <para>
+    /// A move that takes a copy's place is saved only while the copy is still an item without marks of its own
+    /// (see <see cref="ReadUnmarkedItemIds"/>), checked in that statement too. The item keeps its own values, and before
+    /// the copy's row is removed, it gets from it (see <see cref="TakeFromCopy"/>) what would be lost with it.
+    /// </para>
+    /// </summary>
+    public IReadOnlySet<string> MoveItems(IReadOnlyList<CatalogItemMove> moves)
     {
-        if (string.IsNullOrWhiteSpace(fullPath))
+        ArgumentNullException.ThrowIfNull(moves);
+        var moved = new HashSet<string>(StringComparer.Ordinal);
+        Commit((connection, transaction) =>
         {
-            return false;
+            moved.Clear();
+            foreach (var move in moves)
+            {
+                if (LibraryCatalogStore.Execute(
+                    connection,
+                    transaction,
+                    $"""
+                    UPDATE items
+                    SET source_id = $source, full_path = $full, full_path_fold = $fullFold,
+                        relative_path = $relative, relative_path_fold = $relativeFold,
+                        file_name = $file, file_name_fold = $fileFold, file_name_sort_key = $fileKey,
+                        file_size_bytes = $size, last_write_time_utc = $write
+                    WHERE id = $id AND EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE)
+                      AND ($copy IS NULL OR EXISTS (SELECT 1 FROM items AS copy WHERE copy.id = $copy AND {UnmarkedSql("copy")}));
+                    """,
+                    ("$id", move.ItemId),
+                    ("$copy", (object?)move.Copy?.ItemId ?? DBNull.Value),
+                    ("$source", move.SourceId),
+                    ("$full", move.FullPath),
+                    ("$fullFold", LibraryCatalogStore.Fold(move.FullPath)),
+                    ("$relative", move.RelativePath),
+                    ("$relativeFold", LibraryCatalogStore.Fold(move.RelativePath)),
+                    ("$file", move.FileName),
+                    ("$fileFold", LibraryCatalogStore.Fold(move.FileName)),
+                    ("$fileKey", LibraryCatalogNameSortKey.Compute(move.FileName)),
+                    ("$size", move.FileSizeBytes),
+                    ("$write", move.LastWriteTimeUtc.ToUniversalTime().Ticks)) == 0)
+                {
+                    continue;
+                }
+
+                moved.Add(move.ItemId);
+                if (move.Copy is { } copy)
+                {
+                    TakeFromCopy(connection, transaction, move.ItemId, copy);
+                    DeleteItemRows(connection, transaction, [copy.ItemId]);
+                }
+            }
+
+            return moved.Count > 0;
+        });
+        return moved;
+    }
+
+    /// <summary>
+    /// Gives an item what a copy whose place it takes has: its plays added to the item's, the later last played time, the
+    /// earlier date added, its picks in each profile's shuffle cycle, with the later time of a pick both have, and the
+    /// scans the item takes. Thumbnails go with the item's id, and the last picks stay as deleting an item leaves them.
+    /// </summary>
+    private static void TakeFromCopy(SqliteConnection connection, SqliteTransaction transaction, string itemId, CatalogTakenCopy copy)
+    {
+        (string, object)[] ids = [("$id", itemId), ("$copy", copy.ItemId)];
+
+        // SQLite's MIN and MAX of two values are null when either is, so a time only one of them has is kept.
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            """
+            UPDATE items
+            SET play_count = items.play_count + copy.play_count,
+                last_played_utc = COALESCE(MAX(items.last_played_utc, copy.last_played_utc), items.last_played_utc, copy.last_played_utc),
+                date_added_utc = COALESCE(MIN(items.date_added_utc, copy.date_added_utc), items.date_added_utc, copy.date_added_utc)
+            FROM (SELECT play_count, last_played_utc, date_added_utc FROM items WHERE id = $copy) AS copy
+            WHERE items.id = $id;
+            """,
+            ids);
+
+        // Naming the profiles too finds the picks by their key.
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            """
+            INSERT INTO profile_picks (profile_id, item_id, picked_utc)
+            SELECT profile_id, $id, picked_utc
+            FROM profile_picks
+            WHERE profile_id IN (SELECT id FROM profiles) AND item_id = $copy
+            ON CONFLICT (profile_id, item_id) DO UPDATE SET picked_utc = MAX(picked_utc, excluded.picked_utc);
+            """,
+            ids);
+
+        if (copy.TakesDuration)
+        {
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "UPDATE items SET duration_ticks = (SELECT duration_ticks FROM items WHERE id = $copy) WHERE id = $id;",
+                ids);
         }
 
-        return Commit((connection, transaction) =>
+        if (copy.TakesLoudness)
+        {
             LibraryCatalogStore.Execute(
                 connection,
                 transaction,
                 """
                 UPDATE items
-                SET source_id = $source, full_path = $full, full_path_fold = $fullFold,
-                    relative_path = $relative, relative_path_fold = $relativeFold,
-                    file_name = $file, file_name_fold = $fileFold, file_name_sort_key = $fileKey, media_type = $media
+                SET (has_audio, integrated_loudness, peak_db, loudness_error, loudness_analysis_version) =
+                    (SELECT has_audio, integrated_loudness, peak_db, loudness_error, loudness_analysis_version FROM items WHERE id = $copy)
                 WHERE id = $id;
                 """,
-                ("$id", id),
-                ("$source", sourceId),
-                ("$full", fullPath),
-                ("$fullFold", LibraryCatalogStore.Fold(fullPath)),
-                ("$relative", relativePath),
-                ("$relativeFold", LibraryCatalogStore.Fold(relativePath)),
-                ("$file", fileName),
-                ("$fileFold", LibraryCatalogStore.Fold(fileName)),
-                ("$fileKey", LibraryCatalogNameSortKey.Compute(fileName)),
-                ("$media", mediaType)) > 0);
+                ids);
+        }
     }
+
+    /// <summary>
+    /// The ids, of these, of the items the user hasn't marked: without tags, a favorite or blacklist mark, or a rating.
+    /// </summary>
+    public IReadOnlySet<string> ReadUnmarkedItemIds(IReadOnlyList<string> ids)
+    {
+        var unmarked = new HashSet<string>(StringComparer.Ordinal);
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        ForEachIdChunk(
+            connection,
+            transaction: null,
+            DistinctIds(ids),
+            $"SELECT id FROM items WHERE id IN ({{0}}) AND {UnmarkedSql("items")};",
+            command =>
+            {
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    unmarked.Add(reader.GetString(0));
+                }
+            });
+        return unmarked;
+    }
+
+    /// <summary>Whether a row of the items table, named <paramref name="item"/> in the query, is one the user hasn't marked.</summary>
+    private static string UnmarkedSql(string item) =>
+        $"{item}.is_favorite = 0 AND {item}.is_blacklisted = 0 AND {item}.rating IS NULL " +
+        $"AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item_tags.item_id = {item}.id)";
 
     public bool DeleteItem(string id)
     {
@@ -3999,8 +4115,6 @@ public sealed class CatalogRefreshItem
     public string Id { get; set; } = string.Empty;
     public string SourceId { get; set; } = string.Empty;
     public string FullPath { get; set; } = string.Empty;
-    public string RelativePath { get; set; } = string.Empty;
-    public string FileName { get; set; } = string.Empty;
     public int MediaType { get; set; }
     public long? DurationTicks { get; set; }
     public bool? HasAudio { get; set; }
@@ -4020,7 +4134,30 @@ public sealed class CatalogRefreshItem
 
     /// <summary>The loudness analysis version the stored loudness and peak were scanned under, or 0 before any scan recorded one.</summary>
     public int LoudnessAnalysisVersion { get; set; }
+
+    /// <summary>Whether its fingerprint is known to be its file's, so that a file elsewhere can be matched with it.</summary>
+    public bool HasReadyFingerprint => FingerprintStatus == 1 && !string.IsNullOrWhiteSpace(Fingerprint);
 }
+
+/// <summary>
+/// An item a refresh matched with a file, and what its row takes from that file. <c>Copy</c> is the item that has the
+/// file already, whose place this one takes, or null for a new file.
+/// </summary>
+public sealed record CatalogItemMove(
+    string ItemId,
+    string SourceId,
+    string FullPath,
+    string RelativePath,
+    string FileName,
+    long FileSizeBytes,
+    DateTime LastWriteTimeUtc,
+    CatalogTakenCopy? Copy = null);
+
+/// <summary>
+/// A copy whose place an item takes, and whether the item also takes its duration and its loudness scan, each as a whole.
+/// The refresh decides that by what its stages need to scan.
+/// </summary>
+public sealed record CatalogTakenCopy(string ItemId, bool TakesDuration, bool TakesLoudness);
 
 public sealed class CatalogAutoTagAssignment
 {

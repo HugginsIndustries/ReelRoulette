@@ -132,7 +132,7 @@ Reconnect/resync behavior:
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
 - WebUI player: on `resyncRequired`, it forgets the favorite and blacklist it kept for items and reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each play answer of a history step brings its item's flags and rating.
-- Each refresh stage publishes `refreshStatusChanged` as it starts, as the run's `currentStage`, then its progress at most every 500 ms, except the source stage, which publishes as it reaches each source and every 25 new files it fingerprints; each stage's completion event is always published.
+- Each refresh stage publishes `refreshStatusChanged` as it starts, as the run's `currentStage`, then its progress at most every 500 ms, the source stage's fingerprinting included. The source stage also publishes as it reaches each source, in each listing, and each stage's completion event is always published.
 - WebUI Library tab: `resyncRequired` and the four source events reload the loaded list-query window whether the tab is shown or hidden, keeping its scroll position. The source events', `refreshCompleted`'s, and `itemsRemoved`'s reloads go through one coalesced reload, one in flight at a time, and `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled. Favorite, blacklist, playback, tag, and rating updates patch that window or reload it the same way, and an event for many items, such as `bulkItemStateChanged`, patches every loaded tile it names or reloads the window once. `itemsRemoved` reloads the window once.
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
   - The WebUI tells another device's changes from its own by `clientId`, a missing one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
@@ -238,7 +238,7 @@ Reconnect/resync behavior:
 
 - Every source route but `GET /api/sources` is an admin action, accepted by the `/control` routes' check, so from another machine only with a control session or the control token; any other caller gets **403** with `control_token_required` and "Managing sources is an admin action, which needs the server's control token.", and `last.log` a warning naming the action and the address.
 - `POST /api/sources/check-path` (`{ rootPath }`) answers `{ message }`, why the typed folder can't be added, as a sentence for the user, or no message when it can.
-  - The folder must be a full path, a folder on the server, and not a source already, inside one, or holding one, since a refresh compares a file only with its own source's files and would give a shared file a second item.
+  - The folder must be a full path, a folder on the server, and not a source already, inside one, or holding one, since a file in both sources would get two items.
   - Paths are trimmed and compared ignoring case and trailing separators, with `.` and `..` resolved, and on Windows either slash; Windows drive roots such as `D:\` stay a volume root.
   - A source whose folder is missing, such as an unmounted share, is still named as a source.
   - With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full path to a folder on the server, since the import replaces the sources it would be compared with. It then works without a library.
@@ -642,11 +642,12 @@ Reconnect/resync behavior:
 ### Refresh pipeline
 
 - Refresh runs as a unified core-owned pipeline with ordered stages.
-- Source refresh, fingerprint, duration, and loudness write their own catalog columns as each file finishes.
+- The fingerprint, duration, and loudness stages write their own catalog columns as each file finishes.
+- The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item.
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
-  - Source refresh still adds, removes, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
+  - The source stage adds, removes, moves, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
   - In that last case, `last.log` gets a warning naming the folder, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
-  - The list starts empty with each run.
+  - The list starts empty with each run and covers only the stage's first listing. When a source drops out of the second one, what's held back counts as unmatched instead, and `last.log` gets one warning naming its folder.
 - The loudness stage measures each video's integrated loudness and true peak with ffmpeg's `ebur128` filter, one video at a time, so a scan over a network share leaves room for playback from it.
   - A value the scan doesn't measure is stored as none, and a track it measures as digital silence, at the −70 LUFS floor with a `-inf` peak, counts as no audio, the same as a file without an audio track, in the audio filter, the library stats, and the baseline.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.
@@ -676,7 +677,16 @@ Reconnect/resync behavior:
   - `currentStage`, the id of the stage the run is in, null before its first stage and once it finishes or is cancelled.
   - `ffmpegNotFound` and `ffprobeNotFound`, set once for the run when a stage had work for that tool and didn't find it.
   - `stages`, one object per stage, `sourceRefresh`, `nameSortKeys`, `fingerprintScan`, `durationScan`, `loudnessScan`, and `thumbnailGeneration`, each with its `percent` and `isComplete` and the counts below, as plain numbers with no wording, which the WebUI words. Every run starts them at 0.
-- The source stage counts `source`, the enabled source it is on from 1, of `sourceCount`, and the current source's `newFilesFingerprinted` of `newFilesToFingerprint`, the new files that could be its missing files moved or renamed, with its percent following the sources and moving within one as it fingerprints them. It also counts `added`, `removed`, `renamed`, `moved`, and `unmatched`, the missing files kept because the new files that might be them matched no fingerprint and the new files left out because their fingerprint failed.
+- The source stage lists every enabled source, matches missing files with new ones, within a source and between sources, and only then saves what changed.
+  - It counts `source`, the source it is listing from 1, or the last one once it has listed them all, of `sourceCount`, and its percent follows them.
+  - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. Copies it has to read again are counted the same way after the new files, from 0 again. The counts stay at N of N until it lists the sources again or the stage ends.
+  - Before it moves an item to another source, has one take a copy's place, or removes one, it lists the sources again, and `source` and the percent start again.
+  - It counts `added`, `removed`, `renamed`, and `moved`, which counts a file moved between sources, and `unmatched`, what's left for the next refresh:
+    - missing files kept because a new file or an unreadable copy might be them, because a new file has their type and size but other content, which is added, or because another item took a file with their content,
+    - missing files whose own path was listed again, or that a file could be which the second listing has and the first pass didn't use,
+    - new files left out because they couldn't be read, might be files that were just moved, or wait with an item they matched,
+    - and, when a source drops out of the second listing, every move between sources, copy takeover, and removal it holds back.
+  - A missing file with a ready fingerprint that no new file matches takes the place of an item with the same content whose file this refresh listed, unless that item has a tag, a favorite or blacklist mark, or a rating. It counts as moved, or as renamed in the same folder, and the item it replaces isn't counted as removed. It keeps its own data, and takes from the copy its plays, the later last played time, the earlier date added, its shuffle cycle picks, and any duration it lacks or better loudness result, but not its thumbnail.
 - The other stages count `processed` of `total` in the phase they're in, with `percent` following that count:
   - `nameSortKeys` counts the files whose key it writes.
   - `fingerprintScan` has `phase` `checking`, over every file, then `hashing`, over the files to hash, starting again at 0, and counts `changed`, files hashed again because their size or write time changed, apart from new files, and `failed` hashes.
