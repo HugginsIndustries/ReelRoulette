@@ -43,7 +43,6 @@ import {
   MAIN_PROFILE,
   profileList,
   TRAVEL_PROFILE,
-  rememberedFilter,
   useStylesheet,
   type MountedPage
 } from "./pageHarness";
@@ -132,6 +131,7 @@ const SCAN = {
 
 const BEACH_PRESET = {
   id: "preset-beach",
+  kind: "filter" as const,
   name: "Beach days",
   filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [] }
 };
@@ -2254,7 +2254,7 @@ describe("saving", () => {
       setup: (fake) => {
         serveLibrary(fake);
         fake.on("GET", "/api/presets", () => json([BEACH_PRESET]));
-        fake.on("POST", "/api/presets/add", (call) => json({ id: "preset-mine", name: call.body.name, filterState: call.body.filterState }));
+        fake.on("POST", "/api/presets/add", (call) => json({ id: "preset-mine", kind: "filter" as const, name: call.body.name, filterState: call.body.filterState }));
       }
     });
     await pickPreset("preset-beach");
@@ -2283,7 +2283,7 @@ describe("saving", () => {
     expect(pick.filterState.selectedTags).toEqual(["Shore"]);
   });
 
-  it("a deleted tag leaves the applied filter, its preset, the Filters line, and the device's memory", async () => {
+  it("a deleted tag leaves the applied filter, its preset, and the Filters line, saving no filter, since the server takes it out of what the profile keeps", async () => {
     const { server } = await mountTags({
       setup: (fake) => {
         serveLibrary(fake);
@@ -2300,11 +2300,11 @@ describe("saving", () => {
     await expectSaved();
     expect(libraryQueries(server)).toHaveLength(before + 1);
     expect(libraryQueries(server)[before].filterState.selectedTags).toEqual([]);
-    // The preset is left with the default filter, which is None.
-    expect(selectedPresetLabel()).toBe("None");
+    // The preset is left with the default filter, which is Default.
+    expect(selectedPresetLabel()).toBe("Default");
     expect((document.getElementById("library-filter-summary") as HTMLElement).hidden).toBe(true);
-    // None on the default filter keeps no record, which reads as the default filter.
-    expect(rememberedFilter()).toBeNull();
+    // Only the pick of the preset was saved.
+    expect(server.requests("POST", "/api/profiles/default/filter")).toHaveLength(1);
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual([]);
     expect(pick.presetId).toBeUndefined();
@@ -2332,11 +2332,7 @@ describe("saving", () => {
     expect(libraryQueries(server)).toHaveLength(before + 1);
     expect(libraryQueries(server)[before].filterState.selectedTags).toEqual(["Shore"]);
     expect(selectedPresetLabel()).toBe("Beach days");
-    expect(rememberedFilter()).toMatchObject({
-      filter: { selectedTags: ["Shore"] },
-      presetId: "preset-beach",
-      unchanged: true
-    });
+    expect(server.requests("POST", "/api/profiles/default/filter")).toHaveLength(1);
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual(["Shore"]);
     expect(pick.presetId).toBe("preset-beach");
@@ -2358,10 +2354,10 @@ describe("a profile's own default filter", () => {
     return mounted;
   }
 
-  it("takes another client's rename, so the device stays on None with the renamed tag left out", async () => {
+  it("takes another client's rename, so the device stays on Default with the renamed tag left out", async () => {
     const { page, server } = await mountKids({ excludedTags: ["Beach"] });
     await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTags).toEqual(["Beach"]));
-    expect(selectedPresetLabel()).toBe("None");
+    expect(selectedPresetLabel()).toBe("Default");
 
     page.stream().emit("itemTagsChanged", 2, {
       resolvedItemIds: ["item-video", "item-2"],
@@ -2372,8 +2368,8 @@ describe("a profile's own default filter", () => {
     });
     await settle();
     await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTags).toEqual(["Shore"]));
-    expect(selectedPresetLabel()).toBe("None");
-    expect(rememberedFilter(KIDS_PROFILE.id)).toBeNull();
+    expect(selectedPresetLabel()).toBe("Default");
+    expect(server.requests("POST", "/api/profiles/kids/filter")).toEqual([]);
   });
 
   it("takes another client's delete, so a default filter that held only that tag no longer empties the library", async () => {
@@ -2388,7 +2384,7 @@ describe("a profile's own default filter", () => {
     });
     await settle();
     await waitFor(() => expect(libraryQueries(server).at(-1).filterState.selectedTags).toEqual([]));
-    expect(selectedPresetLabel()).toBe("None");
+    expect(selectedPresetLabel()).toBe("Default");
   });
 });
 
@@ -2484,9 +2480,12 @@ describe("profiles", () => {
 
   it("leave out what the profile hides once the profile list comes, after the tags have shown", async () => {
     let answer: (response: Response) => void = () => {};
-    await mountIn(KIDS, [MAIN_PROFILE, KIDS], (server) => {
-      server.on("GET", "/api/profiles", () => new Promise<Response>((resolve) => (answer = resolve)));
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: KIDS.id, name: KIDS.name }));
+    await mountTags({
+      play: false,
+      setup: (server) => server.on("GET", "/api/profiles", () => new Promise<Response>((resolve) => (answer = resolve)))
     });
+    await openEditor();
     expect(categoryTitles()).toContain("Mood");
 
     answer(json(profileList([MAIN_PROFILE, KIDS])));

@@ -18,6 +18,7 @@ public sealed class ProfileRouteTests : IDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "reelroulette-profile-route-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerStateService _state = new();
+    private readonly LibraryCatalogHost _host;
     private readonly LibraryProfileService _profiles;
     private readonly LibraryOperationsService _operations;
     private readonly LibraryPlaybackService _playback;
@@ -37,6 +38,7 @@ public sealed class ProfileRouteTests : IDisposable
                 new SeedItem("b-video", "/media/b/beach-b.mp4") { SourceId = "src-b", RelativePath = "beach-b.mp4", HasAudio = true, IntegratedLoudness = -10 }
             ]);
         var host = CatalogOpen.Host(_dataDir);
+        _host = host;
         _profiles = new LibraryProfileService(host, _state);
         _operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir);
         _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
@@ -119,6 +121,118 @@ public sealed class ProfileRouteTests : IDisposable
     }
 
     [Fact]
+    public void ProfileStateRoutes_ReadAndWriteWhatAProfileKeeps_AsTheirSchemasSay()
+    {
+        var kids = Assert.IsType<ProfileResponse>(Value(ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" }, _profiles))).Id;
+        Assert.Equal(
+            """{"settings":{"presetId":null,"values":{},"unchanged":true},"randomization":{"presetId":null,"values":{},"unchanged":true},"filter":null}""",
+            StateJson(kids));
+        var presets = new LibraryPresetService(_state, _host);
+        var night = presets.CreatePreset(LibraryPresetKind.Randomization, "Night", Filter("""{"shuffle":false}"""), null).PresetId!;
+        var revision = _state.GetCurrentRevision();
+
+        var values = Request<SaveProfileValuesRequest>("""{"kind":"settings","values":{"theme":"dark","popups":{"seconds":5}}}""");
+        var replace = Request<SaveProfileValuesRequest>($$$"""{"kind":"randomization","values":{"shuffle":false},"replacesAll":true,"presetId":"{{{night}}}"}""");
+        var filter = Request<SaveProfileFilterRequest>("""{"filter":{"filterState":{"onlyUnrated":true},"presetId":"preset-1","unchanged":true}}""");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(values), "SaveProfileValuesRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(replace), "SaveProfileValuesRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(filter), "SaveProfileFilterRequest");
+        AssertDone(ServerHostComposition.SaveProfileValues(kids, values, _profiles));
+        AssertDone(ServerHostComposition.SaveProfileValues(kids, Request<SaveProfileValuesRequest>("""{"kind":"settings","values":{"popups":{"top":true}}}"""), _profiles));
+        AssertDone(ServerHostComposition.SaveProfileFilter(kids, filter, _profiles));
+        AssertDone(ServerHostComposition.SaveProfileValues(kids, replace, _profiles));
+
+        Assert.Equal(
+            $$$$"""{"settings":{"presetId":null,"values":{"theme":"dark","popups":{"seconds":5,"top":true}},"unchanged":false},"randomization":{"presetId":"{{{{night}}}}","values":{"shuffle":false},"unchanged":true},"filter":{"filterState":{"onlyUnrated":true},"presetId":"preset-1","unchanged":true}}""",
+            StateJson(kids));
+        var state = OpenApiSpec.SerializeAsServer(Assert.IsType<ProfileStateResponse>(Value(ServerHostComposition.GetProfileState(kids, _profiles))));
+        OpenApiSpec.AssertMatchesSchema(state, "ProfileStateResponse");
+        OpenApiSpec.AssertMatchesSchema(state.GetProperty("settings"), "ProfileValuesResponse");
+        OpenApiSpec.AssertMatchesSchema(state.GetProperty("filter"), "ProfileFilter");
+
+        // Default, and the profile's default filter.
+        AssertDone(ServerHostComposition.SaveProfileValues(
+            kids,
+            Request<SaveProfileValuesRequest>("""{"kind":"settings","values":{},"replacesAll":true,"presetId":null}"""),
+            _profiles));
+        AssertDone(ServerHostComposition.SaveProfileFilter(kids, Request<SaveProfileFilterRequest>("""{"filter":null}"""), _profiles));
+        Assert.Equal(
+            $$$"""{"settings":{"presetId":null,"values":{},"unchanged":true},"randomization":{"presetId":"{{{night}}}","values":{"shuffle":false},"unchanged":true},"filter":null}""",
+            StateJson(kids));
+        Assert.Equal(revision, _state.GetCurrentRevision());
+
+        string StateJson(string profileId) =>
+            OpenApiSpec.SerializeAsServer(Assert.IsType<ProfileStateResponse>(Value(ServerHostComposition.GetProfileState(profileId, _profiles)))).GetRawText();
+    }
+
+    // On Default, Main changes the theme, adds it all as Night, and applies, so it has exactly what Night holds. Kids
+    // then updates Night, as its page sends it.
+    [Fact]
+    public void AProfileThatAddsAPreset_TakesItsLaterUpdatesFromAnotherProfile()
+    {
+        const string main = LibraryCatalogStore.DefaultProfileId;
+        const string added = """{"appearance.theme":"dark","player.seekStep":5}""";
+        const string updated = """{"appearance.theme":"light","player.seekStep":10}""";
+        var kids = Assert.IsType<ProfileResponse>(Value(ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" }, _profiles))).Id;
+        var presets = new LibraryPresetService(_state, _host);
+
+        var night = Assert.IsType<PresetResponse>(Value(ServerHostComposition.AddPreset(
+            Request<AddPresetRequest>($$"""{"kind":"settings","name":"Night","values":{{added}},"clientId":"page-1"}"""), presets, _profiles))).Id;
+        foreach (var profile in new[] { main, kids })
+        {
+            AssertDone(ServerHostComposition.SaveProfileValues(
+                profile,
+                Request<SaveProfileValuesRequest>($$"""{"kind":"settings","values":{{added}},"replacesAll":true,"presetId":"{{night}}"}"""),
+                _profiles));
+        }
+
+        Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(
+            night, Request<UpdatePresetRequest>($$"""{"values":{{updated}},"clientId":"page-2"}"""), presets, _profiles)));
+        Assert.Equal(new LibraryProfileValues(updated, night, true), _profiles.ReadState(main)!.Settings);
+    }
+
+    [Fact]
+    public void ProfileStateRoutes_AnswerARefusalWithItsStatusAndTheServersReason()
+    {
+        const string main = LibraryCatalogStore.DefaultProfileId;
+        IResult Save(string profileId, string json) => ServerHostComposition.SaveProfileValues(profileId, Request<SaveProfileValuesRequest>(json), _profiles);
+        IResult SaveFilter(string profileId, string json) => ServerHostComposition.SaveProfileFilter(profileId, Request<SaveProfileFilterRequest>(json), _profiles);
+
+        IResult[] gone =
+        [
+            ServerHostComposition.GetProfileState("gone", _profiles),
+            Save("gone", """{"kind":"settings","values":{}}"""),
+            Save("gone", """{"kind":"settings","values":{},"replacesAll":true,"presetId":null}"""),
+            SaveFilter("gone", """{"filter":null}""")
+        ];
+        Assert.All(gone, result => Assert.Equal((404, "That profile no longer exists."), Refusal(result)));
+
+        // A filter isn't kept as values.
+        foreach (var kind in new[] { "\"filter\"", "\"Settings\"", "null" })
+        {
+            Assert.Equal((400, "kind must be settings or randomization"), Refusal(Save(main, $$$"""{"kind":{{{kind}}},"values":{}}""")));
+            Assert.Equal((400, "kind must be settings or randomization"), Refusal(Save(main, $$$"""{"kind":{{{kind}}},"values":{},"replacesAll":true}""")));
+        }
+
+        Assert.Equal((400, "The changes aren't ones the server can read."), Refusal(Save(main, """{"kind":"settings","values":[]}""")));
+        Assert.Equal((400, "The changes aren't ones the server can read."), Refusal(Save(main, """{"kind":"settings","replacesAll":true}""")));
+
+        // Only a null filter is the default filter, so one that has no object for its state changes nothing.
+        AssertDone(SaveFilter(main, """{"filter":{"filterState":{"onlyUnrated":true},"presetId":null,"unchanged":false}}"""));
+        foreach (var filter in new[] { """{"filterState":[]}""", """{"filterState":null,"presetId":"preset-1"}""", """{"presetId":"preset-1"}""", "{}" })
+        {
+            Assert.Equal((400, "The filter isn't one the server can read."), Refusal(SaveFilter(main, $$"""{"filter":{{filter}}}""")));
+        }
+
+        Assert.Equal("""{"onlyUnrated":true}""", _profiles.ReadState(main)!.Filter!.FilterJson);
+
+        using (CatalogSeed.HoldWriteLock(_host.Session.DatabasePath))
+        {
+            Assert.Equal((500, "The server couldn't write to the library."), Refusal(Save(main, """{"kind":"settings","values":{"theme":"dark"}}""")));
+        }
+    }
+
+    [Fact]
     public void EachRequestThatNamesAProfile_KeepsOnlyItsSources()
     {
         var onlyA = OnlyA();
@@ -129,11 +243,11 @@ public sealed class ProfileRouteTests : IDisposable
         Assert.Equal((1, 1, 2), (stats.Global.TotalVideos, stats.Global.TotalPhotos, stats.Global.TotalMedia));
         Assert.Equal("a-video", ScannedBeach(onlyA));
 
-        var request = new RandomRequest { PresetId = "all-media", ClientId = "device", ProfileId = onlyA };
-        var pick = Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(request, _state, _playback, _profiles)));
+        var request = new RandomRequest { PresetId = "all-media", ProfileId = onlyA };
+        var pick = Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(request, _state, new LibraryPresetService(_state), _playback, _profiles)));
         Assert.Contains(pick.Item!.ItemId, new[] { "a-video", "a-photo" });
         Assert.Equal(2, pick.Cycle.Eligible);
-        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, _state, _playback, _profiles)));
+        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, new LibraryPresetService(_state), _playback, _profiles)));
         Assert.Equal(2, cycle.Eligible);
     }
 
@@ -148,9 +262,68 @@ public sealed class ProfileRouteTests : IDisposable
         var stats = Assert.IsType<LibraryStatsResponse>(Value(ServerHostComposition.GetLibraryStats(profileId, _operations, _profiles)));
         Assert.Equal(3, stats.Global.TotalMedia);
         Assert.Equal("a-video,b-video", ScannedBeach(profileId));
-        var request = new RandomRequest { PresetId = "all-media", ClientId = "device", ProfileId = profileId };
-        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, _state, _playback, _profiles)));
+        var request = new RandomRequest { PresetId = "all-media", ProfileId = profileId };
+        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, new LibraryPresetService(_state), _playback, _profiles)));
         Assert.Equal(3, cycle.Eligible);
+    }
+
+    // Each page on the profile reads its cycle again, since the numbers depend on its own filter and options.
+    [Fact]
+    public void RandomPicksAndResets_PublishWhichProfilesCycleChanged_AndACycleReadOrAnEmptyPickPublishesNothing()
+    {
+        var onlyA = OnlyA();
+        var presets = new LibraryPresetService(_state);
+        var revision = _state.GetCurrentRevision();
+        void Select(string? profileId, bool includeVideos = true) => Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(
+            new RandomRequest { PresetId = "all-media", ProfileId = profileId, IncludeVideos = includeVideos, IncludePhotos = false },
+            _state,
+            presets,
+            _playback,
+            _profiles)));
+
+        Select(onlyA);
+        Select(null);
+        Select("gone");
+        Select(onlyA, includeVideos: false);
+        _ = ServerHostComposition.GetRandomCycle(new RandomRequest { PresetId = "all-media", ProfileId = onlyA }, presets, _playback, _profiles);
+        // The default profile's cycle has the pick without a profile and the one with a profile that is gone.
+        Assert.Equal([1, 2], new[] { onlyA, null }.Select(CyclePicked));
+        Reset(new RandomResetRequest { ProfileId = onlyA });
+        Assert.Equal([0, 2], new[] { onlyA, null }.Select(CyclePicked));
+        Reset(null);
+        Reset(new RandomResetRequest { ProfileId = "gone" });
+
+        var events = _state.GetReplayAfter(revision).Events;
+        Assert.All(events, envelope => Assert.Equal("randomCycleChanged", envelope.EventType));
+        var payloads = events.Select(envelope => (RandomCycleChangedPayload)envelope.Payload).ToList();
+        const string main = LibraryCatalogStore.DefaultProfileId;
+        Assert.Equal([onlyA, main, main, onlyA, main, main], payloads.Select(payload => payload.ProfileId));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payloads[0]), "RandomCycleChangedPayload");
+
+        void Reset(RandomResetRequest? request) =>
+            Assert.Equal(StatusCodes.Status204NoContent, Status(ServerHostComposition.ResetRandom(request, _state, _playback, _profiles)));
+
+        int CyclePicked(string? profileId) => Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(
+            new RandomRequest { PresetId = "all-media", ProfileId = profileId, IncludePhotos = false },
+            presets,
+            _playback,
+            _profiles))).Picked;
+    }
+
+    // Another write holds the catalog past the reset's busy timeout.
+    [Fact]
+    public void RandomReset_ThatIsNotSaved_Answers500WithTheServersReason_AndPublishesNothing()
+    {
+        var revision = _state.GetCurrentRevision();
+        IResult refused;
+        using (CatalogSeed.HoldWriteLock(Path.Combine(_dataDir, LibraryCatalogStore.DatabaseFileName)))
+        {
+            refused = ServerHostComposition.ResetRandom(null, _state, _playback, _profiles);
+        }
+
+        Assert.Equal(500, Status(refused));
+        Assert.Equal("The server couldn't write to the library.", OpenApiSpec.ErrorReason(refused));
+        Assert.Equal(revision, _state.GetCurrentRevision());
     }
 
     [Fact]
@@ -227,6 +400,14 @@ public sealed class ProfileRouteTests : IDisposable
         var row = Assert.Single(Assert.IsType<AutoTagScanResponse>(Value(result)).Rows);
         return string.Join(",", row.Files.Select(file => file.ItemId).Order(StringComparer.Ordinal));
     }
+
+    private static void AssertDone(IResult result)
+    {
+        Assert.Equal(StatusCodes.Status200OK, Status(result));
+        Assert.IsNotAssignableFrom<IValueHttpResult>(result);
+    }
+
+    private static T Request<T>(string json) => JsonSerializer.Deserialize<T>(json, OpenApiSpec.ServerJsonOptions)!;
 
     private static (int? Status, string? Error) Refusal(IResult result) => (Status(result), OpenApiSpec.ErrorReason(result));
 

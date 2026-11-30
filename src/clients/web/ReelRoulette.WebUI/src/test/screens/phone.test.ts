@@ -226,7 +226,7 @@ describe("a phone on its side", () => {
     // The shared tab rule gives tabs their 44 px as a minimum size.
     expect([currentStyle(tab("Library")).minWidth, currentStyle(tab("Library")).minHeight]).toEqual(["44px", "44px"]);
     await click(tab("Filter"));
-    expect(currentStyle(document.querySelector(".filter-tab")!).minHeight).toBe("44px");
+    expect(currentStyle(document.querySelector(".preset-tab-sections .text-tab")!).minHeight).toBe("44px");
 
     await click(screen.getByRole("button", { name: "Play/Pause" }));
     expect(currentStyle(topDialog()!).maxHeight).toBe("calc(100dvh - 32px)");

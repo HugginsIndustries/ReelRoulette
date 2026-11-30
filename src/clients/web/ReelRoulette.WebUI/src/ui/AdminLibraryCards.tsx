@@ -134,11 +134,11 @@ const NO_REFRESH_VALUES: RefreshValues = { autoRefresh: false, interval: "", res
  * rescan, and that shows in every field not edited.
  */
 export function RefreshCard({ cardRef }: { cardRef: CardRef }) {
-  const { admin, store, notifications } = useApp();
+  const { admin, store, settings } = useApp();
   const { status, refresh, refreshSettings } = admin.data.value;
   const progress = store.refreshProgress.value;
   const noLibrary = status !== null && status.libraryState !== "ready";
-  const line = refreshLine(progress, refresh, Date.now(), notifications.showSeconds.value);
+  const line = refreshLine(progress, refresh, Date.now(), settings.showSeconds.value);
   const { values, edit, clear } = useSettingsEdits(refreshSettings ? refreshValues(refreshSettings) : null, NO_REFRESH_VALUES);
   const reveal = useMemo(() => createFieldReveal<RefreshField>(), []);
   const problems: Record<RefreshField, FieldProblem | null> = {
@@ -222,11 +222,11 @@ export const TRANSFER_HINT =
  * one back; and the import line, which says where an import is or how the last one ended.
  */
 export function TransferCard({ cardRef }: { cardRef: CardRef }) {
-  const { admin, store, notifications } = useApp();
+  const { admin, store, settings } = useApp();
   const transfer = admin.transfer;
   const { status } = admin.data.value;
   const noLibrary = status !== null && status.libraryState !== "ready";
-  const line = importLineText(transfer.line.value, Date.now(), notifications.showSeconds.value);
+  const line = importLineText(transfer.line.value, Date.now(), settings.showSeconds.value);
   const picker = useRef<HTMLInputElement>(null);
 
   return (
@@ -280,14 +280,14 @@ const NO_BACKUP_VALUES: BackupValues = { enabled: false, gap: "", count: "", dai
  * own, which its bottom edge resizes in Edit Layout, `resizable`.
  */
 export function BackupsCard({ cardRef, resizable = false }: { cardRef: CardRef; resizable?: boolean }) {
-  const { admin, store, notifications } = useApp();
+  const { admin, store, settings } = useApp();
   const backup = admin.data.value.backup;
   const transfer = admin.transfer;
   const backups = transfer.backups.value ?? [];
   // A restore replaces the library as an import does, so it waits for the same things.
   const restoreReason = importReason(store.refreshProgress.value !== null, transfer.busy.value);
   const now = Date.now();
-  const seconds = notifications.showSeconds.value;
+  const seconds = settings.showSeconds.value;
   const { values, edit, clear } = useSettingsEdits(backup ? backupValues(backup) : null, NO_BACKUP_VALUES);
   const reveal = useMemo(() => createFieldReveal<BackupField>(), []);
   const problems: Record<BackupField, FieldProblem | null> = {

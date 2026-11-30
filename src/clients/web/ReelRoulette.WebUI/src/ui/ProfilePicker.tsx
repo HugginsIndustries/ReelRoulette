@@ -39,9 +39,9 @@ export function ProfileButton() {
 /**
  * The picker under the profile button, styled like the bell's list: the default profile first, then the others
  * alphabetically, each with its edit icon, the active one bold with an orange check, and Add Profile at its foot. A
- * choice switches to that profile. It closes on its Close, the button, a choice, Escape, a press outside it, the panel
- * opening over the screen, and the header hiding. A row's menu, and the dialogs it opens, keep it open while they are
- * used, so its list shows their changes.
+ * choice switches to that profile, and each is disabled, saying why, while a tab's Apply is saving. It closes on its
+ * Close, the button, a choice, Escape, a press outside it, the panel opening over the screen, and the header hiding. A
+ * row's menu, and the dialogs it opens, keep it open while they are used, so its list shows their changes.
  */
 export function ProfilePicker() {
   const { store, profiles } = useApp();
@@ -118,11 +118,12 @@ export function ProfilePicker() {
 /** One profile's row: its circle and name, which switch to it, and its edit icon. A long press on the name opens its menu. */
 function ProfileRow({ profile, active }: { profile: Profile; active: boolean }) {
   const { profiles } = useApp();
+  const block = profiles.switchBlock.value;
   const row = useRef<HTMLLIElement>(null);
   useMenuSurface(row, () => profiles.rowGroups(profile), { pressOn: ".profile-choose" });
   return (
     <li class={active ? "profile-row menu-surface is-active" : "profile-row menu-surface"} ref={row}>
-      <button type="button" class="profile-choose" onClick={() => void profiles.switchTo(profile.id)}>
+      <button type="button" class="profile-choose" disabled={block !== null} title={block ?? undefined} onClick={() => void profiles.switchTo(profile.id)}>
         <ProfileCircle name={profile.name} color={profile.color} />
         <span class="profile-name">{profile.name}</span>
         {active ? (

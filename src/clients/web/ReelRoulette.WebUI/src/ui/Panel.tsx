@@ -94,14 +94,14 @@ export function Panel() {
 }
 
 /**
- * The row of icon-only tabs, and the panel's Close. While the Filter or Tags tab holds unsaved changes, an orange dot
- * marks its icon and its name says so.
+ * The row of icon-only tabs, and the panel's Close. While a tab holds unsaved changes, an orange dot marks its icon and
+ * its name says so.
  */
 function PanelTabs() {
   const { panel, unsaved } = useApp();
   const shown = panel.tab.value;
-  // The Library, Stats, Randomization, and Settings tabs hold no changes, so they have no dot.
-  const dots: Record<PanelTab, boolean | null> = { library: null, stats: null, randomization: null, settings: null, ...unsaved.value };
+  // The Library and Stats tabs hold no changes, so they have no dot.
+  const dots: Record<PanelTab, boolean | null> = { library: null, stats: null, ...unsaved.value };
   return (
     <div class="panel-tabs">
       <div class="panel-tablist" role="tablist" aria-label="Panel tabs">
@@ -146,8 +146,7 @@ function PanelHandle({ element }: { element: { current: HTMLDivElement | null } 
     const move = (moved: PointerEvent) => {
       dragged = true;
       const stage = handle.parentElement!.getBoundingClientRect();
-      const width = panel.side.peek() === "right" ? stage.right - moved.clientX - half : moved.clientX - stage.left - half;
-      panel.setWidth(width, false);
+      panel.setWidth(stage.right - moved.clientX - half, false);
     };
     const end = () => {
       document.removeEventListener("pointermove", move);

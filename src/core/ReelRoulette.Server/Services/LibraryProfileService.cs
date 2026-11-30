@@ -6,13 +6,18 @@ using ReelRoulette.Server.Contracts;
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
-/// The library's profiles, kept in the catalog and read from it on every call: lists and writes them and the visibility
-/// of tags, categories, and presets, and resolves a request's profile to what it shows. Each write, and each tag,
-/// category, or preset write that changes what a profile hides, publishes <c>profilesChanged</c> with every profile,
-/// within one lock, so events follow the order of the writes.
+/// The library's profiles, kept in the catalog and read from it on every call: lists and writes them, the visibility of
+/// tags, categories, and presets, and what each profile keeps for its devices, and resolves a request's profile to what
+/// it shows. Each write to a profile or to visibility, and each tag, category, or preset write that changes what a
+/// profile hides, publishes <c>profilesChanged</c> with every profile, within one lock, so events follow the order of
+/// the writes. A write to what a profile keeps, its settings, randomization options, and current filter, publishes
+/// nothing: a page reads those only when it loads and when it switches profile.
 /// </summary>
 public sealed class LibraryProfileService
 {
+    /// <summary>The reason for a 404 about a profile the library doesn't have, as after another device deleted it.</summary>
+    internal const string ProfileGone = "That profile no longer exists.";
+
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerStateService _state;
     private readonly ServerLogService? _serverLog;
@@ -198,7 +203,7 @@ public sealed class LibraryProfileService
         }
     }
 
-    /// <summary>Deletes a profile and its chosen sources. The default profile can't be deleted.</summary>
+    /// <summary>Deletes a profile with all it keeps. The default profile can't be deleted.</summary>
     public ProfileWriteResult DeleteProfile(string? id, string? clientId)
     {
         lock (_writeLock)
@@ -255,14 +260,64 @@ public sealed class LibraryProfileService
             }
 
             _serverLog?.Append("warn", $"Visibility of {described} was not saved: {reason}");
-            return ProfileRefused(ProfileWriteStatus.NotSaved, "The server couldn't write to the library.");
+            return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
         }
     }
+
+    /// <summary>What a profile keeps for its devices, or null when the library doesn't have the profile.</summary>
+    public LibraryProfileState? ReadState(string? id) => string.IsNullOrWhiteSpace(id) ? null : _catalog.Session.ReadProfileState(id);
+
+    /// <summary>
+    /// Changes the values <paramref name="changes"/> names of a profile's settings or randomization options, keeping the
+    /// rest and the preset they came from. It is refused for changes that aren't an object.
+    /// </summary>
+    public ProfileWriteResult SaveValues(string? id, LibraryPresetKind kind, JsonElement? changes) =>
+        changes is { ValueKind: JsonValueKind.Object } values
+            ? WriteState(id, $"{kind.Name()} change", session => session.MergeProfileValues(id!, kind, JsonObject.Create(values)!))
+            : ValuesNotValid();
+
+    /// <summary>
+    /// Replaces every one of a profile's settings or randomization options, as after a page loads a preset, and
+    /// remembers <paramref name="presetId"/> as the preset they came from, or null for Default, whether or not the
+    /// library still has it. It is refused for values that aren't an object.
+    /// </summary>
+    public ProfileWriteResult ReplaceValues(string? id, LibraryPresetKind kind, JsonElement? values, string? presetId) =>
+        values is { ValueKind: JsonValueKind.Object } replacement
+            ? WriteState(id, $"{kind.Name()} replacement", session => session.ReplaceProfileValues(id!, kind, replacement.GetRawText(), presetId))
+            : ValuesNotValid();
+
+    private static ProfileWriteResult ValuesNotValid() =>
+        ProfileRefused(ProfileWriteStatus.ValuesNotValid, "The changes aren't ones the server can read.");
+
+    /// <summary>
+    /// Keeps a profile's current filter, with the preset it came from and whether it is that preset's own, which is then
+    /// kept as the preset has it now, or for null its default filter, as it is whenever it is read. It is refused for a
+    /// filter whose state isn't an object.
+    /// </summary>
+    public ProfileWriteResult SaveFilter(string? id, ProfileFilter? filter)
+    {
+        if (filter is { FilterState: not { ValueKind: JsonValueKind.Object } })
+        {
+            return ProfileRefused(ProfileWriteStatus.FilterNotValid, "The filter isn't one the server can read.");
+        }
+
+        var kept = filter == null ? null : new LibraryProfileFilter(filter.FilterState!.Value.GetRawText(), filter.PresetId, filter.Unchanged);
+        return WriteState(id, "filter", session => session.SetProfileFilter(id!, kept));
+    }
+
+    /// <summary>
+    /// Writes one change to what a profile keeps, publishing nothing. It is refused for a profile the library doesn't
+    /// have, as after another device deleted it.
+    /// </summary>
+    private ProfileWriteResult WriteState(string? id, string change, Func<LibraryCatalogSession, bool> write) =>
+        ReadState(id) == null
+            ? ProfileNotFound()
+            : WriteProfileChange($"{change} in {id}", write) ?? new ProfileWriteResult { Status = ProfileWriteStatus.Done };
 
     /// <summary>
     /// Runs a tag, category, preset, or source write, such as a rename or a delete, and publishes <c>profilesChanged</c>
     /// once when it changed what a profile, or a profile added later, hides, a profile's chosen sources, as removing a
-    /// source does, or a profile's default filter, as <see cref="ReviseDefaultFilters"/> run within it changes them. The
+    /// source does, or a profile's default filter, as <see cref="ReviseFilters"/> run within it changes them. The
     /// write runs within the profile lock, so the event follows the order of the writes.
     /// </summary>
     public T WriteTrackingVisibility<T>(Func<T> write, string? clientId)
@@ -282,11 +337,12 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
-    /// Gives each profile's default filter a tag catalog change's rewrite, <paramref name="revise"/>, as presets get it,
-    /// and writes the ones it changed. Run within <see cref="WriteTrackingVisibility"/>, which publishes their change.
-    /// A write the catalog doesn't take is logged and leaves the default filters as they were.
+    /// Gives each profile's default and current filters a tag catalog change's rewrite, <paramref name="revise"/>, as
+    /// presets get it, and writes the ones it changed. Run within <see cref="WriteTrackingVisibility"/>, which publishes
+    /// a default filter's change; a current filter's publishes nothing, since pages take it from the tag's own event. A
+    /// write the catalog doesn't take is logged and leaves the filters as they were.
     /// </summary>
-    public void ReviseDefaultFilters(string change, Func<JsonObject, bool> revise)
+    public void ReviseFilters(string change, Func<JsonObject, bool> revise)
     {
         ArgumentNullException.ThrowIfNull(revise);
         lock (_writeLock)
@@ -309,14 +365,15 @@ public sealed class LibraryProfileService
                 }
             }
 
-            if (revised.Count > 0)
+            _ = WriteProfileChange($"{change} in filters", session =>
             {
-                _ = WriteProfileChange($"{change} in default filters", session =>
+                session.RunInTransaction(() =>
                 {
-                    session.RunInTransaction(() => revised.ForEach(profile => session.UpdateProfile(profile)));
-                    return true;
+                    revised.ForEach(profile => session.UpdateProfile(profile));
+                    session.ReviseProfileFilters(filter => FilterTagRevision.Revise(filter, revise)?.ToJsonString());
                 });
-            }
+                return true;
+            });
         }
     }
 
@@ -352,7 +409,7 @@ public sealed class LibraryProfileService
         {
             LibraryCatalogVisibilityKind.Tag => "That tag no longer exists.",
             LibraryCatalogVisibilityKind.Category => "That category no longer exists.",
-            _ => "That preset no longer exists."
+            _ => LibraryPresetService.PresetGone
         });
 
     private static bool IsDefault(LibraryCatalogProfile profile) =>
@@ -428,7 +485,7 @@ public sealed class LibraryProfileService
     private static ProfileWriteResult ColorNotValid() =>
         ProfileRefused(ProfileWriteStatus.ColorNotValid, "A profile's color must be a hex color, such as #ef7f22.");
 
-    private static ProfileWriteResult ProfileNotFound() => ProfileRefused(ProfileWriteStatus.NotFound, "That profile no longer exists.");
+    private static ProfileWriteResult ProfileNotFound() => ProfileRefused(ProfileWriteStatus.NotFound, ProfileGone);
 
     private static ProfileWriteResult ProfileRefused(ProfileWriteStatus status, string error) => new() { Status = status, Error = error };
 
@@ -455,7 +512,7 @@ public sealed class LibraryProfileService
         }
 
         _serverLog?.Append("warn", $"Profile {change} was not saved: {reason}");
-        return ProfileRefused(ProfileWriteStatus.NotSaved, "The server couldn't write to the library.");
+        return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
     }
 
     /// <summary>
@@ -517,6 +574,7 @@ public enum ProfileWriteStatus
     NameTaken,
     ColorNotValid,
     FilterNotValid,
+    ValuesNotValid,
     DefaultProfile,
     NotSaved
 }

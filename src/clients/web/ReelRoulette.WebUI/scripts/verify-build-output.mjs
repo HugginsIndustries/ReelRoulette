@@ -118,8 +118,8 @@ async function run() {
   if (!loadsModuleScriptFromAssets) {
     throw new Error("dist/index.html does not load its module script from /assets/.");
   }
-  // The boot script applies the theme kept on this device while the page loads, before the app's own script runs.
-  if (!/<script>[\s\S]*rr_device\.appearance\.theme[\s\S]*?<\/script>/.test(indexHtml)) {
+  // The boot script applies the startup theme while the page loads, before the app's own script runs.
+  if (!/<script>[\s\S]*rr_device\.startup\.theme[\s\S]*?<\/script>/.test(indexHtml)) {
     throw new Error("dist/index.html has lost its theme boot script.");
   }
 

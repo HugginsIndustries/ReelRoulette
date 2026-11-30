@@ -1,7 +1,8 @@
-import { computed, signal, type ReadonlySignal } from "@preact/signals";
-import { isBoolean, isRecord, type DeviceStore } from "../state/deviceStore";
+import { computed, type ReadonlySignal } from "@preact/signals";
+import { isRecord } from "../state/deviceStore";
+import { readBoolean, type ProfileValues } from "../state/profileValues";
 
-/** The per-device store's keys for Loudness normalization and its settings. */
+/** The names the profile keeps Loudness normalization and its settings under. */
 export const NORMALIZATION_KEY = "audio.normalization";
 export const NORMALIZATION_SETTINGS_KEY = "audio.normalizationSettings";
 
@@ -112,9 +113,9 @@ function inRange(value: unknown, range: { min: number; max: number }): value is 
   return typeof value === "number" && Number.isFinite(value) && value >= range.min && value <= range.max;
 }
 
-/** Normalization's settings as this device kept them, each one missing or outside its range read as its default. */
-export function readNormalizationSettings(device: DeviceStore): NormalizationSettings {
-  const saved = device.read<Record<string, unknown> | null>(NORMALIZATION_SETTINGS_KEY, null, isRecord) ?? {};
+/** Normalization's settings as the profile keeps them, each one missing or outside its range read as its default. */
+export function readNormalizationSettings(kept: unknown): NormalizationSettings {
+  const saved = isRecord(kept) ? kept : {};
   const settings = { ...DEFAULT_NORMALIZATION_SETTINGS };
   if (NORMALIZATION_TARGETS.includes(saved.target as NormalizationTarget)) {
     settings.target = saved.target as NormalizationTarget;
@@ -144,7 +145,7 @@ export interface NormalizedItem {
 }
 
 /**
- * Loudness normalization, on by default and kept on this device with its settings, which evens out loudness between
+ * Loudness normalization, on by default and kept in the profile with its settings, which evens out loudness between
  * videos toward the target. The audio stage applies its gain to the playing video, which Enhanced audio's gain stage
  * needs, and the Stats tab shows its adjustment.
  */
@@ -164,7 +165,7 @@ export interface LoudnessNormalization {
 }
 
 export interface LoudnessNormalizationOptions {
-  device: DeviceStore;
+  values: Pick<ProfileValues, "setting">;
   current: ReadonlySignal<NormalizedItem | null>;
   baseline: ReadonlySignal<number | null>;
 }
@@ -174,9 +175,9 @@ function measured(value: number | null | undefined): number | null {
 }
 
 export function createLoudnessNormalization(options: LoudnessNormalizationOptions): LoudnessNormalization {
-  const { device, current, baseline } = options;
-  const enabled = signal(device.read(NORMALIZATION_KEY, true, isBoolean));
-  const settings = signal(readNormalizationSettings(device));
+  const { values, current, baseline } = options;
+  const { value: enabled, set: setEnabled } = values.setting(NORMALIZATION_KEY, readBoolean(true));
+  const { value: settings, set: setSettings } = values.setting(NORMALIZATION_SETTINGS_KEY, readNormalizationSettings);
 
   const adjustment = computed<NormalizationAdjustment>(() => {
     const item = current.value;
@@ -202,23 +203,15 @@ export function createLoudnessNormalization(options: LoudnessNormalizationOption
     return { kind: "applied", ...applied };
   });
 
-  function keep(next: NormalizationSettings): void {
-    settings.value = next;
-    device.write(NORMALIZATION_SETTINGS_KEY, next);
-  }
-
   return {
     enabled,
-    setEnabled(on) {
-      enabled.value = on;
-      device.write(NORMALIZATION_KEY, on);
-    },
+    setEnabled,
     settings,
     updateSettings(changes) {
-      keep({ ...settings.peek(), ...changes });
+      setSettings({ ...settings.peek(), ...changes });
     },
     resetSettings() {
-      keep({ ...DEFAULT_NORMALIZATION_SETTINGS });
+      setSettings({ ...DEFAULT_NORMALIZATION_SETTINGS });
     },
     baseline,
     adjustment,

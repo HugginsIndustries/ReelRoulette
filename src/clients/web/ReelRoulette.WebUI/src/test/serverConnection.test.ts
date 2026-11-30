@@ -12,7 +12,7 @@ import { webUiBuildOfHtml, type WebUiBuild } from "../state/webUiBuild";
 import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import type { RefreshKeptSource } from "../types/serverContracts";
 import { refreshStatus } from "./refreshStatus";
-import { MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
+import { enterProfile, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { PAIRING_TOKEN_WRONG } from "./serverReasons";
 
 const COMPATIBLE_VERSION = {
@@ -72,7 +72,7 @@ function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild
   const requests: string[] = [];
   const replies: Record<string, Route> = {
     "GET /api/version": () => json(COMPATIBLE_VERSION),
-    "GET /api/presets": () => json([{ id: "p1", name: "Favorites", filterState: { favoritesMode: "only" } }]),
+    "GET /api/presets": () => json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]),
     "POST /api/logs/client": () => new Response(null, { status: 204 }),
     ...routes
   };
@@ -97,8 +97,10 @@ function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
+    values: profileValues().values,
     relay: (_level, message) => relayed.push(message)
   });
+  enterProfile(store);
   const relayStatus = store.relayStatus;
   store.relayStatus = (logText) => {
     statuses.push(logText);
@@ -162,7 +164,7 @@ describe("createServerConnection", () => {
     expect(requests.filter((request) => request !== "POST /api/logs/client")).toEqual(["GET /api/version", "GET /api/presets"]);
     expect(statuses).toEqual(["Ready", "Ready (API 2)"]);
     expect(ready).toHaveBeenCalledTimes(1);
-    expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["None", "Favorites"]);
+    expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
 
   it("passes item, bulk item, removal, playback, tag, tag catalog, and source events on, and a finished refresh once per run", async () => {
@@ -316,7 +318,7 @@ describe("createServerConnection", () => {
       version = after;
       sources[0]!.onopen?.(new Event("open"));
       await settle();
-      presets.answer(json([{ id: "p1", name: "Favorites", filterState: { favoritesMode: "only" } }]));
+      presets.answer(json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]));
       await settle();
       expect(store.presetMenu.value).toEqual({ entries: [{ label: menu, value: "" }], selectedValue: "", message: true });
       connection.stop();
@@ -681,7 +683,7 @@ describe("createServerConnection", () => {
     };
     const { store, connection, sources } = setup({
       "GET /api/version": offline(() => json(COMPATIBLE_VERSION)),
-      "GET /api/presets": offline(() => json([{ id: "p1", name: "Favorites", filterState: { favoritesMode: "only" } }]))
+      "GET /api/presets": offline(() => json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]))
     });
     connection.start();
     await settle();
@@ -691,7 +693,7 @@ describe("createServerConnection", () => {
     sources[0]!.onopen?.(new Event("open"));
     await settle();
     expect(store.presetMenu.value.message).toBe(false);
-    expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["None", "Favorites"]);
+    expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
 
   it("reads the library state and its message from the version check, and none as ready from an older server", async () => {
@@ -1208,9 +1210,9 @@ describe("build check", () => {
 });
 
 describe("preset events", () => {
-  const CATS = { id: "preset-cats", name: "Cats", filterState: { selectedTags: ["Cats"] } };
-  const DOGS = { id: "preset-dogs", name: "Dogs", filterState: { selectedTags: ["Dogs"] } };
-  const BIRDS = { id: "preset-birds", name: "Birds", filterState: { selectedTags: ["Birds"] } };
+  const CATS = { id: "preset-cats", kind: "filter" as const, name: "Cats", filterState: { selectedTags: ["Cats"] } };
+  const DOGS = { id: "preset-dogs", kind: "filter" as const, name: "Dogs", filterState: { selectedTags: ["Dogs"] } };
+  const BIRDS = { id: "preset-birds", kind: "filter" as const, name: "Birds", filterState: { selectedTags: ["Birds"] } };
 
   /** A started connection whose server's presets the test changes, as another device does, with fake timers. */
   async function started(initial: object[] = [CATS, DOGS]) {
@@ -1255,11 +1257,21 @@ describe("preset events", () => {
     expect(t.count("GET /api/presets")).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(t.count("GET /api/presets")).toBe(2);
-    expect(t.store.presetMenu.peek().entries.map((entry) => entry.label)).toEqual(["None", "Cats", "Dogs", "Birds"]);
+    expect(t.store.presetMenu.peek().entries.map((entry) => entry.label)).toEqual(["Default", "Cats", "Dogs", "Birds"]);
     expect(t.devicePopups()).toEqual([
       { kind: "devices", text: 'Preset "Birds" added on another device', key: "presets", logText: "Preset added on another device" }
     ]);
     expect(t.steps).toEqual(["presetsReloaded"]);
+  });
+
+  it("names the kind of a settings or randomization preset another device changed, and lists neither in the dropdown", async () => {
+    const NIGHT = { id: "preset-night", kind: "settings", name: "Night", values: { theme: "dark" } };
+    const t = await started([CATS, NIGHT]);
+    t.server.presets = [CATS, { ...NIGHT, values: { theme: "light" } }];
+    t.changed(NIGHT.id);
+    await t.gather();
+    expect(t.devicePopups().map((popup) => popup.text)).toEqual(['Settings preset "Night" updated on another device']);
+    expect(t.store.presetMenu.peek().entries.map((entry) => entry.label)).toEqual(["Default", "Cats"]);
   });
 
   it("reloads for this device's own changes and a reorder without a popup, and counts an event without a client id as another device's", async () => {
@@ -1269,7 +1281,7 @@ describe("preset events", () => {
     t.changed(null);
     await t.gather();
     expect(t.count("GET /api/presets")).toBe(2);
-    expect(t.store.presetMenu.peek().entries.map((entry) => entry.label)).toEqual(["None", "Dogs", "Kittens"]);
+    expect(t.store.presetMenu.peek().entries.map((entry) => entry.label)).toEqual(["Default", "Dogs", "Kittens"]);
     expect(t.devicePopups()).toEqual([]);
 
     t.server.presets = [DOGS];
@@ -1290,7 +1302,7 @@ describe("preset events", () => {
   it("leaves out another device's change to a preset the active profile hides, as its event arrives or as the popups show", async () => {
     const t = await started([CATS, DOGS]);
     t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: [CATS.id] }]);
-    t.store.enterProfile(TRAVEL_PROFILE.id);
+    t.store.enterProfile(TRAVEL_PROFILE.id, profileState());
 
     // Hidden as its delete's event arrives, and no longer listed by the profile list that follows it.
     t.server.presets = [DOGS];
@@ -1328,7 +1340,7 @@ describe("preset events", () => {
   it("takes another device's change to only what the active profile hides in the applied preset without following or popping up", async () => {
     const t = await started();
     t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["Kittens"] }]);
-    t.store.enterProfile(TRAVEL_PROFILE.id);
+    t.store.enterProfile(TRAVEL_PROFILE.id, profileState());
     t.store.pickHeaderPreset(CATS.id);
     t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Cats"], excludedTags: ["Kittens"] } }, DOGS];
     t.changed(CATS.id);
@@ -1387,7 +1399,7 @@ describe("preset events", () => {
     expect(t.devicePopups()).toEqual([]);
   });
 
-  it("keeps a deleted active preset's filter applied, shown as None*, with its own popup", async () => {
+  it("keeps a deleted active preset's filter applied, shown as Default*, with its own popup", async () => {
     const t = await started();
     t.store.pickHeaderPreset(CATS.id);
     t.server.presets = [DOGS];
@@ -1395,7 +1407,7 @@ describe("preset events", () => {
     await t.gather();
     expect(t.store.appliedFilter.peek().selectedTags).toEqual(["Cats"]);
     expect(t.store.activePresetId.peek()).toBe(CATS.id);
-    expect(t.shown()).toBe("None*");
+    expect(t.shown()).toBe("Default*");
     expect(t.steps).toEqual(["presetsReloaded"]);
     expect(t.devicePopups()).toEqual([
       {

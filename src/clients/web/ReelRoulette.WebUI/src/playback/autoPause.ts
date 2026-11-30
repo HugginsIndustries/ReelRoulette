@@ -8,7 +8,7 @@ import type { Player } from "./player";
  */
 export type AutoPauseMode = "never" | "always" | "responsive";
 
-/** The mode a device starts with, until its Settings tab changes it. */
+/** The mode a profile starts with, until the Settings tab changes it. */
 export const DEFAULT_AUTO_PAUSE_MODE: AutoPauseMode = "responsive";
 
 export const AUTO_PAUSE_MODES: readonly AutoPauseMode[] = ["responsive", "always", "never"];
@@ -37,6 +37,8 @@ export function autoPauseWants(mode: AutoPauseMode, cover: AutoPauseCover): bool
 
 export interface AutoPauseOptions {
   mode: ReadonlySignal<AutoPauseMode>;
+  /** The page holds its profile's values, which the mode is one of. */
+  ready: ReadonlySignal<boolean>;
   panel: Pick<PanelHost, "isOpen" | "mode">;
   /** Something shows over the whole page, covering the player, as Auto Tag does. */
   overPage: ReadonlySignal<boolean>;
@@ -46,21 +48,26 @@ export interface AutoPauseOptions {
 /**
  * Pauses playback as the panel opens, or as something comes over the whole page, as the mode says, and resumes it as
  * they close or the panel moves beside the player. It acts only when what it wants changes, so a play or pause the
- * user makes in between stands, and it resumes only what it paused. Returns a function that stops it.
+ * user makes in between stands, and it resumes only what it paused. It starts from what shows once the page first has
+ * the mode, so the mode's arrival never pauses the play that was waiting for it. Returns a function that stops it.
  */
 export function createAutoPause(options: AutoPauseOptions): () => void {
-  const { mode, panel, overPage, player } = options;
-  let wanted = false;
+  const { mode, ready, panel, overPage, player } = options;
+  let wanted: boolean | null = null;
   return effect(() => {
+    if (wanted === null && !ready.value) {
+      return;
+    }
     const wants = autoPauseWants(mode.value, {
       panelOpen: panel.isOpen.value,
       panelMode: panel.mode.value,
       overPage: overPage.value
     });
-    if (wants === wanted) {
+    const before = wanted;
+    wanted = wants;
+    if (before === null || wants === before) {
       return;
     }
-    wanted = wants;
     // The player's own state doesn't rerun it.
     untracked(() => (wants ? player.autoPause() : player.autoResume()));
   });

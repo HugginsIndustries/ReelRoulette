@@ -3,6 +3,9 @@
  * Enums use numeric values (System.Text.Json default for C# enums).
  */
 
+import { anchorOn, presetDisplayName, resolveAnchor, type PresetAnchor, type PresetMatch } from "../presets/presetHeading";
+import { DEFAULT_PRESET_NAME, findPresetById, type PresetBase } from "../presets/presetNames";
+import type { PresetHolding } from "../presets/presetWrites";
 import { parseRating } from "../rating/rating";
 import { splitDuration, twoDigits } from "../time/timeText";
 import { copyDateRange, readDateRange, type FilterDateRange } from "./filterDateRange";
@@ -74,7 +77,7 @@ export function createDefaultFilterState(): FilterState {
 }
 
 /**
- * Whether a filter is the built-in default one, by the preset comparison, which the server lets no preset hold. None
+ * Whether a filter is the built-in default one, by the preset comparison, which the server lets no preset hold. Default
  * stands for the active profile's default filter, the built-in one until it has one of its own.
  */
 export function isDefaultFilter(filter: FilterState): boolean {
@@ -86,15 +89,7 @@ export function filterStateForHeaderPresetSelection(preset: { filterState?: ApiF
   return withoutAndLocalModes(filterStateFromApiObject(preset.filterState));
 }
 
-export const HEADER_PRESET_NONE_LABEL = "None";
 export const HEADER_PRESET_STARRED_VALUE = "\u0000starred";
-
-/** The preset a filter is named for, by id, or null for None, and how the dropdown and the heading name it. */
-export interface PresetAnchor {
-  baseId: string | null;
-  starred: boolean;
-  label: string;
-}
 
 export interface PresetListEntry {
   label: string;
@@ -116,16 +111,6 @@ export function sameFilterSeen(a: FilterState, b: FilterState, view: FilterView 
   return filterStatesEqualForPresetMatch(view(a), view(b));
 }
 
-/** The saved preset with this id. */
-export function findPresetById<T extends { id: string }>(presets: readonly T[], id: string): T | undefined {
-  return presets.find((preset) => preset.id === id);
-}
-
-/** A preset's name as the dropdown and the heading show it: its name, or its id while it has none. */
-function presetDisplayName(preset: { id: string; name?: string }): string {
-  return String(preset.name || preset.id || "").trim();
-}
-
 /**
  * Whether `filter` is the saved preset's own filter, unchanged, as the preset dropdown shows it without a star, the two
  * compared as `view` sees them.
@@ -140,26 +125,17 @@ export function isPresetOwnFilter(
   return !!preset && sameFilterSeen(filterStateForHeaderPresetSelection(preset), filter, view);
 }
 
-/** The anchor on the preset with `baseId`, named from `presets`, or None while the list doesn't have it. */
-function describePresetAnchor(
-  baseId: string | null,
-  presets: readonly { id: string; name: string }[],
-  starred: boolean
-): PresetAnchor {
-  const preset = baseId === null ? undefined : findPresetById(presets, baseId);
-  const shown = preset ? presetDisplayName(preset) : HEADER_PRESET_NONE_LABEL;
+/** How `current` compares with the presets and the active profile's default filter, as `view` sees them. */
+function filterMatch(current: FilterState, defaultFilter: FilterState, view: FilterView): PresetMatch<{ id: string; name: string; filterState: FilterState }> {
   return {
-    baseId,
-    starred,
-    label: starred ? `${shown}*` : shown
+    isDefault: sameFilterSeen(current, defaultFilter, view),
+    isPresets: (preset) => sameFilterSeen(preset.filterState, current, view)
   };
 }
 
 /**
- * None for the active profile's default filter, `defaultFilter`, which no preset may hold; otherwise the first preset
- * whose filter matches, as `view` sees them, or else the previous preset, starred. The previous preset stays while the
- * list lacks it, as after an empty reply, showing as None*, so a later list that has it names it again. A server match
- * is not consulted here.
+ * Default for the active profile's default filter, `defaultFilter`, the first preset whose filter matches, as `view`
+ * sees them, or else the previous preset, starred, as `resolveAnchor` says. A server match is not consulted here.
  */
 export function resolvePresetAnchor(
   current: FilterState,
@@ -168,20 +144,13 @@ export function resolvePresetAnchor(
   defaultFilter: FilterState,
   view: FilterView = asItIs
 ): PresetAnchor {
-  if (sameFilterSeen(current, defaultFilter, view)) {
-    return describePresetAnchor(null, presets, false);
-  }
-  const match = presets.find((preset) => sameFilterSeen(preset.filterState, current, view));
-  if (match) {
-    return describePresetAnchor(match.id, presets, false);
-  }
-  return describePresetAnchor(previousBase || null, presets, true);
+  return resolveAnchor(filterMatch(current, defaultFilter, view), presets, previousBase);
 }
 
 /**
- * The preset with `baseId`, or None for null, starred while the filter differs from that preset's filter, or from the
- * active profile's default filter, `defaultFilter`, for None, as `view` sees them. A null filter, such as one whose
- * duration text isn't valid, differs from every filter.
+ * The preset with `baseId`, or Default for null, starred while the filter differs from that preset's filter, or from
+ * the active profile's default filter, `defaultFilter`, for Default, as `view` sees them. A null filter, such as one
+ * whose duration text isn't valid, differs from every filter.
  */
 export function presetAnchorForFilter(
   filter: FilterState | null,
@@ -190,16 +159,7 @@ export function presetAnchorForFilter(
   defaultFilter: FilterState,
   view: FilterView = asItIs
 ): PresetAnchor {
-  const matches =
-    !!filter &&
-    (baseId === null
-      ? sameFilterSeen(filter, defaultFilter, view)
-      : presets.some((preset) => preset.id === baseId && sameFilterSeen(preset.filterState, filter, view)));
-  return describePresetAnchor(baseId, presets, !matches);
-}
-
-export function presetHeading(anchor: PresetAnchor): string {
-  return `Preset: ${anchor.label}`;
+  return anchorOn(filter && filterMatch(filter, defaultFilter, view), presets, baseId);
 }
 
 export function buildHeaderPresetOptions(
@@ -210,7 +170,7 @@ export function buildHeaderPresetOptions(
   if (anchor.starred) {
     entries.push({ label: anchor.label, value: HEADER_PRESET_STARRED_VALUE });
   }
-  entries.push({ label: HEADER_PRESET_NONE_LABEL, value: "" });
+  entries.push({ label: DEFAULT_PRESET_NAME, value: "" });
   for (const preset of presets) {
     const name = presetDisplayName(preset);
     if (!name) {
@@ -235,8 +195,8 @@ export function headerPresetPick(value: string | null | undefined): HeaderPreset
 }
 
 /**
- * The preset id the filter dialog's heading names, None for the active profile's default filter, `defaultFilter`. The
- * previous base is the dialog's, after the heading has followed the working filter.
+ * The preset id the filter dialog's heading names, Default for the active profile's default filter, `defaultFilter`.
+ * The previous base is the dialog's, after the heading has followed the working filter.
  */
 export function dialogPresetBase(
   working: FilterState,
@@ -250,7 +210,7 @@ export function dialogPresetBase(
 
 export interface HeaderPresetList {
   filter: FilterState;
-  /** The preset the filter is named for, by id, or null for None. */
+  /** The preset the filter is named for, by id, or null for Default. */
   baseId: string | null;
   entries: PresetListEntry[];
   selectedValue: string;
@@ -271,7 +231,7 @@ function presetRowsFromHeaderPresets(
 }
 
 /**
- * The preset dropdown for `filter`, None naming the active profile's default filter, `defaultFilter`, the filters
+ * The preset dropdown for `filter`, Default naming the active profile's default filter, `defaultFilter`, the filters
  * compared as `view` sees them.
  */
 export function headerPresetListForFilter(
@@ -292,8 +252,8 @@ export function headerPresetListForFilter(
 }
 
 /**
- * None, which applies the active profile's default filter, `defaultFilter`, and a named preset replace the filter. The
- * starred row keeps it. The returned list matches that filter.
+ * Default, which applies the active profile's default filter, `defaultFilter`, and a named preset replace the filter.
+ * The starred row keeps it. The returned list matches that filter.
  */
 export function headerPresetListAfterPick(
   filter: FilterState,
@@ -650,20 +610,16 @@ export function filterDialogHasUnsavedChanges(working: FilterState, applied: Fil
   return !filterStatesEqualForPresetMatch(working, applied) || presetsChanged;
 }
 
-/** A preset in the Filter tab: the server's id, or a temporary one until Apply creates it, its name, and its filter. */
-export interface PresetRow {
-  id: string;
-  name: string;
+/** A filter preset in the Filter tab, with its filter. */
+export interface PresetRow extends PresetBase {
   filterState: FilterState;
 }
 
-/** Whether two preset lists are the same: in the same order, each with the same id, name, case counting, and filter. */
-export function presetListsEqual(a: readonly PresetRow[], b: readonly PresetRow[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((row, index) => {
-      const other = b[index]!;
-      return row.id === other.id && row.name === other.name && filterStatesEqualForPresetMatch(row.filterState, other.filterState);
-    })
-  );
+/** What filter presets hold, their filters, compared as `view` sees them. */
+export function filterHolding(view: FilterView = asItIs): PresetHolding<PresetRow> {
+  return {
+    called: "filters",
+    same: (a, b) => sameFilterSeen(a.filterState, b.filterState, view),
+    withHeld: (preset, from) => ({ ...preset, filterState: from.filterState })
+  };
 }

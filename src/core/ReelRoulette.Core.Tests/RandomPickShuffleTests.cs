@@ -4,7 +4,7 @@ using static ReelRoulette.Core.Tests.RandomPickTest;
 
 namespace ReelRoulette.Core.Tests;
 
-/// <summary>Shuffle's memory of picks per device, its window, and its cycles.</summary>
+/// <summary>Shuffle's memory of a profile's picks, its window, and its cycles.</summary>
 public sealed class RandomPickShuffleTests
 {
     private static readonly RandomizationItem[] Five =
@@ -78,9 +78,6 @@ public sealed class RandomPickShuffleTests
 
         Assert.Equal(0, Odds(memory, Five, options, Now.AddDays(1).AddTicks(-1))["a"]);
         Assert.Equal(0.2, Odds(memory, Five, options, Now.AddDays(1))["a"], Precision);
-
-        PickId(memory, Five, options, "b", Now.AddDays(1));
-        Assert.False(memory.Picks.ContainsKey("a"));
     }
 
     [Fact]
@@ -143,64 +140,47 @@ public sealed class RandomPickShuffleTests
     }
 
     [Fact]
-    public void ShorteningThenLengtheningTheWindow_DoesNotBringPicksBack()
+    public void ShorteningThenLengtheningTheWindow_BringsThePicksBack()
     {
         var memory = new RandomPickMemory();
         PickId(memory, Five, ShuffleFor(30), "a", Now.AddDays(-10));
         PickId(memory, Five, ShuffleFor(7), "b");
 
-        AssertOdds(Odds(memory, Five, ShuffleFor(30)), ("a", 0.25), ("b", 0), ("c", 0.25), ("d", 0.25), ("e", 0.25));
+        AssertOdds(Odds(memory, Five, ShuffleFor(30)), ("a", 0), ("b", 0), ("c", 1.0 / 3), ("d", 1.0 / 3), ("e", 1.0 / 3));
     }
 
     [Fact]
-    public void Reset_ClearsThePicksAndTheLastPick_AndKeepsSpreadsRecentFolders()
+    public void PickingAFileAgain_CountsItOnce_OrAgainOnceItsPickIsPastTheWindow()
     {
-        var items = new[] { Item("a1", "/a/a1.mp4"), Item("b1", "/b/b1.mp4"), Item("c1", "/c/c1.mp4") };
-        var options = RandomPickOptions.Default;
+        var options = new RandomPickOptions { Shuffle = false, SpreadByFolder = false, RememberPlaysForDays = 7 };
         var memory = new RandomPickMemory();
-        PickIds(memory, items, options, "a1", "b1");
+        Assert.Equal(1, PickId(memory, Five, options, "a", Now.AddDays(-8)).Cycle.Picked);
+        Assert.Equal(1, PickId(memory, Five, options, "a", Now.AddDays(-7.5)).Cycle.Picked);
 
-        RandomSelectionEngineCore.Reset(memory);
-
-        Assert.Empty(memory.Picks);
-        Assert.Null(memory.LastPickId);
-        Assert.Equal(0, RandomSelectionEngineCore.GetCycle(memory, items, options, Now).Picked);
-        // Three folders skip the last pick's folder, b, and nothing else is left out.
-        AssertOdds(Odds(memory, items, options), ("a1", 0.5), ("b1", 0), ("c1", 0.5));
+        // Both are past the window, so the cycle has none, and a's new pick is its first.
+        Assert.Equal(1, PickId(memory, Five, options, "a").Cycle.Picked);
+        Assert.Equal(2, PickId(memory, Five, options, "b").Cycle.Picked);
     }
 
     [Fact]
-    public void Memory_IsPastItsWindow_ExactlyWhenTheLastPickDropsOutOfTheWindowItWasMadeWith()
+    public void Pick_AnswersThePicksItDropped_AsANewCycleStartsOnly_AndTheOneItAdded()
     {
+        var items = new[] { Item("a", "/One/a.mp4"), Item("b", "/two/b.mp4") };
         var memory = new RandomPickMemory();
-        Assert.False(memory.IsPastWindow(Now.AddYears(10)));
+        Assert.Equal(Change([], "a", Now.AddDays(-8), "/one"), Change(PickId(memory, items, ShuffleFor(30), "a", Now.AddDays(-8))));
 
-        PickId(memory, Five, ShuffleFor(30), "a", Now.AddDays(-5));
-        PickId(memory, Five, ShuffleFor(1), "b");
+        // a's pick is past the shorter window, and stays for a longer one.
+        Assert.Equal(Change([], "b", Now, "/two"), Change(PickId(memory, items, ShuffleFor(7), "b")));
+        Assert.Equal(["a", "b"], memory.Picks.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(Change([], "a", Now, "/one"), Change(PickId(memory, items, ShuffleFor(7), "a")));
 
-        Assert.False(memory.IsPastWindow(Now.AddDays(1).AddTicks(-1)));
-        Assert.True(memory.IsPastWindow(Now.AddDays(1)));
+        // Both have been picked, so a new cycle drops them both and starts with b, as a was the last pick.
+        Assert.Equal(Change(["a", "b"], "b", Now, "/two"), Change(PickId(memory, items, ShuffleFor(7), "b")));
     }
 
-    [Fact]
-    public void Memory_UntilEverythingHasPlayed_IsNeverPastItsWindow()
-    {
-        var memory = new RandomPickMemory();
-        PickId(memory, Five, ShuffleFor(1), "a", Now.AddDays(-5));
-        PickId(memory, Five, ShuffleFor(null), "b");
+    private static string Change(RandomPickResult result) =>
+        Change(result.Change.DroppedIds, result.Change.PickedId, result.Change.PickedUtc, result.Change.FolderKey);
 
-        Assert.False(memory.IsPastWindow(Now.AddYears(10)));
-    }
-
-    [Fact]
-    public void Reset_KeepsWhenTheMemoryIsPastItsWindow()
-    {
-        var memory = new RandomPickMemory();
-        PickId(memory, Five, ShuffleFor(7), "a");
-
-        RandomSelectionEngineCore.Reset(memory);
-
-        Assert.False(memory.IsPastWindow(Now.AddDays(7).AddTicks(-1)));
-        Assert.True(memory.IsPastWindow(Now.AddDays(7)));
-    }
+    private static string Change(IEnumerable<string> droppedIds, string pickedId, DateTime pickedUtc, string folderKey) =>
+        $"dropped={string.Join(',', droppedIds)} picked={pickedId} at={pickedUtc:O} folder={folderKey.Replace('\\', '/')}";
 }

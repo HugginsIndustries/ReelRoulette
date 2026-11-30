@@ -138,7 +138,7 @@ Reconnect/resync behavior:
   - The WebUI tells another device's changes from its own by `clientId`, a missing one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
   - When another device changes the filter of the preset the page has applied unchanged, or a resync finds it changed, the page applies the new filter.
 - WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
-- WebUI profiles: `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Stats tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
+- WebUI profiles: the page reads the active profile's state once the server is ready, before its first query and before any play, and a reconnect or a resync loads only the profile list again. `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Stats tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
 - WebUI Stats tab and loudness baseline: `sourceStateChanged` loads the Stats tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
 - `playbackRecorded` includes `itemId`, `playCount`, `lastPlayedUtc`, and `previousLastPlayedUtc`.
@@ -159,6 +159,8 @@ Reconnect/resync behavior:
   - The WebUI applies it as it applies `itemRatingChanged` to each item, and another client pops up one message for the batch, such as "Rated 3 items 3.5 stars on another device".
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
 - `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
+- `randomCycleChanged`, from each `POST /api/random` that picks an item and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed.
+  - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
 - `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Stats tab, and the library's loudness baseline once.
 - `sourceAdded` and `sourceRenamed` include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
 - `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to. The WebUI matches tiles and its own saves by them.
@@ -212,6 +214,9 @@ Reconnect/resync behavior:
 - `POST /api/profiles/add`
 - `POST /api/profiles/{profileId}/update`
 - `POST /api/profiles/{profileId}/delete`
+- `GET /api/profiles/{profileId}/state`
+- `POST /api/profiles/{profileId}/values`
+- `POST /api/profiles/{profileId}/filter`
 - `POST /api/profiles/visibility`
 - `POST /api/random`
 - `POST /api/random/cycle`
@@ -273,7 +278,8 @@ Reconnect/resync behavior:
   - It then backs up the current library, whatever the backup settings and the gap, as `library.db.backup.{stamp}.before-import`, or `.before-restore` for a restore, which is kept apart from the backup count and the time between backups, the newest two of them staying.
   - The catalog store moves `library.db` aside, puts the upload in its place, and deletes the one it replaced once the new one opens; a failure at any step leaves the library as it was and answers **500** with a sentence, and a crash between the renames leaves the previous library or the new one at the next start.
   - A library on the server that a newer version saved, or that can't be read at the moment, is left as it is, with **422**.
-  - Afterwards the server reads the presets again, forgets every device's random pick memory, starts the refresh status over as no refresh since the server started, publishing `refreshStatusChanged`, publishes `resyncRequired` with reason `libraryReplaced`, and writes a `last.log` line with the new library's item count and the backup's name.
+  - What each profile keeps, its shuffle cycle included, is the new library's.
+  - Afterwards the server reads the presets again, starts the refresh status over as no refresh since the server started, publishing `refreshStatusChanged`, publishes `resyncRequired` with reason `libraryReplaced`, and writes a `last.log` line with the new library's item count and the backup's name.
   - Settings, backups, and thumbnail JPEGs stay where they are; the next refresh makes the thumbnails the new library lacks and deletes the ones it doesn't use.
 - `POST /api/library/import/cancel` deletes the upload, if one waits and no import is taking it, and answers **204**.
 - `GET /api/library/backups` lists the catalog backups a restore can open, at this version or an older one, as `{ backups: [{ name, createdAt, takenBefore, daily }] }`.
@@ -284,7 +290,7 @@ Reconnect/resync behavior:
 
 #### Random playback filter payload
 
-- `POST /api/random` accepts optional `presetId` (matches a stored preset's **id**, exactly) and optional inline `filterState` (JSON object).
+- `POST /api/random` accepts optional `presetId` (matches a filter preset's **id**, exactly) and optional inline `filterState` (JSON object).
 - A filter state has the same fields in random requests, library queries, and presets, and OpenAPI's `FilterState` schema names them with their defaults.
 - Fields the schema doesn't name, such as the retired `tagMatchMode` in old presets, are accepted and ignored by filtering and by the WebUI's preset matching.
 - The server also ignores the older `favoritesOnly` and `excludeBlacklisted`, which the catalog's upgrade to schema version 5 rewrote into the modes in every stored preset, so each stored preset filters as it did.
@@ -315,22 +321,26 @@ Reconnect/resync behavior:
 
 - `POST /api/random` takes an optional `options` object.
 - Each option takes its default when it is missing.
-- `shuffle`, on by default, leaves out the items picked on the device within the window until every eligible item has been, and then starts a new cycle whose first pick is never the last pick.
+- `shuffle`, on by default, leaves out the items picked in the profile within the window until every eligible item has been, and then starts a new cycle whose first pick is never the last pick.
 - `rememberPlaysForDays` is that window: 1, 7, 30, or 90 days, 30 by default, or null for until every eligible item has been picked; any other value reads as 30.
-- `spreadByFolder`, on by default, leaves out the items in the folders of the device's last 16 picks, or of half the eligible set's folder count, rounded down, when that is fewer, unless those folders hold every item left; a folder is the item's immediate parent.
-- `spreadByTags` is `off` by default, or `allTags` or `byCategory`, read in any case, and null or any other value reads as `off`: it makes items whose tags came up in the device's last 16 eligible picks beyond their share of the eligible set less likely, rarer tags more so, counting every tag, or under `byCategory` only the tags of the categories in `spreadCategoryIds`, where null counts as none and an id no category has is ignored.
+- `spreadByFolder`, on by default, leaves out the items in the folders of the profile's last 16 picks, or of half the eligible set's folder count, rounded down, when that is fewer, unless those folders hold every item left; a folder is the item's immediate parent.
+- `spreadByTags` is `off` by default, or `allTags` or `byCategory`, read in any case, and null or any other value reads as `off`: it makes items whose tags came up in the profile's last 16 eligible picks beyond their share of the eligible set less likely, rarer tags more so, counting every tag, or under `byCategory` only the tags of the categories in `spreadCategoryIds`, where null counts as none and an id no category has is ignored.
 - Having no tags counts as a tag of its own, and a tag an item holds that isn't in the tag list has no category.
 - `favorLessPlayed` makes items with fewer plays, and those not played lately, more likely.
 - `favorNewlyAdded` and `favorNewlyCreated` give the items added, or created, in the last 14 days one 20% share of the picks, newer ones more, and with both on an item counts from the later date.
 - `favorHigherRated` makes higher-rated items more likely, an unrated item counting as 2.5 stars.
 - Each is off by default, and with every option off picks are pure random.
-- Every pick goes into a memory the server keeps for each `clientId`, by item id and pick time, whatever the options; requests without a `clientId` share one.
-- A change to the filter or the options keeps it, and a server restart clears it.
-- Each pick drops the memory of every device whose last pick is past the window it was picked with, so a device on null keeps its memory until the server restarts.
-- The answer's `cycle` holds the device's Shuffle cycle numbers after the pick: `picked`, the eligible items picked within the window, `eligible`, and `remaining`, which with `picked` adds up to `eligible`.
-- `POST /api/random/cycle` takes the same body and answers those numbers as they stand, without picking or changing the memory, with the same 400, unknown-preset 404, and 503 answers as a pick.
-- `POST /api/random/reset` (`{ "clientId"? }`) clears the device's Shuffle memory and its last pick and answers **`204`**; the last 16 picks that Spread by folder and Spread by tags look at stay, so the next pick still skips recent folders.
-- A pick whose item a refresh removes before the server reads it answers **`404`** with "The picked file is no longer in the library."
+- Every pick is kept in the catalog for the profile its `profileId` names, by item id and pick time, whatever the options, so every device on the profile shares one shuffle cycle.
+  - No `profileId`, or one the library doesn't have, uses the default profile's.
+  - A change to the filter or the options keeps it, and so do a server restart, an export, and a backup.
+  - Only a new cycle and a reset clear picks. One past a request's window isn't counted but stays, so a request with a longer window counts it again.
+  - Deleting a profile deletes its picks, and deleting an item deletes every profile's picks of it.
+  - A pick the catalog doesn't save still plays, with a `last.log` warning, and isn't kept.
+- Each pick publishes `randomCycleChanged`, and a pick that finds nothing publishes nothing.
+- The answer's `cycle` holds the profile's Shuffle cycle numbers after the pick: `picked`, the eligible items picked within the window, `eligible`, and `remaining`, which with `picked` adds up to `eligible`.
+- `POST /api/random/cycle` takes the same body and answers those numbers as they stand, without picking or changing anything, with the same 400, unknown-preset 404, and 503 answers as a pick.
+- `POST /api/random/reset` (`{ "profileId"? }`) starts that profile's cycle over, publishes `randomCycleChanged`, and answers **`204`**, or **`500`** with the server's reason when the catalog doesn't take it; the last 16 picks that Spread by folder and Spread by tags look at stay, so the next pick still skips recent folders.
+- A pick whose item a refresh removes before the server reads it isn't kept, and answers **`404`** with "The picked file is no longer in the library."
 - Each pick writes one `last.log` line naming the options that are on and the window, such as `Random pick options=shuffle,spreadByFolder remember=30d eligible=812 elapsedMs=41.`, without ids or paths.
 
 #### Browser-playable filter
@@ -361,22 +371,26 @@ Reconnect/resync behavior:
 
 #### Presets
 
+- There are three kinds of preset, `filter`, `settings`, and `randomization`. `GET /api/presets` returns every kind's, each kind's in its own order, each with its `kind` and its `filterState`, or for a settings or randomization preset its `values`.
+- Default, which every kind has, isn't a preset: it isn't listed, and no route can change it.
 - Each preset has an id of its own, kept across renames, which `GET /api/presets` returns, the per-preset routes take in their path, and `presetCatalogChanged` carries.
-- `POST /api/presets/add` (`{ name, filterState, clientId? }`) adds a preset after every other one, with a new id, `POST /api/presets/{presetId}/update` (`{ filterState, clientId? }`) replaces its filter, and `POST /api/presets/{presetId}/rename` (`{ name, clientId? }`) renames it, each answering with the preset as written (`PresetResponse`).
-- `POST /api/presets/reorder` (`{ presetIds, clientId? }`) takes every preset's id once, in the new order, and changes nothing else, and `POST /api/presets/{presetId}/delete` (an optional `{ clientId? }`) deletes one; both answer 200 with no body.
-- Names are trimmed.
-- No preset may hold the default filter (**400**), another preset's filter by the comparison above (**409**, with `error` naming that preset), or another preset's name, ignoring case (**409**); a preset keeps its own filter and may take its own name in another case.
-- An empty name or a filter state that isn't an object is **400**, an id no preset has is **404**, and an order that doesn't name every preset once is **409**.
+- `POST /api/presets/add` (`{ kind, name, filterState?, values?, clientId? }`) adds a preset after every other one of its kind, with a new id, `POST /api/presets/{presetId}/update` (`{ filterState?, values?, clientId? }`) replaces what it holds, and `POST /api/presets/{presetId}/rename` (`{ name, clientId? }`) renames it, each answering with the preset as written (`PresetResponse`).
+- `POST /api/presets/reorder` (`{ kind, presetIds, clientId? }`) takes the id of every preset of the kind once, in the new order, and changes nothing else, and `POST /api/presets/{presetId}/delete` (an optional `{ clientId? }`) deletes one; both answer 200 with no body.
+- A filter preset takes `filterState` and a settings or randomization preset `values`, and the other field is ignored.
+- `values` holds the WebUI's settings or randomization options by its own names, where a missing one is at its default. Only the WebUI reads them, so the server takes any object, even one another preset holds.
+- Names are trimmed, and no two presets of a kind may have the same one, ignoring case (**409**); a preset may take its own name in another case.
+- No filter preset may hold the default filter (**400**) or another's by the comparison above (**409**, with `error` naming that preset); a preset keeps its own filter.
+- A `kind` that isn't one, an empty name, or a filter state or values that aren't an object is **400**, an id no preset has is **404**, and an order that doesn't name every preset of the kind once is **409**.
 - A write the catalog doesn't take, because it throws, as when another write holds the catalog past its busy timeout, or changes no row, as when the catalog lacks a preset the server holds after an earlier failed write, answers **500** with the server's reason, changes and publishes nothing, and writes a `last.log` warning.
 - Each write publishes `presetCatalogChanged` with the preset's id, or a null `presetId` for a reorder, and the request's `clientId`, so a client can tell its own change from another device's.
-- The WebUI's Filter tab saves each preset it changed with these routes, one at a time: deletes, then renames, then filter updates, then new presets, then one reorder, with each rename after the one that frees its name and each update after the one that frees its filter, so none is refused for a name or filter another of its own changes gives up.
-- Changes that would have presets take each other's names or filters, in a loop, can't be sent in any order, so the tab doesn't send them.
+- The WebUI's Filter, Settings, and Randomization tabs save each preset they changed with these routes, one at a time: deletes, then renames, then updates, then new presets, then one reorder, with each rename after the one that frees its name and each update after the one that frees what it holds, so none is refused for a name or a filter another of the tab's own changes gives up.
+- Changes that would have presets take each other's names or what they hold, in a loop, can't be sent in any order, so the tab doesn't send them.
 - `POST /api/presets/add` takes an optional `onlyProfileId`, for "Only this profile", as the visibility section below describes.
-- `POST /api/presets/{presetId}/update` takes an optional `profileId`, the profile the update is made in: the preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source the profile hides, decided one at a time.
+- `POST /api/presets/{presetId}/update` takes an optional `profileId`, the profile a filter preset's update is made in: the preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source the profile hides, decided one at a time.
   - An empty source list, stored or posted, means every source, and a result naming every source in the catalog, turned on or off, is stored as an empty list; sources are stored as posted when the profile hides none.
   - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
   - No `profileId`, the default profile's, or one the library doesn't have stores the filter as posted.
-- Tag rename and delete update the presets that hold the tag, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
+- Tag rename and delete update the filter presets that hold the tag, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
 - When their preset write fails, the presets the server holds still change, and `last.log` gets a warning.
 - Presets live in a catalog table, and core settings stay in `core-settings.json`.
 
@@ -388,13 +402,29 @@ Reconnect/resync behavior:
 - The default profile, `"Main"` in `#ef7f22` in a new library, always shows every source and can't be deleted; its name, color, and default filter change like any profile's.
 - `POST /api/profiles/add` (`{ name, color, followsAllSources?, sourceIds?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
 - `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
-- `POST /api/profiles/{profileId}/delete` (an optional `{ clientId? }`) deletes the profile and its chosen list, answering 200 with no body.
+- `POST /api/profiles/{profileId}/delete` (an optional `{ clientId? }`) deletes the profile with its chosen list, what it keeps for its devices, and its shuffle cycle, answering 200 with no body.
 - Names are trimmed, a name another profile has, ignoring case, is **409** with `error` naming it, and a profile may take its own name in another case.
 - An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list or anything hidden for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
 - A write the catalog doesn't take answers **500**, changes and publishes nothing, and writes a `last.log` warning.
 - Each write publishes `profilesChanged` with every profile and the request's `clientId`.
 - Tag rename and delete rewrite each profile's default filter as they rewrite presets, and publish one `profilesChanged` when that or what a profile hides changed, with a null `clientId`.
 - Profiles live in catalog tables, so they travel with catalog export, import, and backups.
+- Each profile keeps its settings, its randomization options, and its current filter for the devices that use it. Every profile starts with the defaults and no current filter.
+  - `GET /api/profiles/{profileId}/state` answers `ProfileStateResponse`: `settings` and `randomization`, each `{ presetId, values, unchanged }`, and `filter`, `{ filterState, presetId, unchanged }`, or null for the profile's default filter.
+    - `presetId` is the preset the values or the filter came from. For values, null is Default.
+    - For values, `unchanged` says whether they are exactly the preset's as it is now, or for Default whether there are none. They aren't once the preset is gone.
+    - For the filter, `unchanged` says whether it was the preset's own when it was saved.
+  - `POST /api/profiles/{profileId}/values` (`{ kind, values, replacesAll?, presetId? }`, `kind` being `settings` or `randomization`) changes only the values it names, keeping the others and the preset they came from.
+    - A value that is an object, where the stored one is too, changes only what it names within it. A list replaces the stored one, and null is a value.
+    - So two pages that change different values each keep their change, and the last change to one value wins.
+    - `shared/fixtures/profile-values.json`, which Core and the WebUI both read, locks how values merge and compare.
+    - With `replacesAll` true, `values` replaces every one of the kind, and the profile remembers `presetId` as the preset they came from, even one that is gone, or Default for null. Otherwise `presetId` is ignored.
+    - A preset's update gives its new values to each profile that remembers it and still has exactly its old ones, in the same write, and a profile that changed any keeps its own. A filter preset's update reaches each current filter that is `unchanged` the same way. No event says so, so an open page keeps its settings and options until it next loads or switches to the profile, while it follows a filter preset's update from `presetCatalogChanged`.
+  - `POST /api/profiles/{profileId}/filter` (`{ filter }`) saves the current filter. One sent as `unchanged`, whose filter preset the library has, is stored as that preset has it now, so a page that hasn't heard of the preset's update, or that leaves out the conditions its profile hides, can't save another filter as the preset's own. Null puts the profile on its default filter, as it is whenever a page reads it.
+  - The two saves answer 200 with no body.
+  - None of these writes publishes an event, and neither `GET /api/profiles` nor `profilesChanged` carries what they write. A page reads the state only as it loads, as it switches profile, and after a read that failed, so it doesn't follow another page's change until then.
+  - A profile the library doesn't have is **404**. A `kind` that isn't one of the two, values that aren't an object, or a filter whose `filterState` is missing or isn't one is **400**. A write the catalog doesn't take is **500**.
+  - A tag rename or delete rewrites each profile's current filter, as it rewrites presets, and publishes nothing for it.
 - `POST /api/library/query`, `POST /api/library/query-ids`, `POST /api/random`, `POST /api/random/cycle`, and `POST /api/autotag/scan` take an optional `profileId` in their body, and `GET /api/library/stats` as a query parameter, and keep to that profile's sources, together with enabled sources and the filter.
   - A filter naming only sources the profile hides finds nothing.
   - No `profileId`, or one the library doesn't have, as for a profile another device deleted, is the default profile, which shows every source, and `last.log` gets one line the first time each such id comes.
@@ -423,7 +453,7 @@ Reconnect/resync behavior:
 - The server reads that item and whether its source is enabled, and does not load the rest of the catalog.
 - Optional JSON body `{ "clientId"?, "sessionId"?, "recordPlayback"? }`:
   - the identity fields match identity propagation on other playback endpoints.
-  - `recordPlayback: false` answers the same without updating play count or last played or publishing `playbackRecorded`, which the WebUI sends to get a fresh media URL for the item playing now, whose play has already counted, as when a server restart dropped its media token, and for a history step's or a library play while the device's Don't record plays is on.
+  - `recordPlayback: false` answers the same without updating play count or last played or publishing `playbackRecorded`, which the WebUI sends to get a fresh media URL for the item playing now, whose play has already counted, as when a server restart dropped its media token, and for a history step's or a library play while Don't record plays is on.
 - Without it, or with `true`, the play counts.
 - Success returns `PlaybackItemResponse`, the item a random pick's `item` carries (`id` is the full path, `itemId` the catalog item id, and `integratedLoudness` and `peakDb` the loudness scan's integrated loudness in LUFS and true peak in dBTP, or null where it hasn't measured them, which the WebUI's loudness normalization reads, and `rating` the item's rating in stars, from 0.5 to 5 in half-star steps, or null for none, which the WebUI's player shows, also from a history step's answer) and updates play count / last-played server-side with a `playbackRecorded` SSE event—do **not** call `POST /api/record-playback` for the same play start.
 - Blacklist does **not** block this endpoint.

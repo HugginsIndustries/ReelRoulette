@@ -1,18 +1,18 @@
-import { effect, signal, type ReadonlySignal } from "@preact/signals";
-import { errorText, noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
+import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
+import { noticeRequestFailure, refusalError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { StageFullscreen } from "../playback/stageFullscreen";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
-import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
 import type { MenuGroups } from "../ui/menuModel";
-import { DEFAULT_PROFILE_KEPT_REASON, defaultProfileOf, type Profile, type ProfileListResponse } from "./profileModel";
-import type { NewProfiles, VisibilityKind } from "./profileVisibility";
+import { loadedOrNotice, type ProfileLoader } from "./profileLoader";
+import { DEFAULT_PROFILE_KEPT_REASON, type Profile } from "./profileModel";
+import type { VisibilityKind } from "./profileVisibility";
 
 type Schemas = components["schemas"];
 
@@ -39,6 +39,12 @@ export interface CreationChoice {
   onlyProfileId: string | null;
 }
 
+/** Why a tab's Apply and Discard changes, and the picker's profiles, are disabled while a tab's Apply is saving. */
+export const APPLYING_REASON = "Saving changes…";
+
+/** Why a tab's Apply is disabled while a profile switch waits for the new profile's values. */
+export const SWITCHING_REASON = "Switching profile…";
+
 /** The creation question's buttons. */
 export const ONLY_THIS_PROFILE = "Only this profile";
 export const ALL_PROFILES = "All profiles";
@@ -60,10 +66,13 @@ export interface Profiles {
   /** The dialog's save is waiting for the server, which keeps its Save from sending again. */
   readonly saving: ReadonlySignal<boolean>;
   /**
-   * Makes the profile with `id` the active one, closing the picker first. While the Filter or Tags tab holds unsaved
-   * changes, it asks "Discard changes?" first, and Cancel leaves everything as it was.
+   * Makes the profile with `id` the active one, closing the picker first. While any tab holds unsaved changes, it asks
+   * "Discard changes?" first, and Cancel leaves everything as it was. So does a read of the profile's values that fails,
+   * which a notice says. Another choice takes the place of one still waiting.
    */
   switchTo(id: string): Promise<void>;
+  /** Why the picker's profiles are disabled, or null while one can be chosen. */
+  readonly switchBlock: ReadonlySignal<string | null>;
   /**
    * Saves the dialog's profile: adds it after the others, without switching to it, or changes the one being edited.
    * Once the server takes it, the dialog closes and a popup says so; a refusal shows in a notice, with the server's
@@ -104,13 +113,16 @@ export async function askWhichProfiles(
 export interface ProfilesOptions {
   store: AppStore;
   api: AppApi;
-  connection: ServerConnection;
+  /** Loads the profiles, and moves the page between them. */
+  loader: Pick<ProfileLoader, "switchTo" | "stay" | "takeList">;
   dialogs: Pick<Dialogs, "confirm" | "notice">;
   notifications: Pick<Notifications, "notify">;
   panel: Pick<PanelHost, "isOpen" | "mode" | "shortScreen">;
   fullscreen: Pick<StageFullscreen, "active">;
-  /** Whether the Filter or Tags tab holds unsaved changes, which a switch would discard. */
-  unsaved: ReadonlySignal<{ filter: boolean; tags: boolean }>;
+  /** Whether any tab holds unsaved changes, which a switch would discard. */
+  unsaved: ReadonlySignal<boolean>;
+  /** Whether any tab's Apply is saving, which a switch would leave half done. */
+  applying: ReadonlySignal<boolean>;
   /** The source list, which Add Profile and Edit Profile's Sources list. */
   sources: SourceList;
   /** The tag catalog, whose categories and tags Add Profile and Edit Profile's Tags list. */
@@ -118,7 +130,7 @@ export interface ProfilesOptions {
 }
 
 export function createProfiles(options: ProfilesOptions): Profiles {
-  const { store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources, tagCatalog } = options;
+  const { store, api, loader, dialogs, notifications, panel, fullscreen, unsaved, applying, sources, tagCatalog } = options;
   const pickerOpen = signal(false);
   const dialog = signal<ProfileDialogTarget | null>(null);
   const saving = signal(false);
@@ -127,68 +139,6 @@ export function createProfiles(options: ProfilesOptions): Profiles {
   function current(): Profile[] {
     return store.profiles.peek() ?? [];
   }
-
-  /** The device moves to the profile with `id`, the Filter and Tags tabs dropping their unsaved changes. */
-  function enter(id: string, logText: string): void {
-    store.enterProfile(id);
-    void api.relayLog("info", logText);
-  }
-
-  /**
-   * Takes a list from the server: a load or `profilesChanged`, with what new profiles hide and the client that made the
-   * change, or the list left after this device's delete. A list that lacks the active profile moves the device to the
-   * default profile, saying so unless this device deleted it.
-   */
-  function take(list: Profile[], clientId: string | null, newProfiles?: NewProfiles): void {
-    const activeId = store.activeProfileId.peek();
-    const name = store.activeProfileName.peek();
-    const gone = activeId !== null && !list.some((profile) => profile.id === activeId);
-    store.takeProfiles(list, newProfiles);
-    const fallback = defaultProfileOf(list);
-    if (!gone || !fallback) {
-      return;
-    }
-    if (clientId !== store.identity.clientId) {
-      // The log leaves the profiles' names out.
-      notifications.notify({
-        kind: "devices",
-        text: `Your profile "${name}" was deleted on another device. This device now shows "${fallback.name}".`,
-        key: "profile-deleted",
-        logText: "Your profile was deleted on another device. This device now shows the default profile."
-      });
-    }
-    enter(fallback.id, "profile=fallback-deleted");
-  }
-
-  /** Loads the profile list, as the server becomes ready and after a resync. A failure is logged and changes nothing. */
-  async function load(): Promise<void> {
-    if (store.heldBack.peek()) {
-      return;
-    }
-    const taken = store.profileListsTaken();
-    try {
-      const answer = (await api.getJson("/api/profiles")) as ProfileListResponse | null;
-      if (store.profileListsTaken() === taken && Array.isArray(answer?.profiles)) {
-        take(answer.profiles, null, answer.newProfiles ?? undefined);
-      }
-    } catch (error) {
-      // A 401 shows only the pairing prompt, and pairing loads them again once the server is ready.
-      if (error instanceof UnauthorizedError) {
-        return;
-      }
-      // The device's memory of each profile's filter is written all the same, under the profile it already has.
-      store.profilesSettled.value = true;
-      void api.relayLog("warn", `profiles=load-failed reason=${errorText(error)}`);
-    }
-  }
-
-  connection.on("serverReady", () => void load());
-  connection.on("resyncRequired", () => void load());
-  connection.on("profilesChanged", (payload) => {
-    if (Array.isArray(payload?.profiles)) {
-      take(payload.profiles, payload.clientId ?? null, payload.newProfiles ?? undefined);
-    }
-  });
 
   // Edit Profile closes once its profile leaves the list, as after another device deletes it.
   effect(() => {
@@ -227,7 +177,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       return false;
     }
     // This device's own delete moves it on without the other device's popup.
-    take(
+    loader.takeList(
       current().filter((candidate) => candidate.id !== id),
       store.identity.clientId
     );
@@ -291,20 +241,22 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       dialog.value = null;
     },
     saving,
+    switchBlock: computed(() => (applying.value ? APPLYING_REASON : null)),
 
     async switchTo(id) {
       pickerOpen.value = false;
       if (id === store.activeProfileId.peek()) {
+        loader.stay();
         return;
       }
-      const held = unsaved.peek();
-      if ((held.filter || held.tags) && !(await dialogs.confirm(DISCARD_CHANGES))) {
+      if (unsaved.peek() && !(await dialogs.confirm(DISCARD_CHANGES))) {
         return;
       }
       // Another device can delete it while the question shows.
-      if (current().some((profile) => profile.id === id)) {
-        enter(id, "profile=switched");
+      if (!current().some((profile) => profile.id === id)) {
+        return;
       }
+      loadedOrNotice(dialogs, await loader.switchTo(id));
     },
 
     async save(target, fields) {

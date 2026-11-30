@@ -23,7 +23,7 @@ export const ADMIN_CARDS: ReadonlyArray<{ key: string; height?: number }> = [
 ];
 export const ADMIN_CARD_ORDER = ADMIN_CARDS.map((card) => card.key);
 
-/** Where each device keeps its layout. Reset this device's settings clears it with the other settings. */
+/** Where each device keeps its layout. */
 export const ADMIN_LAYOUT_KEY = "admin.layout";
 export const RESET_LAYOUT_MESSAGE = "Reset the layout? Your arrangement on this device will be replaced by the default.";
 export const DEFAULT_LAYOUT_REASON = "The layout is already the default.";

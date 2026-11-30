@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { TabFields } from "../presets/tabFields";
 import {
   createSettingField,
   isFlagged,
@@ -13,11 +14,11 @@ import { prefersReducedMotion } from "./reducedMotion";
 // The field validation pattern: a field that holds a value that is not valid shows a red icon, whose tooltip says what
 // the field expects, and the actions that use it are disabled or held until it is corrected. A field that may sit
 // empty, such as a name typed for an action, is never flagged while it is empty and only disables; a field that must
-// always hold a value is flagged when emptied. A setting's field, which applies without Save, saves on Enter or when it
-// is left, and then shows the value saved again, with a green check when the save changed it. The red icons, the
-// tooltip, and the check fade in and out. Field problems never use a dialog or a popup.
+// always hold a value is flagged when emptied. A setting's field takes a value on Enter or when it is left, and then
+// shows the value in use again. The red icons and the tooltip fade in and out. Field problems never use a dialog or a
+// popup.
 
-/** How long the pattern's icons, its tooltip, and a setting's saved check take to fade in or out. */
+/** How long the pattern's icons and its tooltip take to fade in or out. */
 export const FADE_MS = 250;
 
 /**
@@ -221,20 +222,16 @@ export function useFieldValidation<T extends HTMLElement, F extends string = str
 export function ValidatedField<F extends string = string>({
   class: extraClass,
   children,
-  trailing,
   ...options
 }: FieldValidationOptions<F, HTMLInputElement> & {
   class?: string;
   children: (control: FieldValidation<HTMLInputElement>["control"]) => ComponentChildren;
-  /** More for the field's wrapper after the icon, such as a setting's saved check. */
-  trailing?: ComponentChildren;
 }) {
   const field = useFieldValidation<HTMLInputElement, F>(options);
   return (
     <span class={extraClass ? `vfield ${extraClass}` : "vfield"}>
       {children(field.control)}
       {field.mark}
-      {trailing}
     </span>
   );
 }
@@ -247,28 +244,44 @@ export interface SettingTextFieldProps extends SettingFieldOptions {
   /** False while the field is hidden, as when its tab hides or the panel closes, which may give it no blur. */
   shown: boolean;
   /**
-   * Changes when the value saved changes from outside the field, as Reset to defaults changes it: the field then shows
-   * the value saved again.
+   * Changes when the value in use changes from outside the field, as Reset to defaults, Discard changes, or a loaded
+   * preset changes it: the field then shows the value in use again.
    */
-  revision?: number;
+  revision: number;
+  /** The tab's fields, which this one joins: its problem holds the tab's actions, and they take what is typed in it. */
+  fields: TabFields;
+  /** What its reason for holding an action calls it, such as "the boost limit". */
+  named: string;
+  /** Shows where the field is before it takes focus, when an action it holds moves to it. */
+  onReveal(): void;
 }
 
 /**
- * The text field of a setting that applies without Save and must always hold a value, with the pattern's icon:
- * `createSettingField`'s rule, saving on Enter or when the field loses focus or hides, and showing the value saved
- * again once it does. A save that changes the value shows a green check in the red icon's place while it says so.
+ * The text field of a setting that must always hold a value and waits for its tab's Apply, with the pattern's icon:
+ * `createSettingField`'s rule, taking a value on Enter or when the field loses focus or hides, and showing the value in
+ * use again once it does.
  */
 export function SettingTextField(props: SettingTextFieldProps) {
-  const { id, class: extraClass, inputMode, shown, revision } = props;
+  const { id, class: extraClass, inputMode, shown, revision, fields } = props;
   // The latest render's callbacks, so the field reads what the page holds now.
   const latest = useRef(props);
   latest.current = props;
   const [field] = useState(() =>
     createSettingField({
-      saved: () => latest.current.saved(),
+      inUse: () => latest.current.inUse(),
       problemOf: (text) => latest.current.problemOf(text),
-      save: (text) => latest.current.save(text)
+      take: (text) => latest.current.take(text)
     })
+  );
+  useEffect(
+    () =>
+      fields.add(id, {
+        problem: field.problem,
+        heldReason: (ending) => `Correct ${latest.current.named} ${ending}.`,
+        typed: field.typed,
+        commit: () => field.commit()
+      }),
+    [fields, id]
   );
   useEffect(() => {
     if (!shown) {
@@ -283,17 +296,8 @@ export function SettingTextField(props: SettingTextFieldProps) {
     }
   }, [revision]);
   const problem = field.problem.value;
-  const saved = field.justSaved.value;
-  const check = useFadeOut(saved);
   return (
-    <ValidatedField
-      class={extraClass}
-      problem={problem}
-      flagged={isFlagged(problem)}
-      trailing={
-        check.rendered ? <span class={fadeClasses("vfield-saved material-symbol-icon", check.leaving)}>check_circle</span> : null
-      }
-    >
+    <ValidatedField class={extraClass} problem={problem} flagged={isFlagged(problem)} reveal={{ from: fields.reveal, field: id, show: () => latest.current.onReveal() }}>
       {(control) => (
         <input
           {...control}

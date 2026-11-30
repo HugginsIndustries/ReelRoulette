@@ -25,6 +25,10 @@ import {
   currentStyle,
   fingerPress,
   json,
+  keepFilter,
+  keepRandomOptions,
+  keepSetting,
+  keptFilter,
   menuItemIn,
   menuLabels,
   mountPage,
@@ -38,8 +42,6 @@ import {
   MAIN_PROFILE,
   profileList,
   TRAVEL_PROFILE,
-  rememberedFilter,
-  rememberFilter,
   REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
@@ -70,18 +72,21 @@ import {
 
 const ALL_FAVORITES_PRESET = {
   id: "preset-favorites",
+  kind: "filter" as const,
   name: "Favorites",
   filterState: { favoritesMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] }
 };
 
 const UNRATED_PRESET = {
   id: "preset-unrated",
+  kind: "filter" as const,
   name: "Unrated",
   filterState: { onlyUnrated: true, selectedTags: [], excludedTags: [], includedSourceIds: [] }
 };
 
 const BEACH_PRESET = {
   id: "preset-beach",
+  kind: "filter" as const,
   name: "Beach",
   filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [] }
 };
@@ -1199,6 +1204,7 @@ describe("tile patching", () => {
   // Without the Blacklisted filter, so blacklisting a tile patches it rather than reloading the window.
   const EVERYTHING_PRESET = {
     id: "preset-everything",
+    kind: "filter" as const,
     name: "Everything",
     filterState: { blacklistedMode: "off", selectedTags: [], excludedTags: [], includedSourceIds: [] }
   };
@@ -1533,6 +1539,7 @@ async function refresh(
 
 const RICH_PRESET = {
   id: "preset-rich",
+  kind: "filter" as const,
   name: "Rich",
   filterState: {
     favoritesMode: "only",
@@ -1548,12 +1555,14 @@ const RICH_PRESET = {
 
 const BLACKLISTED_ONLY_PRESET = {
   id: "preset-blacklisted",
+  kind: "filter" as const,
   name: "Blacklisted",
   filterState: { blacklistedMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] }
 };
 
 const ONE_SOURCE_PRESET = {
   id: "preset-one-source",
+  kind: "filter" as const,
   name: "Movies",
   filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] }
 };
@@ -1653,7 +1662,7 @@ describe("controls", () => {
     expect(style.opacity).not.toBe("0.5");
     // The dropdown draws the chosen name after the label, in its padding, and its options keep their plain names.
     expect(stylesheetText()).toMatch(/\.library-preset-field > \.ctl \{[^}]*padding-left: calc\(14px \+ var\(--preset-label-width, 3\.75em\)\);/);
-    expect(Array.from(presetSelect().options).map((option) => option.textContent)).toEqual(["None", "Favorites"]);
+    expect(Array.from(presetSelect().options).map((option) => option.textContent)).toEqual(["Default", "Favorites"]);
   });
 
   it("show a message in the preset dropdown after its Preset: label, which dims with the disabled dropdown", async () => {
@@ -1719,8 +1728,8 @@ describe("Filters line", () => {
       server.on("GET", "/api/presets", () =>
         json([
           UNRATED_PRESET,
-          { id: "preset-good", name: "Good", filterState: { onlyBrowserPlayable: true, minRating: 3.5, mediaTypeFilter: 1 } },
-          { id: "preset-any", name: "Any", filterState: { minRating: 1 } }
+          { id: "preset-good", kind: "filter" as const, name: "Good", filterState: { onlyBrowserPlayable: true, minRating: 3.5, mediaTypeFilter: 1 } },
+          { id: "preset-any", kind: "filter" as const, name: "Any", filterState: { minRating: 1 } }
         ])
       );
     });
@@ -1739,9 +1748,9 @@ describe("Filters line", () => {
     await mountLibrary(libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () =>
         json([
-          { id: "preset-recent", name: "Recent", filterState: { addedRange: "last30Days" } },
-          { id: "preset-year", name: "Year", filterState: { maxDuration: "00:10:00", createdRange: "thisYear", addedRange: "last7Days", selectedTags: ["Beach"] } },
-          { id: "preset-custom", name: "Custom", filterState: { addedRange: range, createdRange: "last90Days" } }
+          { id: "preset-recent", kind: "filter" as const, name: "Recent", filterState: { addedRange: "last30Days" } },
+          { id: "preset-year", kind: "filter" as const, name: "Year", filterState: { maxDuration: "00:10:00", createdRange: "thisYear", addedRange: "last7Days", selectedTags: ["Beach"] } },
+          { id: "preset-custom", kind: "filter" as const, name: "Custom", filterState: { addedRange: range, createdRange: "last90Days" } }
         ])
       );
     });
@@ -1879,10 +1888,15 @@ describe("Random line", () => {
   });
 
   it("names the categories By category counts, in the tag catalog's order, loading the catalog once the server is ready", async () => {
-    localStorage.setItem(
-      "rr_device.randomization.options",
-      JSON.stringify({ shuffle: false, spreadByFolder: true, spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["places", "moods", "people"], favorLessPlayed: true, favorHigherRated: true })
-    );
+    keepRandomOptions({
+      shuffle: false,
+      spreadByFolder: true,
+      spreadByTags: true,
+      tagSpread: "byCategory",
+      spreadCategoryIds: ["places", "moods", "people"],
+      favorLessPlayed: true,
+      favorHigherRated: true
+    });
     const { server } = await mountLibrary(libraryItems(3), (fake) => {
       fake.on("POST", "/api/tag-editor/model", () => json(CATALOG));
     });
@@ -2954,7 +2968,7 @@ describe("memory", () => {
   });
 
   it("shows the row height and gap a zoom aims the rows at with Show layout measurements, until 3 seconds after it settles", async () => {
-    localStorage.setItem("rr_device.developer.layoutMeasurements", "true");
+    keepSetting("developer.layoutMeasurements", true);
     await mountLibrary(libraryItems(7));
     await openLibrary();
     stubElementProperty(document.getElementById("library-overlay-body")!, "getBoundingClientRect", () => new DOMRect(600, 100, 400, 500));
@@ -2974,7 +2988,7 @@ describe("memory", () => {
     vi.useRealTimers();
   });
 
-  it("shows a remembered preset renamed elsewhere by its new name, and one deleted as None*, keeping its filter", async () => {
+  it("shows a remembered preset renamed elsewhere by its new name, and one deleted as Default*, keeping its filter", async () => {
     const { page } = await mountLibrary(libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () => json([ALL_FAVORITES_PRESET]));
     });
@@ -2986,7 +3000,7 @@ describe("memory", () => {
     expect(second.library.queries().at(-1)).toMatchObject({ filterState: { favoritesMode: "only" } });
 
     const third = await refresh(second.page, libraryItems(3), (server) => server.on("GET", "/api/presets", () => json([])));
-    await waitFor(() => expect(selectedPresetLabel()).toBe("None*"));
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Default*"));
     expect(third.library.queries().at(-1)).toMatchObject({ filterState: { favoritesMode: "only" } });
   });
 
@@ -2996,16 +3010,16 @@ describe("memory", () => {
       server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: ["preset-favorites"] }])));
     });
     await openLibrary();
-    await waitFor(() => expect(presetLabels()).toEqual(["None", "Favorites", "Unrated"]));
+    await waitFor(() => expect(presetLabels()).toEqual(["Default", "Favorites", "Unrated"]));
 
     await chooseProfile("Travel");
-    expect(presetLabels()).toEqual(["None", "Unrated"]);
+    expect(presetLabels()).toEqual(["Default", "Unrated"]);
     page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, TRAVEL_PROFILE]), clientId: "another-client" });
     await flush();
-    expect(presetLabels()).toEqual(["None", "Favorites", "Unrated"]);
+    expect(presetLabels()).toEqual(["Default", "Favorites", "Unrated"]);
   });
 
-  it("shows a remembered preset the active profile hides as None*, keeping its filter", async () => {
+  it("shows a remembered preset the active profile hides as Default*, keeping its filter", async () => {
     localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: TRAVEL_PROFILE.id, name: TRAVEL_PROFILE.name }));
     const presets = (server: FakeServer) => server.on("GET", "/api/presets", () => json([ALL_FAVORITES_PRESET, UNRATED_PRESET]));
     const { page } = await mountLibrary(libraryItems(3), (server) => {
@@ -3018,38 +3032,35 @@ describe("memory", () => {
       presets(server);
       server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenPresetIds: ["preset-favorites"] }])));
     });
-    await waitFor(() => expect(selectedPresetLabel()).toBe("None*"));
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Default*"));
     expect(presetLabels()).not.toContain("Favorites");
     expect(second.library.queries().at(-1)).toMatchObject({ profileId: "travel", filterState: { favoritesMode: "only" } });
   });
 
-  it("takes a tag renamed or deleted elsewhere into a remembered preset's own filter, as the open page does", async () => {
+  it("loads the filter and preset the profile keeps now, so its preset's update elsewhere shows unchanged, and the first pick uses it", async () => {
     const { page } = await mountLibrary(libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () => json([BEACH_PRESET]));
     });
     await pickPreset("preset-beach");
-    expect(rememberedFilter()).toMatchObject({ presetId: "preset-beach", unchanged: true });
+    expect(keptFilter()).toMatchObject({ filterState: { selectedTags: ["Beach"] }, presetId: "preset-beach", unchanged: true });
 
     const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, selectedTags: ["Shore"] } };
+    keepFilter({ ...keptFilter()!, filterState: shore.filterState });
     const second = await refresh(page, libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () => json([shore]));
       server.on("POST", "/api/random", () => randomAnswer(playResponse(1)));
     });
-    await waitFor(() => expect(second.library.queries().at(-1)!.filterState.selectedTags).toEqual(["Shore"]));
-    expect(selectedPresetLabel()).toBe("Beach");
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Beach"));
+    expect(second.library.queries().map((query) => query.filterState.selectedTags)).toEqual([["Shore"]]);
     await click(screen.getByRole("button", { name: "Play/Pause" }));
     expect(second.server.requests("POST", "/api/random")[0]!.body.filterState.selectedTags).toEqual(["Shore"]);
-
-    const emptied = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, selectedTags: [] } };
-    const third = await refresh(second.page, libraryItems(3), (server) => server.on("GET", "/api/presets", () => json([emptied])));
-    await waitFor(() => expect(third.library.queries().at(-1)!.filterState.selectedTags).toEqual([]));
-    // The preset is left with the default filter, which is None.
-    expect(selectedPresetLabel()).toBe("None");
+    // Loading it saves nothing.
+    expect(second.server.requests("POST", "/api/profiles/default/filter")).toEqual([]);
   });
 
-  it("keeps a changed filter's tags as remembered, starred, as the open page keeps a tag no item held", async () => {
-    rememberFilter({
-      filter: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [], onlyNeverPlayed: true },
+  it("keeps a changed filter's tags as they were, starred, as the open page keeps a tag no item held", async () => {
+    keepFilter({
+      filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [], onlyNeverPlayed: true },
       presetId: "preset-beach",
       unchanged: false
     });
@@ -3059,9 +3070,9 @@ describe("memory", () => {
     expect(library.queries().every((query) => query.filterState.selectedTags[0] === "Beach")).toBe(true);
   });
 
-  it("sends a remembered source as it was, and counts it out of the sources there are now", async () => {
-    rememberFilter({
-      filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-gone"] },
+  it("sends a source in the profile's filter as it was, and counts it out of the sources there are now", async () => {
+    keepFilter({
+      filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-gone"] },
       presetId: null,
       unchanged: false
     });
@@ -3119,8 +3130,8 @@ describe("kept sources", () => {
   });
 
   it("names several folders in one notice from the source list already loaded", async () => {
-    rememberFilter({
-      filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] },
+    keepFilter({
+      filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] },
       presetId: null,
       unchanged: false
     });
@@ -3144,8 +3155,8 @@ describe("kept sources", () => {
   });
 
   it("loads the source list again when it lacks a kept source, and leaves out a source it still lacks", async () => {
-    rememberFilter({
-      filter: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-2"] },
+    keepFilter({
+      filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-2"] },
       presetId: null,
       unchanged: false
     });

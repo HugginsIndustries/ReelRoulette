@@ -129,7 +129,7 @@ function MeasuredFigures() {
         controls >= LIBRARY_CONTROLS_ROW_WIDTH ? `${LIBRARY_CONTROLS_ROW_WIDTH} or wider` : `under ${LIBRARY_CONTROLS_ROW_WIDTH}`;
       const lines = [
         `Pixel ratio: ${decimal(window.devicePixelRatio || 1)}`,
-        `Layout: ${overlay ? "overlay" : `beside the player, ${panel.side.peek()}`}${panel.shortScreen.peek() ? " · short screen" : ""}`,
+        `Layout: ${overlay ? "overlay" : "beside the player"}${panel.shortScreen.peek() ? " · short screen" : ""}`,
         `Safe area: ${safe.top} top · ${safe.right} right · ${safe.bottom} bottom · ${safe.left} left`,
         `Library controls: ${controls ? `${controls} px, ${controlsRow}` : "not showing"}`,
         `Pointer: ${panel.coarsePointer.peek() ? "touch" : "mouse"}`,
@@ -179,7 +179,6 @@ function MeasuredFigures() {
     const stopFollowing = effect(() => {
       panel.isOpen.value;
       panel.mode.value;
-      panel.side.value;
       panel.shortScreen.value;
       panel.coarsePointer.value;
       panel.width.value;

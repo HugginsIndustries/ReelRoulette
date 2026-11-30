@@ -3,8 +3,9 @@ using System.Text.Json.Nodes;
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
-/// A tag catalog change's rewrite of a stored filter's JSON, which presets and each profile's default filter take
-/// alike: a renamed tag takes its new name in the included and excluded tags, and a deleted tag leaves them.
+/// A tag catalog change's rewrite of a stored filter's JSON, which filter presets and each profile's default and
+/// current filters take alike: a renamed tag takes its new name in the included and excluded tags, and a deleted tag
+/// leaves them.
 /// </summary>
 internal static class FilterTagRevision
 {

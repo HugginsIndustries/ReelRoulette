@@ -84,7 +84,7 @@ public sealed class EventStreamTests
         Assert.False(replay.GapDetected);
         Assert.Single(replay.Events);
 
-        for (var i = 0; i < 300; i++)
+        for (var i = 0; i < ServerStateService.EventHistoryCapacity; i++)
         {
             state.PublishExternal("itemStateChanged", Favorite($"clip-{i}.mp4"));
         }

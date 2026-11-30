@@ -145,14 +145,13 @@ public sealed class FilterStateTests : IDisposable
             [new SeedPreset("Night", """{"favoritesMode":"only"}"""), new SeedPreset("Bare"), new SeedPreset("Empty", "null")]);
         var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
         var playback = Playback(host);
-        var state = new ServerStateService(catalog: host);
 
         // The library query applies no filter predicates, so blacklisted items are listed. A present {} leaves them out.
         Assert.Equal(["blacklisted", "favorite", "plain"], QueryIds(operations, "{}"));
         Assert.Equal(["blacklisted", "favorite", "plain"], QueryIds(operations, """{"filterState":null}"""));
         Assert.Equal(["favorite", "plain"], QueryIds(operations, """{"filterState":{}}"""));
 
-        var presets = state.GetPresetCatalogSnapshot();
+        var presets = FilterPresets(host);
         var ids = presets.ToDictionary(preset => preset.Name, preset => preset.Id);
 
         // A random pick falls back to presetId, a preset's id. all-media, which is never a preset's id, is the default filter.
@@ -212,7 +211,7 @@ public sealed class FilterStateTests : IDisposable
     {
         var host = SeedBrowserPlayableItems([new SeedPreset("Old", """{"favoritesMode":"off","blacklistedMode":"excluded","onlyNeverPlayed":false}""")]);
         var playback = Playback(host);
-        var presets = new ServerStateService(catalog: host).GetPresetCatalogSnapshot();
+        var presets = FilterPresets(host);
         var preset = Assert.Single(presets);
         Assert.Equal(["clip", "film", "old", "photo"], PickIds(playback, presets, $$"""{"presetId":"{{preset.Id}}"}"""));
     }
@@ -277,7 +276,7 @@ public sealed class FilterStateTests : IDisposable
     {
         var host = SeedRatedItems([new SeedPreset("Old", """{"favoritesMode":"off","blacklistedMode":"excluded","onlyBrowserPlayable":false}""")]);
         var playback = Playback(host);
-        var presets = new ServerStateService(catalog: host).GetPresetCatalogSnapshot();
+        var presets = FilterPresets(host);
         var preset = Assert.Single(presets);
         Assert.Equal(["high", "low", "unrated"], PickIds(playback, presets, $$"""{"presetId":"{{preset.Id}}"}"""));
     }
@@ -351,7 +350,7 @@ public sealed class FilterStateTests : IDisposable
             new SeedPreset("Recent", """{"addedRange":"last7Days"}""", "recent-id")
         ]);
         var playback = Playback(host);
-        var presets = new ServerStateService(catalog: host).GetPresetCatalogSnapshot();
+        var presets = FilterPresets(host);
 
         Assert.Equal(["month", "old", "quarter", "undated", "week"], PickIds(playback, presets, """{"presetId":"old-id"}"""));
         Assert.Equal(["week"], PickIds(playback, presets, """{"presetId":"recent-id"}"""));
@@ -515,12 +514,12 @@ public sealed class FilterStateTests : IDisposable
         return ids;
     }
 
-    // Shuffle, on by default, picks every eligible item once before any again, so six picks cover each set these tests
-    // pick from, of up to five items.
+    // Shuffle, on by default, picks every eligible item once before any again, so six picks of a new cycle cover each
+    // set these tests pick from, of up to five items.
     private static string[] PickIds(LibraryPlaybackService playback, IReadOnlyList<StoredPreset> presets, string body)
     {
         var request = Body<RandomRequest>(body);
-        request.ClientId = Guid.NewGuid().ToString("N");
+        Assert.True(playback.TryResetRandom());
         var picked = new SortedSet<string>(StringComparer.Ordinal);
         for (var attempt = 0; attempt < 6; attempt++)
         {
@@ -529,6 +528,11 @@ public sealed class FilterStateTests : IDisposable
         }
 
         return [.. picked];
+    }
+
+    private static IReadOnlyList<StoredPreset> FilterPresets(LibraryCatalogHost host)
+    {
+        return new LibraryPresetService(new ServerStateService(), host).GetPresets(LibraryPresetKind.Filter);
     }
 
     // Seeded, so every run picks the same items.

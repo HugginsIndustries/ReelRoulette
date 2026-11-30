@@ -1,4 +1,4 @@
-import { computed, signal, type ReadonlySignal } from "@preact/signals";
+import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 
 /** What is wrong with a field's value. Its message is the tooltip, which says what the field expects. */
 export interface FieldProblem {
@@ -71,92 +71,74 @@ export function createFieldReveal<F extends string>(): FieldReveal<F> {
   };
 }
 
-/** How long a setting's field says it saved a new value. */
-export const SETTING_SAVED_MS = 2000;
-
 export interface SettingFieldOptions {
   /** The value in use, as the field shows it. */
-  saved(): string;
+  inUse(): string;
   /** The field's problem, which a setting that must always hold a value gives an emptied field too, or null. */
   problemOf(text: string): FieldProblem | null;
-  /** Keeps a value that has no problem, which then applies. */
-  save(text: string): void;
+  /** Takes a value that has no problem, which then previews until Apply saves it. */
+  take(text: string): void;
 }
 
 /**
- * The field of a setting that applies without Save and must always hold a value. A valid value typed is saved only on
- * Enter or when the field loses focus or hides, so a value passed through on the way, such as the "1" of "120", is
- * never saved. While the field has focus, a value that is not valid stays flagged; once it loses focus, or hides, it
- * shows the value saved again, unflagged. A save that changes the value says so for `SETTING_SAVED_MS`.
+ * The field of a setting that must always hold a value. A valid value typed is taken only on Enter or when the field
+ * loses focus or hides, so a value passed through on the way, such as the "1" of "120", never takes effect. While the
+ * field has focus, a value that is not valid stays flagged; once it loses focus, or hides, it shows the value in use
+ * again, unflagged.
  */
 export interface SettingField {
   readonly text: ReadonlySignal<string>;
   readonly problem: ReadonlySignal<FieldProblem | null>;
-  /**
-   * A save just changed the value, for `SETTING_SAVED_MS` or until the field is typed in again: not when the value
-   * stays as it was, or when a value that is not valid goes back to the one saved.
-   */
-  readonly justSaved: ReadonlySignal<boolean>;
+  /** A valid value other than the one in use is typed and not taken yet, so it counts as an unsaved change. */
+  readonly typed: ReadonlySignal<boolean>;
   /** The field's text, as typed. */
   input(text: string): void;
-  /** Enter: saves a valid value typed since the last save. */
+  /** Enter, or the tab's action that uses it: takes a valid value typed since the last one taken. */
   commit(): void;
-  /** The field loses focus or hides: saves a valid value typed since the last save, then shows the value saved. */
+  /** The field loses focus or hides: takes a valid value typed since the last one taken, then shows the value in use. */
   leave(): void;
-  /** Shows the value saved again, dropping what was typed, as after Reset to defaults puts the values back. */
+  /** Shows the value in use again, dropping what was typed, as after Reset to defaults puts the values back. */
   show(): void;
 }
 
 export function createSettingField(options: SettingFieldOptions): SettingField {
-  const text = signal(options.saved());
+  const text = signal(options.inUse());
   const problem = computed(() => options.problemOf(text.value));
-  const justSaved = signal(false);
-  /** Typed since the last save, or since the field showed the value saved. */
-  let edited = false;
-  let savedTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Typed since the last value taken, or since the field showed the value in use. */
+  const edited = signal(false);
+  const typed = computed(() => edited.value && problem.value === null && text.value !== options.inUse());
 
-  function saidSaved(said: boolean): void {
-    if (savedTimer !== null) {
-      clearTimeout(savedTimer);
-      savedTimer = null;
-    }
-    justSaved.value = said;
-    if (said) {
-      savedTimer = setTimeout(() => saidSaved(false), SETTING_SAVED_MS);
+  function commit(): void {
+    if (edited.peek() && problem.peek() === null) {
+      batch(() => {
+        edited.value = false;
+        options.take(text.peek());
+      });
     }
   }
 
-  function saveEdit(): void {
-    if (!edited || problem.peek() !== null) {
-      return;
-    }
-    edited = false;
-    const before = options.saved();
-    options.save(text.peek());
-    if (options.saved() !== before) {
-      saidSaved(true);
-    }
+  function show(): void {
+    batch(() => {
+      edited.value = false;
+      text.value = options.inUse();
+    });
   }
 
   return {
     text,
     problem,
-    justSaved,
+    typed,
     input(next) {
-      text.value = next;
-      edited = true;
-      saidSaved(false);
+      batch(() => {
+        text.value = next;
+        edited.value = true;
+      });
     },
-    commit: saveEdit,
+    commit,
     leave() {
-      saveEdit();
-      edited = false;
-      text.value = options.saved();
+      commit();
+      show();
     },
-    show() {
-      edited = false;
-      saidSaved(false);
-      text.value = options.saved();
-    }
+    show
   };
 }

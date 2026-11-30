@@ -17,14 +17,13 @@ type RandomPickResponse = components["schemas"]["RandomPickResponse"];
 export type RandomPickRequest = components["schemas"]["RandomRequest"];
 
 export interface RandomPickInputs {
-  clientId: string;
   appliedFilter: FilterState;
   presets: readonly { id: string; filterState?: ApiFilterState | null }[];
-  /** The preset dropdown's value: a preset id, empty for None, or the starred row. */
+  /** The preset dropdown's value: a preset id, empty for Default, or the starred row. */
   selectedPresetValue: string;
   /** The Randomization tab's options. */
   options: RandomOptions;
-  /** The device's active profile, whose sources the pick keeps to, or null for the default profile. */
+  /** The active profile, whose sources the pick keeps to and whose cycle it uses, or null for the default profile. */
   profileId: string | null;
 }
 
@@ -45,7 +44,6 @@ export function randomPickRequest(inputs: RandomPickInputs): RandomPickRequest {
     : false;
   const presetId = presetStillMatches ? String(selectedPreset?.id || "").trim() : "";
   const body: RandomPickRequest = {
-    clientId: inputs.clientId,
     includeVideos: true,
     includePhotos: true,
     filterState: serializeFilterStateForApi(inputs.appliedFilter),
@@ -65,12 +63,11 @@ export function randomPickRequest(inputs: RandomPickInputs): RandomPickRequest {
  * profile as they are now.
  */
 export function currentRandomPickRequest(
-  store: Pick<AppStore, "identity" | "appliedFilter" | "presets" | "selectedPresetValue" | "randomOptions" | "activeProfileId">
+  store: Pick<AppStore, "appliedFilter" | "filterPresets" | "selectedPresetValue" | "randomOptions" | "activeProfileId">
 ): RandomPickRequest {
   return randomPickRequest({
-    clientId: store.identity.clientId,
     appliedFilter: store.appliedFilter.peek(),
-    presets: store.presets.peek(),
+    presets: store.filterPresets.peek(),
     selectedPresetValue: store.selectedPresetValue(),
     options: store.randomOptions.peek(),
     profileId: store.activeProfileId.peek()
@@ -78,9 +75,7 @@ export function currentRandomPickRequest(
 }
 
 export type RandomPickOutcome =
-  /** A pick is already waiting for the server, so nothing was sent. */
-  | { kind: "busy" }
-  /** The picked item, and this device's Shuffle cycle numbers after the pick. */
+  /** The picked item, and the profile's Shuffle cycle numbers after the pick. */
   | { kind: "picked"; item: PlaybackItemResponse; cycle: RandomCycle | null }
   /** The server found nothing eligible for the filter, and its cycle numbers say so. */
   | { kind: "none"; cycle: RandomCycle | null }
@@ -97,40 +92,25 @@ export type RandomPickOutcome =
  */
 export type RandomPickSend = (body: string, signal: AbortSignal) => Promise<Response>;
 
-export interface RandomPicker {
-  pick(body: unknown): Promise<RandomPickOutcome>;
-}
-
 /**
- * Random picks for one page, one request at a time, so repeated presses cannot play and record several
- * items. A pick the server does not answer within the timeout is cancelled and resolves as timed out, and
- * its answer is never used, even when it arrives after a newer pick was sent.
+ * Sends a random pick. A pick the server does not answer within the timeout is cancelled and resolves as timed out, and
+ * its answer is never used, even when it arrives later.
  */
-export function createRandomPicker(send: RandomPickSend, timeoutMs: number = PLAYBACK_REQUEST_TIMEOUT_MS): RandomPicker {
-  let inFlight = false;
-  return {
-    async pick(body) {
-      if (inFlight) {
-        return { kind: "busy" };
-      }
-
-      inFlight = true;
-      try {
-        const outcome = await withTimeout((signal) => request(send, JSON.stringify(body), signal), timeoutMs);
-        switch (outcome.kind) {
-          case "answered":
-            return outcome.value;
-          case "timedOut":
-            return { kind: "timedOut", timeoutMs };
-          case "failed":
-            // `request` answers every failure itself, so this only keeps the outcome whole.
-            return { kind: "failed", error: outcome.error };
-        }
-      } finally {
-        inFlight = false;
-      }
-    }
-  };
+export async function sendRandomPick(
+  send: RandomPickSend,
+  body: unknown,
+  timeoutMs: number = PLAYBACK_REQUEST_TIMEOUT_MS
+): Promise<RandomPickOutcome> {
+  const outcome = await withTimeout((signal) => request(send, JSON.stringify(body), signal), timeoutMs);
+  switch (outcome.kind) {
+    case "answered":
+      return outcome.value;
+    case "timedOut":
+      return { kind: "timedOut", timeoutMs };
+    case "failed":
+      // `request` answers every failure itself, so this only keeps the outcome whole.
+      return { kind: "failed", error: outcome.error };
+  }
 }
 
 async function request(send: RandomPickSend, body: string, signal: AbortSignal): Promise<RandomPickOutcome> {

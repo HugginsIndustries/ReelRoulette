@@ -1,7 +1,9 @@
 import type { NotifyRequest } from "../notifications/notifications";
+import { findPresetById } from "../presets/presetNames";
 import { showsPreset, type ProfileHidden } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
-import { filterStateForHeaderPresetSelection, findPresetById, sameFilterSeen, type FilterView } from "./filterStateModel";
+import { sameValues } from "../state/profileValues";
+import { filterStateForHeaderPresetSelection, sameFilterSeen, type FilterView } from "./filterStateModel";
 
 /**
  * What a burst of `presetCatalogChanged` events recorded for one preset: the preset as the page held it when its first
@@ -16,29 +18,40 @@ export interface PresetEventRecord {
 
 /**
  * A preset another device changed, told apart by comparing the reloaded list with the one before, since the event
- * carries only the preset's id and the device's client id. `name` is its name before the change, except for an update,
- * which goes by its new name; a rename's new name is `to`.
+ * carries only the preset's id and the device's client id. `presetKind` is the kind of preset it is. `name` is its name
+ * before the change, except for an update, which goes by its new name; a rename's new name is `to`.
  */
-export type PresetChange =
-  | { kind: "added" | "updated" | "deleted"; id: string; name: string }
-  | { kind: "renamed"; id: string; name: string; to: string };
+export type PresetChange = { presetKind: ApiPreset["kind"]; id: string; name: string } & (
+  | { kind: "added" | "updated" | "deleted" }
+  | { kind: "renamed"; to: string }
+);
+
+/** What the popups call each kind of preset. The filter presets were the only kind, and keep their name. */
+const PRESET_KIND_NAMES: Readonly<Record<ApiPreset["kind"], string>> = {
+  filter: "Preset",
+  settings: "Settings preset",
+  randomization: "Randomization preset"
+};
 
 /** The ordinary preset popups' key, so a later burst's replaces one still showing. */
 export const PRESET_POPUP_KEY = "presets";
 /** The active preset's own popup's key, so it shows beside the ordinary one. */
 export const YOUR_PRESET_POPUP_KEY = "your-preset";
 
-function sameFilter(a: ApiPreset, b: ApiPreset, view?: FilterView): boolean {
-  return sameFilterSeen(filterStateForHeaderPresetSelection(a), filterStateForHeaderPresetSelection(b), view);
+/** Whether a preset holds the same before and after: its filter, as `view` sees it, or another kind's values. */
+function holdsSame(before: ApiPreset, after: ApiPreset, view?: FilterView): boolean {
+  return after.kind === "filter"
+    ? sameFilterSeen(filterStateForHeaderPresetSelection(before), filterStateForHeaderPresetSelection(after), view)
+    : sameValues(before.values, after.values);
 }
 
 /**
  * The changes another device made to the presets `recorded` names, by comparing each with the reloaded list, in the
- * order the events arrived. A filter change wins over a rename, by the new name. A preset added and deleted within one
- * burst, one this device alone changed, and one whose name and filter are as they were, as after a reorder, give none,
- * and so does one the active profile hid when an event about it arrived or hides now, `hidden`, so either order of the
- * preset's event and the profile list that hides it leaves it out. Filters compare as the profile sees them, `view`, so
- * a change only to the conditions on what it hides is none.
+ * order the events arrived. A change to what a preset holds wins over a rename, by the new name. A preset added and
+ * deleted within one burst, one this device alone changed, and one whose name and content are as they were, as after a
+ * reorder, give none, and so does one the active profile hid when an event about it arrived or hides now, `hidden`, so
+ * either order of the preset's event and the profile list that hides it leaves it out. Filters compare as the profile
+ * sees them, `view`, so a change only to the conditions on what it hides is none.
  */
 export function presetChanges(
   recorded: ReadonlyMap<string, PresetEventRecord>,
@@ -54,33 +67,30 @@ export function presetChanges(
     const before = record.before;
     const after = findPresetById(reloaded, id);
     if (!before && after) {
-      changes.push({ kind: "added", id, name: after.name });
+      changes.push({ kind: "added", presetKind: after.kind, id, name: after.name });
     } else if (before && !after) {
-      changes.push({ kind: "deleted", id, name: before.name });
+      changes.push({ kind: "deleted", presetKind: before.kind, id, name: before.name });
     } else if (before && after) {
-      if (!sameFilter(before, after, view)) {
-        changes.push({ kind: "updated", id, name: after.name });
+      if (!holdsSame(before, after, view)) {
+        changes.push({ kind: "updated", presetKind: after.kind, id, name: after.name });
       } else if (before.name !== after.name) {
-        changes.push({ kind: "renamed", id, name: before.name, to: after.name });
+        changes.push({ kind: "renamed", presetKind: after.kind, id, name: before.name, to: after.name });
       }
     }
   }
   return changes;
 }
 
-/** The popup of one ordinary change, whose log leaves the preset's names out. */
+/** The popup of one ordinary change, which names the preset's kind, and whose log leaves its names out. */
 function changePopup(change: PresetChange): NotifyRequest {
-  const popup = (text: string, logText: string): NotifyRequest => ({ kind: "devices", text, key: PRESET_POPUP_KEY, logText });
-  switch (change.kind) {
-    case "added":
-      return popup(`Preset "${change.name}" added on another device`, "Preset added on another device");
-    case "renamed":
-      return popup(`Preset "${change.name}" renamed to "${change.to}" on another device`, "Preset renamed on another device");
-    case "updated":
-      return popup(`Preset "${change.name}" updated on another device`, "Preset updated on another device");
-    case "deleted":
-      return popup(`Preset "${change.name}" deleted on another device`, "Preset deleted on another device");
-  }
+  const preset = PRESET_KIND_NAMES[change.presetKind];
+  const to = change.kind === "renamed" ? ` to "${change.to}"` : "";
+  return {
+    kind: "devices",
+    text: `${preset} "${change.name}" ${change.kind}${to} on another device`,
+    key: PRESET_POPUP_KEY,
+    logText: `${preset} ${change.kind} on another device`
+  };
 }
 
 /**

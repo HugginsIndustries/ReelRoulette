@@ -56,11 +56,11 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
   - `LibraryCatalogSession.ApplyItemTagEdits` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs` adds a tag the catalog doesn't have.
 - **Intended fix**: The Tags tab blocks renaming a tag with an add or remove waiting, and adding or removing a tag with a rename waiting, with a clear reason, such as a disabled control with a tooltip. The server's behavior stays.
 
-### A tag delete or rename can leave a preset that shows as None or as another preset
+### A tag delete or rename can leave a preset that shows as Default or as another preset
 
 - **What goes wrong**:
   - Deleting a tag removes it from every preset, and renaming a tag onto another tag's name merges the two in every preset, so a preset can be left holding the default filter, or the same filter as another preset:
-    - The WebUI names the default filter None, so choosing a preset that holds it shows None in the preset dropdown and the Filter tab's heading.
+    - The WebUI names the default filter Default, so choosing a preset that holds it shows Default in the preset dropdown and the Filter tab's heading.
     - The WebUI names the first preset whose filter matches, so choosing the later of two presets with one filter shows the earlier one's name there.
     - The retired desktop's Add Preset, and the WebUI's before v0.15.0, could save either kind of preset too, so the catalog can still hold them.
   - A merge also leaves a preset that held both tags with the new name twice, such as `["Robert","Robert"]`, so its filter counts 2 tags, and turning the tag's chip off once leaves the tag on (inferred).
@@ -69,11 +69,11 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
   - Save one preset including Bob and another including Robert, otherwise the same, rename Bob to Robert in Edit Tag and save, then choose the second preset (inferred). Deleting a tag does the same when that tag was all that set one preset apart from another (inferred).
   - Save a preset including both Bob and Robert, rename Bob to Robert in Edit Tag and save, then choose the preset (inferred).
 - **How much it matters**: Low. Each preset applies what it now holds and keeps its name in the Filter tab's preset list, where it can be renamed or deleted (inferred).
-- **Since**: v0.15.0, not yet released, for a preset that shows as None, where WebUI Tweaks names the default filter None. A preset that shows as another one is in v0.12.0 at least, whose WebUI also named the first preset whose filter matches. A tag delete has left presets with no conditions since v0.9.0.
+- **Since**: v0.15.0, not yet released, for a preset that shows as Default, which WebUI Tweaks named None before Profile Settings and Presets renamed it. A preset that shows as another one is in v0.12.0 at least, whose WebUI also named the first preset whose filter matches. A tag delete has left presets with no conditions since v0.9.0.
 - **Where**:
-  - `RemoveTagFromPresetCatalogOnly` and `RenameTagInPresetCatalogOnly` in `src/core/ReelRoulette.Server/Services/ServerStateService.cs`, which `/api/tag-editor/delete-tag` and `/api/tag-editor/rename-tag` call, remove or rename the tag in each preset's included and excluded tags.
-  - `RenameTagInFilterArray` in `ServerStateService.cs` replaces each match with the new name and never removes a name the array already holds, and so does `retargetTagFilter` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` for the device's own filters.
-  - `resolvePresetAnchor` in `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts` names the default filter None, and otherwise the first preset whose filter matches.
+  - `RemoveTag` and `RenameTag` in `src/core/ReelRoulette.Server/Services/LibraryPresetService.cs`, which `/api/tag-editor/delete-tag` and `/api/tag-editor/rename-tag` call, remove or rename the tag in each preset's included and excluded tags.
+  - `RenameIn` in `src/core/ReelRoulette.Server/Services/FilterTagRevision.cs` replaces each match with the new name and never removes a name the array already holds, and so does `retargetTagFilter` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` for the page's own filters.
+  - `resolvePresetAnchor` in `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts` names the default filter Default, and otherwise the first preset whose filter matches.
   - The server keeps such presets. Per-Preset Preset Writes makes the preset routes refuse a preset holding the default filter or another preset's, which tag deletes and renames don't go through.
 
 ### Renaming a category can give it the same place as another category
@@ -91,7 +91,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 ### Erasing a duration on the iPad leaves the Filter tab's changes
 
-- **What goes wrong**: An emptied Min or Max duration still counts as a change. The Filter tab's heading stays "Preset: None*", the orange dot stays, and Apply and Discard changes stay enabled, while the field shows no red icon. An empty duration should be no limit (measured, on the user's iPad).
+- **What goes wrong**: An emptied Min or Max duration still counts as a change. The Filter tab's heading stays "Preset: Default*", the orange dot stays, and Apply and Discard changes stay enabled, while the field shows no red icon. An empty duration should be no limit (measured, on the user's iPad).
 - **How to make it happen**: On the iPad, in Safari or the installed app, type a duration in Min or Max, such as "1:00" or "abc", leave the field by tapping elsewhere, tap the field again, and erase it. Leaving with the keyboard's hide button instead works correctly, and so do other devices and other General changes put back (measured, on the user's devices).
 - **How much it matters**: Low. It takes a duration typed, left with a tap, and erased on the iPad, and Discard changes puts the filter back (inferred).
 - **Since**: v0.15.0, not yet released, where the Filter tab's dot compares the tab with the applied filter.

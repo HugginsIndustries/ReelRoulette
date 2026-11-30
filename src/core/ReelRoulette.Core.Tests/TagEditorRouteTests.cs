@@ -42,7 +42,7 @@ public sealed class TagEditorRouteTests : IDisposable
     [Fact]
     public void RenameTag_RefusesATagTheCatalogDoesntHave()
     {
-        var result = ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Alice", NewName = "Alicia" }, _state, _operations, _profiles);
+        var result = ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Alice", NewName = "Alicia" }, _state, new LibraryPresetService(_state), _operations, _profiles);
 
         AssertRefused(result, "There's no tag named \"Alice\".");
     }
@@ -50,7 +50,7 @@ public sealed class TagEditorRouteTests : IDisposable
     [Fact]
     public void DeleteTag_RefusesATagTheCatalogDoesntHave_AsOneAddedAndDeletedBeforeASave()
     {
-        var result = ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Sunset" }, _state, _operations, _profiles);
+        var result = ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Sunset" }, _state, new LibraryPresetService(_state), _operations, _profiles);
 
         AssertRefused(result, "There's no tag named \"Sunset\".");
     }

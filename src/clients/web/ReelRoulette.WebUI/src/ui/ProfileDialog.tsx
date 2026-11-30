@@ -4,6 +4,7 @@ import { HEX_COLOR_PROBLEM, randomProfileColor } from "../profiles/profileColors
 import { profileNameProblem, type Profile } from "../profiles/profileModel";
 import type { ProfileDialogTarget } from "../profiles/profiles";
 import { categoryFold, placedTags, tagFold, type NewProfiles } from "../profiles/profileVisibility";
+import type { ApiPreset } from "../state/appStore";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
 import { categoryOptions, tagsByCategory, type TagCategory } from "../tags/tagEditorModel";
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
@@ -16,6 +17,13 @@ import { ProfileCircle } from "./ProfileCircle";
 import { TextTabs } from "./TextTabs";
 
 type ProfileTab = "general" | "sources" | "tags" | "presets";
+
+/** The Presets page's groups, each shown only when it has any. */
+const PRESET_GROUPS: readonly { kind: ApiPreset["kind"]; heading: string }[] = [
+  { kind: "filter", heading: "Filter presets" },
+  { kind: "settings", heading: "Settings presets" },
+  { kind: "randomization", heading: "Randomization presets" }
+];
 type ProfileField = "name" | "color" | "sources";
 
 /** The fields Save needs, in order: any problem in one disables it, since each is a field of the dialog Save is in. */
@@ -324,19 +332,25 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
                   onSet={(on) => setAll("presets", presets.map((preset) => preset.id), on)}
                 />
               ) : null}
-              <div class="profile-check-list">
-                {presets.map((preset) => (
-                  <label key={preset.id}>
-                    <input
-                      type="checkbox"
-                      checked={!unchecked.presets.has(preset.id)}
-                      onChange={(event) => setShown("presets", preset.id, event.currentTarget.checked)}
-                    />{" "}
-                    {preset.name}
-                  </label>
-                ))}
-                {presetsListed && presets.length === 0 ? <span class="filter-hint">No presets</span> : null}
-              </div>
+              {PRESET_GROUPS.map(({ kind, heading }) => {
+                const group = presets.filter((preset) => preset.kind === kind);
+                return group.length > 0 ? (
+                  <div key={kind} class="profile-check-list">
+                    <span class="profile-field-label">{heading}</span>
+                    {group.map((preset) => (
+                      <label key={preset.id}>
+                        <input
+                          type="checkbox"
+                          checked={!unchecked.presets.has(preset.id)}
+                          onChange={(event) => setShown("presets", preset.id, event.currentTarget.checked)}
+                        />{" "}
+                        {preset.name}
+                      </label>
+                    ))}
+                  </div>
+                ) : null;
+              })}
+              {presetsListed && presets.length === 0 ? <span class="filter-hint">No presets</span> : null}
             </div>
           ) : null}
         </div>

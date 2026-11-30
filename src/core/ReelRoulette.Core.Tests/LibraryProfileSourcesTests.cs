@@ -189,7 +189,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
         return Assert.Single(scan.Rows).Files.Select(file => file.ItemId).Order(StringComparer.Ordinal).ToList();
     }
 
-    private static RandomRequest AllMedia() => new() { PresetId = "all-media", ClientId = "device" };
+    private static RandomRequest AllMedia() => new() { PresetId = "all-media" };
 
     private static JsonElement Filter(string json)
     {

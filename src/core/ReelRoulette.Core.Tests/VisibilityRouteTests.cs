@@ -17,7 +17,8 @@ namespace ReelRoulette.Core.Tests;
 public sealed class VisibilityRouteTests : IDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "reelroulette-visibility-route-tests", Guid.NewGuid().ToString("N"));
-    private readonly ServerStateService _state;
+    private readonly ServerStateService _state = new();
+    private readonly LibraryPresetService _presets;
     private readonly LibraryProfileService _profiles;
     private readonly LibraryOperationsService _operations;
     private readonly string _kids;
@@ -32,7 +33,7 @@ public sealed class VisibilityRouteTests : IDisposable
             tags: [new SeedTag("Ann", "people"), new SeedTag("Paris", "places")],
             presets: [new SeedPreset("Night", """{"selectedTags":["Ann","Paris"]}""")]);
         var host = CatalogOpen.Host(_dataDir);
-        _state = new ServerStateService(catalog: host);
+        _presets = new LibraryPresetService(_state, host);
         _profiles = new LibraryProfileService(host, _state);
         _operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir);
         _kids = CreatedProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" });
@@ -44,7 +45,7 @@ public sealed class VisibilityRouteTests : IDisposable
     {
         var tag = new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = _kids };
         var category = new UpsertCategoryRequest { Id = "pets", Name = "Pets", OnlyProfileId = _kids };
-        var preset = new AddPresetRequest { Name = "Kids only", FilterState = Filter("""{"onlyUnrated":true}"""), OnlyProfileId = _kids, ClientId = "client-1" };
+        var preset = new AddPresetRequest { Kind = "filter", Name = "Kids only", FilterState = Filter("""{"onlyUnrated":true}"""), OnlyProfileId = _kids, ClientId = "client-1" };
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(tag), "UpsertTagRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(category), "UpsertCategoryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(preset), "AddPresetRequest");
@@ -56,7 +57,7 @@ public sealed class VisibilityRouteTests : IDisposable
         var categoryEvent = PublishedBy(() => ServerHostComposition.UpsertCategory(category, _state, _operations, _profiles));
         Assert.Null(categoryEvent.ClientId);
         Assert.Equal(["pets"], categoryEvent.Profiles.Single(profile => profile.Id == _travel).HiddenCategoryIds);
-        var presetEvent = PublishedBy(() => ServerHostComposition.AddPreset(preset, _state, _profiles));
+        var presetEvent = PublishedBy(() => ServerHostComposition.AddPreset(preset, _presets, _profiles));
         Assert.Equal("client-1", presetEvent.ClientId);
         Assert.Equal([PresetId("Kids only")], presetEvent.Profiles.Single(profile => profile.Id == _travel).HiddenPresetIds);
 
@@ -72,7 +73,7 @@ public sealed class VisibilityRouteTests : IDisposable
 
         ServerHostComposition.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = " " }, _state, _operations, _profiles);
         ServerHostComposition.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets" }, _state, _operations, _profiles);
-        ServerHostComposition.AddPreset(new AddPresetRequest { Name = "All", FilterState = Filter("""{"onlyUnrated":true}""") }, _state, _profiles);
+        ServerHostComposition.AddPreset(new AddPresetRequest { Kind = "filter", Name = "All", FilterState = Filter("""{"onlyUnrated":true}""") }, _presets, _profiles);
 
         Assert.Empty(Hides(_kids));
         Assert.Empty(Hides(_travel));
@@ -180,14 +181,14 @@ public sealed class VisibilityRouteTests : IDisposable
     {
         var night = PresetId("Night");
         _profiles.UpdateProfile(_kids, new ProfileUpdate { Hidden = new ProfileHiddenLists { CategoryIds = ["places"] } }, null);
-        var update = new UpdatePresetFilterRequest { FilterState = Filter("""{"selectedTags":["Ann"],"favoritesMode":"only"}"""), ProfileId = _kids };
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(update), "UpdatePresetFilterRequest");
+        var update = new UpdatePresetRequest { FilterState = Filter("""{"selectedTags":["Ann"],"favoritesMode":"only"}"""), ProfileId = _kids };
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(update), "UpdatePresetRequest");
 
-        var kept = Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(night, update, _state, _profiles)));
+        var kept = Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(night, update, _presets, _profiles)));
         Assert.Equal("""{"selectedTags":["Ann","Paris"],"favoritesMode":"only"}""", JsonSerializer.Serialize(kept.FilterState));
 
         update.ProfileId = null;
-        var posted = Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(night, update, _state, _profiles)));
+        var posted = Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(night, update, _presets, _profiles)));
         Assert.Equal("""{"selectedTags":["Ann"],"favoritesMode":"only"}""", JsonSerializer.Serialize(posted.FilterState));
     }
 
@@ -210,13 +211,13 @@ public sealed class VisibilityRouteTests : IDisposable
     private string CreatedProfile(AddProfileRequest request) =>
         Assert.IsType<ProfileResponse>(Value(ServerHostComposition.AddProfile(request, _profiles))).Id;
 
-    private string PresetId(string name) => _state.GetPresetCatalogSnapshot().Single(preset => preset.Name == name).Id;
+    private string PresetId(string name) => _presets.GetPresets(LibraryPresetKind.Filter).Single(preset => preset.Name == name).Id;
 
     /// <summary>What a profile hides, as the profile list gives it, as "kind name" lines in order, presets by name.</summary>
     private List<string> Hides(string profileId)
     {
         var profile = _profiles.GetProfileList().Profiles.Single(candidate => candidate.Id == profileId);
-        var presetNames = _state.GetPresetCatalogSnapshot().ToDictionary(preset => preset.Id, preset => preset.Name);
+        var presetNames = _presets.GetPresets(LibraryPresetKind.Filter).ToDictionary(preset => preset.Id, preset => preset.Name);
         return profile.HiddenTags.Select(name => "tag " + name)
             .Concat(profile.HiddenCategoryIds.Select(id => "category " + id))
             .Concat(profile.HiddenPresetIds.Select(id => "preset " + presetNames.GetValueOrDefault(id, id)))

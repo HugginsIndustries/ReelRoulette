@@ -6,14 +6,12 @@ import {
   filterStateForHeaderPresetSelection,
   filterStateFromApiObject,
   filterStatesEqualForPresetMatch,
-  findPresetById,
   headerPresetListAfterPick,
   headerPresetListForFilter,
   isPresetOwnFilter,
   sameFilterSeen,
   serializeFilterStateForApi,
   withoutAndLocalModes,
-  type ApiFilterState,
   type FilterState,
   type FilterView,
   type HeaderPresetList,
@@ -21,28 +19,27 @@ import {
 } from "../filter/filterStateModel";
 import { statusLogLine } from "../logging/relayLogLines";
 import { createLoadingHolds, type LoadingHolds } from "../playback/loadingHolds";
-import { defaultProfileOf, shownSourceIds, type Profile } from "../profiles/profileModel";
+import { findPresetById } from "../presets/presetNames";
+import { defaultProfileOf, shownSourceIds, type Profile, type ProfileState } from "../profiles/profileModel";
 import { filterAsSeen, hiddenInProfile, projectFilter, showsPreset, tagFold, type NewProfiles, type ProfileHidden } from "../profiles/profileVisibility";
 import { readRandomOptions, type RandomOptions } from "../random/randomOptions";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
-import { DEVELOPER_KEY_PREFIX, isBoolean, isRecord, type DeviceStore } from "./deviceStore";
+import { isBoolean, isRecord, type DeviceStore } from "./deviceStore";
+import { followChanges, readAccepted, readBoolean, type ProfileValues } from "./profileValues";
 
-/** The Settings tab's Advance after, the timer both autoplay modes use, in the per-device store. */
+/** The settings the profile keeps: Advance after, the timer both autoplay modes use, the autoplay ones, and Don't record plays. */
 const ADVANCE_AFTER_KEY = "playback.advanceAfter";
 const AUTOPLAY_MODE_KEY = "playback.autoplayMode";
 const LOOP_STOPS_AUTOPLAY_KEY = "playback.loopStopsAutoplay";
 const PLAY_BEHAVIOR_KEY = "playback.playBehavior";
+const DONT_RECORD_PLAYS_KEY = "developer.dontRecordPlays";
+/** The player's Loop and Autoplay, in the per-device store. */
 const LOOP_KEY = "player.loop";
 const AUTOPLAY_KEY = "player.autoplay";
-const RANDOM_OPTIONS_KEY = "randomization.options";
-/** The Settings tab's Don't record plays on this device, one of the Developer settings, which a reset keeps. */
-const DONT_RECORD_PLAYS_KEY = `${DEVELOPER_KEY_PREFIX}dontRecordPlays`;
 const DEFAULT_ADVANCE_AFTER_SECONDS = 10;
 export const MIN_ADVANCE_AFTER_SECONDS = 1;
 export const MAX_ADVANCE_AFTER_SECONDS = 3600;
-/** Each profile's applied filter and its preset, by profile id. */
-const APPLIED_FILTERS_KEY = "filter.appliedByProfile";
 /** This device's active profile. */
 const ACTIVE_PROFILE_KEY = "profiles.active";
 /** A repeated message is relayed to the server log at most once in this window. */
@@ -56,7 +53,7 @@ export const PRESET_MENU_NO_LIBRARY = "Running without a library";
 /** The playing item, as the play response and a random pick's item describe it. */
 export type PlayingItem = components["schemas"]["PlaybackItemResponse"];
 
-/** This device's Shuffle cycle: the eligible files picked within the window, the eligible files, and those remaining. */
+/** A profile's Shuffle cycle: the eligible files picked within the window, the eligible files, and those remaining. */
 export type RandomCycle = components["schemas"]["RandomPickCycleResponse"];
 
 /**
@@ -74,38 +71,8 @@ export type PlayBehavior = "insert" | "jump";
 /** A saved preset as `GET /api/presets` returns it. */
 export type ApiPreset = components["schemas"]["PresetResponse"];
 
-/**
- * A profile's applied filter and its preset, as remembered across a page refresh. Presets themselves stay on the
- * server.
- */
-interface RememberedFilter {
-  /** The filter as the API takes it. */
-  filter: ApiFilterState;
-  /** The id of the preset it came from, or null for None. */
-  presetId: string | null;
-  /** The filter was the preset's own, unchanged, so the next page load applies the preset as the server has it then. */
-  unchanged: boolean;
-}
-
-function isRememberedFilter(value: unknown): value is RememberedFilter {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  return (
-    !!record.filter &&
-    typeof record.filter === "object" &&
-    !Array.isArray(record.filter) &&
-    (record.presetId === null || typeof record.presetId === "string") &&
-    typeof record.unchanged === "boolean"
-  );
-}
-
-/** Each profile's remembered filter, by profile id, keeping only the entries that read as one. */
-function readRememberedFilters(device: DeviceStore): Record<string, RememberedFilter> {
-  const kept = device.read<Record<string, unknown>>(APPLIED_FILTERS_KEY, {}, isRecord);
-  return Object.fromEntries(Object.entries(kept).filter((entry): entry is [string, RememberedFilter] => isRememberedFilter(entry[1])));
-}
+/** A profile's current filter as it is saved: the applied filter and its preset, or null for its default filter. */
+export type KeptFilter = components["schemas"]["ProfileFilter"] | null;
 
 /**
  * This device's active profile, as remembered: its id, and its name, so the popup can name it after another device
@@ -148,12 +115,19 @@ export interface AppStoreEvents {
   headerFilterChanged: () => void;
   /**
    * The applied filter took a filter from elsewhere, and the preset dropdown followed: the active preset's new filter,
-   * after another device changed it while it applied unchanged, as `presetsReloaded` says, or the active profile's
-   * default filter, once the first profile list gives it to a profile with no remembered filter.
+   * after another device changed it while it applied unchanged, as `presetsReloaded` says, or the active profile's new
+   * default filter, while it applied the old one.
    */
   appliedFilterFollowed: () => void;
-  /** Another profile became the active one, its remembered filter and preset applied with it, as `enterProfile` says. */
+  /** The page first holds the values of the profile it was on, so what uses them can load. */
+  profileRead: () => void;
+  /**
+   * Another profile than the page was on became the active one, with the values and the filter it keeps, as
+   * `enterProfile` says. It can be the first whose values the page holds.
+   */
   profileSwitched: () => void;
+  /** The user changed the applied filter or its preset, which the active profile now keeps. */
+  filterChosen: (filter: KeptFilter) => void;
   /**
    * What the active profile shows changed: its sources, or the tags and categories it hides, as Edit Profile and Show in
    * change them, here or on another device.
@@ -179,14 +153,19 @@ export interface AppStore {
   readonly loop: ReadonlySignal<boolean>;
   /** The player's Autoplay, kept on this device. Change it with `setAutoplay`. */
   readonly autoplay: ReadonlySignal<boolean>;
-  /** Every saved preset, those the active profile hides included, as the server last listed them. */
+  /** Every saved preset of every kind, those the active profile hides included, as the server last listed them. */
   readonly presets: Signal<ApiPreset[]>;
-  /** The saved presets the active profile shows, in their order: what the preset dropdown lists. */
-  readonly shownPresets: ReadonlySignal<ApiPreset[]>;
+  /** The filter presets among them, the only kind that holds a filter. */
+  readonly filterPresets: ReadonlySignal<ApiPreset[]>;
+  /** The filter presets the active profile shows, in their order: what the preset dropdown lists. */
+  readonly shownFilterPresets: ReadonlySignal<ApiPreset[]>;
   /** The presets have loaded since the page did, so `presets` lists them, rather than standing empty before a load. */
   readonly presetsListed: ReadonlySignal<boolean>;
   readonly presetMenu: Signal<PresetMenu>;
-  /** Assign a new filter to change it, so the Library tab's Filters line and the device's memory follow. */
+  /**
+   * Assign a new filter to change it, so the Library tab's Filters line follows, and once the user's change is done, keep
+   * it in the profile with `keepFilter`.
+   */
   readonly appliedFilter: Signal<FilterState>;
   /**
    * The applied filter as the active profile applies it, without its conditions on the tags the profile hides, which
@@ -199,36 +178,43 @@ export interface AppStore {
    */
   readonly filterView: ReadonlySignal<FilterView>;
   /**
-   * The id of the saved preset the applied filter came from, or null for None. It stays while a loaded list lacks the
-   * preset, which the dropdown then shows as None*, until the filter becomes the default or another preset's.
+   * The id of the saved preset the applied filter came from, or null for Default. It stays while a loaded list lacks
+   * the preset, which the dropdown then shows as Default*, until the filter becomes the default or another preset's.
    */
   readonly activePresetId: Signal<string | null>;
-  /** The Randomization tab's options, kept on this device and sent with each random pick. Change them with `setRandomOptions`. */
+  /** The random pick options as the profile keeps them, which each random pick sends. */
   readonly randomOptions: ReadonlySignal<RandomOptions>;
-  /** This device's Shuffle cycle numbers, as the last random pick or cycle read answered them, or null before one has. */
+  /** The same as the Randomization tab has them, until its Apply. Change them with `setRandomOptions`. */
+  readonly randomOptionsHeld: ReadonlySignal<RandomOptions>;
+  /** The profile's Shuffle cycle numbers, as the last random pick or cycle read answered them, or null before one has. */
   readonly randomCycle: Signal<RandomCycle | null>;
   /**
-   * The Settings tab's Advance after, in seconds, kept on this device: how long a photo shows, and the timer of Timer
+   * The Settings tab's Advance after, in seconds, kept in the profile: how long a photo shows, and the timer of Timer
    * mode and of a short video Loop repeats. Change it with `setAdvanceAfter`.
    */
   readonly advanceAfterSeconds: ReadonlySignal<number>;
-  /** The Settings tab's Autoplay mode, Normal until set, kept on this device. Change it with `setAutoplayMode`. */
+  /** The Settings tab's Autoplay mode, Normal until set, kept in the profile. Change it with `setAutoplayMode`. */
   readonly autoplayMode: ReadonlySignal<AutoplayMode>;
   /**
-   * The Settings tab's Loop stops autoplay, on until set, kept on this device: with Autoplay and Loop on, the item
+   * The Settings tab's Loop stops autoplay, on until set, kept in the profile: with Autoplay and Loop on, the item
    * repeats and nothing advances. Change it with `setLoopStopsAutoplay`.
    */
   readonly loopStopsAutoplay: ReadonlySignal<boolean>;
   /**
-   * The Settings tab's Play behavior, Insert until set, kept on this device: where a pick from the player's Random
+   * The Settings tab's Play behavior, Insert until set, kept in the profile: where a pick from the player's Random
    * button or R, and a file played from the library, go in the history. Change it with `setPlayBehavior`.
    */
   readonly playBehavior: ReadonlySignal<PlayBehavior>;
   /**
-   * The Settings tab's Don't record plays on this device, off until set, kept on this device: while it is on, no play
-   * here counts, whether a random pick, a history step, or a library play. Change it with `setDontRecordPlays`.
+   * The Settings tab's Don't record plays in this profile, off until set, kept in the profile: while it is on, no play
+   * in it counts. Change it with `setDontRecordPlays`.
    */
   readonly dontRecordPlays: ReadonlySignal<boolean>;
+  /**
+   * A play counts, whether a random pick, a history step, or a library play: the page holds the active profile's values,
+   * and Don't record plays is off in them.
+   */
+  readonly recordsPlays: ReadonlySignal<boolean>;
   /** The media sources as last loaded, or null before they have. The Library tab's Filters line counts them. */
   readonly sources: Signal<FilterSource[] | null>;
   /** The profiles as the server last listed them, the default profile first, or null before they have loaded. */
@@ -236,10 +222,15 @@ export interface AppStore {
   /** What a profile added later would hide, as the server last listed it, or null before the list has loaded. */
   readonly newProfiles: ReadonlySignal<NewProfiles | null>;
   /**
-   * The profile list has loaded, or failed to load, since the page did, so the device's memory of each profile's filter
-   * can be written.
+   * The page holds the values the active profile keeps, as the last list has it, so what uses them can show and play.
+   * Until then, as before they have been read or once another device deletes the profile, each is at its default or the
+   * deleted profile's.
    */
-  readonly profilesSettled: Signal<boolean>;
+  readonly profileReady: ReadonlySignal<boolean>;
+  /** Why the active profile's values couldn't be read, until they are. */
+  readonly profileFailure: Signal<string | null>;
+  /** A profile switch is waiting for the new profile's values, so no tab's Apply can start. The profile loader sets it. */
+  readonly switchingProfile: Signal<boolean>;
   /**
    * The id of this device's active profile, kept on this device, which each request that lists, counts, or picks items
    * names. Null for the default profile until the profile list gives its id. Change it with `enterProfile`.
@@ -264,7 +255,9 @@ export interface AppStore {
   readonly tagCatalog: Signal<TagCatalogSnapshot | null>;
   /** What the active profile hides, or null while it shows every tag, category, and preset, as the default profile does. */
   readonly profileHidden: ReadonlySignal<ProfileHidden | null>;
-  /** The active profile's default filter, which None and Clear all load: the built-in one while it has none of its own. */
+  /**
+   * The active profile's default filter, which Default and Clear all load: the built-in one while it has none of its own.
+   */
   readonly defaultFilter: ReadonlySignal<FilterState>;
   readonly compatibilityBlocked: Signal<boolean>;
   /** Why the server failed the compatibility check, while it has. */
@@ -312,31 +305,37 @@ export interface AppStore {
   relayStatus(logText: string): void;
   /** Rebuilds the preset dropdown from the presets and the applied filter. */
   syncHeaderPresets(): void;
-  /**
-   * The saved presets have loaded. The first time, a preset remembered from before the page loaded, whose filter
-   * applied unchanged, applies again as the server has it now, so tag renames and deletions made elsewhere since
-   * reach the filter, as they do while the page is open. Then the preset dropdown is rebuilt.
-   */
+  /** The saved presets have loaded, so the preset dropdown is rebuilt, once the page holds the profile's filter too. */
   presetsLoaded(): void;
   /**
    * Presets reloaded for a preset event or a resync have loaded, and the store takes them as `presetsLoaded` does. When
    * another device changed the active preset, `activeBefore` is that preset as this device held it before the change,
    * otherwise null. While the applied filter was its filter, unchanged, and the reloaded preset has another, the applied
-   * filter takes the new filter, the preset dropdown follows, and `appliedFilterFollowed` is sent once the device's
-   * memory has the result. A deleted preset's filter stays applied, shown as modified. Says whether it followed.
+   * filter takes the new filter, as the server gives it to the profile, the preset dropdown follows, and
+   * `appliedFilterFollowed` is sent. A deleted preset's filter stays applied, shown as modified. Says whether it followed.
    */
   presetsReloaded(presets: ApiPreset[], activeBefore: ApiPreset | null): boolean;
   /** Shows one message in the preset dropdown in place of the presets. */
   showPresetMenuMessage(text: string): void;
-  /** Applies a preset dropdown pick: None, a saved preset, or the starred row that keeps the filter. */
+  /**
+   * Applies a preset dropdown pick, Default, a saved preset, or the starred row that keeps the filter, and keeps it as
+   * `keepFilter` does.
+   */
   pickHeaderPreset(value: string): void;
   /**
+   * Keeps the applied filter and its preset in the active profile, with `filterChosen`, once the user changed either.
+   * Nothing else keeps them, so a filter this page only followed or loaded never replaces another page's newer one.
+   */
+  keepFilter(): void;
+  /** `filter`, kept last, wasn't saved, so choosing it again saves it. */
+  filterNotKept(filter: KeptFilter): void;
+  /**
    * Takes the profile list as the server gave it. The first list gives a device without an active profile the default
-   * one, and a profile with no remembered filter its default filter, while nothing else applied since the page loaded.
-   * The device keeps the active profile's name as the list names it, and forgets the filters of profiles the list
-   * lacks. A change to the active profile's sources, or to the tags and categories it hides, sends `profileViewChanged`.
-   * An active profile the list lacks stays active, reading as the default profile, until `enterProfile` moves the device
-   * on. `newProfiles`, what a profile added later would hide, comes with a whole list; left out, it stays as it was.
+   * one. The device keeps the active profile's name as the list names it. A page on Default takes its profile's new
+   * default filter. A change to the active profile's sources, or to the tags and categories it hides, sends
+   * `profileViewChanged`. An active profile the list lacks stays active, reading as the default profile, until
+   * `enterProfile` moves the device on. `newProfiles`, what a profile added later would hide, comes with a whole list;
+   * left out, it stays as it was.
    */
   takeProfiles(profiles: Profile[], newProfiles?: NewProfiles): void;
   /** Takes a profile a write saved, as its answer gives it, into the list, in place of its old self or after the others. */
@@ -347,27 +346,26 @@ export interface AppStore {
    */
   profileListsTaken(): number;
   /**
-   * Makes the profile with `id` the active one, kept on this device, and applies its remembered filter and preset in
-   * the same batch: the preset again as the server has it now when its filter applied unchanged, or its default filter
-   * when it has none. Then sends `profileSwitched`, even when the profile was already the active one.
+   * Makes the profile with `id` the active one, kept on this device, and applies what it keeps, as `state` has it, in
+   * the same batch: its values, and its current filter and preset, or its default filter while it has none. Nothing is
+   * saved. Then sends `profileSwitched` when that is another profile than the page was on, even one whose values it
+   * never held, and otherwise `profileRead`.
    */
-  enterProfile(id: string): void;
+  enterProfile(id: string, state: ProfileState): void;
   /**
    * Takes a tag renamed or deleted, as `revise` rewrites a filter's included and excluded tags and says whether it
-   * changed them, into each profile's default filter and each profile's remembered filter, as the server takes it into
-   * each profile's default filter, so a device on None stays on None.
+   * changed them, into each profile's default filter, as the server takes it, so a page on Default stays on Default.
    */
   reviseFilterTags(revise: (selected: string[], excluded: string[]) => boolean): void;
-  /** The value of the preset dropdown's selected entry: a preset id, empty for None, or the starred row. */
+  /** The value of the preset dropdown's selected entry: a preset id, empty for Default, or the starred row. */
   selectedPresetValue(): string;
-  /** Sets the random pick options and keeps them on this device. */
+  /** Sets the Randomization tab's options, which its Apply saves. */
   setRandomOptions(options: RandomOptions): void;
-  /** Sets Advance after and keeps it on this device. Anything but a whole number from 1 to 3600 seconds is ignored. */
+  /** Sets Advance after, as its tab's Apply saves it. Anything but a whole number from 1 to 3600 seconds is ignored. */
   setAdvanceAfter(seconds: number): void;
   setAutoplayMode(mode: AutoplayMode): void;
   setLoopStopsAutoplay(on: boolean): void;
   setPlayBehavior(behavior: PlayBehavior): void;
-  /** Sets Don't record plays, keeps it on this device, and writes its `last.log` line. */
   setDontRecordPlays(on: boolean): void;
   setLoop(on: boolean): void;
   setAutoplay(on: boolean): void;
@@ -388,11 +386,10 @@ export interface AppStore {
 
 export interface AppStoreOptions {
   identity: ClientIdentity;
-  /**
-   * Remembers the active profile, each profile's applied filter and its preset, Advance after, the autoplay settings,
-   * Play behavior, Loop, Autoplay, the random pick options, and Don't record plays on this device.
-   */
+  /** Remembers the active profile, Loop, and Autoplay on this device. */
   device: DeviceStore;
+  /** Keeps Advance after, the autoplay settings, Play behavior, Don't record plays, and the random pick options in the profile. */
+  values: Pick<ProfileValues, "setting" | "randomOptions" | "take">;
   /** Sends one line to the server log. */
   relay: (level: string, message: string) => void;
   now?: () => number;
@@ -408,6 +405,10 @@ function isAutoplayMode(value: unknown): value is AutoplayMode {
 
 function isPlayBehavior(value: unknown): value is PlayBehavior {
   return value === "insert" || value === "jump";
+}
+
+function filterPresetsOf(presets: readonly ApiPreset[]): ApiPreset[] {
+  return presets.filter((preset) => preset.kind === "filter");
 }
 
 function sameSet(a: ReadonlySet<string> | null, b: ReadonlySet<string> | null): boolean {
@@ -427,23 +428,14 @@ function sameView(a: Profile, b: Profile): boolean {
   );
 }
 
-/** The applied filter and its preset as the store has them, read so an effect follows each. */
-function rememberedFilterOf(store: AppStore): RememberedFilter {
-  const filter = store.appliedFilter.value;
-  const presetId = store.activePresetId.value;
-  return {
-    filter: serializeFilterStateForApi(filter),
-    presetId,
-    unchanged: isPresetOwnFilter(filter, store.presets.value, presetId, store.filterView.value)
-  };
-}
-
 export function createAppStore(options: AppStoreOptions): AppStore {
   const now = options.now ?? (() => Date.now());
   const listeners: { [K in keyof AppStoreEvents]: AppStoreEvents[K][] } = {
     headerFilterChanged: [],
     appliedFilterFollowed: [],
+    profileRead: [],
     profileSwitched: [],
+    filterChosen: [],
     profileViewChanged: [],
     advanceAfterChanged: [],
     autoplaySettingsChanged: []
@@ -451,23 +443,16 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   let lastRelayedStatus = "";
   let lastRelayedStatusAtMs = 0;
   let activeKept = options.device.read<ActiveProfile | null>(ACTIVE_PROFILE_KEY, null, isActiveProfile);
-  /** Each profile's remembered filter, as the device keeps them, by profile id. */
-  let rememberedFilters = readRememberedFilters(options.device);
-  const remembered = activeKept ? (rememberedFilters[activeKept.id] ?? null) : null;
-  const restoredFilter = remembered ? withoutAndLocalModes(filterStateFromApiObject(remembered.filter)) : createDefaultFilterState();
-  /**
-   * The remembered preset that applies again once presets load, and the filter applied in its place meanwhile, unless
-   * another filter applies first.
-   */
-  let reapply: { presetId: string; filter: FilterState } | null =
-    remembered?.unchanged && remembered.presetId !== null ? { presetId: remembered.presetId, filter: restoredFilter } : null;
-  /** Presets have loaded once, so whether the filter is a preset's own can be told, and the filter is remembered. */
+  /** The current filter the active profile keeps, as JSON, as far as this page knows. */
+  let keptFilter = "";
+  /** Presets have loaded once, so whether the filter is a preset's own can be told. */
   const presetsLoadedOnce = signal(false);
   const profiles = signal<Profile[] | null>(null);
   const newProfiles = signal<NewProfiles | null>(null);
   /** The profile lists taken, which `profileListsTaken` counts. */
   let listsTaken = 0;
-  const profilesSettled = signal(false);
+  /** The page has entered a profile, with the values it keeps. */
+  const entered = signal(false);
   const activeProfileId = signal<string | null>(activeKept?.id ?? null);
   const activeProfileName = signal(activeKept?.name ?? "");
   const activeProfile = computed(() => {
@@ -486,11 +471,12 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   const tagCatalog = signal<TagCatalogSnapshot | null>(null);
   const profileHidden = computed(() => hiddenInProfile(activeProfile.value, tagCatalog.value?.tags));
   const presets = signal<ApiPreset[]>([]);
-  const shownPresets = computed(() => {
+  const filterPresets = computed(() => filterPresetsOf(presets.value));
+  const shownFilterPresets = computed(() => {
     const hidden = profileHidden.value;
-    return hidden ? presets.value.filter((preset) => showsPreset(hidden, preset.id)) : presets.value;
+    return hidden ? filterPresets.value.filter((preset) => showsPreset(hidden, preset.id)) : filterPresets.value;
   });
-  const appliedFilter = signal(restoredFilter);
+  const appliedFilter = signal(createDefaultFilterState());
   const filterView = computed<FilterView>(() => {
     const hidden = profileHidden.value;
     const sources = profileSourceIds.value;
@@ -501,16 +487,14 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   const libraryState = signal("ready");
   const loop = signal(options.device.read(LOOP_KEY, false, isBoolean));
   const autoplay = signal(options.device.read(AUTOPLAY_KEY, false, isBoolean));
-  const advanceAfterSeconds = signal(options.device.read(ADVANCE_AFTER_KEY, DEFAULT_ADVANCE_AFTER_SECONDS, isAdvanceAfter));
-  const autoplayMode = signal(options.device.read<AutoplayMode>(AUTOPLAY_MODE_KEY, "normal", isAutoplayMode));
-  const loopStopsAutoplay = signal(options.device.read(LOOP_STOPS_AUTOPLAY_KEY, true, isBoolean));
-  const playBehavior = signal(options.device.read<PlayBehavior>(PLAY_BEHAVIOR_KEY, "insert", isPlayBehavior));
-  const randomOptions = signal(readRandomOptions(options.device.read<Record<string, unknown> | null>(RANDOM_OPTIONS_KEY, null, isRecord)));
-  const dontRecordPlays = signal(options.device.read(DONT_RECORD_PLAYS_KEY, false, isBoolean));
-  // A page that starts with plays not counting says so in `last.log`, as each change does.
-  if (dontRecordPlays.peek()) {
-    options.relay("info", "developer=dont-record-plays-on-at-load");
-  }
+  const { values } = options;
+  const advanceAfter = values.setting(ADVANCE_AFTER_KEY, readAccepted(DEFAULT_ADVANCE_AFTER_SECONDS, isAdvanceAfter));
+  const autoplayMode = values.setting(AUTOPLAY_MODE_KEY, readAccepted<AutoplayMode>("normal", isAutoplayMode));
+  const loopStopsAutoplay = values.setting(LOOP_STOPS_AUTOPLAY_KEY, readBoolean(true));
+  const playBehavior = values.setting(PLAY_BEHAVIOR_KEY, readAccepted<PlayBehavior>("insert", isPlayBehavior));
+  const dontRecordPlays = values.setting(DONT_RECORD_PLAYS_KEY, readBoolean(false));
+  const randomOptions = values.randomOptions(readRandomOptions);
+  const profileReady = computed(() => entered.value && (profiles.value?.some((profile) => profile.id === activeProfileId.value) ?? false));
   const noLibrary = computed(() => libraryState.value !== "ready");
 
   const store: AppStore = {
@@ -522,24 +506,29 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     loop,
     autoplay,
     presets,
-    shownPresets,
+    filterPresets,
+    shownFilterPresets,
     presetsListed: presetsLoadedOnce,
     presetMenu: signal<PresetMenu>({ entries: [{ label: PRESET_MENU_LOADING, value: "" }], selectedValue: "", message: true }),
     appliedFilter,
     shownApplied: computed(() => projectFilter(appliedFilter.value, profileHidden.value)),
     filterView,
-    activePresetId: signal<string | null>(remembered?.presetId ?? null),
-    randomOptions,
+    activePresetId: signal<string | null>(null),
+    randomOptions: randomOptions.saved,
+    randomOptionsHeld: randomOptions.value,
     randomCycle: signal<RandomCycle | null>(null),
-    advanceAfterSeconds,
-    autoplayMode,
-    loopStopsAutoplay,
-    playBehavior,
-    dontRecordPlays,
+    advanceAfterSeconds: advanceAfter.value,
+    autoplayMode: autoplayMode.value,
+    loopStopsAutoplay: loopStopsAutoplay.value,
+    playBehavior: playBehavior.value,
+    dontRecordPlays: dontRecordPlays.value,
+    recordsPlays: computed(() => profileReady.value && !dontRecordPlays.value.value),
     sources: signal<FilterSource[] | null>(null),
     profiles,
     newProfiles,
-    profilesSettled,
+    profileReady,
+    profileFailure: signal<string | null>(null),
+    switchingProfile: signal(false),
     activeProfileId,
     activeProfile,
     activeProfileName,
@@ -573,29 +562,20 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
 
     syncHeaderPresets() {
-      showPresetList(headerPresetListForFilter(store.appliedFilter.peek(), shownPresets.peek(), store.activePresetId.peek(), defaultFilter.peek(), filterView.peek()));
+      showPresetList(headerPresetListForFilter(store.appliedFilter.peek(), shownFilterPresets.peek(), store.activePresetId.peek(), defaultFilter.peek(), filterView.peek()));
     },
 
     presetsLoaded() {
-      const pending = reapply;
-      reapply = null;
-      // A filter applied since replaces the remembered one, which then no longer applies again.
-      const preset = pending && store.appliedFilter.peek() === pending.filter ? findPresetById(shownPresets.peek(), pending.presetId) : undefined;
-      if (preset) {
-        store.pickHeaderPreset(preset.id);
-      } else {
-        store.syncHeaderPresets();
-      }
-      // After the preset applies again, so only what results is remembered.
       presetsLoadedOnce.value = true;
+      syncLoadedPresets();
     },
 
     presetsReloaded(presets, activeBefore) {
-      // One batch, so the device's memory takes the list and the followed filter once, not each step on the way.
+      // One batch, so what follows the filter sees the list and the filter it follows together.
       const followed = batch(() => {
         const applied = store.appliedFilter.peek();
         const before = activeBefore?.id === store.activePresetId.peek() ? activeBefore : null;
-        const reloaded = before ? findPresetById(presets, before.id) : undefined;
+        const reloaded = before ? findPresetById(filterPresetsOf(presets), before.id) : undefined;
         const wasOwn = !!before && isPresetOwnFilter(applied, [before], before.id, filterView.peek());
         const next = wasOwn && reloaded ? filterStateForHeaderPresetSelection(reloaded) : null;
         // The applied filter takes the preset's new filter, so its conditions on what the profile hides stay the preset's
@@ -620,10 +600,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
 
     pickHeaderPreset(value) {
-      // One batch, so the device's memory takes the pick's result once, not each step on the way.
       const changed = batch(() => {
         const applied = store.appliedFilter.peek();
-        const list = headerPresetListAfterPick(applied, shownPresets.peek(), store.activePresetId.peek(), value, defaultFilter.peek(), filterView.peek());
+        const list = headerPresetListAfterPick(applied, shownFilterPresets.peek(), store.activePresetId.peek(), value, defaultFilter.peek(), filterView.peek());
         const filterChanged = !filterStatesEqualForPresetMatch(list.filter, applied);
         if (filterChanged) {
           store.appliedFilter.value = list.filter;
@@ -631,8 +610,24 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         showPresetList(list);
         return filterChanged;
       });
+      store.keepFilter();
       if (changed) {
         emit("headerFilterChanged");
+      }
+    },
+
+    keepFilter() {
+      const filter = currentFilter();
+      const json = JSON.stringify(filter);
+      if (json !== keptFilter) {
+        keptFilter = json;
+        emit("filterChosen", filter);
+      }
+    },
+
+    filterNotKept(filter) {
+      if (JSON.stringify(filter) === keptFilter) {
+        keptFilter = "";
       }
     },
 
@@ -642,16 +637,14 @@ export function createAppStore(options: AppStoreOptions): AppStore {
 
     takeProfiles(list, listedNewProfiles) {
       listsTaken += 1;
-      const first = profiles.peek() === null;
       const before = activeProfile.peek();
       const defaultBefore = defaultFilter.peek();
-      // One batch, so the device's memory takes the list and any filter it applies once.
+      // One batch, so what follows the profile sees the list and any filter it brings together.
       const followed = batch(() => {
         profiles.value = list;
         if (listedNewProfiles) {
           newProfiles.value = listedNewProfiles;
         }
-        profilesSettled.value = true;
         if (activeProfileId.peek() === null) {
           activeProfileId.value = defaultProfileOf(list)?.id ?? null;
         }
@@ -660,25 +653,20 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         if (active) {
           keepActiveProfile(active);
         }
-        forgetFiltersOfUnlisted(list);
+        // A page on Default follows its profile's new default filter, as another device's Update on Default sets it.
         const next = defaultFilter.peek();
-        if (!filterStatesEqualForPresetMatch(next, defaultBefore)) {
-          const applied = store.appliedFilter.peek();
-          // A profile with no remembered filter starts on its default filter, which only the list gives, and a device
-          // on None follows its profile's new default filter, as another device's Update on None sets it.
-          const startsOnDefault = first && id !== null && !rememberedFilters[id] && applied === restoredFilter;
-          const onNone =
-            !first && before?.id === active?.id && store.activePresetId.peek() === null && filterStatesEqualForPresetMatch(applied, defaultBefore);
-          if (startsOnDefault || onNone) {
-            applyFilter(next, null);
-            return true;
-          }
+        const onDefault =
+          profileReady.peek() &&
+          before?.id === active?.id &&
+          store.activePresetId.peek() === null &&
+          filterStatesEqualForPresetMatch(store.appliedFilter.peek(), defaultBefore);
+        if (onDefault && !filterStatesEqualForPresetMatch(next, defaultBefore)) {
+          applyFilter(next, null);
+          return true;
         }
-        // None names the default filter, which the applied filter may now be, or no longer be, and the dropdown lists
-        // the presets the profile shows, which the list may have changed.
-        if (presetsLoadedOnce.peek()) {
-          store.syncHeaderPresets();
-        }
+        // Default names the default filter, which the applied filter may now be, or no longer be, and the dropdown
+        // lists the presets the profile shows, which the list may have changed.
+        syncLoadedPresets();
         return false;
       });
       if (followed) {
@@ -700,104 +688,53 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
 
     reviseFilterTags(revise) {
-      // A filter as the API takes it, with its tags revised, or null when `revise` left them as they were.
-      const revised = <T extends ApiFilterState>(filter: T): T | null => {
-        const selected = Array.isArray(filter.selectedTags) ? [...filter.selectedTags] : [];
-        const excluded = Array.isArray(filter.excludedTags) ? [...filter.excludedTags] : [];
-        return revise(selected, excluded) ? { ...filter, selectedTags: selected, excludedTags: excluded } : null;
-      };
-      batch(() => {
-        const list = profiles.peek();
-        if (list) {
-          let changed = false;
-          const next = list.map((profile) => {
-            const filter = profile.defaultFilter ? revised(profile.defaultFilter) : null;
-            changed ||= filter !== null;
-            return filter ? { ...profile, defaultFilter: filter } : profile;
-          });
-          if (changed) {
-            profiles.value = next;
-          }
+      let changed = false;
+      const next = (profiles.peek() ?? []).map((profile) => {
+        const filter = profile.defaultFilter;
+        const selected = [...(filter?.selectedTags ?? [])];
+        const excluded = [...(filter?.excludedTags ?? [])];
+        if (!filter || !revise(selected, excluded)) {
+          return profile;
         }
-        let recordsChanged = false;
-        const records = Object.fromEntries(
-          Object.entries(rememberedFilters).map(([id, record]) => {
-            const filter = revised(record.filter);
-            recordsChanged ||= filter !== null;
-            return [id, filter ? { ...record, filter } : record];
-          })
-        );
-        if (recordsChanged) {
-          rememberedFilters = records;
-          options.device.write(APPLIED_FILTERS_KEY, records);
-        }
+        changed = true;
+        return { ...profile, defaultFilter: { ...filter, selectedTags: selected, excludedTags: excluded } };
       });
+      if (changed) {
+        profiles.value = next;
+      }
     },
 
-    enterProfile(id) {
-      // One batch, so the device's memory takes the profile and its filter together, never the old profile's filter
-      // under the new profile.
+    enterProfile(id, state) {
+      const from = activeProfileId.peek();
+      // One batch, so what follows any of it sees all of it, with its profile.
       batch(() => {
+        values.take(state);
+        entered.value = true;
+        store.profileFailure.value = null;
         activeProfileId.value = id;
         const profile = profiles.peek()?.find((candidate) => candidate.id === id);
         if (profile) {
           keepActiveProfile(profile);
         }
-        const record = rememberedFilters[id];
-        const filter = record ? withoutAndLocalModes(filterStateFromApiObject(record.filter)) : defaultFilter.peek();
-        const presetId = record?.presetId ?? null;
-        const preset = record?.unchanged && presetId !== null ? findPresetById(shownPresets.peek(), presetId) : undefined;
-        if (preset) {
-          // The preset applies again as the server has it now.
-          const list = headerPresetListAfterPick(filter, shownPresets.peek(), presetId, preset.id, defaultFilter.peek(), filterView.peek());
-          store.appliedFilter.value = list.filter;
-          showPresetList(list);
-          reapply = null;
-          return;
-        }
-        applyFilter(filter, presetId);
-        // Before presets load, the preset applies again once they have, as on a page load.
-        reapply = record?.unchanged && presetId !== null && !presetsLoadedOnce.peek() ? { presetId, filter } : null;
+        const kept = state.filter;
+        applyFilter(kept ? withoutAndLocalModes(filterStateFromApiObject(kept.filterState)) : defaultFilter.peek(), kept?.presetId ?? null);
       });
-      emit("profileSwitched");
+      keptFilter = JSON.stringify(currentFilter());
+      emit(from === null || from === id ? "profileRead" : "profileSwitched");
     },
 
-    setRandomOptions(next) {
-      randomOptions.value = next;
-      options.device.write(RANDOM_OPTIONS_KEY, next);
-    },
+    setRandomOptions: randomOptions.set,
 
     setAdvanceAfter(seconds) {
-      if (!isAdvanceAfter(seconds)) {
-        return;
+      if (isAdvanceAfter(seconds)) {
+        advanceAfter.set(seconds);
       }
-      advanceAfterSeconds.value = seconds;
-      options.device.write(ADVANCE_AFTER_KEY, seconds);
-      emit("advanceAfterChanged");
     },
 
-    setAutoplayMode(mode) {
-      autoplayMode.value = mode;
-      options.device.write(AUTOPLAY_MODE_KEY, mode);
-      emit("autoplaySettingsChanged");
-    },
-
-    setLoopStopsAutoplay(on) {
-      loopStopsAutoplay.value = on;
-      options.device.write(LOOP_STOPS_AUTOPLAY_KEY, on);
-      emit("autoplaySettingsChanged");
-    },
-
-    setPlayBehavior(behavior) {
-      playBehavior.value = behavior;
-      options.device.write(PLAY_BEHAVIOR_KEY, behavior);
-    },
-
-    setDontRecordPlays(on) {
-      dontRecordPlays.value = on;
-      options.device.write(DONT_RECORD_PLAYS_KEY, on);
-      options.relay("info", `developer=dont-record-plays-changed on=${on}`);
-    },
+    setAutoplayMode: autoplayMode.set,
+    setLoopStopsAutoplay: loopStopsAutoplay.set,
+    setPlayBehavior: playBehavior.set,
+    setDontRecordPlays: dontRecordPlays.set,
 
     setLoop(on) {
       loop.value = on;
@@ -841,45 +778,17 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     }
   };
 
+  followChanges(advanceAfter.value, () => emit("advanceAfterChanged"));
+  followChanges(autoplayMode.value, () => emit("autoplaySettingsChanged"));
+  followChanges(loopStopsAutoplay.value, () => emit("autoplaySettingsChanged"));
+  // Off until the profile's values are read, so a page that loads with it on says so too.
+  followChanges(dontRecordPlays.value, (on) => options.relay("info", `developer=dont-record-plays-changed on=${on}`));
+
   // What the active profile hides changes which presets the dropdown lists and what its matches compare, as when the
   // tag catalog that places a hidden category's tags loads after the presets, so the dropdown is built again.
   effect(() => {
     profileHidden.value;
-    if (presetsLoadedOnce.peek()) {
-      untracked(() => store.syncHeaderPresets());
-    }
-  });
-
-  // Remembers the active profile's applied filter and its preset as either changes, from any screen, and whether the
-  // filter is still the preset's own as presets load. Nothing is written until presets have loaded once, since before
-  // then no filter reads as a preset's own, and until the profile list has loaded or failed, since before then the
-  // default filter isn't known; a page whose presets never load keeps the records as they were. Only a record that
-  // differs from the one kept is written, so a page load that changes nothing writes nothing. A profile on None with
-  // its default filter keeps no record, which reads as its default filter as it is then, so another device's change to
-  // that default reaches it at the next load or switch.
-  effect(() => {
-    if (!presetsLoadedOnce.value || !profilesSettled.value) {
-      return;
-    }
-    const id = activeProfileId.value;
-    if (id === null) {
-      return;
-    }
-    const remembered = rememberedFilterOf(store);
-    const onDefault = remembered.presetId === null && filterStatesEqualForPresetMatch(store.appliedFilter.value, defaultFilter.value);
-    if (onDefault) {
-      if (rememberedFilters[id]) {
-        const { [id]: _forgotten, ...rest } = rememberedFilters;
-        rememberedFilters = rest;
-        options.device.write(APPLIED_FILTERS_KEY, rememberedFilters);
-      }
-      return;
-    }
-    const record = JSON.stringify(remembered);
-    if (record !== JSON.stringify(rememberedFilters[id] ?? null)) {
-      rememberedFilters = { ...rememberedFilters, [id]: JSON.parse(record) as RememberedFilter };
-      options.device.write(APPLIED_FILTERS_KEY, rememberedFilters);
-    }
+    untracked(syncLoadedPresets);
   });
 
   function showPresetList(list: HeaderPresetList): void {
@@ -888,15 +797,37 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   }
 
   /**
-   * Applies `filter`, named for the preset with `presetId` or None for null, and rebuilds the preset dropdown, once
-   * presets have loaded, from the filter's match: the dropdown shows "Loading…" until then.
+   * Rebuilds the preset dropdown, which shows "Loading…" until presets have loaded and the page holds the profile's
+   * filter, which they name.
    */
+  function syncLoadedPresets(): void {
+    if (presetsLoadedOnce.peek() && entered.peek()) {
+      store.syncHeaderPresets();
+    }
+  }
+
+  /** Applies `filter`, named for the preset with `presetId` or Default for null, and rebuilds the preset dropdown. */
   function applyFilter(filter: FilterState, presetId: string | null): void {
     store.appliedFilter.value = filter;
     store.activePresetId.value = presetId;
-    if (presetsLoadedOnce.peek()) {
-      showPresetList(headerPresetListForFilter(filter, shownPresets.peek(), presetId, defaultFilter.peek(), filterView.peek()));
+    syncLoadedPresets();
+  }
+
+  /**
+   * The applied filter and its preset as the profile keeps them. A page on Default with its default filter keeps none,
+   * which is the default filter as it is whenever it's read, so a change to that default reaches it.
+   */
+  function currentFilter(): KeptFilter {
+    const filter = store.appliedFilter.peek();
+    const presetId = store.activePresetId.peek();
+    if (presetId === null && filterStatesEqualForPresetMatch(filter, defaultFilter.peek())) {
+      return null;
     }
+    return {
+      filterState: serializeFilterStateForApi(filter),
+      presetId,
+      unchanged: isPresetOwnFilter(filter, filterPresets.peek(), presetId, filterView.peek())
+    };
   }
 
   /** Keeps the active profile on this device, writing only a change, as a rename makes. */
@@ -906,16 +837,6 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     if (activeKept?.id !== record.id || activeKept.name !== record.name) {
       activeKept = record;
       options.device.write(ACTIVE_PROFILE_KEY, record);
-    }
-  }
-
-  /** Forgets the remembered filters of profiles the list lacks, as after another device deleted them. */
-  function forgetFiltersOfUnlisted(list: readonly Profile[]): void {
-    const listed = new Set(list.map((profile) => profile.id));
-    const kept = Object.fromEntries(Object.entries(rememberedFilters).filter(([id]) => listed.has(id)));
-    if (Object.keys(kept).length !== Object.keys(rememberedFilters).length) {
-      rememberedFilters = kept;
-      options.device.write(APPLIED_FILTERS_KEY, kept);
     }
   }
 

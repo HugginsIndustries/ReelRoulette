@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { activeLastingStates, createPlayerIndicator, DEFAULT_SETTINGS_TITLE, LASTING_STATE_ORDER, NO_LIBRARY_PLAY_NOTICE, noLibraryText, UPDATE_DETAIL } from "../state/lastingStates";
+import { profileValues } from "./profileFixtures";
 
 function setup() {
   const relayed: string[] = [];
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
+    values: profileValues().values,
     relay: (_level, message) => relayed.push(message.split(" hasCurrent")[0]!)
   });
   const indicator = createPlayerIndicator(store);

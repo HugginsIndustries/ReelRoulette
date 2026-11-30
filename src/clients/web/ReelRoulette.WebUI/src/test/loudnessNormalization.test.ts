@@ -6,14 +6,15 @@ import {
   createLoudnessNormalization,
   DEFAULT_NORMALIZATION_SETTINGS,
   loudnessAdjustment,
+  NORMALIZATION_KEY,
+  NORMALIZATION_SETTINGS_KEY,
   readNormalizationSettings,
   targetLufs,
   type GainRuleInput,
   type LoudnessAdjustment,
   type NormalizedItem
 } from "../playback/loudnessNormalization";
-import { createDeviceStore } from "../state/deviceStore";
-import { memoryStorage } from "./memoryStorage";
+import { profileValues } from "./profileFixtures";
 
 interface GainRuleCase {
   name: string;
@@ -52,8 +53,8 @@ describe("targetLufs and automaticLine", () => {
 });
 
 describe("readNormalizationSettings", () => {
-  it("reads the defaults, Automatic, -18 LUFS, a 15 dB boost limit, and Allow limiting on, from a device that kept none", () => {
-    expect(readNormalizationSettings(createDeviceStore(memoryStorage()))).toEqual({
+  it("reads the defaults, Automatic, -18 LUFS, a 15 dB boost limit, and Allow limiting on, from a profile that keeps none", () => {
+    expect(readNormalizationSettings(undefined)).toEqual({
       target: "automatic",
       manualTarget: -18,
       boostLimit: 15,
@@ -61,9 +62,8 @@ describe("readNormalizationSettings", () => {
     });
   });
 
-  it("reads each setting this device kept, and each one outside its range as its default", () => {
-    const kept = (value: unknown) =>
-      readNormalizationSettings(createDeviceStore(memoryStorage({ "rr_device.audio.normalizationSettings": JSON.stringify(value) })));
+  it("reads each setting the profile keeps, and each one outside its range as its default", () => {
+    const kept = readNormalizationSettings;
     expect(kept({ target: "manual", manualTarget: -50, boostLimit: 0, allowLimiting: false })).toEqual({
       target: "manual",
       manualTarget: -50,
@@ -78,35 +78,36 @@ describe("readNormalizationSettings", () => {
 });
 
 describe("createLoudnessNormalization", () => {
-  function setup(saved: Record<string, string> = {}) {
-    const storage = memoryStorage(saved);
+  function setup(saved: Record<string, unknown> = {}) {
+    const { values, kept, take } = profileValues(saved);
     const current = signal<NormalizedItem | null>({ integratedLoudness: -12, peakDb: -0.5 });
     const baseline = signal<number | null>(-27.8);
-    const normalization = createLoudnessNormalization({ device: createDeviceStore(storage), current, baseline });
-    return { storage, current, baseline, normalization };
+    const normalization = createLoudnessNormalization({ values, current, baseline });
+    take();
+    return { kept, current, baseline, normalization };
   }
 
-  it("starts on, or as this device keeps it, and keeps each change", () => {
-    const { normalization, storage } = setup();
+  it("is on, or as the profile keeps it, and keeps each change", () => {
+    const { normalization, kept } = setup();
     expect(normalization.enabled.value).toBe(true);
     normalization.setEnabled(false);
     expect(normalization.enabled.value).toBe(false);
-    expect(storage.values.get("rr_device.audio.normalization")).toBe("false");
-    expect(setup({ "rr_device.audio.normalization": "false" }).normalization.enabled.value).toBe(false);
-    expect(setup({ "rr_device.audio.normalization": '"off"' }).normalization.enabled.value).toBe(true);
+    expect(kept.settings).toEqual({ [NORMALIZATION_KEY]: false });
+    expect(setup({ [NORMALIZATION_KEY]: false }).normalization.enabled.value).toBe(false);
+    expect(setup({ [NORMALIZATION_KEY]: "off" }).normalization.enabled.value).toBe(true);
   });
 
   it("keeps each settings change with the others, and Reset to defaults puts them all back, leaving normalization off", () => {
-    const { normalization, storage } = setup();
+    const { normalization, kept } = setup();
     normalization.setEnabled(false);
     normalization.updateSettings({ target: "manual", manualTarget: -30 });
     normalization.updateSettings({ boostLimit: 6 });
     expect(normalization.settings.value).toEqual({ target: "manual", manualTarget: -30, boostLimit: 6, allowLimiting: true });
-    expect(JSON.parse(storage.values.get("rr_device.audio.normalizationSettings")!)).toEqual(normalization.settings.value);
+    expect(kept.settings[NORMALIZATION_SETTINGS_KEY]).toEqual({ target: "manual", manualTarget: -30, boostLimit: 6 });
 
     normalization.resetSettings();
     expect(normalization.settings.value).toEqual(DEFAULT_NORMALIZATION_SETTINGS);
-    expect(JSON.parse(storage.values.get("rr_device.audio.normalizationSettings")!)).toEqual(DEFAULT_NORMALIZATION_SETTINGS);
+    expect(readNormalizationSettings(kept.settings[NORMALIZATION_SETTINGS_KEY])).toEqual(DEFAULT_NORMALIZATION_SETTINGS);
     expect(normalization.enabled.value).toBe(false);
   });
 

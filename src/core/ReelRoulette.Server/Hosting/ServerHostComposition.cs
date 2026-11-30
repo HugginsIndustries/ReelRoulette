@@ -46,12 +46,8 @@ public static class ServerHostComposition
         services.AddSingleton(sp => OpenLibraryCatalog(
             ServerDataPaths.DataDirectory(),
             sp.GetRequiredService<ILogger<LibraryCatalogHost>>()));
-        services.AddSingleton(sp =>
-        {
-            var logger = sp.GetRequiredService<ILogger<ServerStateService>>();
-            var catalog = sp.GetRequiredService<LibraryCatalogHost>();
-            return new ServerStateService(logger, catalog, sp.GetRequiredService<ServerLogService>());
-        });
+        services.AddSingleton<ServerStateService>();
+        services.AddSingleton<LibraryPresetService>();
         // A host that loaded the settings itself, as the server app does to choose its listen URL, registers that instance first.
         services.TryAddSingleton(sp => new CoreSettingsService(sp.GetRequiredService<ServerRuntimeOptions>(), ServerDataPaths.DataDirectory()));
         services.TryAddSingleton(TimeProvider.System);
@@ -258,10 +254,7 @@ public static class ServerHostComposition
 
         app.MapPost("/control/testing/reset", ResetTesting);
 
-        app.MapGet("/api/presets", (ServerStateService state, LibraryPlaybackService playback) =>
-        {
-            return Results.Ok(playback.GetPresets(state.GetPresetCatalogSnapshot()));
-        });
+        app.MapGet("/api/presets", GetPresets);
 
         app.MapGet("/api/sources", (LibrarySourceService sources) => Results.Ok(sources.GetSources()));
 
@@ -315,17 +308,19 @@ public static class ServerHostComposition
 
         app.MapPost("/api/profiles/{profileId}/delete", DeleteProfile);
 
+        app.MapGet("/api/profiles/{profileId}/state", GetProfileState);
+
+        app.MapPost("/api/profiles/{profileId}/values", SaveProfileValues);
+
+        app.MapPost("/api/profiles/{profileId}/filter", SaveProfileFilter);
+
         app.MapPost("/api/profiles/visibility", SetVisibility);
 
         app.MapPost("/api/random", SelectRandom);
 
         app.MapPost("/api/random/cycle", GetRandomCycle);
 
-        app.MapPost("/api/random/reset", (RandomResetRequest? request, LibraryPlaybackService playback) =>
-        {
-            playback.ResetRandom(request?.ClientId);
-            return Results.NoContent();
-        });
+        app.MapPost("/api/random/reset", ResetRandom);
 
         app.MapPost("/api/play/{itemId}", PlayItem);
 
@@ -525,8 +520,8 @@ public static class ServerHostComposition
             return Results.Json(new { error, code = errorCode }, statusCode: statusCode);
         }
 
-        // A fresh media URL for an item already playing counts no second play, and nothing counts while the device's
-        // Don't record plays is on.
+        // A fresh media URL for an item already playing counts no second play, and nothing counts while Don't record
+        // plays is on.
         if (!body.RecordPlayback)
         {
             return Results.Ok(playResponse);
@@ -553,44 +548,68 @@ public static class ServerHostComposition
         return Results.Ok(playResponse);
     }
 
-    /// <summary>Adds a preset, publishing <c>profilesChanged</c> too when it shows only in some profiles.</summary>
-    internal static IResult AddPreset(AddPresetRequest request, ServerStateService state, LibraryProfileService profiles)
+    internal static IResult GetPresets(LibraryPresetService presets)
     {
+        return Results.Ok(presets.GetPresets().Select(ApiContractMapper.MapPreset).ToList());
+    }
+
+    /// <summary>Adds a preset, publishing <c>profilesChanged</c> too when it shows only in some profiles.</summary>
+    internal static IResult AddPreset(AddPresetRequest request, LibraryPresetService presets, LibraryProfileService profiles)
+    {
+        if (LibraryPresetKinds.Parse(request.Kind) is not { } kind)
+        {
+            return PresetKindNotValid();
+        }
+
         var clientId = NormalizeOptionalIdentity(request.ClientId);
         var result = profiles.WriteTrackingVisibility(
-            () => state.CreatePreset(request.Name, request.FilterState, clientId, NormalizeOptionalIdentity(request.OnlyProfileId)),
+            () => presets.CreatePreset(
+                kind,
+                request.Name,
+                PresetContent(kind, request.FilterState, request.Values),
+                clientId,
+                NormalizeOptionalIdentity(request.OnlyProfileId)),
             clientId);
         return PresetWritten(result, answersWithPreset: true);
     }
 
-    /// <summary>Replaces a preset's filter, keeping its stored conditions on what the request's profile hides.</summary>
-    internal static IResult UpdatePreset(string presetId, UpdatePresetFilterRequest request, ServerStateService state, LibraryProfileService profiles)
+    /// <summary>
+    /// Replaces what a preset holds, a filter preset keeping its stored conditions on what the request's profile hides.
+    /// </summary>
+    internal static IResult UpdatePreset(string presetId, UpdatePresetRequest request, LibraryPresetService presets, LibraryProfileService profiles)
     {
-        var result = state.UpdatePresetFilter(
+        // The write refuses a preset that is gone.
+        var kind = presets.KindOf(presetId) ?? LibraryPresetKind.Filter;
+        var result = presets.UpdatePreset(
             presetId,
-            request.FilterState,
+            PresetContent(kind, request.FilterState, request.Values),
             NormalizeOptionalIdentity(request.ClientId),
             profiles.ResolveView(request.ProfileId));
         return PresetWritten(result, answersWithPreset: true);
     }
 
-    internal static IResult RenamePreset(string presetId, RenamePresetRequest request, ServerStateService state)
+    internal static IResult RenamePreset(string presetId, RenamePresetRequest request, LibraryPresetService presets)
     {
-        var result = state.RenamePreset(presetId, request.Name, NormalizeOptionalIdentity(request.ClientId));
+        var result = presets.RenamePreset(presetId, request.Name, NormalizeOptionalIdentity(request.ClientId));
         return PresetWritten(result, answersWithPreset: true);
     }
 
-    internal static IResult ReorderPresets(ReorderPresetsRequest request, ServerStateService state)
+    internal static IResult ReorderPresets(ReorderPresetsRequest request, LibraryPresetService presets)
     {
-        var result = state.ReorderPresets(request.PresetIds, NormalizeOptionalIdentity(request.ClientId));
+        if (LibraryPresetKinds.Parse(request.Kind) is not { } kind)
+        {
+            return PresetKindNotValid();
+        }
+
+        var result = presets.ReorderPresets(kind, request.PresetIds, NormalizeOptionalIdentity(request.ClientId));
         return PresetWritten(result, answersWithPreset: false);
     }
 
     /// <summary>Deletes a preset, publishing <c>profilesChanged</c> too when a profile hid it.</summary>
-    internal static IResult DeletePreset(string presetId, DeletePresetRequest? body, ServerStateService state, LibraryProfileService profiles)
+    internal static IResult DeletePreset(string presetId, DeletePresetRequest? body, LibraryPresetService presets, LibraryProfileService profiles)
     {
         var clientId = NormalizeOptionalIdentity(body?.ClientId);
-        var result = profiles.WriteTrackingVisibility(() => state.DeletePreset(presetId, clientId), clientId);
+        var result = profiles.WriteTrackingVisibility(() => presets.DeletePreset(presetId, clientId), clientId);
         return PresetWritten(result, answersWithPreset: false);
     }
 
@@ -603,7 +622,7 @@ public static class ServerHostComposition
         if (result.Status == PresetWriteStatus.Done)
         {
             return answersWithPreset && result.Preset != null
-                ? Results.Ok(ApiContractMapper.MapPreset(result.Preset.Id, result.Preset.Name, result.Preset.FilterState))
+                ? Results.Ok(ApiContractMapper.MapPreset(result.Preset))
                 : Results.Ok();
         }
 
@@ -612,11 +631,17 @@ public static class ServerHostComposition
             PresetWriteStatus.NotFound => StatusCodes.Status404NotFound,
             PresetWriteStatus.NameTaken or PresetWriteStatus.FilterTaken or PresetWriteStatus.OrderMismatch => StatusCodes.Status409Conflict,
             PresetWriteStatus.NotSaved => StatusCodes.Status500InternalServerError,
-            // No name, a filter state that isn't an object, or the default filter.
+            // No name, a filter or values that aren't an object, or the default filter.
             _ => StatusCodes.Status400BadRequest
         };
         return Results.Json(new { error = result.Error }, statusCode: statusCode);
     }
+
+    /// <summary>What a preset request holds for a preset of this kind.</summary>
+    private static JsonElement? PresetContent(LibraryPresetKind kind, JsonElement? filterState, JsonElement? values) =>
+        kind == LibraryPresetKind.Filter ? filterState : values;
+
+    private static IResult PresetKindNotValid() => Results.BadRequest(new { error = "kind must be filter, settings, or randomization" });
 
     internal static IResult AddProfile(AddProfileRequest request, LibraryProfileService profiles)
     {
@@ -648,6 +673,41 @@ public static class ServerHostComposition
     {
         return ProfileWritten(profiles.DeleteProfile(profileId, NormalizeOptionalIdentity(body?.ClientId)), answersWithProfile: false);
     }
+
+    /// <summary>What a profile keeps for its devices, which a page reads as it loads and as it switches profile.</summary>
+    internal static IResult GetProfileState(string profileId, LibraryProfileService profiles)
+    {
+        return profiles.ReadState(profileId) is { } state ? Results.Ok(ApiContractMapper.MapProfileState(state)) : ProfileGone();
+    }
+
+    /// <summary>
+    /// Changes some of a profile's settings or randomization options, or with <c>replacesAll</c> replaces every one and
+    /// remembers the preset they came from, answering an empty 200.
+    /// </summary>
+    internal static IResult SaveProfileValues(string profileId, SaveProfileValuesRequest request, LibraryProfileService profiles)
+    {
+        if (ValuesKind(request.Kind) is not { } kind)
+        {
+            return ValuesKindNotValid();
+        }
+
+        var result = request.ReplacesAll
+            ? profiles.ReplaceValues(profileId, kind, request.Values, request.PresetId)
+            : profiles.SaveValues(profileId, kind, request.Values);
+        return ProfileWritten(result, answersWithProfile: false);
+    }
+
+    /// <summary>Saves a profile's current filter, or null for its default filter, answering an empty 200.</summary>
+    internal static IResult SaveProfileFilter(string profileId, SaveProfileFilterRequest request, LibraryProfileService profiles) =>
+        ProfileWritten(profiles.SaveFilter(profileId, request.Filter), answersWithProfile: false);
+
+    /// <summary>The kind of values a profile keeps that has this name, or null when it isn't one.</summary>
+    private static LibraryPresetKind? ValuesKind(string? name) =>
+        LibraryPresetKinds.Parse(name) is { } kind and not LibraryPresetKind.Filter ? kind : null;
+
+    private static IResult ValuesKindNotValid() => Results.BadRequest(new { error = "kind must be settings or randomization" });
+
+    private static IResult ProfileGone() => Results.NotFound(new { error = LibraryProfileService.ProfileGone });
 
     /// <summary>Sets a tag's, category's, or preset's visibility, answering an empty 200.</summary>
     internal static IResult SetVisibility(SetVisibilityRequest request, LibraryProfileService profiles)
@@ -690,7 +750,7 @@ public static class ServerHostComposition
             ProfileWriteStatus.NotFound => StatusCodes.Status404NotFound,
             ProfileWriteStatus.NameTaken => StatusCodes.Status409Conflict,
             ProfileWriteStatus.NotSaved => StatusCodes.Status500InternalServerError,
-            // No name, a color or default filter that isn't one, or what the default profile can't do.
+            // No name, a color, filter, or values that aren't ones, or what the default profile can't do.
             _ => StatusCodes.Status400BadRequest
         };
         return Results.Json(new { error = result.Error }, statusCode: statusCode);
@@ -1317,26 +1377,66 @@ public static class ServerHostComposition
         return Results.Ok(operations.GetLibraryStats(profiles.ResolveView(profileId)));
     }
 
-    /// <summary>A random pick from the sources of the request's profile.</summary>
-    internal static IResult SelectRandom(RandomRequest request, ServerStateService state, LibraryPlaybackService playback, LibraryProfileService profiles)
+    /// <summary>
+    /// A random pick from the sources of the request's profile, in that profile's shuffle cycle. A pick publishes
+    /// <c>randomCycleChanged</c>.
+    /// </summary>
+    internal static IResult SelectRandom(
+        RandomRequest request,
+        ServerStateService state,
+        LibraryPresetService presets,
+        LibraryPlaybackService playback,
+        LibraryProfileService profiles)
     {
-        return playback.TrySelectRandom(
+        var profile = profiles.ResolveView(request.ProfileId);
+        if (!playback.TrySelectRandom(
             request,
-            state.GetPresetCatalogSnapshot(),
+            presets.GetPresets(LibraryPresetKind.Filter),
             out var response,
             out var statusCode,
             out var error,
-            profiles.ResolveView(request.ProfileId))
-            ? Results.Ok(response)
-            : Results.Json(new { error }, statusCode: statusCode);
+            profile))
+        {
+            return Results.Json(new { error }, statusCode: statusCode);
+        }
+
+        if (response?.Item != null)
+        {
+            PublishRandomCycle(state, profile);
+        }
+
+        return Results.Ok(response);
     }
 
+    /// <summary>
+    /// Starts the shuffle cycle of the request's profile over, keeping the last picks Spread looks at, and publishes
+    /// <c>randomCycleChanged</c>.
+    /// </summary>
+    internal static IResult ResetRandom(
+        RandomResetRequest? request,
+        ServerStateService state,
+        LibraryPlaybackService playback,
+        LibraryProfileService profiles)
+    {
+        var profile = profiles.ResolveView(request?.ProfileId);
+        if (!playback.TryResetRandom(profile))
+        {
+            return Results.Json(new { error = LibraryCatalogHost.WriteFailed }, statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        PublishRandomCycle(state, profile);
+        return Results.NoContent();
+    }
+
+    private static void PublishRandomCycle(ServerStateService state, LibraryProfileView profile) =>
+        state.PublishExternal(RandomCycleChangedPayload.EventType, new RandomCycleChangedPayload { ProfileId = profile.ProfileId });
+
     /// <summary>The Shuffle cycle numbers a pick with the same request, in the sources of its profile, would start from.</summary>
-    internal static IResult GetRandomCycle(RandomRequest request, ServerStateService state, LibraryPlaybackService playback, LibraryProfileService profiles)
+    internal static IResult GetRandomCycle(RandomRequest request, LibraryPresetService presets, LibraryPlaybackService playback, LibraryProfileService profiles)
     {
         return playback.TryGetRandomCycle(
             request,
-            state.GetPresetCatalogSnapshot(),
+            presets.GetPresets(LibraryPresetKind.Filter),
             out var response,
             out var statusCode,
             out var error,
@@ -1507,13 +1607,14 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Renames a tag, merging it into one that has the new name, in presets and profiles' default filters too, and
-    /// refuses a tag the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid either tag or a
-    /// default filter named the old one.
+    /// Renames a tag, merging it into one that has the new name, in presets and profiles' filters too, and refuses a tag
+    /// the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid either tag or a default
+    /// filter named the old one.
     /// </summary>
     internal static IResult RenameTag(
         RenameTagRequest request,
         ServerStateService state,
+        LibraryPresetService presets,
         LibraryOperationsService operations,
         LibraryProfileService profiles)
     {
@@ -1524,7 +1625,7 @@ public static class ServerHostComposition
 
         var oldName = request.OldName.Trim();
         List<string> changedItemIds = [];
-        // Each profile's default filter takes the new name, as presets do, within the one profilesChanged.
+        // Each profile's filters take the new name, as presets do, within the one profilesChanged.
         var renamed = profiles.WriteTrackingVisibility(
             () =>
             {
@@ -1533,7 +1634,7 @@ public static class ServerHostComposition
                     return false;
                 }
 
-                profiles.ReviseDefaultFilters("tag rename", root => FilterTagRevision.RenameTag(root, request.OldName, request.NewName));
+                profiles.ReviseFilters("tag rename", root => FilterTagRevision.RenameTag(root, request.OldName, request.NewName));
                 return true;
             },
             clientId: null);
@@ -1542,7 +1643,7 @@ public static class ServerHostComposition
             return TagChangeRefused($"There's no tag named \"{oldName}\".");
         }
 
-        _ = state.RenameTagInPresetCatalogOnly(request.OldName, request.NewName);
+        _ = presets.RenameTag(request.OldName, request.NewName);
         var newName = request.NewName.Trim();
         if (changedItemIds.Count > 0 && !string.Equals(oldName, newName, StringComparison.Ordinal))
         {
@@ -1561,13 +1662,14 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Deletes a tag from the catalog, every item, presets, and profiles' default filters, and refuses one that neither
-    /// the catalog nor an item has. It publishes <c>profilesChanged</c> too when a profile hid the tag or a default
+    /// Deletes a tag from the catalog, every item, presets, and profiles' filters, and refuses one that neither the
+    /// catalog nor an item has. It publishes <c>profilesChanged</c> too when a profile hid the tag or a default
     /// filter named it.
     /// </summary>
     internal static IResult DeleteTag(
         DeleteTagRequest request,
         ServerStateService state,
+        LibraryPresetService presets,
         LibraryOperationsService operations,
         LibraryProfileService profiles)
     {
@@ -1578,7 +1680,7 @@ public static class ServerHostComposition
 
         var name = request.Name.Trim();
         List<string> changedItemIds = [];
-        // Each profile's default filter loses the tag, as presets do, within the one profilesChanged.
+        // Each profile's filters lose the tag, as presets do, within the one profilesChanged.
         var deleted = profiles.WriteTrackingVisibility(
             () =>
             {
@@ -1587,7 +1689,7 @@ public static class ServerHostComposition
                     return false;
                 }
 
-                profiles.ReviseDefaultFilters("tag delete", root => FilterTagRevision.RemoveTag(root, request.Name));
+                profiles.ReviseFilters("tag delete", root => FilterTagRevision.RemoveTag(root, request.Name));
                 return true;
             },
             clientId: null);
@@ -1596,7 +1698,7 @@ public static class ServerHostComposition
             return TagChangeRefused($"There's no tag named \"{name}\".");
         }
 
-        _ = state.RemoveTagFromPresetCatalogOnly(request.Name);
+        _ = presets.RemoveTag(request.Name);
         if (changedItemIds.Count > 0)
         {
             // Every item, past the event cap too, since other devices retarget their filters from this event.

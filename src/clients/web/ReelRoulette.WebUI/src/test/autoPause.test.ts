@@ -9,6 +9,7 @@ import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
+import { enterProfile, LOADED_PROFILE, profileValues } from "./profileFixtures";
 import { randomAnswer } from "./randomAnswer";
 
 const VIDEO: PlayingItem = {
@@ -97,11 +98,14 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
     return replies.get(path)?.() ?? (path === "/api/random" ? randomAnswer(null) : json({ mediaUrl: null }));
   }) as typeof fetch;
   const device = createDeviceStore(null);
+  const { values } = profileValues();
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device,
+    values,
     relay: () => {}
   });
+  enterProfile(store);
   // Photos show for 15 seconds, the time these tests' photo timers assume.
   store.setAdvanceAfter(15);
   const api = createAppApi("http://server", { onUnauthorized: () => {}, fetch: fetchImpl });
@@ -109,6 +113,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
   // Its gain stage never starts, so the video plays and pauses directly.
   const audio = createAudioStage({
     device,
+    values,
     dialogs: { noticeWithAction: () => Promise.resolve(false) },
     relay: () => {},
     renewVideo: () => {},
@@ -123,6 +128,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
     audio,
     api,
     connection,
+    profileLoader: LOADED_PROFILE,
     dialogs: { notice: () => Promise.resolve() },
     notifications: { notify() {} },
     ratings: { takeRead() {} },
@@ -149,7 +155,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
     pages: { library: { hidden: true }, tags: { hidden: true }, stats: { hidden: true }, filter: { hidden: true }, randomization: { hidden: true }, settings: { hidden: true } }
   });
   const autoTagOpen = signal(false);
-  createAutoPause({ mode: signal(mode), panel, overPage: autoTagOpen, player });
+  createAutoPause({ mode: signal(mode), ready: signal(true), panel, overPage: autoTagOpen, player });
 
   store.appendHistory({ ...item });
   player.playCurrent();

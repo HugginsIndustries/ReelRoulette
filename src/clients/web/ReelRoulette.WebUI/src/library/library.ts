@@ -16,11 +16,12 @@ import { failureLine, playbackTraceLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
+import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { profileSources, showsSource } from "../profiles/profileModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import { heldBackText, playRefusalNotice } from "../state/lastingStates";
+import { playRefusalNotice, profileHeldText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
 import { createCoalescedRefresh } from "../stats/coalescedRefresh";
@@ -223,6 +224,8 @@ export interface LibraryOptions {
   store: AppStore;
   api: AppApi;
   connection: ServerConnection;
+  /** Loads the active profile's values, which a tile's play waits for. */
+  profileLoader: Pick<ProfileLoader, "ensureLoaded">;
   /** The source list, which the Filters line counts and the kept-source notice names. */
   sources: SourceList;
   /** Plays a chosen tile, and moves on, as Next does, after a delete removes the playing item. */
@@ -258,7 +261,7 @@ export interface LibraryOptions {
 }
 
 export function createLibrary(options: LibraryOptions): Library {
-  const { store, api, connection, sources, player, panel, device, dialogs, notifications, controlAccess, tagCatalog, contextMenu } = options;
+  const { store, api, connection, profileLoader, sources, player, panel, device, dialogs, notifications, controlAccess, tagCatalog, contextMenu } = options;
   const apiBaseUrl = String(options.config.apiBaseUrl || "").replace(/\/+$/, "");
   const createGrid: CreateLibraryGrid =
     options.createGrid ?? ((host, gridOptions) => createLibraryGridController(host, apiBaseUrl, gridOptions));
@@ -410,7 +413,7 @@ export function createLibrary(options: LibraryOptions): Library {
   /**
    * While hidden, only a grid already shown is updated, and its layout waits until the tab shows. While shown, a
    * window without a result shows its message in place of the grid, and so does a server that failed the
-   * compatibility check or runs without a library.
+   * compatibility check or runs without a library, and a profile whose values couldn't be read.
    */
   function renderWindow(scroll: "top" | "keep"): void {
     const snap = session.snapshot();
@@ -424,9 +427,9 @@ export function createLibrary(options: LibraryOptions): Library {
       return;
     }
 
-    // Nothing loads while the server fails the compatibility check or runs without a library, and the tab says why in
-    // place of the grid. Read untracked, since a subscription can render the window.
-    const blockedBy = untracked(() => heldBackText(store));
+    // Nothing loads then, and the tab says why in place of the grid. Read untracked, since a subscription can render the
+    // window.
+    const blockedBy = untracked(() => profileHeldText(store));
     if (blockedBy !== null) {
       summary.value = null;
       matchCount.value = null;
@@ -472,12 +475,17 @@ export function createLibrary(options: LibraryOptions): Library {
     void session.considerFill(coverage.extentHeight, coverage.viewportBottom, coverage.lastPageHeight);
   }
 
+  /** The server is ready, and the page holds the active profile's values, so a query has its filter. */
+  function canLoad(): boolean {
+    return serverReady && store.profileReady.peek() && !store.heldBack.peek();
+  }
+
   function commitQuery(): Promise<void> {
     if (searchTimer) {
       clearTimeout(searchTimer);
       searchTimer = null;
     }
-    if (!serverReady || store.heldBack.peek()) {
+    if (!canLoad()) {
       return Promise.resolve();
     }
     // A new search or filter would leave picked items the grid no longer shows, so selection ends; a new sort keeps it.
@@ -523,7 +531,7 @@ export function createLibrary(options: LibraryOptions): Library {
   function loadCatalogForRandomLine(): void {
     const randomOptions = store.randomOptions.peek();
     const namesCategories = randomOptions.spreadByTags && randomOptions.tagSpread === "byCategory" && randomOptions.spreadCategoryIds.length > 0;
-    if (!serverReady || store.heldBack.peek() || store.pairingRequired.peek() || tagCatalog.catalog.peek() || !namesCategories) {
+    if (!canLoad() || store.pairingRequired.peek() || tagCatalog.catalog.peek() || !namesCategories) {
       return;
     }
     tagCatalog.ensureLoaded().catch(() => {
@@ -612,12 +620,14 @@ export function createLibrary(options: LibraryOptions): Library {
     trace("info", "library-play-start");
 
     try {
-      // The play counts unless Don't record plays is on.
+      if (!store.profileReady.peek() && !loadedOrNotice(dialogs, await profileLoader.ensureLoaded())) {
+        return;
+      }
       const outcome = await requestPlayItem(
         api,
         itemId,
         { clientId: store.identity.clientId, sessionId: store.identity.sessionId },
-        { recordPlayback: !store.dontRecordPlays.peek() }
+        { recordPlayback: store.recordsPlays.peek() }
       );
 
       if (outcome.kind === "timedOut") {
@@ -655,8 +665,8 @@ export function createLibrary(options: LibraryOptions): Library {
       }
       void panel.closeIfOverlay();
       trace("info", "library-play-success");
-      // The server recorded the play, unless Don't record plays is on, and a file that can't play shows its message
-      // rather than being skipped.
+      // The server recorded the play if plays count, and a file that can't play shows its message rather than being
+      // skipped.
       player.playCurrent({ origin: "library" });
     } catch (error) {
       if (error instanceof UnauthorizedError) {
@@ -919,7 +929,7 @@ export function createLibrary(options: LibraryOptions): Library {
   // another filter does.
   const appliedFilterChanged = () => {
     void commitQuery();
-    if (serverReady && !store.heldBack.peek()) {
+    if (canLoad()) {
       void loadSourcesForSummary();
     }
   };
@@ -928,14 +938,22 @@ export function createLibrary(options: LibraryOptions): Library {
   store.on("profileSwitched", () => {
     selection.clear();
     appliedFilterChanged();
-  });
-  store.on("profileViewChanged", appliedFilterChanged);
-  connection.on("serverReady", () => {
-    serverReady = true;
-    void session.ensureLoaded(store.appliedFilter.peek(), controls.peek());
-    void loadSourcesForSummary();
     loadCatalogForRandomLine();
   });
+  store.on("profileViewChanged", appliedFilterChanged);
+  // The first page waits for both, whichever comes last.
+  const startLoading = () => {
+    if (canLoad()) {
+      void session.ensureLoaded(store.appliedFilter.peek(), controls.peek());
+      void loadSourcesForSummary();
+      loadCatalogForRandomLine();
+    }
+  };
+  connection.on("serverReady", () => {
+    serverReady = true;
+    startLoading();
+  });
+  store.on("profileRead", startLoading);
   // A resync drops the catalog, so the Random line loads it again.
   tagCatalog.catalog.subscribe(() => loadCatalogForRandomLine());
   // The player updates the playing item and its buttons first.
@@ -976,7 +994,9 @@ export function createLibrary(options: LibraryOptions): Library {
   // A resync reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled, as on a
   // phone or tablet waking with one open; it also loads a window that never loaded.
   connection.on("resyncRequired", () => {
-    void session.resync();
+    if (canLoad()) {
+      void session.resync();
+    }
   });
   // A source added, renamed, removed, enabled, or disabled changes which items match; the check of the selected items
   // after the reload drops those a source took out.
@@ -987,8 +1007,8 @@ export function createLibrary(options: LibraryOptions): Library {
   connection.on("refreshKeptSources", (keptSources) => {
     keptSourcesQueue = keptSourcesQueue.then(() => noticeKeptSources(keptSources));
   });
-  // The tab says why while the server fails the compatibility check or runs without a library, and shows the library
-  // again once it can load, which `serverReady` then starts.
+  // The tab says why while the server fails the compatibility check or runs without a library, or the profile's values
+  // couldn't be read, and shows the library again once it can load, which `serverReady` or `profileRead` then starts.
   const rerenderShown = () => {
     if (open) {
       renderWindow("keep");
@@ -998,6 +1018,7 @@ export function createLibrary(options: LibraryOptions): Library {
   store.compatibilityBlocked.subscribe(rerenderShown);
   store.noLibrary.subscribe(rerenderShown);
   store.libraryMessage.subscribe(rerenderShown);
+  store.profileFailure.subscribe(rerenderShown);
   // The playing item's tile shows the playing icon.
   store.current.subscribe((item) => {
     grid?.setPlayingItemId(item?.itemId ?? null);
@@ -1083,8 +1104,7 @@ export function createLibrary(options: LibraryOptions): Library {
         showChrome(snap);
         grid.flushDeferredLayout();
       }
-      // Before the server is ready, the first page waits for it, as `commitQuery` does.
-      if (!snap.hasResult && serverReady) {
+      if (!snap.hasResult && canLoad()) {
         void session.ensureLoaded(store.appliedFilter.peek(), controls.peek());
       }
       requestFrame(() => {

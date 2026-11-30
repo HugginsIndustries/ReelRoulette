@@ -15,8 +15,6 @@ import {
   headerPresetPick,
   HEADER_PRESET_STARRED_VALUE,
   presetAnchorForFilter,
-  presetHeading,
-  presetListsEqual,
   resolvePresetAnchor,
   formatDurationForDisplay,
   parseServerDuration,
@@ -30,8 +28,10 @@ import {
   type FilterState,
   type FlagFilterMode
 } from "../filter/filterStateModel";
+import { presetListsEqual } from "./filterPresets";
+import { presetHeading } from "../presets/presetHeading";
 
-/** The built-in default filter, the default profile's until it has one of its own, which None names. */
+/** The built-in default filter, the default profile's until it has one of its own, which Default names. */
 const BUILT_IN = createDefaultFilterState();
 
 describe("filterStateModel", () => {
@@ -188,14 +188,14 @@ describe("filterStateModel", () => {
     expect(named.blacklistedMode).toBe("off");
   });
 
-  it("classifies None, a named preset, a starred base, and a missing base, which stays as None*", () => {
+  it("classifies Default, a named preset, a starred base, and a missing base, which stays as Default*", () => {
     const youtube = { id: "yt", name: "YouTube", filterState: { ...createDefaultFilterState(), favoritesMode: "only" as const } };
     const presets = [youtube];
-    const cleanNone = resolvePresetAnchor(createDefaultFilterState(), presets, "yt", BUILT_IN);
-    expect(cleanNone.label).toBe("None");
-    expect(presetHeading(cleanNone)).toBe("Preset: None");
-    expect(buildHeaderPresetOptions(cleanNone, [{ id: "yt", name: "YouTube" }]).entries.map((entry) => entry.label)).toEqual([
-      "None",
+    const cleanDefault = resolvePresetAnchor(createDefaultFilterState(), presets, "yt", BUILT_IN);
+    expect(cleanDefault.label).toBe("Default");
+    expect(presetHeading(cleanDefault)).toBe("Preset: Default");
+    expect(buildHeaderPresetOptions(cleanDefault, [{ id: "yt", name: "YouTube" }]).entries.map((entry) => entry.label)).toEqual([
+      "Default",
       "YouTube"
     ]);
 
@@ -208,15 +208,15 @@ describe("filterStateModel", () => {
     expect(starred.label).toBe("YouTube*");
     expect(presetHeading(starred)).toBe("Preset: YouTube*");
     const starredOptions = buildHeaderPresetOptions(starred, [{ id: "yt", name: "YouTube" }]);
-    expect(starredOptions.entries.map((entry) => entry.label)).toEqual(["YouTube*", "None", "YouTube"]);
+    expect(starredOptions.entries.map((entry) => entry.label)).toEqual(["YouTube*", "Default", "YouTube"]);
     expect(starredOptions.selectedValue).toBe(HEADER_PRESET_STARRED_VALUE);
     expect(headerPresetPick(starredOptions.selectedValue)).toBe("keep");
 
     const missing = resolvePresetAnchor(dirty, presets, "gone", BUILT_IN);
-    expect(missing.label).toBe("None*");
+    expect(missing.label).toBe("Default*");
     expect(missing.baseId).toBe("gone");
-    expect(presetHeading(missing)).toBe("Preset: None*");
-    expect(buildHeaderPresetOptions(missing, [{ id: "yt", name: "YouTube" }]).entries[0]?.label).toBe("None*");
+    expect(presetHeading(missing)).toBe("Preset: Default*");
+    expect(buildHeaderPresetOptions(missing, [{ id: "yt", name: "YouTube" }]).entries[0]?.label).toBe("Default*");
   });
 
   it("keeps the dialog base on a dirty edit and adopts a preset the filter comes to match", () => {
@@ -231,19 +231,19 @@ describe("filterStateModel", () => {
     expect(dialogPresetBase(favorites.filterState, presets, "yt", BUILT_IN)).toBe("fav");
   });
 
-  it("names the active profile's default filter None, which None applies, and the built-in one a preset's or starred", () => {
+  it("names the active profile's default filter Default, which Default applies, and the built-in one a preset's or starred", () => {
     const youtube = { id: "yt", name: "YouTube", filterState: { ...createDefaultFilterState(), favoritesMode: "only" as const } };
     const unplayed = { ...createDefaultFilterState(), onlyNeverPlayed: true };
-    expect(resolvePresetAnchor(unplayed, [youtube], "yt", unplayed).label).toBe("None");
-    expect(resolvePresetAnchor(createDefaultFilterState(), [youtube], null, unplayed).label).toBe("None*");
-    expect(presetAnchorForFilter(unplayed, [youtube], null, unplayed).label).toBe("None");
-    expect(presetAnchorForFilter(createDefaultFilterState(), [youtube], null, unplayed).label).toBe("None*");
+    expect(resolvePresetAnchor(unplayed, [youtube], "yt", unplayed).label).toBe("Default");
+    expect(resolvePresetAnchor(createDefaultFilterState(), [youtube], null, unplayed).label).toBe("Default*");
+    expect(presetAnchorForFilter(unplayed, [youtube], null, unplayed).label).toBe("Default");
+    expect(presetAnchorForFilter(createDefaultFilterState(), [youtube], null, unplayed).label).toBe("Default*");
     expect(dialogPresetBase(unplayed, [youtube], "yt", unplayed)).toBeNull();
     const none = headerPresetListAfterPick(youtube.filterState, [youtube], "yt", "", unplayed);
     expect(none).toMatchObject({ filter: unplayed, baseId: null, selectedValue: "" });
   });
 
-  it("rebuilds the preset dropdown's list without a starred row after None or a named preset", () => {
+  it("rebuilds the preset dropdown's list without a starred row after Default or a named preset", () => {
     const youtube = {
       id: "yt",
       name: "YouTube",
@@ -450,7 +450,7 @@ describe("AND match modes read for use", () => {
     expect(isPresetOwnFilter(described, [leftover], "p-beach")).toBe(true);
     const list = headerPresetListForFilter(described, [leftover], "p-beach", BUILT_IN);
     expect(list).toMatchObject({ baseId: "p-beach", selectedValue: "p-beach" });
-    expect(list.entries.map((entry) => entry.label)).toEqual(["None", "Beach"]);
+    expect(list.entries.map((entry) => entry.label)).toEqual(["Default", "Beach"]);
     const picked = headerPresetListAfterPick(createDefaultFilterState(), [leftover], null, "p-beach", BUILT_IN);
     expect(picked.filter.categoryLocalMatchModes).toBeNull();
   });

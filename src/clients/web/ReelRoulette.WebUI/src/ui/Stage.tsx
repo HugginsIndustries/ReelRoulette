@@ -18,7 +18,7 @@ import { blockWheelPageZoom } from "./wheel";
  * The part of the page that goes fullscreen: the player with its popups beside it, the side panel with its tabs, Auto
  * Tag, admin, the list behind the player's bell, the context menu, the in-app dialogs, and Show layout measurements' figures,
  * which stay inside it so they show in fullscreen too.
- * The panel's side, where it goes, its width, whether the overlay panel covers the player, and pseudo-fullscreen are set
+ * Where the panel goes, its width, whether the overlay panel covers the player, and pseudo-fullscreen are set
  * on the stage as they change, and whether the player is narrow on the player column, without rendering them again, so
  * dragging the panel's handle doesn't render the player.
  */
@@ -36,7 +36,6 @@ export function Stage() {
     () =>
       effect(() => {
         const element = stage.current!;
-        element.dataset.side = panel.side.value;
         element.dataset.panelMode = panel.mode.value;
         element.style.setProperty("--panel-width", `${panel.width.value}px`);
         element.classList.toggle("fullscreen-pseudo", fullscreen.pseudo.value);

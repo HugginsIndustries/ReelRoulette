@@ -56,5 +56,11 @@ public readonly record struct RandomPickCycle(int Picked, int Eligible)
     public int Remaining => Eligible - Picked;
 }
 
-/// <summary>The picked file, and the cycle numbers after the pick.</summary>
-public sealed record RandomPickResult(RandomizationItem Item, RandomPickCycle Cycle);
+/// <summary>The picked file, the cycle numbers after the pick, and what the pick changed in the memory.</summary>
+public sealed record RandomPickResult(RandomizationItem Item, RandomPickCycle Cycle, RandomPickChange Change);
+
+/// <summary>
+/// What a pick changed in a profile's memory: the picks it dropped as a new cycle started, and then the pick it added,
+/// which can be one of them, with its time and folder.
+/// </summary>
+public sealed record RandomPickChange(IReadOnlyList<string> DroppedIds, string PickedId, DateTime PickedUtc, string FolderKey);

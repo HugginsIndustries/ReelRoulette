@@ -71,7 +71,7 @@ public sealed class LibraryCatalogTransferService
     private readonly LibraryCatalogGate _gate;
     private readonly RefreshPipelineService _refresh;
     private readonly ServerStateService _state;
-    private readonly LibraryPlaybackService _playback;
+    private readonly LibraryPresetService _presets;
     private readonly LibraryProfileService _profiles;
     private readonly ServerLogService _serverLog;
     private readonly ILogger _logger;
@@ -85,7 +85,7 @@ public sealed class LibraryCatalogTransferService
         LibraryCatalogGate gate,
         RefreshPipelineService refresh,
         ServerStateService state,
-        LibraryPlaybackService playback,
+        LibraryPresetService presets,
         LibraryProfileService profiles,
         ServerLogService serverLog,
         TimeProvider clock,
@@ -95,7 +95,7 @@ public sealed class LibraryCatalogTransferService
         _gate = gate;
         _refresh = refresh;
         _state = state;
-        _playback = playback;
+        _presets = presets;
         _profiles = profiles;
         _serverLog = serverLog;
         _clock = clock;
@@ -526,8 +526,7 @@ public sealed class LibraryCatalogTransferService
             _serverLog.Append("warn", "Backups weren't rotated after an import: " + ex.Message);
         }
 
-        _state.ReloadPresets();
-        _playback.ForgetPicks();
+        _presets.Reload();
         _profiles.ForgetUnknownIds();
         _refresh.ForgetLastRun();
         LibraryCatalogBackup.Attach(opened, directory, _logger);

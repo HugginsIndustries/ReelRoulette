@@ -24,6 +24,7 @@ import {
 
 const FAVORITES_PRESET = {
   id: "preset-favorites",
+  kind: "filter" as const,
   name: "Favorites",
   filterState: {
     favoritesMode: "only",
@@ -374,12 +375,12 @@ describe("startup and connection", () => {
     const page = mountPage({ server });
     await pageReady(server);
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(1));
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None"]));
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default"]));
 
     server.on("GET", "/api/presets", () => json([FAVORITES_PRESET]));
     page.stream().emit("resyncRequired", 30, { reason: "gap" });
 
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None", "Favorites"]));
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites"]));
     expect(server.requests("GET", "/api/presets")).toHaveLength(2);
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(2));
   });
@@ -454,14 +455,14 @@ describe("message relay", () => {
 });
 
 describe("preset dropdown", () => {
-  it("lists None and the saved presets, and a pick sets the library query and the next random pick", async () => {
+  it("lists Default and the saved presets, and a pick sets the library query and the next random pick", async () => {
     const server = new FakeServer();
     server.on("GET", "/api/presets", () => json([FAVORITES_PRESET]));
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     mountPage({ server });
 
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None", "Favorites"]));
-    expect(selectedLabel(presetSelect())).toBe("None");
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites"]));
+    expect(selectedLabel(presetSelect())).toBe("Default");
     expect(presetSelect().disabled).toBe(false);
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(1));
 
@@ -478,7 +479,7 @@ describe("preset dropdown", () => {
     await pickPreset("");
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(3));
     expect(server.requests("POST", "/api/library/query")[2]!.body.filterState.favoritesMode).toBe("off");
-    await waitFor(() => expect(selectedLabel(presetSelect())).toBe("None"));
+    await waitFor(() => expect(selectedLabel(presetSelect())).toBe("Default"));
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await settle();
@@ -492,12 +493,12 @@ describe("preset dropdown", () => {
     let presets: object[] = [FAVORITES_PRESET];
     server.on("GET", "/api/presets", () => json(presets));
     const page = mountPage({ server });
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None", "Favorites"]));
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites"]));
 
-    const unplayed = { id: "preset-unplayed", name: "Unplayed", filterState: { onlyNeverPlayed: true } };
+    const unplayed = { id: "preset-unplayed", kind: "filter" as const, name: "Unplayed", filterState: { onlyNeverPlayed: true } };
     presets = [FAVORITES_PRESET, unplayed];
     page.stream().emit("presetCatalogChanged", 40, { presetId: unplayed.id, clientId: "another-client" });
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None", "Favorites", "Unplayed"]));
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites", "Unplayed"]));
     await waitFor(() => expect(toastTexts()).toEqual(['Preset "Unplayed" added on another device']));
     expect(relayedLines(server, "Preset added on another device")).toHaveLength(1);
     expect(server.logLines().some((line) => line.includes("Unplayed"))).toBe(false);
@@ -505,7 +506,7 @@ describe("preset dropdown", () => {
     // This device's own rename, which another tab in this browser may have made, reloads without a popup.
     presets = [FAVORITES_PRESET, { ...unplayed, name: "Fresh" }];
     page.stream().emit("presetCatalogChanged", 41, { presetId: unplayed.id, clientId: page.clientId() });
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None", "Favorites", "Fresh"]));
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites", "Fresh"]));
     expect(relayedLines(server, "Preset renamed on another device")).toEqual([]);
     expect(server.requests("GET", "/api/presets")).toHaveLength(3);
   });
@@ -581,7 +582,7 @@ describe("pairing", () => {
     await pageReady(server);
     expect(server.requests("POST", "/api/pair")[0]!.body).toEqual({ token: "token-1" });
     await waitFor(() => expect(prompt.style.display).toBe("none"));
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["None", "Favorites"]));
+    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites"]));
     expect(server.logLines()).toContain("status=Paired. hasCurrent=false attempt=0");
     expect(page.streams()).toHaveLength(2);
   });

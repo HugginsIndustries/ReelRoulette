@@ -1,5 +1,6 @@
 import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
-import { isBoolean, isRecord, type DeviceStore } from "../state/deviceStore";
+import { isRecord, type DeviceStore } from "../state/deviceStore";
+import type { ProfileValues } from "../state/profileValues";
 
 /** The kinds of one-off message, each of which the popup settings can turn off. */
 export type NotificationKind = "actions" | "devices" | "refresh" | "skips" | "connection";
@@ -20,7 +21,7 @@ export type PopupPosition = "bottom-center" | "bottom-left" | "bottom-right" | "
 
 export const POPUP_POSITIONS: readonly PopupPosition[] = ["bottom-center", "bottom-left", "bottom-right", "top-center", "top-left", "top-right"];
 
-/** What pops up, where, and for how long, kept per device. The Settings tab's Notifications section sets them. */
+/** What pops up, where, and for how long, kept in the profile. The Settings tab's Notifications section sets them. */
 export interface PopupSettings {
   popups: boolean;
   kinds: Record<NotificationKind, boolean>;
@@ -39,13 +40,11 @@ export const DEFAULT_POPUP_SETTINGS: Readonly<PopupSettings> = {
   seconds: 5
 };
 
-/** The per-device store's key for the popup settings. */
+/** The name the profile keeps the popup settings under. */
 export const POPUP_SETTINGS_KEY = "notifications.popups";
 
-/** The per-device store's key for Show seconds, kept apart from the popup settings, which Show popups turns off. */
-export const SHOW_SECONDS_KEY = "notifications.showSeconds";
 
-/** The per-device store's key for the list's messages, which Reset this device's settings keeps, since they aren't settings. */
+/** The per-device store's key for the list's messages. */
 export const RECENT_MESSAGES_KEY = "notifications.recent";
 
 /** A change to the popup settings: the settings it names, and the kinds it names, each in turn. */
@@ -142,9 +141,6 @@ export interface Notifications {
   readonly popups: ReadonlySignal<readonly Popup[]>;
   readonly listOpen: ReadonlySignal<boolean>;
   readonly settings: ReadonlySignal<PopupSettings>;
-  /** Show seconds, off by default: the list's times read HH:MM:SS in place of HH:MM. */
-  readonly showSeconds: ReadonlySignal<boolean>;
-  setShowSeconds(on: boolean): void;
   /** A one-off message: it pops up if its kind is on, unless it is quiet, and the list keeps it either way. It relays its text. */
   notify(request: NotifyRequest): void;
   /** Keeps a notice in the list, unmarked, since the user saw it in its dialog. It relays nothing; the notice did. */
@@ -161,8 +157,8 @@ export interface Notifications {
   /** Holds a popup's time, or lets it go: it pauses while anything holds it, and runs again once nothing does. */
   hold(id: number, by: PopupHold, held: boolean): void;
   /**
-   * Changes the popup settings, keeps them on this device, and applies them at once: the popups' position, and for the
-   * next message, whether and for which kinds popups show, in fullscreen too, and for how long. Popups showing stay.
+   * Changes the popup settings, which preview until Apply saves them: the popups' position at once, and for the next
+   * message, whether and for which kinds popups show, in fullscreen too, and for how long. Popups showing stay.
    */
   updateSettings(change: PopupSettingsChange): void;
   /**
@@ -175,15 +171,17 @@ export interface Notifications {
 export interface NotificationsOptions {
   /** Sends a message's text to `last.log` as a `status=` line. */
   relay: (logText: string) => void;
-  /** Where the popup settings, Show seconds, and the list's messages are kept. */
+  /** Where the list's messages are kept. */
   device: DeviceStore;
+  /** Keeps the popup settings. */
+  values: Pick<ProfileValues, "setting">;
   /** The stage is in fullscreen, native or pseudo. */
   inFullscreen: ReadonlySignal<boolean>;
 }
 
-/** The popup settings kept on this device, each field falling back to its default. */
-export function readPopupSettings(device: DeviceStore): PopupSettings {
-  const saved = device.read<Record<string, unknown> | null>(POPUP_SETTINGS_KEY, null, isRecord) ?? {};
+/** The popup settings as the profile keeps them, each field falling back to its default. */
+export function readPopupSettings(value: unknown): PopupSettings {
+  const saved = isRecord(value) ? value : {};
   const kinds = { ...DEFAULT_POPUP_SETTINGS.kinds };
   const savedKinds = isRecord(saved.kinds) ? saved.kinds : {};
   for (const kind of NOTIFICATION_KINDS) {
@@ -234,8 +232,7 @@ export function createNotifications(options: NotificationsOptions): Notification
   const unread = computed(() => entries.value.filter((entry) => entry.unread).length);
   const popups = signal<readonly Popup[]>([]);
   const listOpen = signal(false);
-  const settings = signal(readPopupSettings(options.device));
-  const showSeconds = signal(options.device.read(SHOW_SECONDS_KEY, false, isBoolean));
+  const { value: settings, set: setSettings } = options.values.setting(POPUP_SETTINGS_KEY, readPopupSettings);
   const times = new Map<number, PopupTime>();
 
   const showing = (): readonly Popup[] => popups.peek().filter((popup) => !popup.leaving);
@@ -399,7 +396,6 @@ export function createNotifications(options: NotificationsOptions): Notification
     popups,
     listOpen,
     settings,
-    showSeconds,
     notify,
 
     record(text) {
@@ -446,15 +442,9 @@ export function createNotifications(options: NotificationsOptions): Notification
 
     updateSettings(change) {
       const current = settings.peek();
-      const next: PopupSettings = { ...current, ...change, kinds: { ...current.kinds, ...change.kinds } };
-      settings.value = next;
-      options.device.write(POPUP_SETTINGS_KEY, next);
+      setSettings({ ...current, ...change, kinds: { ...current.kinds, ...change.kinds } });
     },
 
-    setShowSeconds(on) {
-      showSeconds.value = on;
-      options.device.write(SHOW_SECONDS_KEY, on);
-    },
 
     preview() {
       const entry: NotificationEntry = {

@@ -21,6 +21,8 @@ import {
   dialogWith,
   findDialog,
   json,
+  keepSetting,
+  keptSetting,
   menuIcons,
   menuItemIn,
   menuLabels,
@@ -250,7 +252,7 @@ function controlsShown(): boolean {
  * for tests that need them hidden.
  */
 function hideControlsOnClick(): void {
-  localStorage.setItem(`rr_device.${HIDE_CONTROLS_KEY}`, JSON.stringify("click"));
+  keepSetting(HIDE_CONTROLS_KEY, "click");
 }
 
 function isPseudoFullscreen(): boolean {
@@ -379,7 +381,6 @@ describe("random pick", () => {
 
     const pick = server.requests("POST", "/api/random")[0]!.body;
     expect(pick).toMatchObject({
-      clientId: page.clientId(),
       includeVideos: true,
       includePhotos: true
     });
@@ -1111,8 +1112,8 @@ describe("loop and autoplay", () => {
 
   it("in Timer mode, advances a playing video after Advance after, and a pause holds the timer", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    localStorage.setItem("rr_device.playback.autoplayMode", '"timer"');
-    localStorage.setItem("rr_device.playback.advanceAfter", "4");
+    keepSetting("playback.autoplayMode", "timer");
+    keepSetting("playback.advanceAfter", 4);
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     await mount(server);
     await click(button("Autoplay"));
@@ -1134,8 +1135,8 @@ describe("loop and autoplay", () => {
 
   it("in Timer mode, with Loop holding autoplay, repeats a stretch that starts where a seek lands, and shows the stretch", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    localStorage.setItem("rr_device.playback.autoplayMode", '"timer"');
-    localStorage.setItem("rr_device.playback.advanceAfter", "10");
+    keepSetting("playback.autoplayMode", "timer");
+    keepSetting("playback.advanceAfter", 10);
     const server = serverPicking(VIDEO_ITEM);
     await mount(server);
     await click(button("Autoplay"));
@@ -1165,8 +1166,8 @@ describe("loop and autoplay", () => {
 
   it("in Timer mode, starts a stretch that ends at the video's end over without relaying a line, and relays the user's own play after it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    localStorage.setItem("rr_device.playback.autoplayMode", '"timer"');
-    localStorage.setItem("rr_device.playback.advanceAfter", "10");
+    keepSetting("playback.autoplayMode", "timer");
+    keepSetting("playback.advanceAfter", 10);
     const server = serverPicking(VIDEO_ITEM);
     await mount(server);
     await click(button("Autoplay"));
@@ -1288,7 +1289,7 @@ describe("volume and Enhanced audio", () => {
       await click(button("Open panel"));
     }
     const tabRow = panel().querySelector(".panel-tablist") as HTMLElement;
-    await click(within(tabRow).getByRole("tab", { name: "Settings" }));
+    await click(within(tabRow).getByRole("tab", { name: /^Settings(, unsaved changes)?$/ }));
     await click(within(panel()).getByRole("checkbox", { name: "Enhanced audio", hidden: true }));
   }
 
@@ -1424,7 +1425,7 @@ describe("volume and Enhanced audio", () => {
 
   it("on iOS hides the slider while Enhanced audio is off, and keeps Mute", async () => {
     stubReadOnlyVolume();
-    localStorage.setItem("rr_device.audio.enhanced", "false");
+    keepSetting("audio.enhanced", false);
     const server = serverPicking(VIDEO_ITEM);
     const page = await mount(server);
     expect(volumeWrap().hidden).toBe(true);
@@ -1461,8 +1462,7 @@ describe("volume and Enhanced audio", () => {
     // Its sound plays directly, at the volume, and the gain stage is gone.
     expect([fresh.volume, fresh.muted]).toEqual([0.7, false]);
     expect(page.webAudio.contexts.map((context) => context.state)).toEqual(["closed"]);
-    expect(localStorage.getItem("rr_device.audio.enhanced")).toBe("false");
-    expect(openNotices()).toEqual([]);
+    expect([keptSetting("audio.enhanced"), openNotices()]).toEqual([undefined, []]);
 
     // Turned back on, the new element plays through a new gain stage.
     await clickEnhancedAudio();
@@ -1511,7 +1511,7 @@ describe("volume and Enhanced audio", () => {
 
     await click(within(notice).getByRole("button", { name: "Turn off Enhanced audio" }));
     expect(dialogMessages()).toEqual([]);
-    expect(localStorage.getItem("rr_device.audio.enhanced")).toBe("false");
+    expect(keptSetting("audio.enhanced")).toBe(false);
     await tapPage();
     expect(dialogMessages()).toEqual([]);
     await click(emptyState());
@@ -1723,7 +1723,7 @@ describe("volume gestures", () => {
 
   it("on iOS with Enhanced audio off, where the slider hides, the wheel and a two-finger drag leave the volume alone, and still never scroll or zoom", async () => {
     stubReadOnlyVolume();
-    localStorage.setItem("rr_device.audio.enhanced", "false");
+    keepSetting("audio.enhanced", false);
     await mount(serverPicking(VIDEO_ITEM));
     expect(volumeWrap().hidden).toBe(true);
     expect(wheel(100)).toBe(false);
@@ -2171,7 +2171,7 @@ describe("ambient mode", () => {
   });
 
   it("off, shows no ambient layer and copies nothing", async () => {
-    localStorage.setItem("rr_device.appearance.ambient", "false");
+    keepSetting("appearance.ambient", false);
     const canvases = sampling();
     await mount(serverPicking(VIDEO_ITEM));
     givePictures();
@@ -2586,7 +2586,7 @@ describe("the scrub bar's loop markers", () => {
 
 describe("Random", () => {
   it("with Play behavior on Jump, from the middle of history picks a new item and adds it at the end, keeping the plays ahead", async () => {
-    localStorage.setItem("rr_device.playback.playBehavior", '"jump"');
+    keepSetting("playback.playBehavior", "jump");
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
     expect(button("Random").title).toBe("Random");
@@ -2905,7 +2905,7 @@ describe("Hide player controls", () => {
   });
 
   it("Never keeps them shown through time and clicks", async () => {
-    localStorage.setItem(`rr_device.${HIDE_CONTROLS_KEY}`, JSON.stringify("never"));
+    keepSetting(HIDE_CONTROLS_KEY, "never");
     useFakeClock();
     await mountAndPlay(serverPicking(VIDEO_ITEM));
     await pass(60000);
@@ -3055,7 +3055,7 @@ describe("double-tap seeking and the seek indicator", () => {
 
   it("with On click/tap, a triple-tap seeks twice by the seek step setting, leaving shown controls shown, and a single tap hides them once 300 ms pass", async () => {
     hideControlsOnClick();
-    localStorage.setItem("rr_device.player.seekStep", "10");
+    keepSetting("player.seekStep", 10);
     useFakeClock();
     await mountAndPlay(serverPicking(VIDEO_ITEM));
     await loadVideo(120);
@@ -3089,8 +3089,8 @@ describe("double-tap seeking and the seek indicator", () => {
 
   it("a double-tap starts Timer mode's repeating stretch where it lands", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    localStorage.setItem("rr_device.playback.autoplayMode", '"timer"');
-    localStorage.setItem("rr_device.playback.advanceAfter", "10");
+    keepSetting("playback.autoplayMode", "timer");
+    keepSetting("playback.advanceAfter", 10);
     await mount(serverPicking(VIDEO_ITEM));
     await click(button("Autoplay"));
     await click(button("Loop"));
@@ -3358,7 +3358,7 @@ describe("other screens", () => {
   });
 
   it("a library tile played after Previous goes at the end of the history with Play behavior's Jump, keeping every entry", async () => {
-    localStorage.setItem("rr_device.playback.playBehavior", '"jump"');
+    keepSetting("playback.playBehavior", "jump");
     const server = await playTileAfterPrevious();
 
     await click(button("Previous"));
@@ -3369,10 +3369,10 @@ describe("other screens", () => {
   });
 });
 
-describe("Don't record plays on this device", () => {
-  /** Keeps Don't record plays on this device as on or off before the page loads. */
+describe("Don't record plays in this profile", () => {
+  /** Keeps Don't record plays in this profile as on or off before the page loads. */
   function keepDontRecordPlays(on: boolean): void {
-    localStorage.setItem("rr_device.developer.dontRecordPlays", JSON.stringify(on));
+    keepSetting("developer.dontRecordPlays", on);
   }
 
   function countsDisabled(): HTMLElement | null {
@@ -3449,7 +3449,7 @@ describe("Don't record plays on this device", () => {
 
     await click(button("Open panel"));
     await click(within(panel().querySelector(".panel-tablist") as HTMLElement).getByRole("tab", { name: "Settings" }));
-    await click(within(panel()).getByRole("checkbox", { name: "Don't record plays on this device", hidden: true }));
+    await click(within(panel()).getByRole("checkbox", { name: "Don't record plays in this profile", hidden: true }));
     await closePanel();
 
     // A random pick then records nothing, and a history step asks the play route not to count its play.
@@ -3470,7 +3470,7 @@ describe("Don't record plays on this device", () => {
     const page = await mountAndPlay(server);
     expect(mediaArea().contains(countsDisabled())).toBe(true);
     expect(countsDisabled()!.textContent).toContain("Counts disabled");
-    expect(page.server.logLines()).toContain("developer=dont-record-plays-on-at-load");
+    expect(page.server.logLines()).toContain("developer=dont-record-plays-changed on=true");
     // happy-dom reports no opacity where no rule sets one, which is fully shown.
     expect(controlsShown()).toBe(true);
     expect(currentStyle(countsDisabled()!).opacity).not.toBe("0");
@@ -3775,24 +3775,6 @@ describe("the player's indicator", () => {
     expect(currentStyle(indicatorIcon()).color).toBe(currentStyle(document.documentElement).getPropertyValue("--huggins-orange").trim());
   });
 
-  it("leaves 160 px on both sides while the panel is on the left, where its button sits by the bell", async () => {
-    localStorage.setItem("rr_device.panel.side", '"left"');
-    useStylesheet();
-    const { store } = await mountWithServices();
-    store.reconnecting.value = true;
-    await flush();
-
-    const box = currentStyle(indicatorBox());
-    expect([box.left, box.transform, box.maxWidth]).toEqual(["50%", "translateX(-50%)", "calc(100% - 336px)"]);
-
-    // A narrow player's indicator sits below the corner buttons, on either side.
-    stubLayoutSize(599);
-    setViewport({ width: 1000, height: 768 });
-    await flush();
-    expect(stage().querySelector("main.player-col")!.classList.contains("is-narrow")).toBe(true);
-    expect(currentStyle(indicatorBox()).maxWidth).toBe("calc(100% - 24px)");
-  });
-
   it("moves below the corner buttons on a player narrower than 600 px, by the player column's measured width", async () => {
     useStylesheet();
     stubLayoutSize(599);
@@ -3949,17 +3931,6 @@ describe("the player's rating", () => {
     expect(starShows()).toEqual(["Rating", false, null]);
     expect(star.title).toBe("Rating");
     expect(currentStyle(star).color).not.toBe(orange());
-  });
-
-  it("puts the panel button just right of the bell while the panel is on the left, clear of the star, Favorite, and Blacklist", async () => {
-    localStorage.setItem("rr_device.panel.side", '"left"');
-    useStylesheet();
-    await mount(serverPicking(VIDEO_ITEM));
-
-    const panelButton = currentStyle(document.getElementById("panel-btn")!);
-    expect([panelButton.left, panelButton.right]).toEqual(["64px", "auto"]);
-    const gaps = rightCornerGaps();
-    expect([gaps.length, gaps.filter((gap) => gap < 44)]).toEqual([2, []]);
   });
 
   it("opens nothing for a press while nothing plays or while the server asks for pairing", async () => {

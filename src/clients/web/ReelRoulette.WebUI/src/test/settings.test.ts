@@ -1,20 +1,27 @@
-import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_AMBIENT_TUNING } from "../playback/ambient";
+import { describe, expect, it } from "vitest";
+import { AMBIENT_KEY, AMBIENT_TUNING_KEY, DEFAULT_AMBIENT_TUNING, readAmbientTuning } from "../playback/ambient";
 import {
   advanceAfterProblem,
+  AUTO_PAUSE_KEY,
   boostLimitProblem,
   createSettings,
   manualTargetProblem,
   numberProblem,
-  RESET_DEVICE_QUESTION,
+  SHOW_SECONDS_KEY,
+  TILE_NAMES_KEY,
   wholeNumberProblem
 } from "../settings/settings";
+import { STARTUP_THEME_KEY, THEME_KEY } from "../settings/theme";
 import { createDeviceStore } from "../state/deviceStore";
-import { memoryStorage, type MemoryStorage } from "./memoryStorage";
+import { memoryStorage } from "./memoryStorage";
+import { profileValues } from "./profileFixtures";
 
-/** Settings kept in `storage`, whose reset's question gets `confirmed` and whose reloads `reloadPage` counts. */
-function settingsKeptIn(storage: MemoryStorage, confirmed = false, reloadPage: () => void = () => {}) {
-  return createSettings({ device: createDeviceStore(storage), dialogs: { confirm: async () => confirmed }, reloadPage });
+/** The settings of a page whose profile keeps `saved`, with what it keeps now. */
+function setup(saved: Record<string, unknown> = {}) {
+  const { values, kept, take } = profileValues(saved);
+  const settings = createSettings({ device: createDeviceStore(memoryStorage()), values });
+  take();
+  return { settings, kept };
 }
 
 describe("wholeNumberProblem", () => {
@@ -66,95 +73,77 @@ describe("loudness normalization's fields", () => {
 });
 
 describe("createSettings", () => {
-  it("starts Auto-Pause at Responsive, or as this device keeps it, and keeps each change", () => {
-    expect(settingsKeptIn(memoryStorage()).autoPauseMode.value).toBe("responsive");
-    expect(settingsKeptIn(memoryStorage({ "rr_device.panel.autoPause": '"sometimes"' })).autoPauseMode.value).toBe(
-      "responsive"
-    );
+  it("has Auto-Pause at Responsive, or as the profile keeps it, and keeps each change", () => {
+    expect(setup().settings.autoPauseMode.value).toBe("responsive");
+    expect(setup({ [AUTO_PAUSE_KEY]: "sometimes" }).settings.autoPauseMode.value).toBe("responsive");
 
-    const storage = memoryStorage({ "rr_device.panel.autoPause": '"never"' });
-    const settings = settingsKeptIn(storage);
+    const { settings, kept } = setup({ [AUTO_PAUSE_KEY]: "never" });
     expect(settings.autoPauseMode.value).toBe("never");
     settings.setAutoPauseMode("always");
     expect(settings.autoPauseMode.value).toBe("always");
-    expect(storage.values.get("rr_device.panel.autoPause")).toBe('"always"');
+    expect(kept.settings).toEqual({ [AUTO_PAUSE_KEY]: "always" });
   });
 });
 
 describe("createSettings' Appearance", () => {
-  it("starts the theme at System and file names on tiles off, or as this device keeps them, and keeps each change", () => {
-    const fresh = settingsKeptIn(memoryStorage());
-    expect([fresh.theme.value, fresh.tileNames.value]).toEqual(["system", false]);
-    const unreadable = settingsKeptIn(memoryStorage({ "rr_device.appearance.theme": '"sepia"', "rr_device.appearance.tileNames": '"yes"' }));
-    expect([unreadable.theme.value, unreadable.tileNames.value]).toEqual(["system", false]);
+  it("has the theme at System, and file names on tiles and seconds off, or as the profile keeps them, and keeps each change", () => {
+    const fresh = setup().settings;
+    const appearance = ({ theme, tileNames, showSeconds }: typeof fresh) => [theme.value, tileNames.value, showSeconds.value];
+    expect(appearance(fresh)).toEqual(["system", false, false]);
+    const unreadable = setup({ [THEME_KEY]: "sepia", [TILE_NAMES_KEY]: "yes", [SHOW_SECONDS_KEY]: 1 }).settings;
+    expect(appearance(unreadable)).toEqual(["system", false, false]);
 
-    const storage = memoryStorage({ "rr_device.appearance.theme": '"light"', "rr_device.appearance.tileNames": "true" });
-    const settings = settingsKeptIn(storage);
-    expect([settings.theme.value, settings.tileNames.value]).toEqual(["light", true]);
+    const { settings, kept } = setup({ [THEME_KEY]: "light", [TILE_NAMES_KEY]: true, [SHOW_SECONDS_KEY]: true });
+    expect(appearance(settings)).toEqual(["light", true, true]);
     settings.setTheme("dark");
     settings.setTileNames(false);
-    expect([settings.theme.value, settings.tileNames.value]).toEqual(["dark", false]);
-    expect([storage.values.get("rr_device.appearance.theme"), storage.values.get("rr_device.appearance.tileNames")]).toEqual(['"dark"', "false"]);
+    settings.setShowSeconds(false);
+    expect(appearance(settings)).toEqual(["dark", false, false]);
+    expect(kept.settings).toEqual({ [THEME_KEY]: "dark", [TILE_NAMES_KEY]: false, [SHOW_SECONDS_KEY]: false });
+  });
+
+  it("has the startup theme until the profile's values are read, and keeps each theme the profile saves as the next one, not a preview", () => {
+    const storage = memoryStorage({ [`rr_device.${STARTUP_THEME_KEY}`]: '"light"' });
+    const { values, take } = profileValues({ [THEME_KEY]: "dark" });
+    const settings = createSettings({ device: createDeviceStore(storage), values });
+    expect(settings.theme.value).toBe("light");
+    expect(storage.writtenKeys).toEqual([]);
+
+    take();
+    expect(settings.theme.value).toBe("dark");
+    expect(storage.values.get(`rr_device.${STARTUP_THEME_KEY}`)).toBe('"dark"');
+    settings.setTheme("system");
+    expect([settings.theme.value, storage.values.get(`rr_device.${STARTUP_THEME_KEY}`)]).toEqual(["system", '"dark"']);
+    values.kinds.settings.landed(values.kinds.settings.held.peek(), { id: null, unchanged: false });
+    expect(storage.values.get(`rr_device.${STARTUP_THEME_KEY}`)).toBe('"system"');
+
+    const unreadable = createSettings({ device: createDeviceStore(memoryStorage({ [`rr_device.${STARTUP_THEME_KEY}`]: '"sepia"' })), values: profileValues().values });
+    expect(unreadable.theme.value).toBe("system");
   });
 });
 
 describe("createSettings' ambient mode", () => {
-  it("starts on, or as this device keeps it, and keeps each change", () => {
-    expect(settingsKeptIn(memoryStorage()).ambient.value).toBe(true);
-    expect(settingsKeptIn(memoryStorage({ "rr_device.appearance.ambient": '"off"' })).ambient.value).toBe(true);
+  it("is on, or as the profile keeps it, and keeps each change", () => {
+    expect(setup().settings.ambient.value).toBe(true);
+    expect(setup({ [AMBIENT_KEY]: "off" }).settings.ambient.value).toBe(true);
 
-    const storage = memoryStorage({ "rr_device.appearance.ambient": "false" });
-    const settings = settingsKeptIn(storage);
+    const { settings, kept } = setup({ [AMBIENT_KEY]: false });
     expect(settings.ambient.value).toBe(false);
     settings.setAmbient(true);
     expect(settings.ambient.value).toBe(true);
-    expect(storage.values.get("rr_device.appearance.ambient")).toBe("true");
+    expect(kept.settings).toEqual({ [AMBIENT_KEY]: true });
   });
 
   it("changes the settings given, keeping the others, and Reset to defaults puts every one back", () => {
-    const storage = memoryStorage({ "rr_device.appearance.ambientSettings": JSON.stringify({ ...DEFAULT_AMBIENT_TUNING, blur: 40 }) });
-    const settings = settingsKeptIn(storage);
+    const { settings, kept } = setup({ [AMBIENT_TUNING_KEY]: { blur: 40 } });
     expect(settings.ambientTuning.value).toEqual({ ...DEFAULT_AMBIENT_TUNING, blur: 40 });
 
     settings.setAmbientTuning({ rate: 2.5 });
-    const changed = { ...DEFAULT_AMBIENT_TUNING, blur: 40, rate: 2.5 };
-    expect(settings.ambientTuning.value).toEqual(changed);
-    expect(JSON.parse(storage.values.get("rr_device.appearance.ambientSettings")!)).toEqual(changed);
+    expect(settings.ambientTuning.value).toEqual({ ...DEFAULT_AMBIENT_TUNING, blur: 40, rate: 2.5 });
+    expect(kept.settings[AMBIENT_TUNING_KEY]).toEqual({ blur: 40, rate: 2.5 });
 
     settings.resetAmbientTuning();
     expect(settings.ambientTuning.value).toEqual(DEFAULT_AMBIENT_TUNING);
-    expect(JSON.parse(storage.values.get("rr_device.appearance.ambientSettings")!)).toEqual(DEFAULT_AMBIENT_TUNING);
-  });
-});
-
-describe("createSettings' reset", () => {
-  const kept = () => ({
-    "rr_device.appearance.theme": '"light"',
-    "rr_device.panel.autoPause": '"never"',
-    "rr_device.developer.dontRecordPlays": "true",
-    rr_clientId: "client-kept"
-  });
-
-  it("asks first, then clears every setting but the Developer ones and reloads the page", async () => {
-    const storage = memoryStorage(kept());
-    const reloadPage = vi.fn();
-    const confirm = vi.fn(async () => true);
-    const settings = createSettings({ device: createDeviceStore(storage), dialogs: { confirm }, reloadPage });
-
-    await settings.resetDevice();
-
-    expect(confirm).toHaveBeenCalledWith({ message: RESET_DEVICE_QUESTION, confirmLabel: "Reset", danger: true });
-    expect([...storage.values.keys()].sort()).toEqual(["rr_clientId", "rr_device.developer.dontRecordPlays"]);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-  });
-
-  it("changes nothing when the question is cancelled", async () => {
-    const storage = memoryStorage(kept());
-    const reloadPage = vi.fn();
-
-    await settingsKeptIn(storage, false, reloadPage).resetDevice();
-
-    expect(Object.fromEntries(storage.values)).toEqual(kept());
-    expect(reloadPage).not.toHaveBeenCalled();
+    expect(readAmbientTuning(kept.settings[AMBIENT_TUNING_KEY])).toEqual(DEFAULT_AMBIENT_TUNING);
   });
 });

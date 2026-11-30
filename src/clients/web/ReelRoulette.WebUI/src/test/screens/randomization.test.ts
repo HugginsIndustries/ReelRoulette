@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
+import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
 import {
   click,
   COMPATIBLE_VERSION,
   FakeServer,
   json,
+  keepRandomOptions,
+  keptState,
   MAIN_PROFILE,
   mountPage,
+  mountWithServices,
   openNotices,
   pageReady,
   popupsShown,
@@ -101,6 +105,15 @@ function resetButton(): HTMLButtonElement {
   return document.getElementById("randomization-reset") as HTMLButtonElement;
 }
 
+function applyButton(): HTMLButtonElement {
+  return document.getElementById("randomization-apply-btn") as HTMLButtonElement;
+}
+
+/** Saves the tab's changes. */
+async function apply(): Promise<void> {
+  await click(applyButton());
+}
+
 function cycleCard(): HTMLDetailsElement {
   return document.getElementById("randomization-cycle") as HTMLDetailsElement;
 }
@@ -111,10 +124,6 @@ function cycleBody(): HTMLElement {
 
 function cards(): Record<string, string> {
   return Object.fromEntries([...cycleBody().querySelectorAll(".stat-card")].map((card) => [card.querySelector(".label")?.textContent ?? "", card.querySelector(".value")?.textContent ?? ""]));
-}
-
-function cycleHints(): string[] {
-  return [...cycleBody().querySelectorAll(".setting-hint")].map((hint) => hint.textContent ?? "");
 }
 
 function cycleMessage(): string | null {
@@ -170,7 +179,7 @@ describe("Randomization tab", () => {
 
     const tabButton = document.getElementById("panel-tab-randomization")!;
     expect(tabButton.title).toBe("Randomization");
-    expect(tab().querySelector("h2")!.textContent).toBe("Randomization");
+    expect(tab().querySelector("h2")!.textContent).toBe("Preset: Default");
     expect(checkbox("Shuffle").checked).toBe(true);
     expect(new Set([...windowSelect().options].map((option) => option.textContent))).toEqual(new Set(["1 day", "7 days", "30 days", "90 days", "Until everything has played"]));
     expect(windowSelect().value).toBe("30");
@@ -181,10 +190,10 @@ describe("Randomization tab", () => {
     expect([radio("All tags").checked, radio("By category").checked]).toEqual([true, false]);
     expect(document.getElementById("randomization-categories")!.hidden).toBe(true);
     expect(["Less played", "Newly added", "Newly created", "Higher rated"].map((label) => checkbox(label).checked)).toEqual([false, false, false, false]);
-    expect(within(tab()).getByText("Options apply at once and are kept on this device.")).toBeTruthy();
+    expect(within(tab()).getByText("Apply saves these options in this profile, and random picks use them from then on.")).toBeTruthy();
   });
 
-  it("applies each option at once, sends the options with each pick, names them on the Random line, and keeps them after a page refresh", async () => {
+  it("applies the options together, then sends them with each pick, names them on the Random line, and keeps them after a page refresh", async () => {
     const server = serverPicking();
     const page = await mount(server);
     await openTab();
@@ -211,6 +220,17 @@ describe("Randomization tab", () => {
       favorNewlyCreated: false,
       favorHigherRated: true
     };
+    // Until Apply, picks, the Random line, and the cycle use the options the profile has.
+    const reads = cycleReads(server).length;
+    await pickRandom(server);
+    expect([picks(server).at(-1)!.body.options, randomLine(), cycleReads(server).length]).toEqual([
+      DEFAULT_REQUEST_OPTIONS,
+      "Random: Shuffle · Spread by folder",
+      reads
+    ]);
+
+    await apply();
+    expect([popupsShown(), cycleReads(server).at(-1)!.body.options, cycleReads(server).length]).toEqual([["Randomization options applied."], sent, reads + 1]);
     await pickRandom(server);
     expect(picks(server).at(-1)!.body.options).toEqual(sent);
     expect(randomLine()).toBe("Random: Spread by Places · Favor less played and higher rated");
@@ -229,7 +249,7 @@ describe("Randomization tab", () => {
     expect(picks(again).at(-1)!.body.options).toEqual(sent);
   });
 
-  it("sends the defaults, and writes nothing on this device until an option changes", async () => {
+  it("sends the defaults, and keeps an option in the profile once Apply saves it, and nothing on this device", async () => {
     const server = serverPicking();
     await mount(server);
     const before = deviceKeys();
@@ -238,8 +258,13 @@ describe("Randomization tab", () => {
     expect(picks(server)[0]!.body.options).toEqual(DEFAULT_REQUEST_OPTIONS);
     expect(deviceKeys()).toEqual([...before, "rr_device.panel.open", "rr_device.panel.tab"].sort());
 
+    expect(keptState().randomization.values).toEqual({});
+
     await click(checkbox("Newly added"));
-    expect(JSON.parse(localStorage.getItem("rr_device.randomization.options")!)).toMatchObject({ favorNewlyAdded: true });
+    expect(keptState().randomization.values).toEqual({});
+    await apply();
+    expect(keptState().randomization.values).toEqual({ favorNewlyAdded: true });
+    expect(deviceKeys()).toEqual([...before, "rr_device.notifications.recent", "rr_device.panel.open", "rr_device.panel.tab"].sort());
   });
 });
 
@@ -251,16 +276,15 @@ describe("cycle card", () => {
     await openTab();
 
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "1,234", "Eligible now": "49,402", Remaining: "48,168" }));
-    expect(cycleHints()).toEqual(["On this device. A server restart starts a new cycle."]);
     expect(cycleReads(server)).toHaveLength(1);
-    expect(cycleReads(server)[0]!.body).toMatchObject({ clientId: expect.any(String), filterState: expect.any(Object), options: DEFAULT_REQUEST_OPTIONS });
+    expect(cycleReads(server)[0]!.body).toMatchObject({ profileId: "default", filterState: expect.any(Object), options: DEFAULT_REQUEST_OPTIONS });
 
     await click(document.getElementById("panel-tab-settings")!);
     await openTab();
     expect(cycleReads(server)).toHaveLength(2);
   });
 
-  it("follows each pick's answer, says while Shuffle is off that files can repeat, and reads the cycle again when Remember plays for changes", async () => {
+  it("follows each pick's answer, and reads the cycle again once Apply saves a change", async () => {
     const server = serverPicking({ picked: 5, eligible: 10, remaining: 5 });
     await mount(server);
     await openTab();
@@ -270,15 +294,93 @@ describe("cycle card", () => {
     expect(cards()).toEqual({ "Picked this cycle": "5", "Eligible now": "10", Remaining: "5" });
     expect(cycleReads(server)).toHaveLength(1);
 
-    await click(checkbox("Shuffle"));
-    expect(cycleHints()).toEqual(["On this device. A server restart starts a new cycle.", "Shuffle is off, so files can repeat."]);
-    expect(cycleReads(server)).toHaveLength(1);
-
     server.on("POST", "/api/random/cycle", () => json({ picked: 2, eligible: 10, remaining: 8 }));
+    await click(checkbox("Shuffle"));
     fireEvent.change(windowSelect(), { target: { value: "1" } });
+    await settle();
+    expect([cards()["Picked this cycle"], cycleReads(server).length]).toEqual(["5", 1]);
+    await apply();
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "10", Remaining: "8" }));
     expect(cycleReads(server)).toHaveLength(2);
     expect(cycleReads(server)[1]!.body.options).toMatchObject({ shuffle: false, rememberPlaysForDays: 1 });
+  });
+
+  it("reads the cycle again when any device on the profile picks or resets, once for a burst, and not for another profile or a hidden tab", async () => {
+    const server = serverPicking();
+    const page = await mount(server);
+    await openTab();
+    await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "0", "Eligible now": "0", Remaining: "0" }));
+
+    server.on("POST", "/api/random/cycle", () => json({ picked: 7, eligible: 10, remaining: 3 }));
+    page.stream().emit("randomCycleChanged", 1, { profileId: "default" });
+    page.stream().emit("randomCycleChanged", 2, { profileId: "default" });
+    await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "7", "Eligible now": "10", Remaining: "3" }));
+    expect(cycleReads(server)).toHaveLength(2);
+
+    const gathered = () => new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS + 50));
+    page.stream().emit("randomCycleChanged", 3, { profileId: "travel" });
+    await gathered();
+    expect(cycleReads(server)).toHaveLength(2);
+
+    await click(document.getElementById("panel-tab-settings")!);
+    page.stream().emit("randomCycleChanged", 4, { profileId: "default" });
+    await gathered();
+    expect(cycleReads(server)).toHaveLength(2);
+  });
+
+  it("starts over with a profile switch, and drops the numbers asked for the profile before, the tab hidden or not", async () => {
+    const server = serverPicking();
+    server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE])));
+    const answers: ((response: Response) => void)[] = [];
+    server.on("POST", "/api/random/cycle", () => new Promise<Response>((resolve) => answers.push(resolve)));
+    const switchTo = async (name: string) => {
+      await click(document.getElementById("profile-btn")!);
+      await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
+    };
+    await mount(server);
+    await openTab();
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    // Hidden, the tab reads nothing for the profile it switches to.
+    await click(document.getElementById("panel-tab-settings")!);
+    await switchTo("Travel");
+    answers[0]!(json({ picked: 9, eligible: 10, remaining: 1 }));
+    await settle();
+    await openTab();
+    expect(cards()).toEqual({});
+    expect(answers).toHaveLength(2);
+
+    await switchTo("Main");
+    expect(answers).toHaveLength(3);
+    answers[2]!(json({ picked: 2, eligible: 5, remaining: 3 }));
+    await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" }));
+    answers[1]!(json({ picked: 9, eligible: 10, remaining: 1 }));
+    await settle();
+    expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" });
+
+    // The numbers shown are Main's, so they go with the switch, before Travel's come.
+    await switchTo("Travel");
+    expect(cards()).toEqual({});
+  });
+
+  it("drops a pick's numbers that answer after a profile switch", async () => {
+    const server = serverPicking();
+    server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE])));
+    server.on("POST", "/api/random/cycle", () => json({ picked: 2, eligible: 5, remaining: 3 }));
+    let answerPick!: (response: Response) => void;
+    server.on("POST", "/api/random", () => new Promise<Response>((resolve) => (answerPick = resolve)));
+    await mount(server);
+    await openTab();
+    await click(screen.getByRole("button", { name: "Random" }));
+    await waitFor(() => expect(picks(server)).toHaveLength(1));
+
+    await click(document.getElementById("profile-btn")!);
+    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Travel"))!);
+    await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" }));
+
+    answerPick(json({ item: null, cycle: { picked: 9, eligible: 10, remaining: 1 } }));
+    await settle();
+    expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" });
   });
 
   it("is open by default, and keeps on this device whether it is open", async () => {
@@ -339,29 +441,23 @@ describe("cycle card", () => {
   });
 
   it("shows the server's message while it fails the compatibility check or runs without a library, reads nothing, and Reset now says why it can't reset", async () => {
-    const incompatible = new FakeServer();
-    incompatible.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, minimumCompatibleApiVersion: "3" }));
-    const page = mountPage({ server: incompatible });
-    await waitFor(() => expect(incompatible.requests("GET", "/api/version")).toHaveLength(1));
-    await settle();
+    const server = serverPicking();
+    const { store } = await mountWithServices(server);
+    store.compatibilityMessage.value = "Server requires client API version 3 or newer.";
+    store.compatibilityBlocked.value = true;
     await openTab();
-    await waitFor(() => expect(cycleMessage()).toBe("Server requires client API version 3 or newer."));
+    expect(cycleMessage()).toBe("Server requires client API version 3 or newer.");
     expect([resetButton().disabled, resetButton().title]).toEqual([true, "Cannot reset: server compatibility check failed."]);
-    expect(cycleReads(incompatible)).toHaveLength(0);
-    page.unmount();
 
-    const message = "The catalog was saved by a newer version of ReelRoulette and was left unchanged.";
-    const noLibrary = new FakeServer();
-    noLibrary.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: message }));
-    mountPage({ server: noLibrary });
-    await waitFor(() => expect(noLibrary.requests("GET", "/api/version")).toHaveLength(1));
+    store.compatibilityBlocked.value = false;
+    store.libraryState.value = "newer";
+    store.libraryMessage.value = "The catalog was saved by a newer version.";
     await settle();
-    await openTab();
-    await waitFor(() => expect(cycleMessage()).toBe(`Running without a library. ${message}`));
+    expect(cycleMessage()).toBe("Running without a library. The catalog was saved by a newer version.");
     expect([resetButton().disabled, resetButton().title]).toEqual([true, "Cannot reset: the server is running without a library."]);
     await click(resetButton());
-    expect(noLibrary.requests("POST", "/api/random/reset")).toHaveLength(0);
-    expect(cycleReads(noLibrary)).toHaveLength(0);
+    expect(server.requests("POST", "/api/random/reset")).toHaveLength(0);
+    expect(cycleReads(server)).toHaveLength(0);
   });
 
   it("reads the cycle once the server opens its library while the tab shows", async () => {
@@ -374,7 +470,7 @@ describe("cycle card", () => {
     await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
     await settle();
     await openTab();
-    await waitFor(() => expect(cycleMessage()).toBe(`Running without a library. ${message}`));
+    await waitFor(() => expect(tab().querySelector("#randomization-body")!.textContent).toBe(`Running without a library. ${message}`));
     expect(cycleReads(server)).toHaveLength(0);
 
     // The server opens its library; the event stream opening has the page check again.
@@ -399,17 +495,21 @@ describe("cycle card", () => {
 });
 
 describe("Reset now", () => {
-  it("clears this device's memory at once, says so in a popup, and reads the cycle again", async () => {
+  it("starts the active profile's cycle over at once, keeping the tab's unsaved changes, says so in a popup, and reads it again", async () => {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: "travel", name: "Travel" }));
     const server = serverPicking();
-    const page = await mount(server);
+    server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE])));
+    await mount(server);
     await openTab();
     await waitFor(() => expect(cycleReads(server)).toHaveLength(1));
+    await click(checkbox("Newly added"));
 
     await click(resetButton());
     await waitFor(() => expect(popupsShown()).toEqual(["Shuffle memory cleared."]));
-    expect(server.requests("POST", "/api/random/reset").map((call) => call.body)).toEqual([{ clientId: page.clientId() }]);
+    expect(server.requests("POST", "/api/random/reset").map((call) => call.body)).toEqual([{ profileId: "travel" }]);
     expect(openNotices()).toEqual([]);
     await waitFor(() => expect(cycleReads(server)).toHaveLength(2));
+    expect([checkbox("Newly added").checked, applyButton().disabled, keptState("travel").randomization.values]).toEqual([true, false, {}]);
   });
 
   it("says what failed when the reset does", async () => {
@@ -451,7 +551,13 @@ describe("Spread by tags", () => {
     await waitFor(() => expect(categoryLabels()).toEqual(["People", "Places"]));
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
 
+    await click(categoryBox("Places"));
     await click(categoryBox("People"));
+    // One order however they were chosen, so presets can compare the options.
+    await apply();
+    expect(keptState().randomization.values.spreadCategoryIds).toEqual(["people", "places"]);
+    await click(categoryBox("Places"));
+    await apply();
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and People");
     const renamed = { ...CATALOG, categories: CATALOG.categories.map((category) => (category.id === "people" ? { ...category, name: "Friends" } : category)) };
     page.stream().emit("tagCatalogChanged", 1, renamed);
@@ -463,10 +569,9 @@ describe("Spread by tags", () => {
 
   it("leaves out of the list and the Random line the categories the active profile hides, and those whose tags it hides", async () => {
     localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: TRAVEL_PROFILE.id, name: TRAVEL_PROFILE.name }));
-    localStorage.setItem(
-      "rr_device.randomization.options",
-      JSON.stringify({ spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["people", "places"] })
-    );
+    for (const profile of [TRAVEL_PROFILE, MAIN_PROFILE]) {
+      keepRandomOptions({ spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["people", "places"] }, profile.id);
+    }
     const server = serverPicking();
     server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenCategoryIds: ["people"] }])));
     const page = await mount(server);
@@ -483,7 +588,7 @@ describe("Spread by tags", () => {
 
     await click(document.getElementById("profile-btn")!);
     await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Main"))!);
-    expect(categoryLabels()).toEqual(["People", "Places"]);
+    await waitFor(() => expect(categoryLabels()).toEqual(["People", "Places"]));
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder, People, and Places");
   });
 

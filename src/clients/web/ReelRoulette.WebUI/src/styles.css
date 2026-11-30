@@ -20,9 +20,8 @@
   --time-display-fg: #ffffff;
   --control-drop-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
   --transport-cluster-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
-  /* The field validation pattern's icon, a setting's saved check, and the tooltip. */
+  /* The field validation pattern's icon and tooltip. */
   --error: #ff5a52;
-  --success: #22ef7f;
   --tip-bg: #f1f1f1;
   --tip-fg: #141414;
   /* The in-app dialog and its controls. */
@@ -65,7 +64,6 @@ html.theme-light {
   --control-drop-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
   --transport-cluster-shadow: 0 3px 12px rgba(0, 0, 0, 0.22);
   --error: #c4291f;
-  --success: #1a7f43;
   --tip-bg: #1f2329;
   --tip-fg: #ffffff;
   --surface-raised: #ffffff;
@@ -254,21 +252,9 @@ input, progress, meter { accent-color: var(--huggins-orange); }
 .shows-problem > .unsaved-dot {
   background: var(--error);
 }
-/* A setting's field that has just saved a new value shows a green check in the red icon's place. */
-.vfield-saved {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 24px;
-  color: var(--success);
-  pointer-events: none;
-}
-/* The pattern's red icons and a held action's red dot, its tooltip, and a setting's saved check fade in as they show,
-   and fade out, still rendered, as they go (`useFadeOut`); a fade out takes over from a fade in that hasn't finished.
+/* The pattern's red icons and a held action's red dot, and its tooltip fade in as they show, and fade out, still rendered, as they go (`useFadeOut`); a fade out takes over from a fade in that hasn't finished.
    With reduced motion they show and hide at once. */
 .vfield-icon,
-.vfield-saved,
 .btn-problem,
 .held-dot,
 .section-problem,
@@ -277,7 +263,6 @@ input, progress, meter { accent-color: var(--huggins-orange); }
   transition: opacity 250ms ease;
 }
 .vfield-icon.is-fading-out,
-.vfield-saved.is-fading-out,
 .btn-problem.is-fading-out,
 .held-dot.is-fading-out,
 .section-problem.is-fading-out,
@@ -291,7 +276,6 @@ input, progress, meter { accent-color: var(--huggins-orange); }
 }
 @media (prefers-reduced-motion: reduce) {
   .vfield-icon,
-  .vfield-saved,
   .btn-problem,
   .held-dot,
   .section-problem,
@@ -567,16 +551,13 @@ body {
 #app > header.top-bar {
   flex-shrink: 0;
 }
-/* The stage: the player, the handle, and the panel side by side, the panel on the right or the left. */
+/* The stage: the player, the handle, and the panel side by side, the panel on the right. */
 .fullscreen-stage {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: row;
   position: relative;
-}
-.fullscreen-stage[data-side="left"] {
-  flex-direction: row-reverse;
 }
 /* In fullscreen and pseudo-fullscreen the stage keeps clear of the safe-area insets, which fullscreen on a phone with
    `viewport-fit=cover` can reach into. */
@@ -719,7 +700,8 @@ body {
   text-align: left;
   cursor: pointer;
 }
-@media (hover: hover) { .profile-choose:hover { background: rgba(127, 127, 127, 0.12); } }
+.profile-choose:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
+@media (hover: hover) { .profile-choose:hover:not(:disabled) { background: rgba(127, 127, 127, 0.12); } }
 .profile-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-row.is-active .profile-name { font-weight: 700; }
 .profile-check { font-size: 22px; color: var(--huggins-orange); }
@@ -759,7 +741,7 @@ body {
 .profile-sources .setting-sub { margin: 0 0 0 26px; gap: 0; }
 .profile-sources label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .profile-sources:disabled label { opacity: var(--disabled-opacity); }
-/* Tags: each category, its tags greyed while it is off, and Presets: one checkbox each. */
+/* Tags: each category, its tags greyed while it is off, and Presets: one checkbox each, under its kind's heading. */
 /* A category's name, then its own Select all and Select none for its tags, a check and an X. */
 .profile-tag-head { display: flex; align-items: center; gap: 4px; }
 .profile-tag-head > label { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin-right: 4px; font-weight: 600; }
@@ -878,12 +860,10 @@ html.theme-light .ambient canvas {
   filter: drop-shadow(var(--control-drop-shadow));
 }
 /* The bell sits at the top left, so it can be reached in fullscreen and on a phone on its side, and it hides with the
-   other controls. The panel button sits on the panel's side: at the top right, left of the rating's star, or just
-   right of the bell while the panel is on the left. */
+   other controls. The panel button sits on the panel's side, at the top right, left of the rating's star. */
 #notify-btn.overlay-corner-btn { left: 12px; }
 #notify-btn .notify-badge, #rating-btn .rating-badge { box-shadow: 0 0 0 2px #000; }
 #panel-btn.overlay-corner-btn { right: 168px; }
-.fullscreen-stage[data-side="left"] #panel-btn.overlay-corner-btn { right: auto; left: 64px; }
 #rating-btn.overlay-corner-btn { right: 116px; }
 #favorite-btn.overlay-corner-btn { right: 64px; }
 #blacklist-btn.overlay-corner-btn { right: 12px; }
@@ -1107,8 +1087,7 @@ html.theme-light .ambient canvas {
 #time-display { font-size: 0.9rem; white-space: nowrap; color: var(--time-display-fg); font-variant-numeric: tabular-nums; }
 /* The player's indicator: one lasting state at a time, such as Reconnecting…, at the top center, a pill shown only
    while a state does, which doesn't catch clicks except while it shows the update notice. At the top, centered, it stays clear of the corner buttons on both
-   sides, which take the last 212 px at the right, or 160 px while the panel is on the left, and a long state ends in
-   an ellipsis instead. On a narrow player it sits below the corner buttons. A library refresh's progress shows only
+   sides, which take the last 212 px at the right, and a long state ends in an ellipsis instead. On a narrow player it sits below the corner buttons. A library refresh's progress shows only
    while the player's controls do. */
 .player-indicator {
   position: absolute;
@@ -1138,9 +1117,7 @@ html.theme-light .ambient canvas {
 .player-indicator.is-warning .material-symbol-icon { color: var(--huggins-orange); }
 .player-indicator.takes-tap { pointer-events: auto; cursor: pointer; }
 .media-container:not(.controls-visible) .player-indicator.follows-controls { opacity: 0; }
-.fullscreen-stage[data-side="left"] .player-indicator { max-width: calc(100% - 336px); }
-/* A player narrower than 600 px, which the page measures and marks on the player column. After the panel's side, which
-   is as specific, so the narrow player's width wins. */
+/* A player narrower than 600 px, which the page measures and marks on the player column. */
 .player-col.is-narrow .player-indicator { top: 64px; max-width: calc(100% - 24px); }
 /* What the Developer section shows over the app, in the developer style. */
 .dev-note { border: 1px dashed var(--dev); background: var(--dev-bg); color: var(--page-fg); }
@@ -1389,14 +1366,12 @@ html.theme-light .ambient canvas {
    indicator. */
 .fullscreen-stage:not(.covers-player) .media-container.controls-visible ~ .toasts[data-pos^="bottom"] { bottom: 112px; }
 .player-col.is-narrow .toasts[data-pos^="top"] { top: 104px; }
-/* The Library, Filter, Tags, Stats, and Settings tabs: a head with the heading and a body that scrolls, with icon
-   buttons in the head and a footer in the Filter and Tags tabs. The Randomization tab is laid out as the Settings tab
-   is. */
+/* The panel's tabs: a head with the heading and a body that scrolls. The Filter, Randomization, and Settings tabs share
+   theirs (`PresetTab`), with their sections as text tabs under the head, and a footer, which the Tags tab has too. */
 .library-overlay,
-.filter-dialog,
+.preset-tab,
 .tag-editor,
-.stats-tab,
-.settings-tab {
+.stats-tab {
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -1406,10 +1381,9 @@ html.theme-light .ambient canvas {
   gap: 10px;
 }
 .library-overlay-header,
-.filter-dialog-header,
+.preset-tab-header,
 .tag-editor-header,
-.stats-tab-header,
-.settings-tab-header {
+.stats-tab-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1417,10 +1391,9 @@ html.theme-light .ambient canvas {
   flex: 0 0 auto;
 }
 .library-overlay-header h2,
-.filter-dialog-header h2,
+.preset-tab-header h2,
 .tag-editor-header h2,
-.stats-tab-header h2,
-.settings-tab-header h2 {
+.stats-tab-header h2 {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
@@ -1693,15 +1666,18 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .icon-btn-on-color { color: #fff; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); }
 .icon-btn-on-color.is-selected { color: var(--huggins-orange); }
 
-/* The Filter tab's sections are text tabs, as the profile dialog's pages are. Without a border to cover, a text tab's
+/* A tab's sections are text tabs, as the profile dialog's pages are. Without a border to cover, a text tab's
    badge needs no disc. */
-.filter-dialog-tabstrip { display: flex; gap: 4px; flex: 0 0 auto; }
+.preset-tab-sections { display: flex; gap: 4px; flex: 0 0 auto; }
 .text-tab .section-problem {
   top: 2px;
   right: -6px;
   background: none;
 }
-.filter-dialog-body {
+/* The Settings and Randomization tabs' sections each have a body of their own, so each keeps its place. */
+.settings-body[hidden],
+.preset-tab-body[hidden] { display: none; }
+.preset-tab-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -1744,11 +1720,11 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .new-preset-field { flex: 1 1 180px; }
 /* Its icon buttons, as the Tags tab's: Apply turns orange and shows the unsaved-changes dot while there are changes.
    Its gap is the Tags tab footer's, so Discard changes and Apply sit where its Discard changes and Save do. */
-.filter-dialog-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: 0 0 auto; }
-.filter-preset-list { border: 1px solid var(--panel-border); border-radius: 8px; padding: 4px 8px 4px 4px; }
-.filter-preset-row { display: flex; align-items: center; gap: 2px; padding: 2px 0; border-bottom: 1px solid var(--surface-border); background: var(--surface); }
-.filter-preset-row:last-child { border-bottom: 0; }
-.filter-preset-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset-tab-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: 0 0 auto; }
+.preset-list { border: 1px solid var(--panel-border); border-radius: 8px; padding: 4px 8px 4px 4px; }
+.preset-row { display: flex; align-items: center; gap: 2px; padding: 2px 0; border-bottom: 1px solid var(--surface-border); background: var(--surface); }
+.preset-row:last-child { border-bottom: 0; }
+.preset-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Reordering: a row moves only by its handle, so a drag anywhere else on it still scrolls on a touch screen. */
 .drag-handle {
@@ -1775,13 +1751,13 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .drag-handle:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; color: var(--muted-fg); }
 .is-dragging .drag-handle { cursor: grabbing; color: var(--huggins-orange); }
 .tag-category.is-dragging,
-.filter-preset-row.is-dragging {
+.preset-row.is-dragging {
   position: relative;
   z-index: 5;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .tag-category.is-dragging { border-radius: 6px; }
-.filter-preset-row.is-dragging { background: var(--surface-raised); border-radius: 6px; }
+.preset-row.is-dragging { background: var(--surface-raised); border-radius: 6px; }
 /* A dragged category hides its tags until it is dropped, so only its header moves, however many tags it has. */
 .tag-category.is-dragging .tag-grid { display: none; }
 body.sorting,
@@ -2571,25 +2547,22 @@ body.short-screen .panel-tab[aria-selected="true"]::after {
   bottom: -3px;
 }
 body.short-screen .library-overlay,
-body.short-screen .filter-dialog,
+body.short-screen .preset-tab,
 body.short-screen .tag-editor,
-body.short-screen .stats-tab,
-body.short-screen .settings-tab {
+body.short-screen .stats-tab {
   padding: 6px 10px;
   gap: 6px;
 }
 body.short-screen .library-overlay-header,
-body.short-screen .filter-dialog-header,
+body.short-screen .preset-tab-header,
 body.short-screen .tag-editor-header,
-body.short-screen .stats-tab-header,
-body.short-screen .settings-tab-header {
+body.short-screen .stats-tab-header {
   min-height: 36px;
 }
 body.short-screen .library-overlay-header h2,
-body.short-screen .filter-dialog-header h2,
+body.short-screen .preset-tab-header h2,
 body.short-screen .tag-editor-header h2,
-body.short-screen .stats-tab-header h2,
-body.short-screen .settings-tab-header h2 {
+body.short-screen .stats-tab-header h2 {
   font-size: 1rem;
 }
 body.short-screen .btn,

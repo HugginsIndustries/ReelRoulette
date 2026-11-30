@@ -10,8 +10,6 @@ import {
   type AmbientCanvas,
   type AmbientTuning
 } from "../playback/ambient";
-import { createDeviceStore } from "../state/deviceStore";
-import { memoryStorage } from "./memoryStorage";
 
 /** One thing a canvas was asked to do, with the opacity it was drawn at. */
 interface CanvasCall {
@@ -139,7 +137,7 @@ afterEach(() => {
 
 describe("ambient mode's settings", () => {
   it("start at their defaults, with each one's range and step as its slider offers it", () => {
-    expect(readAmbientTuning(createDeviceStore(memoryStorage()))).toEqual({ rate: 1, fade: 2, blur: 64, dark: 50, light: 75, saturation: 100 });
+    expect(readAmbientTuning(undefined)).toEqual({ rate: 1, fade: 2, blur: 64, dark: 50, light: 75, saturation: 100 });
     expect(AMBIENT_SETTINGS.map((setting) => [setting, AMBIENT_RANGES[setting]])).toEqual([
       ["rate", { min: 0.25, max: 4, step: 0.25 }],
       ["fade", { min: 0.25, max: 4, step: 0.25 }],
@@ -150,17 +148,14 @@ describe("ambient mode's settings", () => {
     ]);
   });
 
-  it("are read as this device keeps them, each one outside its range or not a number at its default", () => {
+  it("are read as the profile keeps them, each one outside its range or not a number at its default", () => {
     const kept = { rate: 0.25, fade: 4, blur: 10, dark: 0, light: 100, saturation: 200 };
-    const device = createDeviceStore(memoryStorage({ "rr_device.appearance.ambientSettings": JSON.stringify(kept) }));
-    expect(readAmbientTuning(device)).toEqual(kept);
+    expect(readAmbientTuning(kept)).toEqual(kept);
 
     const mixed = { rate: 5, fade: "3", blur: 40, dark: -1, light: 60, saturation: null };
-    const mixedDevice = createDeviceStore(memoryStorage({ "rr_device.appearance.ambientSettings": JSON.stringify(mixed) }));
-    expect(readAmbientTuning(mixedDevice)).toEqual({ ...DEFAULT_AMBIENT_TUNING, blur: 40, light: 60 });
+    expect(readAmbientTuning(mixed)).toEqual({ ...DEFAULT_AMBIENT_TUNING, blur: 40, light: 60 });
 
-    const unreadable = createDeviceStore(memoryStorage({ "rr_device.appearance.ambientSettings": "[1, 2]" }));
-    expect(readAmbientTuning(unreadable)).toEqual(DEFAULT_AMBIENT_TUNING);
+    expect(readAmbientTuning([1, 2])).toEqual(DEFAULT_AMBIENT_TUNING);
   });
 
   it("show their values with their units", () => {

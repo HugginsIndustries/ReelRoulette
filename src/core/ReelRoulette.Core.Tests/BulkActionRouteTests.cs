@@ -737,7 +737,7 @@ public sealed class BulkActionRouteTests : IDisposable
         var ids = SeedItems(1001, tags: ["Night"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Night", NewName = "Evening" }, state, CreateOperations(), CreateProfiles(state));
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Night", NewName = "Evening" }, state, new LibraryPresetService(state), CreateOperations(), CreateProfiles(state));
 
         var renamed = SingleItemTagsChanged(state);
         Assert.Equal(ids, renamed.ResolvedItemIds);
@@ -750,7 +750,7 @@ public sealed class BulkActionRouteTests : IDisposable
         var ids = SeedItems(1001, tags: ["Night"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Night" }, state, CreateOperations(), CreateProfiles(state));
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Night" }, state, new LibraryPresetService(state), CreateOperations(), CreateProfiles(state));
 
         var deleted = SingleItemTagsChanged(state);
         Assert.Equal(ids, deleted.ResolvedItemIds);

@@ -92,7 +92,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On a phone and an iPad, popups, the bell, and its list show and work in the browser, in fullscreen, and on a phone on its side.
 - [ ] On a desktop browser and a phone, and as an installed app, every remembered setting is kept after a refresh and a browser restart, and the library search starts empty.
 - [ ] As an installed app on iOS and Android, in the light and the dark theme, the status bar's text reads against the page.
-- [ ] On a phone and an iPad, the field validation pattern's red icons, its tooltip, and a setting's saved check fade in and out, and with Reduce Motion on they show and hide at once.
+- [ ] On a phone and an iPad, the field validation pattern's red icons and its tooltip fade in and out, and with Reduce Motion on they show and hide at once.
 - [ ] On a phone and an iPad, the sample popup shows at each of the six positions, clear of the player's controls and the indicator.
 - [ ] While the loudness rescan runs, a video from the NAS plays on the iPad without stalling, and starts and seeks without a noticeable wait.
 - [ ] After the loudness rescan, the Stats tab shows a peak for a video with audio.
@@ -154,6 +154,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On the Linux desktop, saving admin's Web access card keeps the server's other settings, and they are still there after the server restarts.
 - [ ] Export the library from the admin section and import it into a fresh server, on Linux and Windows.
 - [ ] In Firefox on the Linux desktop, after an import, restore the backup listed first in the Backups card as "(before import)", and the library is back as it was.
+- [ ] On the desktop and the phone, set different settings, randomization options, and filters in two profiles, and check that switching profiles and reloading on the other device show each profile's own, and that the shuffle cycle carries on after a server restart.
 
 ## Release Flow
 

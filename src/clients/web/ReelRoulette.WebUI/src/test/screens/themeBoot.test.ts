@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyTheme, isThemeChoice, resolveTheme, THEME_META } from "../../settings/theme";
+import { applyTheme, isThemeChoice, resolveTheme, STARTUP_THEME_KEY, THEME_META } from "../../settings/theme";
 import { resetPage, stubColorScheme } from "./pageHarness";
 
-const INDEX_HTML = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../index.html"), "utf8");
+const WEBUI = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const INDEX_HTML = readFileSync(resolve(WEBUI, "index.html"), "utf8");
+const RECOVERY_HTML = readFileSync(resolve(WEBUI, "../../../core/ReelRoulette.ServerApp/Hosting/RecoveryPage.html"), "utf8");
 
 /** `index.html`'s inline boot script, the one `<script>` without a `src` or a type. */
 const BOOT_SCRIPT = (() => {
@@ -65,7 +67,7 @@ describe("index.html's theme boot script", () => {
     for (const systemDark of [false, true]) {
       it(`applies the theme src/settings/theme.ts would, with ${stored ?? "nothing"} kept and a ${systemDark ? "dark" : "light"} system`, () => {
         if (stored !== null) {
-          localStorage.setItem("rr_device.appearance.theme", stored);
+          localStorage.setItem(`rr_device.${STARTUP_THEME_KEY}`, stored);
         }
         stubColorScheme(systemDark);
         new Function(BOOT_SCRIPT)();
@@ -94,5 +96,14 @@ describe("index.html's theme boot script", () => {
     stubColorScheme(false);
     new Function(BOOT_SCRIPT)();
     expect(pageTheme()).toEqual({ classes: ["theme-light"], color: THEME_META.light.color, statusBar: THEME_META.light.statusBarStyle });
+  });
+});
+
+describe("the recovery page's theme script", () => {
+  it.each(["dark", "light"] as const)("applies the same startup theme, %s, over the system's", (theme) => {
+    localStorage.setItem(`rr_device.${STARTUP_THEME_KEY}`, JSON.stringify(theme));
+    stubColorScheme(theme === "light");
+    new Function(/<script>([\s\S]*?)<\/script>/.exec(RECOVERY_HTML)![1]!)();
+    expect(pageTheme()).toMatchObject({ classes: [`theme-${theme}`], color: THEME_META[theme].color });
   });
 });

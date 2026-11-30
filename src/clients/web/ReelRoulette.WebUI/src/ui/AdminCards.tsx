@@ -582,9 +582,9 @@ export function TestingCard({ cardRef, resizable = false }: { cardRef: CardRef; 
 // ---- Connected clients and API events ----
 
 export function ClientsCard() {
-  const { admin, copyText } = useApp();
+  const { admin, settings, copyText } = useApp();
   const connected = admin.data.value.status?.connectedClients ?? null;
-  const rows = connected ? clientRows(connected.activeSseClients ?? [], Date.now()) : [];
+  const rows = connected ? clientRows(connected.activeSseClients ?? [], Date.now(), settings.showSeconds.value) : [];
   const copy = useRef<HTMLButtonElement>(null);
   const counts: Array<[string, number]> = [
     ["API sessions", connected?.apiPairedSessions ?? 0],

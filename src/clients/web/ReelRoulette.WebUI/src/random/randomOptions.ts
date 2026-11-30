@@ -14,9 +14,9 @@ export type RememberPlaysFor = RandomPickOptionsRequest["rememberPlaysForDays"];
 export type TagSpread = "allTags" | "byCategory";
 
 /**
- * The Randomization tab's options, which this device keeps and sends with each random pick. Spread by tags keeps its
- * choice of All tags or By category, and the chosen categories by id, while it is off, so turning it on again brings
- * them back.
+ * The Randomization tab's options, which the profile keeps and the page sends with each random pick. Spread by tags
+ * keeps its choice of All tags or By category, and the chosen categories by id, while it is off, so turning it on again
+ * brings them back.
  */
 export interface RandomOptions {
   shuffle: boolean;
@@ -56,7 +56,7 @@ export const REMEMBER_PLAYS_FOR: readonly { value: RememberPlaysFor; label: stri
 
 const FLAGS = ["shuffle", "spreadByFolder", "spreadByTags", "favorLessPlayed", "favorNewlyAdded", "favorNewlyCreated", "favorHigherRated"] as const;
 
-/** The options as this device kept them, each one missing or not valid read as its default. */
+/** The options as the profile keeps them, each one missing or not valid read as its default. */
 export function readRandomOptions(saved: unknown): RandomOptions {
   const record = isRecord(saved) ? saved : {};
   const options: RandomOptions = { ...DEFAULT_RANDOM_OPTIONS };

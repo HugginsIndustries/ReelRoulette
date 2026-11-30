@@ -18,17 +18,10 @@ export function memoryStorage(initial: Record<string, string> | Map<string, stri
   return {
     values,
     writtenKeys,
-    get length() {
-      return values.size;
-    },
-    key: (index) => [...values.keys()][index] ?? null,
     getItem: (key) => values.get(key) ?? null,
     setItem(key, value) {
       writtenKeys.push(key);
       values.set(key, value);
-    },
-    removeItem(key) {
-      values.delete(key);
     }
   };
 }

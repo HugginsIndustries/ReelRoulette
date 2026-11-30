@@ -1,7 +1,9 @@
 import { compareTagNames } from "../library/tagNameOrder";
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
+import { DEFAULT_PRESET_NAME, newPresetNameProblem, type PresetShown } from "../presets/presetNames";
 import { categoriesWithTags } from "../tags/tagEditorModel";
-import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
+import { namesEqualIgnoringCase } from "../text/names";
+import type { FieldProblem } from "../validation/fieldValidation";
 import {
   DATE_RANGE_PRESETS,
   EARLIEST_DAY,
@@ -28,7 +30,6 @@ import {
   type PresetRow,
   type TagMatchMode
 } from "./filterStateModel";
-import type { PresetLoop } from "./presetWrites";
 
 /** The key the Uncategorized row's collapsed state is stored under. */
 export const UNCATEGORIZED_COLLAPSE_KEY = "__filter_uncategorized__";
@@ -165,10 +166,6 @@ export interface FilterTagCategory {
   inUse: number;
   /** One of its tags is included or excluded differently from the applied filter, until Apply. */
   unsaved: boolean;
-}
-
-export function namesEqualIgnoringCase(a: string, b: string): boolean {
-  return String(a || "").toLowerCase() === String(b || "").toLowerCase();
 }
 
 export function containsIgnoringCase(list: readonly string[], value: string): boolean {
@@ -415,17 +412,6 @@ export const DATE_END_PROBLEM = "Choose an end date.";
 export const DATE_ORDER_PROBLEM = "Choose an end date on or after the start date.";
 export const DATE_YEARS_PROBLEM = `Choose a date from ${EARLIEST_DAY.slice(0, 4)} to ${LATEST_DAY.slice(0, 4)}.`;
 
-/** A preset name another preset has, ignoring case. */
-export const PRESET_NAME_PROBLEM = "Use a name no other preset has.";
-
-/** A preset name only a preset the active profile hides has, which the tab doesn't list. */
-export const HIDDEN_PRESET_NAME_PROBLEM = "Use a name no other preset has. A preset this profile hides has it.";
-
-/** Whether the active profile shows a preset, by id. */
-export type PresetShown = (id: string) => boolean;
-
-const everyPresetShown: PresetShown = () => true;
-
 /**
  * Why Add Preset and Update are disabled while the filter is the profile's default one or the built-in one, which no
  * preset may hold.
@@ -443,8 +429,8 @@ export function sharedFilterReason(name: string): string {
  */
 export const HIDDEN_PRESET_FILTER_REASON = "A preset this profile hides already has this filter.";
 
-/** Why Update on None, which writes into the profile's default filter, is disabled while the filter is that one. */
-export const DEFAULT_FILTER_ALREADY_REASON = "This is the default filter already.";
+/** Why Update on Default, which writes into the profile's default filter, is disabled while the filter is that one. */
+export const DEFAULT_FILTER_ALREADY_REASON = `${DEFAULT_PRESET_NAME} already has this filter.`;
 
 /** Favorites only with Blacklisted only matches nothing, since the app never lets an item be both. */
 export const FLAG_MODES_PROBLEM = "Nothing is both a favorite and blacklisted. Use excluded for one of them.";
@@ -492,18 +478,6 @@ function dateRangeProblems(range: DateRangeDraft): { from: FieldProblem | null; 
 }
 
 /**
- * The problem of a name another preset than the one with `ownId` has, ignoring case, or null. Every preset counts, those
- * the active profile hides included, and a name only a hidden one has says so, since the tab doesn't list it.
- */
-function takenPresetNameProblem(name: string, presets: readonly PresetRow[], ownId: string | null, shown: PresetShown): FieldProblem | null {
-  const taken = presets.filter((row) => row.id !== ownId && namesEqualIgnoringCase(row.name, name));
-  if (taken.length === 0) {
-    return null;
-  }
-  return { message: taken.some((row) => shown(row.id)) ? PRESET_NAME_PROBLEM : HIDDEN_PRESET_NAME_PROBLEM };
-}
-
-/**
  * Each field's problem, or null while its value is valid. An empty duration is valid: it means no limit. An empty date
  * of a custom range is flagged. The sources, which the draft's checkboxes follow, say which sources count. The new
  * preset name is checked against every preset, `shown` saying which ones the active profile shows.
@@ -513,9 +487,8 @@ export function filterFieldProblems(
   sources: readonly FilterSource[],
   newPresetName: string,
   presets: readonly PresetRow[],
-  shown: PresetShown = everyPresetShown
+  shown?: PresetShown
 ): Record<FilterField, FieldProblem | null> {
-  const name = newPresetName.trim();
   const bothOnly =
     draft.favoritesOn && draft.favoritesChoice === "only" && draft.blacklistedOn && draft.blacklistedChoice === "only";
   const added = dateRangeProblems(draft.added);
@@ -530,36 +503,7 @@ export function filterFieldProblems(
     addedTo: added.to,
     createdFrom: created.from,
     createdTo: created.to,
-    newPresetName: !name ? EMPTY_FIELD : takenPresetNameProblem(name, presets, null, shown)
-  };
-}
-
-/**
- * The problem of the name typed in Edit Preset for the preset with `id`, or null while it is valid: empty, or another
- * preset's name, ignoring case, a preset the active profile hides included, as `shown` says. The preset's own name is
- * valid, in any case.
- */
-export function editPresetNameProblem(text: string, presets: readonly PresetRow[], id: string, shown: PresetShown = everyPresetShown): FieldProblem | null {
-  const name = text.trim();
-  return name ? takenPresetNameProblem(name, presets, id, shown) : EMPTY_FIELD;
-}
-
-/** Names in quotes, as `"A" and "B"` or `"A", "B", and "C"`. */
-function quotedNames(names: readonly string[]): string {
-  const quoted = names.map((name) => `"${name}"`);
-  return quoted.length <= 2 ? quoted.join(" and ") : `${quoted.slice(0, -1).join(", ")}, and ${quoted.at(-1)}`;
-}
-
-/**
- * Why a loop of presets blocks Apply, naming each preset in it, in the tab's order, and its log line, which leaves
- * their names out.
- */
-export function presetLoopReason(loop: PresetLoop, presets: readonly PresetRow[]): { text: string; logText: string } {
-  const names = loop.ids.map((id) => presets.find((row) => row.id === id)?.name ?? id);
-  const [what, other, finish] = loop.kind === "names" ? ["names", "another name", "rename it"] : ["filters", "another filter", "update it"];
-  return {
-    text: `Presets ${quotedNames(names)} would take each other's ${what}. Apply in two steps: give one of them ${other}, apply, then ${finish}.`,
-    logText: `Presets would take each other's ${what}. Apply in two steps.`
+    newPresetName: newPresetNameProblem(newPresetName, presets, shown)
   };
 }
 

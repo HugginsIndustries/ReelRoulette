@@ -4,8 +4,7 @@ import {
   createFieldReveal,
   createSettingField,
   EMPTY_FIELD,
-  isFlagged,
-  SETTING_SAVED_MS
+  isFlagged
 } from "../validation/fieldValidation";
 
 afterEach(() => {
@@ -65,21 +64,21 @@ describe("field validation", () => {
 });
 
 describe("a setting's field", () => {
-  /** A setting of 1 to 300, kept in `value`, with each save in `saves`. */
+  /** A setting of 1 to 300, in use as `value`, with each one taken in `taken`. */
   function setup() {
-    const kept = { value: 15, saves: [] as string[] };
+    const kept = { value: 15, taken: [] as string[] };
     const field = createSettingField({
-      saved: () => String(kept.value),
+      inUse: () => String(kept.value),
       problemOf: (text) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= 300 ? null : { message: "Use 1 to 300." }),
-      save(text) {
-        kept.saves.push(text);
+      take(text) {
+        kept.taken.push(text);
         kept.value = Number(text.trim());
       }
     });
     return { field, kept };
   }
 
-  it("starts with the value saved, and saves nothing while it is typed, however long typing pauses", () => {
+  it("starts with the value in use, and takes nothing while it is typed, however long typing pauses", () => {
     vi.useFakeTimers();
     const { field, kept } = setup();
     expect([field.text.value, field.problem.value]).toEqual(["15", null]);
@@ -88,9 +87,19 @@ describe("a setting's field", () => {
       field.input(text);
       vi.advanceTimersByTime(10_000);
     }
-    expect([kept.saves, field.text.value]).toEqual([[], "120"]);
+    expect([kept.taken, field.text.value]).toEqual([[], "120"]);
     field.leave();
-    expect(kept.saves).toEqual(["120"]);
+    expect(kept.taken).toEqual(["120"]);
+  });
+
+  it("has a change typed while a valid value other than the one in use is, until it is taken or put back", () => {
+    const { field } = setup();
+    const typed = [field.typed.value];
+    for (const step of [() => field.input("4"), () => field.input(""), () => field.input("42"), () => field.input("15"), () => field.input("42"), () => field.commit(), () => field.input("7"), () => field.show()]) {
+      step();
+      typed.push(field.typed.value);
+    }
+    expect(typed).toEqual([false, true, false, true, false, true, false, true, false]);
   });
 
   it("keeps the value in use when it is cleared, and shows it again once the field is left", () => {
@@ -99,91 +108,47 @@ describe("a setting's field", () => {
     field.input("");
     expect([field.text.value, isFlagged(field.problem.value)]).toEqual(["", true]);
     field.leave();
-    expect([kept.saves, field.text.value, field.problem.value]).toEqual([[], "15", null]);
+    expect([kept.taken, field.text.value, field.problem.value]).toEqual([[], "15", null]);
   });
 
-  it("saves on Enter what was typed since, and nothing for a value that is not valid", () => {
+  it("takes on Enter what was typed since, and nothing for a value that is not valid", () => {
     const { field, kept } = setup();
     field.commit();
     field.input("42");
     field.commit();
     field.commit();
-    expect(kept.saves).toEqual(["42"]);
+    expect(kept.taken).toEqual(["42"]);
     field.input("abc");
     field.commit();
-    expect([kept.saves, isFlagged(field.problem.value)]).toEqual([["42"], true]);
+    expect([kept.taken, isFlagged(field.problem.value)]).toEqual([["42"], true]);
   });
 
-  it("on leaving, saves a valid value and shows the value saved, or shows it again for one that is not valid", () => {
+  it("on leaving, takes a valid value and shows the value in use, or shows it again for one that is not valid", () => {
     const { field, kept } = setup();
     field.leave();
-    expect(kept.saves).toEqual([]);
+    expect(kept.taken).toEqual([]);
 
     field.input(" 007 ");
     field.leave();
-    expect([kept.saves, field.text.value, field.problem.value]).toEqual([[" 007 "], "7", null]);
+    expect([kept.taken, field.text.value, field.problem.value]).toEqual([[" 007 "], "7", null]);
 
     field.input("abc");
     field.leave();
-    expect([kept.saves, field.text.value, field.problem.value]).toEqual([[" 007 "], "7", null]);
+    expect([kept.taken, field.text.value, field.problem.value]).toEqual([[" 007 "], "7", null]);
     field.leave();
-    expect(kept.saves).toEqual([" 007 "]);
+    expect(kept.taken).toEqual([" 007 "]);
   });
 
-  it("says it saved for a while when a save changes the value, on Enter or on leaving", () => {
-    vi.useFakeTimers();
-    const { field } = setup();
-    expect(field.justSaved.value).toBe(false);
-    field.input("42");
-    field.commit();
-    expect(field.justSaved.value).toBe(true);
-    vi.advanceTimersByTime(SETTING_SAVED_MS - 1);
-    expect(field.justSaved.value).toBe(true);
-    vi.advanceTimersByTime(1);
-    expect(field.justSaved.value).toBe(false);
-
-    field.input("43");
-    field.leave();
-    expect(field.justSaved.value).toBe(true);
-  });
-
-  it("doesn't say it saved when the value stays as it was, or when a value that is not valid goes back to the one saved", () => {
-    const { field, kept } = setup();
-    field.input(" 015 ");
-    field.commit();
-    expect([kept.saves, field.justSaved.value]).toEqual([[" 015 "], false]);
-    field.input("abc");
-    field.leave();
-    expect([field.text.value, field.justSaved.value]).toEqual(["15", false]);
-  });
-
-  it("shows the value saved again when asked, as after Reset to defaults, dropping what was typed and saying nothing saved", () => {
+  it("shows the value in use again when asked, as after Reset to defaults, dropping what was typed", () => {
     const { field, kept } = setup();
     field.input("42");
     field.commit();
     field.input("abc");
     kept.value = 15;
     field.show();
-    expect([field.text.value, field.problem.value, field.justSaved.value]).toEqual(["15", null, false]);
-    // What was typed before is gone, so leaving saves nothing.
+    expect([field.text.value, field.problem.value]).toEqual(["15", null]);
+    // What was typed before is gone, so leaving takes nothing.
     field.leave();
-    expect(kept.saves).toEqual(["42"]);
-  });
-
-  it("stops saying it saved as soon as the field is typed in again", () => {
-    vi.useFakeTimers();
-    const { field } = setup();
-    field.input("42");
-    field.commit();
-    vi.advanceTimersByTime(1_500);
-    field.input("4");
-    expect(field.justSaved.value).toBe(false);
-    // A save that changes the value again says so again, for its own while, which the first save's doesn't cut short.
-    field.input("44");
-    field.commit();
-    vi.advanceTimersByTime(SETTING_SAVED_MS - 1);
-    expect(field.justSaved.value).toBe(true);
-    vi.advanceTimersByTime(1);
-    expect(field.justSaved.value).toBe(false);
+    expect(kept.taken).toEqual(["42"]);
   });
 });

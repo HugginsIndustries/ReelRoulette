@@ -5,6 +5,7 @@ import { createMediaGestures } from "../playback/mediaGestures";
 import { formatPlaybackTime } from "../playback/nowPlaying";
 import type { Player as PlayerModel } from "../playback/player";
 import { ratingText } from "../rating/rating";
+import { anyUnsaved } from "../state/appServices";
 import { useApp } from "./appContext";
 import { useLightDismiss } from "./LightDismiss";
 import type { MenuGroups } from "./menuModel";
@@ -563,18 +564,17 @@ function RatingButton() {
 }
 
 /**
- * Opens the panel on its last tab, or closes it. Its icon shows the panel's side and whether it is open, and it is
- * orange while the panel is open. While the Filter or Tags tab holds unsaved changes, an orange dot marks it and its
- * name says so, so they aren't forgotten while the panel is closed.
+ * Opens the panel on its last tab, or closes it. Its icon shows whether it is open, and it is
+ * orange while the panel is open. While any tab holds unsaved changes, an orange dot marks it and its name says so, so they aren't forgotten while the panel is closed.
  */
 function PanelButton() {
   const { panel, unsaved } = useApp();
   const open = panel.isOpen.value;
-  const held = unsaved.value.filter || unsaved.value.tags;
+  const held = anyUnsaved(unsaved.value);
   const label = (open ? "Close panel" : "Open panel") + (held ? ", unsaved changes" : "");
   return (
     <button id="panel-btn" class={lit(`${OVERLAY_TOGGLE} overlay-corner-btn`, open)} aria-label={label} title={label} onClick={press(panel.toggle)}>
-      <span class="material-symbol-icon">{`${panel.side.value}_panel_${open ? "close" : "open"}`}</span>
+      <span class="material-symbol-icon">{open ? "right_panel_close" : "right_panel_open"}</span>
       <span class="unsaved-dot" hidden={!held}></span>
     </button>
   );

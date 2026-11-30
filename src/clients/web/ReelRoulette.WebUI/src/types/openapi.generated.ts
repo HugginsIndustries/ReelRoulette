@@ -350,7 +350,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get available presets */
+        /**
+         * Get every kind's presets
+         * @description Each kind's presets come in their own order. Default, which every kind has, isn't a preset, so it isn't listed
+         *     and no route can change it.
+         */
         get: operations["getPresets"];
         put?: never;
         post?: never;
@@ -370,7 +374,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Add a preset after every other one
+         * Add a preset after every other one of its kind
          * @description Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. With
          *     `onlyProfileId`, for "Only this profile", it shows only in that profile and the default one, and the route
          *     publishes `profilesChanged` too.
@@ -392,10 +396,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a preset's filter
-         * @description Publishes `presetCatalogChanged` with the preset's id and the request's `clientId`. The preset's own filter,
-         *     as presets compare filters, is taken. With `profileId`, the preset keeps its stored conditions on the tags,
-         *     categories, and sources that profile hides, and the checks apply to the filter as it is stored.
+         * Replace what a preset holds
+         * @description Publishes `presetCatalogChanged` with the preset's id and the request's `clientId`. A filter preset's own
+         *     filter, as presets compare filters, is taken. With `profileId`, a filter preset keeps its stored conditions
+         *     on the tags, categories, and sources that profile hides, and the checks apply to the filter as it is stored.
+         *     A profile using the preset unchanged takes what it now holds in the same write, as its values while it remembers
+         *     the preset and still has exactly its old ones, or as its current filter while that is `unchanged`. One that
+         *     changed any keeps its own.
+         *     No event says so, so an open page keeps its settings and options until it next loads or switches to the
+         *     profile, while it follows a filter preset's update from the preset event.
          */
         post: operations["postPresetUpdate"];
         delete?: never;
@@ -435,7 +444,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Put the presets in a new order
+         * Put one kind's presets in a new order
          * @description Changes only the order, and publishes `presetCatalogChanged` with a null `presetId` and the request's
          *     `clientId`.
          */
@@ -541,10 +550,79 @@ export interface paths {
         put?: never;
         /**
          * Delete a profile
-         * @description Deletes the profile and its chosen sources, and publishes `profilesChanged` with the remaining profiles and
-         *     the request's `clientId`.
+         * @description Deletes the profile with its chosen sources, what it keeps for its devices, and its shuffle cycle, and
+         *     publishes `profilesChanged` with the remaining profiles and the request's `clientId`.
          */
         post: operations["postProfileDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profileId}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what a profile keeps for its devices
+         * @description The profile's settings, randomization options, and current filter, which a page reads as it loads and as it
+         *     switches profile. No event carries them and their writes publish none, so a page doesn't follow another
+         *     page's change until then.
+         */
+        get: operations["getProfileState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profileId}/values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change or replace a profile's settings or randomization options
+         * @description Changes only the values the request names, keeping the others and the preset they came from, so two pages
+         *     that change different values each keep their change, and the last change to one value wins. With
+         *     `replacesAll`, it replaces every value in one write and remembers `presetId`, as after a page loads a preset
+         *     or Default. Publishes nothing.
+         */
+        post: operations["postProfileValues"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profileId}/filter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save a profile's current filter
+         * @description Replaces the current filter. One sent as `unchanged`, whose filter preset the library has, is stored as that
+         *     preset has it now, so a page that hasn't heard of the preset's update, or that leaves out the conditions its
+         *     profile hides, can't save an older or a shorter filter as the preset's own. Null puts the profile on its default
+         *     filter, as it is whenever a page reads it. A tag rename or delete rewrites the stored filter, as it rewrites
+         *     presets. Publishes nothing.
+         */
+        post: operations["postProfileFilter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -978,9 +1056,10 @@ export interface paths {
         put?: never;
         /**
          * Request a random media item
-         * @description Picks one of the eligible items with the request's options and remembers the pick for the device its
-         *     `clientId` names. `item` is null when nothing is eligible, and `cycle` holds the device's Shuffle cycle
-         *     numbers after the pick.
+         * @description Picks one of the eligible items with the request's options and keeps the pick in the shuffle cycle of the
+         *     profile its `profileId` names, which every device on the profile shares and a server restart keeps. `item` is
+         *     null when nothing is eligible, and `cycle` holds the profile's Shuffle cycle numbers after the pick. A pick
+         *     publishes `randomCycleChanged`. One the catalog doesn't save still plays, but isn't kept.
          */
         post: operations["postRandom"];
         delete?: never;
@@ -999,8 +1078,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Read the device's Shuffle cycle numbers
-         * @description The cycle numbers a pick with the same body would start from: the eligible items picked on the device
+         * Read a profile's Shuffle cycle numbers
+         * @description The cycle numbers a pick with the same body would start from: the eligible items picked in the profile
          *     within the window, the eligible items, and those left. Takes the same body as `POST /api/random` and
          *     changes nothing.
          */
@@ -1021,9 +1100,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Clear the device's Shuffle memory
-         * @description Clears the picks Shuffle remembers for the device the `clientId` names, and its last pick, so every
-         *     eligible item can be picked again. The last picks Spread by folder skips stay.
+         * Start a profile's shuffle cycle over
+         * @description Clears the picks kept for the profile the `profileId` names, so every eligible item can be picked again, and
+         *     publishes `randomCycleChanged`. The last picks Spread by folder and Spread by tags look at stay.
          */
         post: operations["postRandomReset"];
         delete?: never;
@@ -1977,9 +2056,12 @@ export interface components {
         PresetResponse: {
             /** @description The preset's own id, kept across renames, which the preset routes and `presetCatalogChanged` use. */
             id: string;
+            kind: components["schemas"]["PresetKind"];
             name: string;
-            /** @description The filter the preset was saved with, as it was posted, with later tag renames and deletions applied, and with the older `favoritesOnly` and `excludeBlacklisted` rewritten into `favoritesMode` and `blacklistedMode` by the catalog's upgrade. */
+            /** @description The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied, and with the older `favoritesOnly` and `excludeBlacklisted` rewritten into `favoritesMode` and `blacklistedMode` by the catalog's upgrade. Null for another kind's preset. */
             filterState?: components["schemas"]["FilterState"] | null;
+            /** @description The values of a settings or randomization preset, as they were posted. Null for a filter preset. */
+            values?: components["schemas"]["ProfileValues"] | null;
         };
         SourceResponse: {
             id: string;
@@ -2233,7 +2315,7 @@ export interface components {
         };
         RandomRequest: {
             /**
-             * @description A saved preset's id, exactly, used only when `filterState` is omitted or null. A preset's name finds no
+             * @description A filter preset's id, exactly, used only when `filterState` is omitted or null. A preset's name finds no
              *     preset. `all-media`, which is never a preset's id, picks with the default filter.
              */
             presetId?: string;
@@ -2242,15 +2324,13 @@ export interface components {
              *     defaults, so blacklisted items are left out unless it says otherwise.
              */
             filterState?: components["schemas"]["FilterState"] | null;
-            /** @description The device whose random-pick memory the request uses. Requests without one share a memory of their own. */
-            clientId?: string | null;
             /** @default true */
             includeVideos: boolean;
             /** @default true */
             includePhotos: boolean;
             /** @description The options the pick combines. Omitted or null, every option takes its default. */
             options?: components["schemas"]["RandomPickOptionsRequest"] | null;
-            /** @description The device's active profile, whose sources the pick and the cycle numbers keep to. Omitted, null, or an id the library doesn't have is the default profile, which shows every source. */
+            /** @description The device's active profile, whose sources the pick and the cycle numbers keep to and whose shuffle cycle they use. Omitted, null, or an id the library doesn't have is the default profile, which shows every source. */
             profileId?: string | null;
         };
         /**
@@ -2260,25 +2340,25 @@ export interface components {
          */
         RandomPickOptionsRequest: {
             /**
-             * @description Leaves out the items picked on this device within the window, until every eligible item has been.
+             * @description Leaves out the items picked in the profile within the window, until every eligible item has been.
              * @default true
              */
             shuffle: boolean;
             /**
              * Format: int32
-             * @description How long the device's picks are remembered, in days, or null for until every eligible item has been
+             * @description How long the profile's picks are remembered, in days, or null for until every eligible item has been
              *     picked. Any other value reads as 30.
              * @default 30
              * @enum {integer|null}
              */
             rememberPlaysForDays: 1 | 7 | 30 | 90 | null;
             /**
-             * @description Leaves out the items in the folders of the device's recent picks.
+             * @description Leaves out the items in the folders of the profile's recent picks.
              * @default true
              */
             spreadByFolder: boolean;
             /**
-             * @description Makes items whose tags came up in the device's recent picks beyond their share less likely, counting
+             * @description Makes items whose tags came up in the profile's recent picks beyond their share less likely, counting
              *     every tag or only the tags of `spreadCategoryIds`. Read in any case; any other value reads as `off`.
              * @default off
              * @enum {string}
@@ -2303,7 +2383,7 @@ export interface components {
         RandomPickCycleResponse: {
             /**
              * Format: int32
-             * @description The eligible items picked on this device within the window, in the current cycle.
+             * @description The eligible items picked in the profile within the window, in the current cycle.
              */
             picked: number;
             /**
@@ -2318,14 +2398,14 @@ export interface components {
             remaining: number;
         };
         RandomResetRequest: {
-            /** @description The device whose Shuffle memory to clear. */
-            clientId?: string | null;
+            /** @description The device's active profile, whose shuffle cycle starts over. Omitted, null, or an id the library doesn't have is the default profile. */
+            profileId?: string | null;
         };
         PlayItemRequest: {
             clientId?: string | null;
             sessionId?: string | null;
             /**
-             * @description Defaults to true; the WebUI sends false to get a fresh media URL for an item already playing, and while the device's Don't record plays is on.
+             * @description Defaults to true; the WebUI sends false to get a fresh media URL for an item already playing, and while Don't record plays is on.
              * @default true
              */
             recordPlayback: boolean;
@@ -2475,7 +2555,7 @@ export interface components {
             eventType: string;
             /** Format: date-time */
             timestamp: string;
-            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceRenamedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
+            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceRenamedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
         };
         ItemStateChangedPayload: {
             itemId: string;
@@ -2649,19 +2729,24 @@ export interface components {
             revision: number;
         };
         AddPresetRequest: {
+            kind: components["schemas"]["PresetKind"];
             /** @description Trimmed before it is saved. */
             name: string;
-            /** @description Stored as posted. Omitted or null is the default filter, which a preset can't hold. */
-            filterState: components["schemas"]["FilterState"] | null;
+            /** @description A filter preset's filter, stored as posted. Omitted or null is the default filter, which a preset can't hold. Ignored for another kind. */
+            filterState?: components["schemas"]["FilterState"] | null;
+            /** @description A settings or randomization preset's values, which must be an object, stored as posted. Ignored for a filter preset. */
+            values?: components["schemas"]["ProfileValues"] | null;
             /** @description For "Only this profile": the profile that shows the new preset, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
             onlyProfileId?: string | null;
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
         };
-        UpdatePresetFilterRequest: {
-            /** @description Stored as posted, apart from what `profileId`'s profile hides. Omitted or null is the default filter, which a preset can't hold. */
-            filterState: components["schemas"]["FilterState"] | null;
-            /** @description The profile the update is made in. The preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source it hides; an empty source list means every source, and a result naming every source is stored as an empty list. Omitted, null, or an id the library doesn't have stores the filter as posted. */
+        UpdatePresetRequest: {
+            /** @description A filter preset's new filter, stored as posted, apart from what `profileId`'s profile hides. Omitted or null is the default filter, which a preset can't hold. Ignored for another kind. */
+            filterState?: components["schemas"]["FilterState"] | null;
+            /** @description A settings or randomization preset's new values, which must be an object, stored as posted in place of the old ones. Ignored for a filter preset. */
+            values?: components["schemas"]["ProfileValues"] | null;
+            /** @description The profile a filter preset's update is made in. The preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source it hides; an empty source list means every source, and a result naming every source is stored as an empty list. Omitted, null, or an id the library doesn't have stores the filter as posted. */
             profileId?: string | null;
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
@@ -2673,7 +2758,8 @@ export interface components {
             clientId?: string | null;
         };
         ReorderPresetsRequest: {
-            /** @description Every preset's id, once each, in the new order. */
+            kind: components["schemas"]["PresetKind"];
+            /** @description The id of every preset of the kind, once each, in the new order. */
             presetIds: string[];
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
@@ -2695,7 +2781,7 @@ export interface components {
             followsAllSources: boolean;
             /** @description The chosen sources' ids, empty while the profile follows all sources. */
             sourceIds: string[];
-            /** @description The profile's default filter, which None and Clear all load, as it was saved, or null for the built-in default filter. A new profile starts with the default profile's. */
+            /** @description The profile's default filter, which Default and Clear all load, as it was saved, or null for the built-in default filter. A new profile starts with the default profile's. */
             defaultFilter: components["schemas"]["FilterState"] | null;
             /** @description The tags, by name, that the profile hides by their own visibility, none for the default profile. A tag in a hidden category is hidden too, without being listed. */
             hiddenTags: string[];
@@ -2761,6 +2847,54 @@ export interface components {
         DeleteProfileRequest: {
             /** @description The client making the change, which `profilesChanged` carries back. */
             clientId?: string | null;
+        };
+        /**
+         * @description What a preset holds. Names are unique, and the order is kept, within each kind.
+         * @enum {string}
+         */
+        PresetKind: "filter" | "settings" | "randomization";
+        /**
+         * @description The values a profile keeps, which the kind of preset of the same name holds.
+         * @enum {string}
+         */
+        ProfileValuesKind: "settings" | "randomization";
+        /** @description Settings or randomization options, by the WebUI's own names, where a missing one is at its default. Only the WebUI reads them, so the server takes any object. */
+        ProfileValues: {
+            [key: string]: unknown;
+        };
+        /** @description What a profile keeps for its devices. Every profile starts with the defaults and no current filter. */
+        ProfileStateResponse: {
+            settings: components["schemas"]["ProfileValuesResponse"];
+            randomization: components["schemas"]["ProfileValuesResponse"];
+            /** @description The current filter, or null for the profile's default filter. */
+            filter: components["schemas"]["ProfileFilter"] | null;
+        };
+        ProfileValuesResponse: {
+            /** @description The preset the values came from, or null for Default. The values may have changed since, and the preset may be gone. */
+            presetId: string | null;
+            values: components["schemas"]["ProfileValues"];
+            /** @description Whether the values are still exactly what the preset holds now, in any order, or for Default, none, so an update of the preset changes them too. False for a preset that is gone. It is worked out in the same read as the values. */
+            unchanged: boolean;
+        };
+        ProfileFilter: {
+            filterState: components["schemas"]["FilterState"];
+            /** @description The preset the filter came from, or null for none. The preset may be gone. */
+            presetId: string | null;
+            /** @description Whether the filter was the preset's own when it was saved, so an update of the preset changes it too. */
+            unchanged: boolean;
+        };
+        SaveProfileValuesRequest: {
+            kind: components["schemas"]["ProfileValuesKind"];
+            /** @description The changed values. A value that is an object, where the stored one is too, changes only what it names within it. A list replaces the stored one, and null is a value. With `replacesAll`, every value, where a missing one is at its default. */
+            values: components["schemas"]["ProfileValues"];
+            /** @description Whether `values` replace every stored value, in place of changing only the ones they name. Left out, it is false. */
+            replacesAll?: boolean;
+            /** @description With `replacesAll`, the preset the values came from, which the profile remembers even if it is gone, or null for Default. Otherwise ignored: the profile keeps the one it remembers. */
+            presetId?: string | null;
+        };
+        SaveProfileFilterRequest: {
+            /** @description The current filter, or null for the profile's default filter. */
+            filter: components["schemas"]["ProfileFilter"] | null;
         };
         SetVisibilityRequest: {
             /** @enum {string} */
@@ -3292,6 +3426,11 @@ export interface components {
             newProfiles: components["schemas"]["NewProfilesResponse"];
             /** @description The client whose request made the change, so it can tell its own change from another device's. */
             clientId: string | null;
+        };
+        /** @description Published by each random pick and each reset of a shuffle cycle. It has no cycle numbers, since they depend on each page's own filter and options, so a page on the profile reads its own again with `POST /api/random/cycle`. */
+        RandomCycleChangedPayload: {
+            /** @description The profile whose shuffle cycle changed, the default profile's id for a request without one. */
+            profileId: string;
         };
         SourceStateChangedPayload: {
             sourceId: string;
@@ -4259,7 +4398,7 @@ export interface operations {
                     "application/json": components["schemas"]["PresetResponse"];
                 };
             };
-            /** @description The name is empty, the filter state is not an object, or the filter is the default one */
+            /** @description The kind isn't one, the name is empty, the filter state or values aren't an object, or the filter is the default one */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4277,7 +4416,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Another preset has the name, ignoring case, or the filter, and `error` names it */
+            /** @description Another preset of the kind has the name, ignoring case, or another filter preset has the filter, and `error` names it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4309,11 +4448,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdatePresetFilterRequest"];
+                "application/json": components["schemas"]["UpdatePresetRequest"];
             };
         };
         responses: {
-            /** @description The preset with its new filter */
+            /** @description The preset with its new filter or values */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4322,7 +4461,7 @@ export interface operations {
                     "application/json": components["schemas"]["PresetResponse"];
                 };
             };
-            /** @description The filter state is not an object, or the filter is the default one */
+            /** @description The filter state or values aren't an object, or the filter is the default one */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4349,7 +4488,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Another preset has the filter, and `error` names it */
+            /** @description Another filter preset has the filter, and `error` names it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4421,7 +4560,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Another preset has the name, ignoring case, and `error` names it */
+            /** @description Another preset of its kind has the name, ignoring case, and `error` names it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4462,6 +4601,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The kind isn't one */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized when auth is required and request is not paired */
             401: {
                 headers: {
@@ -4471,7 +4619,10 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `presetIds` doesn't name every preset exactly once, as when another device has since added or deleted one */
+            /**
+             * @description `presetIds` doesn't name every preset of the kind exactly once, as when another device has since added or
+             *     deleted one
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4730,6 +4881,169 @@ export interface operations {
                 content?: never;
             };
             /** @description The profile is the default one, which can't be deleted */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No profile has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    getProfileState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile's settings, randomization options, and current filter */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileStateResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No profile has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postProfileValues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveProfileValuesRequest"];
+            };
+        };
+        responses: {
+            /** @description The values are saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The kind isn't `settings` or `randomization`, or the values aren't an object */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No profile has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postProfileFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveProfileFilterRequest"];
+            };
+        };
+        responses: {
+            /** @description The filter is saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The filter isn't null, and its `filterState` is missing or isn't an object */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5680,7 +5994,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The device's Shuffle memory is cleared. */
+            /** @description The profile's shuffle cycle starts over. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -5689,6 +6003,15 @@ export interface operations {
             };
             /** @description Unauthorized when auth is required and request is not paired */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PLAYBACK_REQUEST_TIMEOUT_MS, unauthorizedLogText } from "../api/serverRequest";
-import { createDefaultFilterState } from "../filter/filterStateModel";
+import { createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
 import type { BulkTarget } from "../library/bulkActions";
 import { createFileLocation } from "../library/fileLocation";
 import { createLibrary, GRID_ZOOM_FIGURES_STAY_MS } from "../library/library";
 import { LIBRARY_LOAD_TIMEOUT_MESSAGE } from "../library/libraryOverlayModel";
 import type { LibraryGridController, LibraryGridCoverage, LibraryGridOptions } from "../library/libraryGridController";
 import type { NotifyRequest } from "../notifications/notifications";
+import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore, type DeviceStorage } from "../state/deviceStore";
@@ -18,6 +19,7 @@ import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createCopyText } from "../ui/copyText";
 import { createContextMenu } from "../ui/menuModel";
+import { enterProfile, LOADED_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 
 const PLAYED: PlayingItem = {
@@ -98,8 +100,11 @@ function fakeGrid(options: Required<LibraryGridOptions>, page: FakePage) {
 
 const NEEDS_FILL: LibraryGridCoverage = { scrollTop: 0, viewportBottom: 600, extentHeight: 1000, lastPageHeight: 1000 };
 
-/** `storage` is the device's browser storage, which the Library tab remembers its settings in. */
-function setup(options: { storage?: DeviceStorage } = {}) {
+/**
+ * `storage` is the device's browser storage, which the Library tab remembers its settings in. The page holds the default
+ * profile's values unless it is `unloaded`, and `profileLoader` loads them for a play.
+ */
+function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLoader?: Pick<ProfileLoader, "ensureLoaded"> } = {}) {
   const requests: Array<{ path: string; body: any }> = [];
   const replies = new Map<string, () => Response | Promise<Response>>();
   const library = {
@@ -140,9 +145,13 @@ function setup(options: { storage?: DeviceStorage } = {}) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
+    values: profileValues().values,
     relay: (_level, message) => relayed.push(message),
     now: () => clock.ms
   });
+  if (!options.unloaded) {
+    enterProfile(store);
+  }
   /** The texts relayed without a message, as an error shown in place is. */
   const statuses: string[] = [];
   const relayStatus = store.relayStatus;
@@ -206,6 +215,7 @@ function setup(options: { storage?: DeviceStorage } = {}) {
     store,
     api,
     connection,
+    profileLoader: options.profileLoader ?? LOADED_PROFILE,
     sources: createSourceList({ store, api, connection }),
     player,
     dialogs,
@@ -686,6 +696,43 @@ describe("fill", () => {
     expect(t.queries()).toHaveLength(1);
   });
 
+  it("loads the first page once the page holds the profile's filter too, whether the server is ready before it or after", async () => {
+    for (const readyFirst of [true, false]) {
+      const t = setup({ unloaded: true });
+      const ready = () => t.emit("serverReady");
+      const enter = () => {
+        const filterState = serializeFilterStateForApi({ ...createDefaultFilterState(), favoritesMode: "only" });
+        enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ filter: { filterState, presetId: null, unchanged: false } }));
+      };
+      t.showTab();
+      (readyFirst ? ready : enter)();
+      t.emit("resyncRequired", { reason: "gap" });
+      await t.library.commitQuery();
+      await settle();
+      expect(t.queries()).toHaveLength(0);
+      (readyFirst ? enter : ready)();
+      await settle();
+      expect(t.queries().map((query) => query.filterState.favoritesMode)).toEqual(["only"]);
+    }
+  });
+
+  it("loads the tag catalog for the Random line once a profile switched to names categories", async () => {
+    const t = setup();
+    t.emit("serverReady");
+    await settle();
+    expect(t.requests("/api/tag-editor/model")).toHaveLength(0);
+    t.store.enterProfile(MAIN_PROFILE.id, profileState({ randomization: { spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["places"] } }));
+    await settle();
+    expect(t.requests("/api/tag-editor/model")).toHaveLength(1);
+  });
+
+  it("says why in place of the grid while the profile's values couldn't be read", async () => {
+    const t = setup({ unloaded: true });
+    t.showTab();
+    t.store.profileFailure.value = "Profile load failed: Couldn't reach the server.";
+    expect(t.library.body.peek()).toEqual({ kind: "message", message: { text: "Profile load failed: Couldn't reach the server.", error: true } });
+  });
+
   it("opening loads the first page when there is none yet", async () => {
     const t = setup();
     t.fakeLibrary.failures.push(500);
@@ -762,6 +809,39 @@ describe("search and sort", () => {
 const PLAIN = { onCheck: false, shiftKey: false, ctrlKey: false, metaKey: false };
 
 describe("play", () => {
+  it("a tile's play waits for the profile's values and counts as they say, and starts nothing when they can't be read, saying why", async () => {
+    const loads: ((load: ProfileLoad) => void)[] = [];
+    const t = setup({ unloaded: true, profileLoader: { ensureLoaded: () => new Promise((resolve) => loads.push(resolve)) } });
+    t.replies.set("/api/play/item-1", () => json(PLAYED));
+    const failure = { text: "Profile load failed: Couldn't reach the server.", logText: "Profile load failed: Couldn't reach the server." };
+    for (const failed of [failure, null]) {
+      t.library.clickTile("item-1", PLAIN);
+      loads.at(-1)!({ loaded: false, failure: failed });
+      await settle();
+    }
+    expect([t.notices, t.requests("/api/play/item-1"), t.player.playCurrent.mock.calls]).toEqual([[failure.text], [], []]);
+
+    t.library.clickTile("item-1", PLAIN);
+    t.library.clickTile("item-1", PLAIN);
+    await settle();
+    expect([loads.length, t.requests("/api/play/item-1")]).toEqual([3, []]);
+    enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ settings: { "developer.dontRecordPlays": true, "playback.playBehavior": "jump" } }));
+    t.store.history.value = [{ ...PLAYED, itemId: "item-9" }, { ...PLAYED, itemId: "item-8" }];
+    t.store.historyIndex.value = 0;
+    loads.at(-1)!({ loaded: true });
+    await settle();
+    expect(t.requests("/api/play/item-1").map((request) => request.body.recordPlayback)).toEqual([false]);
+    expect(t.store.history.value.map((item) => item.itemId)).toEqual(["item-9", "item-8", PLAYED.itemId]);
+  });
+
+  it("counts no tile's play that doesn't wait for the profile's values", async () => {
+    // The load says they came, though the page still doesn't hold them.
+    const t = setup({ unloaded: true, profileLoader: { ensureLoaded: () => Promise.resolve({ loaded: true }) } });
+    t.replies.set("/api/play/item-1", () => json(PLAYED));
+    await t.library.clickTile("item-1", PLAIN);
+    expect(t.requests("/api/play/item-1").map((request) => request.body.recordPlayback)).toEqual([false]);
+  });
+
   it("joins history, closes the panel as the overlay, and then plays as a library choice, which records no play again", async () => {
     const t = setup();
     t.replies.set("/api/play/item-1", () => json(PLAYED));
@@ -980,7 +1060,7 @@ describe("without a library", () => {
     await t.library.clickTile("item-1", PLAIN);
     await t.library.commitQuery();
     t.library.setSortMode("Duration");
-    t.store.presets.value = [{ id: "fav", name: "Favorites", filterState: { favoritesMode: "only", includedSourceIds: ["source-1"] } }];
+    t.store.presets.value = [{ id: "fav", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only", includedSourceIds: ["source-1"] } }];
     t.store.pickHeaderPreset("fav");
     await settle();
 
@@ -1090,7 +1170,7 @@ describe("events", () => {
     await settle();
 
     t.fakeLibrary.items = libraryItems(3, { isFavorite: true });
-    t.store.presets.value = [{ id: "fav", name: "Favorites", filterState: { favoritesMode: "only" } }];
+    t.store.presets.value = [{ id: "fav", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }];
     t.store.pickHeaderPreset("fav");
     await settle();
     expect(t.queries().at(-1)).toMatchObject({ filterState: { favoritesMode: "only" }, offset: 0, limit: 200 });
@@ -1115,7 +1195,7 @@ describe("events", () => {
     const t = setup();
     t.emit("serverReady");
     await settle();
-    t.store.presets.value = [{ id: "fav", name: "Favorites", filterState: { favoritesMode: "only" } }];
+    t.store.presets.value = [{ id: "fav", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }];
     t.store.pickHeaderPreset("fav");
     await settle();
     const sent = t.queries().length;
@@ -1329,7 +1409,7 @@ describe("selection", () => {
     expect(t.requests("/api/library/query-ids").map((request) => request.body)).toEqual([
       expect.objectContaining({ search: "clip", filterState: expect.objectContaining({ favoritesMode: "only" }) })
     ]);
-    expect(Object.keys(t.requests("/api/library/query-ids")[0]!.body).sort()).toEqual(["filterState", "search"]);
+    expect(Object.keys(t.requests("/api/library/query-ids")[0]!.body).sort()).toEqual(["filterState", "profileId", "search"]);
     expect(t.library.selection.count.peek()).toBe(4);
     expect(t.library.selection.has("item-400")).toBe(true);
   });
@@ -1424,7 +1504,7 @@ describe("selection", () => {
     await gathered();
 
     const check = t.requests("/api/library/query-ids").at(-1)!.body;
-    expect(Object.keys(check).sort()).toEqual(["filterState", "itemIds", "search"]);
+    expect(Object.keys(check).sort()).toEqual(["filterState", "itemIds", "profileId", "search"]);
     expect(check).toEqual(expect.objectContaining({ search: "clip", filterState: expect.objectContaining({ favoritesMode: "only" }) }));
     expect(check.itemIds).toHaveLength(300);
     expect(["item-1", "item-250", "item-2", "item-251"].map((id) => t.library.selection.has(id))).toEqual([false, false, true, true]);

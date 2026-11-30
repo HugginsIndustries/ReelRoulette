@@ -208,7 +208,7 @@ Last milestone completed: M12u
 
 ### M12v - Profile Settings and Presets
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: Each profile keeps its settings, randomization options, current filter, and shuffle cycle in the library, with library-wide settings and randomization presets, so switching devices or restarting the server keeps them.
 - **Depends on**: Library Profiles, whose profiles hold the settings, and Profile Tag and Preset Visibility, whose visibility the new presets use.
 
@@ -220,14 +220,57 @@ Last milestone completed: M12u
 - The panel's Side setting goes, and the panel always sits on the right of the player, as most media sites place it.
 - The current filter and the preset it came from are kept in the profile, in place of each device's `filter.appliedByProfile`.
 - Settings presets and randomization presets join filter presets: each kind is library-wide, and each profile shows the ones its visibility allows, as filter presets do.
-- Applying a preset copies its values into the profile, which remembers the preset they came from, as applying a filter preset does today.
-- The settings and randomization presets each have a built-in Default, first in their dropdown, holding the app's default values: applying it puts them back, and it can't be updated, renamed, or deleted.
-- The filter presets' None is called Default, and keeps what it does: it is the profile's default filter.
-- A page reads its profile's settings, randomization options, and current filter when it loads and when it switches profile, and each change is saved at once, so the last change wins.
+- The Settings and Randomization tabs work as the Filter tab does: their changes wait for Apply, which saves them in the profile.
+- Each tab has a heading with its current preset, starred as the Filter tab's is, above two subtabs: Settings and Presets, and Randomization, with the Shuffle cycle card still at its top, and Presets.
+- Each Presets subtab works as the Filter tab's, for its own kind's presets: Choose Preset with Load and Update, adding a preset, dragging to reorder, and each row's menu. Preset changes wait for Apply too.
+- A preset row's menu has the Filter tab's items. Its Apply works at once, as the Filter tab's does, with no popup and leaving the panel open: it replaces every value with the preset's and remembers the preset in one save, and only then do the values take effect.
+- Discard changes and Apply are at the lower right, as in the Filter tab, and are disabled while nothing has changed. There is no Clear all.
+- Unsaved changes work as the Filter and Tags tabs' do. They stay while another tab shows, with the same dots and tooltips, and every "Discard changes?" question that covers those tabs covers these too, such as a profile switch's and the update notice's reload's. Discard changes asks nothing.
+- The Settings tab previews its changes: each takes effect on this page at once, and only Apply saves it. Discard changes and a reload put the saved values back, and a discarded preview is fully undone, the audio stage included.
+- Don't record plays previews too. Loading a settings preset previews its values, and so do the sections' own resets, for loudness, compression, and ambient mode.
+- The Randomization tab doesn't preview: picks and the Shuffle cycle card use the applied options until Apply, and the card then reads the cycle again.
+- A flagged field holds Apply, as in the Filter tab, By category with no category chosen included. A setting's field still takes a valid value only on Enter, when it loses focus or hides, or when one of the tab's actions is pressed, and that's when it previews. While it's typed, it counts as an unsaved change, as the Filter tab's durations do, so one press of Apply saves it.
+- Saved settings no longer show a green check, since Apply saves them and says so.
+- Reset now, and Turn off Enhanced audio in the notice, still act and save at once. The Settings tab's unsaved changes stay, with the saved Enhanced audio value as their new baseline. When Turn off can't be saved, off stays as an unsaved change, and nothing sends it again.
+- Apply replaces every value in the profile, with any edit made since, after a Load, Default's included, after an Update, and whenever the heading's preset isn't the one the profile remembers. The profile then remembers the heading's preset and has exactly what it holds, apart from those edits, so adding a preset on Default also follows its later updates.
+- Otherwise Apply saves only the values that changed, so two pages' changes to different values are both kept.
+- Once it has saved, Apply says so and closes the panel as the overlay. An Apply that fails says why and leaves the panel open, with what was saved kept and the rest unsaved.
+- While Apply is saving in the Filter, Settings, or Randomization tab, it and Discard changes are disabled with "Saving changes…", from the footer the three share.
+- While a tab's Apply, or a preset row's, is saving, Load, Update, Add preset, the drag handles, and every item in a preset row's menu in that tab are disabled with "Saving changes…" too, as is the Filter tab's Clear all, which puts back the saved presets. Otherwise a preset change made meanwhile could be lost or make Apply fail, and a Load could mix with a row's preset. Choosing in Choose Preset, typing a new preset's name, and editing the values or the filter still work, and those edits stay unsaved.
+- While any of the three is saving, the picker's profiles are disabled with "Saving changes…", since an Apply normally takes well under a second. While a switch is loading, the three tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
+- The update notice's reload doesn't wait for Apply: its changes are still unsaved, so "Discard changes?" covers them.
+- Each request the three tabs' Apply sends, for presets, Show in, the values, and the Filter tab's default filter, has its own 10 s limit, so one the server never answers can't keep Apply, or the picker, disabled. The presets the Filter tab loads after its writes have the same limit, and it goes on without them.
+- Besides Default, the Filter tab changes only by that limit, by "Saving changes…" and "Switching profile…" in its footer, and by blocking Loads, preset changes, and Clear all while it saves.
+- When another device deletes the profile while Apply is saving, Apply sends nothing more, and its answer changes nothing and says nothing.
+- Adding and updating a preset save the values in the tab, so a page that is out of date can save its older values.
+- Updating a settings or randomization preset also updates every profile using it unchanged, which remembers it and still holds its old values, in the same write. A profile that changed anything since applying it keeps its own values and shows the preset starred.
+- An open page keeps its values after such an update, and takes the new ones when it next loads or switches to the profile, as with any other change to the profile's values. The preset event still goes out, so the preset lists update and their popups show. Open pages still follow a filter preset's update live, as they do today.
+- Such a page shows no star while its values are the saved ones and its profile shows the preset: the server says with the values whether they were the preset's own, unchanged, when the page read them.
+- A preset that holds the page's values comes first, though. So one added or updated from the values of a preset that has since been updated or deleted is the one the heading names, and Apply puts the profile on it. With no such preset, deleting the profile's own on this page leaves Default\*, and Apply puts the profile on Default with its values as they were. A preset row's menu goes by the same rule for the saved values.
+- The settings and randomization presets each have a built-in Default, first in Choose Preset, holding the app's default values: loading it puts them in the tab, and it can't be updated, renamed, or deleted.
+- The filter presets' None is called Default, and keeps what it does: it is the profile's default filter. On it, Load and Update read "Load Default" and "Update Default", and their messages name Default too.
+- No preset of any kind can be named Default, in any case, which the WebUI's name check blocks with its usual message.
+- A page reads its profile's settings, randomization options, and current filter only when it loads and when it switches profile. Its own Apply updates its settings and options, and the last Apply wins.
+- The current filter keeps its own behavior: each change the user makes to it is saved at once, so the last change wins.
 - A page doesn't follow another page's change to the profile's settings, options, or current filter until it reloads or switches profile, so two pages on one profile can differ until then.
-- Switching profile reads the new profile's saved values and leaves what stays on the device as it is.
+- Updating a filter preset also gives its new filter to every profile whose current filter is the preset's own, in the same write, so a page load never starts on the old one.
+- A page saves the current filter only when the user changes it, so what it only follows or loads never replaces another page's newer filter.
+- A current filter saved as its preset's own is stored as the preset has it now, so a page that hasn't heard of the preset's update, or that leaves out the conditions its profile hides, can't save another filter as the preset's own.
+- A filter save that fails says why in the notice, one at a time, and the page keeps the filter, which choosing it again saves, unless the profile is read again first.
+- Switching profile reads the new profile's saved values and leaves what stays on the device as it is. A profile chosen before any values have been read is a switch too, so it drops the changes its question asked about.
+- The device keeps a copy of the theme for a page's first paint, before the profile's values can load, under a key that says so, which the recovery page reads too. The profile's theme is the setting, and the copy follows the saved theme, never a preview, so a reload paints the saved one.
+- Nothing plays on values the page doesn't have yet: the first play waits for the profile's values, and values that can't be read never end in a recorded play.
+- A random pick, a library tile's play, and a history step wait for the values before they build their request, with Loading… and a play's time limit, and a play that finds no read under way starts one. When they can't be read, the play doesn't start and the notice says "Profile load failed: {why}", or only the pairing prompt shows.
+- Auto-Pause starts following once the profile's values are first read, from what shows then, so a mode that arrives with them never pauses the play that was waiting for them.
+- A play counts only while the page holds the active profile's values and Don't record plays is off on the page, a preview included, by one check every play uses. Without the values, nothing counts, even a play that doesn't wait for them.
+- While the values can't be read, the Library, Filter, Randomization, and Settings tabs say so in place of their contents, so defaults never look like the profile's or get changed in their place. A resync, the server becoming ready, one of those tabs opening, and each play read them again.
+- The Settings tab still shows Keyboard shortcuts and Diagnostics, in its Settings subtab, after such a failed read, and while the server is incompatible or has no library, when Diagnostics is most useful.
+- A switch stays on the profile until the new one's values come. When they can't be read, the old profile's values, filter, and cycle all stay together, and the notice says "Switching profile failed: {why}".
+- Picks on one profile run one at a time, from reading its cycle to saving the pick, so two devices picking at once never pick from the same cycle.
 - What updates live today still does, such as the preset lists and their Other devices popups, and the profile list on `profilesChanged`.
 - Each profile has one shuffle cycle, kept in the catalog, so a server restart keeps it, every device on the profile shares it, and a pick on one device updates the cycle on the others at once.
+- No pick is dropped for being past the window, so picks made with a shorter window leave a longer one's cycle whole, and a wider window brings older picks back. Only a new cycle and Reset now clear picks.
+- Show seconds moves from Notifications to the end of Appearance, as `appearance.showSeconds`, with the hint "Adds seconds where times are shown." Admin's Connected clients follow it too, Copy included. API events, the Log Viewer, and Stats' exact times always show seconds.
 - Nothing carries over from the devices: each profile starts with the default settings and options, since the user is the only known user.
 - The catalog moves to the next schema version once, with one upgrade step from the version before for everything this milestone keeps, so export, import, backups, and restore carry it with the library.
 
@@ -235,11 +278,11 @@ Last milestone completed: M12u
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Report | ⏳ Planned | A report on what moves, how the catalog keeps profile state, the three kinds of presets, and the shuffle cycle, and how the WebUI shows the new presets, written before the Storage slice. |
-| Storage | ⏳ Planned | The catalog's upgrade step and the server services that keep each profile's settings, options, current filter, and shuffle cycle, and the settings and randomization presets. |
-| Contract | ⏳ Planned | The routes and events for profile state, the new presets, and the shuffle cycle in OpenAPI, the generated WebUI types, and `docs/api.md`. |
-| Profile settings | ⏳ Planned | The Settings and Randomization tabs read and write the profile, with their preset pickers, the new presets on Edit Profile's Presets page, the panel always on the right, and the live shuffle cycle. |
-| Profile filter | ⏳ Planned | The current filter and its preset kept in the profile, in place of on each device. |
+| Report | ✅ Complete | A report on what moves, how the catalog keeps profile state, the three kinds of presets, and the shuffle cycle, and how the WebUI shows the new presets, written before the Storage slice. |
+| Storage | ✅ Complete | The catalog's upgrade step and the server services that keep each profile's settings, options, current filter, and shuffle cycle, and the settings and randomization presets. |
+| Contract | ✅ Complete | The routes and events for profile state, the new presets, and the shuffle cycle in OpenAPI, the generated WebUI types, and `docs/api.md`. |
+| Profile settings | ✅ Complete | The Settings and Randomization tabs read the profile and save to it with Apply, with their presets in code the Filter tab shares, the new presets on Edit Profile's Presets page, the panel always on the right, and the live shuffle cycle. |
+| Profile filter | ✅ Complete | The current filter and its preset kept in the profile, in place of on each device. |
 
 #### Report slice
 
@@ -260,6 +303,77 @@ Last milestone completed: M12u
 **Acceptance**
 
 - The report is written before the Storage slice starts. It lists every setting and per-device key with where it goes, the catalog's tables and upgrade step, the measured cost of saving a pick and the size of a cycle, how the routes name the profile, the cycle event, how profile writes stay off other pages until they reload, and how the tabs and Edit Profile show the new presets.
+
+**Evidence**
+
+- The report below was written before the Storage slice started, from reading the server, two read-only investigations of the WebUI (its stored settings, and its presets, profiles, and cycle card), and measurements on a copy of the developer's live catalog.
+- The WebUI keeps 45 settings under `rr_device.` in `localStorage`, plus the raw ids `rr_clientId` and, in `sessionStorage`, `rr_sessionId`; nothing else stores anything (measured).
+- These 25 keys move to the profile:
+  - Settings tab, Playback: `playback.autoplayMode`, `playback.advanceAfter`, `playback.loopStopsAutoplay`, `playback.playBehavior`, and `player.seekStep`.
+  - Settings tab, Audio: `audio.volumeStep`, `audio.enhanced`, `audio.normalization`, `audio.normalizationSettings` (target, manual target, boost limit, limiting), `audio.compression`, and `audio.compressionSettings` (strength, and Custom's six values).
+  - Settings tab, Player controls: `playerControls.hide`, `playerControls.hideAfter`, and `playerControls.keepWhilePaused`.
+  - Settings tab, Appearance: `appearance.theme`, `appearance.ambient`, `appearance.ambientSettings` (six sliders), `appearance.tileNames`, and `appearance.showSeconds`, which was `notifications.showSeconds` in Notifications until it moved.
+  - Settings tab, Notifications: `notifications.popups` (Show popups, the five kinds, the position, fullscreen, and the time).
+  - Settings tab, Panel: `panel.autoPause`.
+  - Settings tab, Developer: `developer.dontRecordPlays` and `developer.layoutMeasurements`.
+  - Randomization tab: `randomization.options`, with Shuffle, Remember plays for, Spread by folder, Spread by tags, All tags or By category, the chosen categories, and the four Favor options.
+  - The current filter: `filter.appliedByProfile`, which holds each profile's filter, its preset, and whether it was the preset's own filter, unchanged.
+- `panel.side` goes, with its readers in the panel, the stage, the player, the layout measurements, and the styles.
+- These 11 keys stay on the device by the Decisions: `panel.width`, `library.rowHeight`, `admin.layout`, `randomization.cycleOpen`, `filter.expandedTagCategories`, `tags.expandedCategories`, `player.volume`, `player.muted`, `player.loop`, `player.autoplay`, and `profiles.active`.
+- These 8 keys stay too, since they are in neither tab and aren't part of the filter: `panel.open`, `panel.tab`, `library.controlsCollapsed`, `library.sort`, `stats.exactTimes`, `notifications.recent`, `admin.duplicateDefault`, and `tags.scanFullLibrary`.
+- `rr_clientId` and `rr_sessionId` stay: they identify the device and the page, and hold no setting.
+- The rest of the two tabs stores nothing: Reset now, Keyboard shortcuts, Diagnostics, the sections' own resets (loudness, Custom compression, and ambient), which stay, and Reset this device's settings, which goes.
+- No stored setting's default, and no control in either tab, depends on the device. Device differences only change what a shared value does, such as Auto-Pause's Responsive, Theme's System, and Enhanced audio on iOS, where turning it off hides the volume slider.
+- How the catalog keeps it, all added by one upgrade step to the next schema version, where each profile starts with the defaults and an empty cycle:
+  - `profiles` gains `settings` and `randomization`, each a JSON object that starts empty, where a missing value is at its default, with `settings_preset_id` and `randomization_preset_id`, null for Default. As columns of its row, they go with a deleted profile.
+  - `profiles` gains `current_filter`, null while the profile is on its default filter, `current_filter_preset_id`, and `current_filter_unchanged`, the three parts of today's record.
+  - `presets` gains `kind`, `filter`, `settings`, or `randomization`, with every stored preset a filter preset, and `filter_state` becomes `content`.
+  - One table for the three kinds lets the visibility tables, routes, and lists take the new presets as they are, since preset ids are unique across kinds. Names are unique, and the order is kept, within a kind.
+  - `profile_picks` holds each profile's picked items and when each was picked, keyed by profile and item, and `profile_recent_picks` its last 16 picks with their folders.
+  - Deleting a profile deletes its rows in both tables, and deleting an item deletes its picks.
+- The server keeps the settings and randomization values as the WebUI names them, and checks only that they are objects. The WebUI is their only reader and knows their defaults and ranges, as it does today, and the randomization values keep what the pick options leave out, such as the chosen categories while Spread by tags is off.
+- A save names only the values that changed. The server merges them into the stored objects, objects inside them included, so two pages changing different values both keep their change.
+- The shuffle cycle has no copy in memory: each pick and cycle read takes the profile's picks from the catalog, and each pick saves what it changed, so an import, a restore, a restart, or a deleted profile leaves nothing to clear.
+  - `ForgetPicks`, the dropping of devices past their window, and each memory's last pick time and window go. So does the stored last pick, which is always the newest of the last 16 picks whenever it can matter.
+  - The per-set cache of folders and tags and its signature go too: without tag spread the signature costs as much as the work the cache saves.
+  - A pick whose save fails still plays, with a `last.log` warning, and isn't remembered.
+- On a copy of the developer's live catalog: 110,309,376 bytes, 49,693 items, of which 49,641 are eligible under the default filter, 4 profiles, 31 presets, schema version 11, with a .NET program that runs the catalog session and the pick engine and writes the designed tables through the session's connection settings (measured):
+  - Today a pick reads its candidates in 65 ms, or 128 ms with tag spread, and picks in 7 ms, or 15 ms with tag spread.
+  - Saving a pick takes 26 ms at the median, with 1,000, 24,820, or 49,441 picks stored, as recording a play does today. It writes 17 KB to the write-ahead log, and a recorded play 25 KB.
+  - Reading a profile's picks takes 0.6 ms with 1,000 stored, 7 ms with 24,820, and 14 ms with 49,441.
+  - A profile's full cycle takes 4.7 MiB, about 100 bytes a pick.
+  - Starting a new cycle, which deletes every eligible pick, takes 0.21 s with 49,641 of them, once a cycle, and a reset takes 26 ms.
+  - Without tag spread, a pick takes 7.5 ms with the cache and 13.8 ms when it is built again, 6.2 ms of which is the signature, so dropping both costs about 0.1 ms. With tag spread it costs about 5 ms.
+- A pick's read, engine, and save add up to about 100 ms, or 115 ms near the end of a full cycle, against about 73 ms today (inferred from the measurements).
+- How the routes name the profile:
+  - `POST /api/random`, `POST /api/random/cycle`, and `POST /api/random/reset` use the cycle of the profile their `profileId` names. `clientId` leaves all three, since nothing else needs it.
+  - A request that names no profile, or one the library doesn't have, uses the default profile's cycle, as it uses its view of the library.
+  - `GET /api/profiles/{profileId}/state` answers the profile's settings and randomization values, each with its preset, and its current filter. `POST /api/profiles/{profileId}/values` saves changed values of one kind, or with `replacesAll` every one, with the preset they came from, and `POST /api/profiles/{profileId}/filter` saves the current filter. Each answers 404 for a profile the library doesn't have.
+  - Default's values are none, so after Default is applied, each value is at its default, and a default changed later reaches the profile.
+  - `GET /api/presets` answers every kind's presets, each with its `kind` and its `filterState` or its `values`, and the preset routes take the new kinds. Default is never stored, so no route can update, rename, or delete it.
+- The cycle event is `randomCycleChanged`, with the `profileId` whose cycle changed, published after each pick and each reset.
+  - It carries no numbers, since they depend on each page's own filter and options. While its Randomization tab shows, a page on that profile reads its cycle again, one read for a burst.
+  - It carries no `clientId`: a page reads for its own picks too, since tabs in one browser share the client id.
+- How profile writes stay off other pages:
+  - Saving values and saving the current filter publish nothing, and neither `GET /api/profiles` nor `profilesChanged` carries any of it.
+  - A page reads the state only when it loads and when it switches profile, or after a read that failed, never for a reconnect or a resync.
+  - A page saves its current filter only when the user changes it, not whenever the applied filter changes, as the store's effect does today, so loading, following a preset, or a tag rename never writes over another page's newer filter.
+  - A tag rename or delete rewrites each profile's current filter in the catalog, as it rewrites presets and default filters, and publishes nothing for it, since pages already take the change from the tag events.
+- The Settings and Randomization tabs show their presets as the Filter tab does, by the Decisions above, in place of the Preset section, with its Manage presets group, that this report first proposed. These parts of it still hold:
+  - Each heading names its preset as the Filter tab's does: Default for the default values, else the first preset shown with the same values, else the preset the values came from, starred, or Default starred when the profile doesn't show that preset.
+  - Names follow the filter presets' rules within their kind, and no preset of any kind can be named Default. No two presets of a kind can hold the same values, and none the default ones. The WebUI blocks these, as fields and buttons do for filter presets.
+  - Another device's change to these presets updates the list and pops up as for filter presets, naming the kind, such as `Settings preset "Night" updated on another device`.
+- Edit Profile's Presets page lists the presets under Filter presets, Settings presets, and Randomization presets, each only when it has any, and Select all and Select none cover them all. Show in works as it does for filter presets, and Default is never in the lists.
+- What the Profile settings and Profile filter slices have to handle:
+  - The theme is the only setting applied before any server response: `index.html`, and the server's recovery page, read `rr_device.appearance.theme` before they paint, and `verify-build-output.mjs` fails the build without `index.html`'s script.
+  - Random and a library tile can play before any profile data arrives, so a play could use default options, or count on a profile that doesn't record plays (inferred). The first library query goes out before the profile list is even requested.
+  - Each setter saves as it sets, and some do more, such as restarting the player controls' countdown, showing a sample popup, or replacing the video element as Enhanced audio turns off. Values a page loads need a way in that saves nothing, all together, before `profileSwitched` goes out.
+  - Enhanced audio turned on by a load has no tap for the browser's audio rules, so it has to start at the next tap, as it does on a page load (inferred).
+  - Number fields keep their own copy of their text and follow a new value only when their `revision` changes, which Advance after and Hide after don't pass.
+  - An ambient slider sets its value on every step of a drag.
+  - Edit Profile sends its whole list of hidden presets, so it has to name every kind's, or a save would show the ones it leaves out.
+  - A cycle answer isn't checked against the profile it was asked for, so a late one could show the old profile's numbers after a switch (inferred).
+  - "Forgets this device's picks and starts a new cycle." beside Reset now names the device too.
 
 #### Storage slice
 
@@ -286,11 +400,42 @@ Last milestone completed: M12u
 - The upgrade step adds the tables to a catalog from the version before, keeping its items, presets, and profiles, in catalog migration tests.
 - A profile's settings, options, current filter, and preset are kept across a server restart, in server tests for profile state.
 - Settings and randomization presets are added, updated, renamed, reordered, deleted, and shown by visibility as filter presets are, in server tests for each kind.
+- Updating a settings or randomization preset gives its new values to each profile using it unchanged, and a profile that changed anything keeps its own, in server tests for each kind.
 - A profile's shuffle cycle is kept across a server restart, and two devices on one profile share it, in server tests for random picks.
+- Picks made at once on one profile each pick from the cycle the one before left, in server tests for random picks.
 - A pick publishes the cycle event for its profile, in server tests for random picks.
 - Deleting a profile deletes its state and cycle, in server tests for profile deletion.
 - An import or a restore brings the new library's profile state and cycles, in server tests for running-server import.
 - `dotnet test ReelRoulette.sln` passes.
+
+**Evidence**
+
+- The catalog moves to schema version 12 in one step, which keeps its items, presets, and profiles and starts each profile on the defaults with no picks, in `LibraryCatalogMigrationTests`, whose upgrade tests also compare every older version's result with a new catalog's schema.
+- On a copy of the developer's live catalog, the upgrade took 31 ms and kept its 49,693 items, 4 profiles, and 31 presets, each a filter preset (measured).
+- On that copy, a whole pick, its candidates, read, engine, and save, took 109 ms at the median, and 127 ms near the end of a full cycle, before the sort below went. The pick that starts a new cycle took 271 ms. Deleting an item's picks finds them by their key (measured).
+- Each profile's settings, options, and current filter are kept across a restart, and a save changes only what it names, within groups too, in `LibraryProfileStateTests`.
+- Replacing every value remembers the preset they came from, even one that is gone, a change made in the profile doesn't reach the preset, and Default puts every value back, in `LibraryProfileStateTests`.
+- A read says whether each kind's values are still exactly their preset's, or Default's, worked out in the query that reads them, in `LibraryProfileStateTests`.
+- Updating a settings or randomization preset gives its new values to the profiles that remember it and still hold its old values, in the same transaction, and publishes only the preset's event. The tests, for each kind in `LibraryProfileStateTests`, include a value changed and changed back, a changed value, Default, another preset with the same values, and a page's later save over the new values.
+- Values are compared as JSON values, not as text, so their order and spacing don't matter.
+- How values merge and compare is locked to `shared/fixtures/profile-values.json` in both languages, by `LibraryProfileStateTests` and `profileValues.test.ts`. A deliberate break in each language's merge and comparison is caught (measured).
+- A current filter saved as its preset's own after the preset was updated is stored as the preset has it now, and any other as it was sent, in `LibraryProfileStateTests`, which failed before the change (measured).
+- Picks on one profile run one at a time, since one lock holds from reading the cycle to saving the pick. 12 picks started together each pick a different file and leave the cycle at 12, in `LibraryPlaybackServiceTests`, which fails with no lock, with the cycle read before it, or with the pick saved after it (measured).
+- None of those writes publishes an event. When only current filters name a tag, its rename and its delete rewrite them without a `profilesChanged`, in `LibraryProfileStateTests`, which fails when one goes out (measured).
+- Settings and randomization presets are added, updated, renamed, reordered, deleted, and shown by visibility, apart from the other kinds, and no write can name Default, in `PresetKindTests`, for each kind.
+- Any object is taken as a settings or randomization preset's values, so two can hold the same ones. Blocking that is the WebUI's, since it alone knows the values' defaults.
+- A cycle depends only on its profile, and is kept across a restart, in `LibraryPlaybackServiceTests`. The same tests cover a new cycle, the last 16 picks, in order and with their folders, a reset, and picks of a deleted item or profile.
+- Picks with a 7-day and a 30-day window leave the cycle of a page without a window whole, and a file picked again counts once, or again when its last pick is past the window, in `LibraryPlaybackServiceTests` and `RandomPickShuffleTests`, where three tests failed with the picks past the window dropped (measured).
+- Random selection's candidates come in no set order. Sorting them by id had only kept the removed signature stable. On a new copy of the developer's live catalog, with 49,641 eligible files, a whole pick takes 97 ms at the median without the sort and 109 ms with it, and with tag spread 185 ms and 208 ms (measured).
+- A pick whose save fails still plays, with a `last.log` warning, and a reset that can't be saved answers 500 with "The server couldn't write to the library.", in `LibraryPlaybackServiceTests` and `ProfileRouteTests`.
+- A pick whose file a refresh removed meanwhile saves nothing, in `LibraryPlaybackServiceTests`.
+- Each pick and each reset publishes `randomCycleChanged` with its profile, and a cycle read or a pick that finds nothing publishes nothing, in `ProfileRouteTests`.
+- An import and a restore each bring the new library's profile state and cycles, and the old library's are gone, in `LibraryImportTests`.
+- The preset code moved from `ServerStateService` to `LibraryPresetService`, and the existing preset tests pass against it. `ServerStateService` no longer needs the catalog.
+- What a profile keeps is read and written by `LibraryProfileService`, which already had the write helper and the refusals it needs, rather than by a service of its own.
+- The new tests caught 28 deliberate breaks, one at a time, such as a save that replaces a whole group, a deleted profile that keeps its picks, a pick that publishes nothing, and a preset update that reaches a changed profile. Those for replacing every value and for `unchanged`, here and in the Contract slice, caught 7 more (measured).
+- `dotnet test ReelRoulette.sln` (1,029 tests) and the system checks pass.
+- `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, and `docs/dev-setup.md` describe what each profile keeps. `CHANGELOG.md` got only the shuffle cycle, and the rest came with the slices that show it.
 
 #### Contract slice
 
@@ -311,36 +456,133 @@ Last milestone completed: M12u
 - The contract matches the server's routes and events, in server tests that call each new route.
 - `npm run generate:contracts` leaves the generated types matching the contract, checked by `npm run verify`.
 
+**Evidence**
+
+- `GET /api/profiles/{profileId}/state`, and the `values` and `filter` writes under the same path, read and write what a profile keeps, in `ProfileRouteTests`. A `values` write changes only what it names, or with `replacesAll` replaces every value and remembers its `presetId`. The tests cover their schemas, that they publish nothing, and each refusal with its status and reason.
+- A profile that adds a preset and replaces its values with it takes a later update of the preset from another profile, in `ProfileRouteTests`.
+- The values in those routes and in the new presets are untyped objects in OpenAPI (`ProfileValues`), since only the WebUI reads them, and it knows their names, ranges, and defaults.
+- `GET /api/presets` answers every kind's presets, each with its `kind` and its `filterState` or its `values`. Add and reorder take the `kind`, and refuse one the server doesn't know, in `PresetRouteTests`, which also checks that the contract's kinds are the server's.
+- `UpdatePresetFilterRequest` is now `UpdatePresetRequest`, since it can carry values too.
+- `POST /api/random`, its cycle read, and its reset use the cycle of their `profileId`, or the default profile's without one or with one that is gone, in `ProfileRouteTests`. `clientId` is gone from `RandomRequest` and `RandomResetRequest`, so a reset now starts over only its own profile's cycle.
+- `RandomCycleChangedPayload` is in the event schema, and `ProfileRouteTests` checks the published event against it.
+- The server keeps 512 events to replay, up from 256, since each pick now publishes one.
+- Only a null filter puts a profile on its default filter. A filter whose `filterState` is missing, null, or not an object answers 400 and changes nothing, in `ProfileRouteTests`, which failed when a missing one cleared the filter (measured).
+- The WebUI changes only what the contract needs, with no change to what it shows: preset adds and reorders send their `kind`, a reset sends the active profile, and picks no longer send a `clientId`. The fake preset server in its tests refuses an add or a reorder without a kind, as the server does.
+- Its `last.log` lines also leave profile ids out of the new routes, in `serverRequest.test.ts`, which fails with the routes left out (measured).
+- The new tests caught 7 deliberate breaks in the handlers, one at a time, such as a reset that ignores its profile and a list with only filter presets (measured).
+- `dotnet test ReelRoulette.sln` (1,029 tests) and `npm run verify` (3,211 tests) pass, with the generated types matching the contract.
+- `docs/api.md`, `shared/api/openapi.yaml`, `CONTEXT.md`, and `docs/domain-inventory.md` describe the routes and the event.
+
 #### Profile settings slice
 
 **Scope**
 
-- The Settings and Randomization tabs read the active profile's settings and options when the page loads and when it switches profile, and save each change to the profile at once.
-- Each tab gets a preset dropdown that applies, updates, adds, renames, and deletes its kind of preset, as the report described, with its built-in Default first.
+- The Settings and Randomization tabs read the active profile's settings and options when the page loads and when it switches profile, and Apply saves each tab's changes in the profile, by the Decisions.
+- The Settings tab previews its changes, and the Randomization tab doesn't.
+- Each tab gets its heading, its two subtabs, its Presets subtab with its kind's presets and its built-in Default first, and its Discard changes and Apply.
+- The subtabs, heading, Presets subtab, footer, and preset changes that wait for Apply are code the Filter tab uses too, moved from it rather than copied. The Filter tab looks and behaves as it did, apart from what the Decisions name.
+- The tabs' wording, with "options" in place of "settings" for Randomization:
+  - The Settings subtab ends "Changes show on this page right away. Apply saves them in this profile.", and the Randomization subtab "Apply saves these options in this profile, and random picks use them from then on."
+  - Apply pops up "Settings applied." or "Randomization options applied."
+  - The new preset's heading is "Create New Preset From Current Settings" or "Create New Preset From Current Options".
+  - Update on Default is disabled with "Default can't be changed."
+  - Add preset and Update are disabled with "Change the settings to save them as a preset.", `Preset "Night" already has these settings.`, or "A preset this profile hides already has these settings."
+- A field that holds an action gives "Correct Advance after to apply." or "Correct Advance after first.", with its own name, and By category "Choose at least one category to apply." or "Choose at least one category first." The move to it shows its subtab and opens the group around it.
+- A preset row's menu reads "Load into settings" and "Update from settings", or "options". Its Apply, with the `check` icon, shows while the profile isn't using the preset without a star, and is disabled with "Apply or discard the Settings tab's changes first", or the Randomization tab's, while the tab has changes.
+- Presets that would take each other's names or values block Apply with the Filter tab's notice, which says "values" in place of "filters".
+- The two tabs don't load the presets as they open, since each preset event and resync already does.
+- The panel's dots, their tooltips, and every "Discard changes?" question cover both tabs.
 - Developer's Reset this device's settings goes, since the Default settings preset puts the settings back.
-- Edit Profile's Presets page shows the settings and randomization presets beside the filter presets, with the same visibility.
+- Edit Profile's Presets page lists the presets in three groups, Filter presets, Settings presets, and Randomization presets, each only when it has any, with the same visibility.
 - The panel's Side setting goes, and the panel always sits on the right; `panel.side` and the code for a left panel go.
 - The Shuffle cycle card drops "On this device. A server restart starts a new cycle." and "Shuffle is off, so files can repeat.", and updates on the cycle event for its profile.
-- The tabs' text that says settings and options are kept on the device says they are kept in the profile.
+- The tabs' text that says settings and options apply at once and are kept on the device says how they apply and that they are kept in the profile.
+- Show seconds moves to the end of Appearance, with its new name and hint, and admin's Connected clients follow it.
 - The Developer settings' text that names the device, such as "Don't record plays on this device", names the profile.
 - What stays on the device by this milestone's Decisions keeps its per-device key.
 
 **Traps**
 
-- The Randomization tab ends "Options apply at once and are kept on this device.", and the Settings tab's sections describe settings "kept per device".
+- The Randomization tab ends "Options apply at once and are kept on this device.", and the Settings tab "Settings apply at once and are kept on this device."
 - Developer's Reset this device's settings clears every per-device setting except the Developer ones, and reloads.
+- `GET /api/presets` answers every kind's presets, and a settings or randomization preset has no filter, which reads as the default filter. All filter code has to take only the filter presets, while Edit Profile and the preset events need every kind.
 - Settings and options read during startup, such as the theme and the player controls' timeout, apply before the profile's values can load (inferred).
+- The audio stage starts only as a tap's `pointerup` or a key goes by, which comes before the click on Discard changes or Load. Enhanced audio that either turns back on would stay silent until the next tap, so it has to start within that press (inferred).
+- A setting's field puts back its value as it loses focus. A click on Apply drops text that isn't valid first, but a tap on iOS, which leaves the field focused, can still find it flagged (inferred).
 
 **Acceptance**
 
-- A change in the Settings or Randomization tab is saved to the profile, and another page on the profile shows it after a reload or a profile switch, not before, in WebUI tests for profile settings.
-- Switching profile shows the new profile's settings and options and keeps the device's volume, mute, panel width, and row height, in WebUI tests for profile switching.
-- Each tab's preset dropdown applies, updates, adds, renames, and deletes its presets, in WebUI tests for each tab's presets.
-- Applying the Default settings or randomization preset puts the default values back, and Default can't be updated, renamed, or deleted, in WebUI tests for each tab's presets and server tests for each kind.
-- Edit Profile's Presets page sets each new preset's visibility, in WebUI tests for profile visibility.
+- Apply saves a tab's changes to the profile, and another page on the profile shows them after a reload or a profile switch, not before, in WebUI tests for profile settings.
+- A Settings change takes effect on the page and is saved only by Apply. Discard changes, a profile switch, and a reload put the saved values back, the audio stage and the startup theme included, in WebUI tests for previews.
+- A Randomization change reaches picks and the Shuffle cycle card only after Apply, which then reads the cycle again, in WebUI tests for the Randomization tab.
+- Two pages' Applies of different values are both kept. After a Load, Default's included, Apply replaces every value, with any edit made since, and the profile remembers the preset, in WebUI tests for each tab's presets and server tests for profile state.
+- An Apply that the server refuses part way says why, keeps what was saved, and leaves the rest unsaved, in WebUI tests for each tab's Apply.
+- Each tab's unsaved changes stay while another tab shows, show the same dots and tooltips as the Filter tab's, and are covered by every "Discard changes?" question, in WebUI tests for unsaved changes.
+- A flagged field, or By category with no category chosen, holds Apply, in WebUI tests for each tab's fields.
+- Reset now, and Turn off Enhanced audio in the notice, act and save at once and keep the tab's unsaved changes, in WebUI tests for each.
+- Keyboard shortcuts and Diagnostics show in the Settings subtab after a failed read, with an incompatible server, and without a library, in WebUI tests for profile state.
+- Switching profile shows the new profile's settings and options and keeps the device's volume, mute, panel width, and row height. A switch that fails keeps the old profile's values, filter, and cycle together, in WebUI tests for profile switching.
+- No play starts before the profile's values have been read, and a play counts only while the page holds them and Don't record plays is off on the page, even a play that doesn't wait for them, in WebUI tests for the first play.
+- Each Presets subtab loads, updates, adds, reorders, renames, and deletes its presets, all waiting for Apply, in WebUI tests for each tab's presets.
+- Loading Default puts the default values in the tab, and Default can't be updated, renamed, or deleted, in WebUI tests for each tab's presets and server tests for each kind.
+- A page using a preset unchanged shows no star after another device updates it, until something changes on the page, in WebUI tests for each tab's heading.
+- While one of the three tabs' Apply is saving, its footer and the picker's profiles are disabled, saying why. While a switch is loading, none of the three Applies can start, in WebUI tests for each tab.
+- Each request of the three tabs' Apply gives up after 10 s, saying so, and Apply can be pressed again, in WebUI tests for each tab.
+- The Filter tab's existing tests pass, apart from what the Decisions change.
+- Edit Profile's Presets page lists the three groups and sets each new preset's visibility, in WebUI tests for profile visibility.
+- Show seconds has its hint and adds seconds to the bell's list and to admin's Connected clients, Copy included, in WebUI tests for the Settings tab, the notifications, and admin. It is in Appearance, in the spot check.
 - The panel sits on the right with no Side setting, in WebUI tests for the panel.
 - The Shuffle cycle card updates when another device on the profile picks, in WebUI tests for the cycle card.
 - `npm run verify` passes.
+
+**Evidence**
+
+- The Filter tab's presets, heading, and footer, and their styles, moved to code all three tabs use, in `src/presets/`, `src/ui/PresetTab.tsx`, and `src/text/names.ts`. The Filter tab's tests changed only in selectors and imports, apart from three filter versions of the moved functions that its tests call, now in `src/test/filterPresets.ts`.
+- 23 settings and the randomization options are read from the profile, in the Settings and Randomization tabs' tests. Each is held as the tab has it and as it's saved. Settings take effect from the first, and picks, the cycle card, and the Random line use the saved options, in `profileValues.test.ts`, `appStore.test.ts`, and the Randomization tab's tests.
+- Apply saves only what changed, within groups too, or every value with its preset, and says so, in `valuesTab.test.ts`. The same tests cover a refused, unreachable, or unanswered save at each step, and changes to the values and a value saved at once while Apply runs.
+- Each tab's heading, buttons, popup, overlay, menu, and Presets subtab work as the Decisions and Scope say, in `valuesTabs.test.ts`, for both tabs. The dots and their tooltips are in the panel's tests.
+- A preset added on Default and then updated from another profile updates the first profile, all the way through both tabs, in `valuesTabs.test.ts`, which fails when Apply replaces every value only after a Load or an Update (measured).
+- A page using a preset unchanged shows no star after another device updates it, until something changes, and an Apply of only preset changes adds none, in `valuesTab.test.ts`. The last failed before its fix (measured).
+- Once its preset is deleted here or elsewhere, or updated on another device, adding a preset from the same values, or updating another with them, names that preset. Apply puts the profile on it, and its row's menu has no Apply, in `valuesTab.test.ts`, where all four tests failed before the fix (measured).
+- While Apply is saving, Load, Update, Add preset, the drag handles, and a preset row's whole menu are disabled in each of the three tabs, in `valuesTabs.test.ts`, and the menu during a row's Apply too, in `valuesTab.test.ts`. The Filter tab's Clear all is disabled too, in `valuesTabs.test.ts`. All six tests failed before their change (measured).
+- "Settings applied." leaves the server's default-settings warning up, in `valuesTabs.test.ts`, which failed while both used one key (measured).
+- Choosing another profile before any values have been read drops the Tags tab's changes and loads Stats, the cycle, and the categories again, in `appStore.test.ts`, `profileLoader.test.ts`, and `profileState.test.ts`. Those for the event failed before the fix, and the one for the categories fails without their load (measured).
+- The play that waits for the values plays when they set Auto-Pause to Always with the panel open, and Auto-Pause then follows the panel, in `profileState.test.ts`, which failed before the fix (measured).
+- The theme, tile names, and Don't record plays preview. Discard changes and a reload put the saved ones back, and the startup theme follows only the saved one, in `valuesTabs.test.ts`.
+- Discard changes, Load, and Load into settings that turn Enhanced audio on start its stage in the same press, in `valuesTabs.test.ts`, which fails without that (measured).
+- Turn off Enhanced audio saves only itself, keeping the tab's changes and its loaded preset. When it can't be saved, off stays unsaved, and Discard changes tries the stage again, in `valuesTabs.test.ts`, `profileSaves.test.ts`, and `valuesTab.test.ts`. Reset now keeps the tab's changes, in the Randomization tab's tests.
+- A flagged field and By category hold each action, which shows the subtab and opens the group as the field takes focus, in `valuesTabs.test.ts`.
+- A valid change still being typed counts as unsaved, and one press of Apply saves it with the field still focused, in `fieldValidation.test.ts`, `valuesTab.test.ts`, and the Settings tab's tests.
+- A switch and the update notice's reload ask about either tab's changes, the reload while Apply is saving too, in `valuesTabs.test.ts`.
+- In each of the three tabs, Apply disables itself, Discard changes, and the picker's profiles until it ends, however it ends. Apply is disabled while a switch is loading, until it fails, is dropped, or is done. A profile deleted elsewhere during Apply moves the page on, in `valuesTabs.test.ts`. No Apply, a row's included, starts during a switch, in `valuesTab.test.ts` and `filterDialog.test.ts`.
+- Each of the three tabs' requests gives up after 10 s, the Filter tab's default filter included, and a second press meanwhile sends nothing. The filter is applied and saved when the presets loaded after it don't answer, in `filterDialog.test.ts` and `valuesTab.test.ts`. Two of the Filter tab's tests now wait for the presets that load again after a refused write, since Apply no longer does.
+- H and the bell's Notification settings show the Settings subtab, in `valuesTabs.test.ts`.
+- Edit Profile lists each kind's presets under its heading, with Select all, Select none, and Save covering them all, in the profiles' tests.
+- Another page's change to a setting, an option, or the filter shows after a reload or a switch, and not after `profilesChanged`, a resync, or a reconnect, and this page's Applies keep it, in `profileState.test.ts`.
+- A switch shows the new profile's values and keeps the device's volume, Mute, Autoplay, Loop, panel width, and row height, saving nothing. A number still being typed is asked about, and then never saved in the new profile, in `profileState.test.ts`.
+- A random pick, a history step, and a library tile's play wait for the values, once however often they're asked for, and count as the values say. When the values can't be read, nothing is asked for or counted, and the next play reads them again, in `player.test.ts`, `library.test.ts`, and `profileState.test.ts`.
+- One store value, `recordsPlays`, replaces the three checks of Don't record plays, and is false while the page doesn't hold its active profile's values, in `appStore.test.ts`.
+- The profile list and the values load together, and a failed, timed-out, or overtaken read, a switch, and a profile deleted elsewhere, found by event or by resync, are handled in `profileLoader.test.ts`.
+- With no values read, nothing counts, even a play, a history step, or a tile's play that doesn't wait for them, in `player.test.ts` and `library.test.ts`. A switch that fails keeps the old profile's theme, Advance after, Shuffle, filter, and cycle, and asks for nothing in the new one, in `profileState.test.ts`. These tests caught 6 deliberate breaks, one at a time (measured).
+- All filter code, the Library tab's dropdown and the Filter tab included, uses only the filter presets, while Edit Profile covers every kind, in `appStore.test.ts`, `filterDialog.test.ts`, and the profiles' tests. Seven tests failed before the first change, and the one for Edit Profile fails with only the filter presets (measured).
+- Another device's change to a settings or randomization preset compares its values in any order and names its kind, in `presetEvents.test.ts` and `serverConnection.test.ts`.
+- Show seconds moved to Appearance, and admin's Connected clients and their Copy text, the Library refresh line, the import line, and the backups follow it, in `settings.test.ts`, the Settings tab's tests, `adminModel.test.ts`, and admin's tests, where each place's test fails when it ignores the setting (measured).
+- The tabs say why the values couldn't be read and read them again as they open, and the Tags tab's unsaved changes stay, in `profileState.test.ts`.
+- Settings shows Keyboard shortcuts and Diagnostics, with the reason, after a failed read, with an incompatible server, and without a library, in `profileState.test.ts`. The last two fail when only a failed read shows them (measured).
+- Saves go one at a time and each gives up 10 s after it's sent, so one that stalls holds later saves for 10 s at most. A switch waits for the saves before it too, and that wait counts toward the switch's own limit. A failed filter is sent when it's next chosen, in `profileSaves.test.ts` and `appStore.test.ts`.
+- Enhanced audio that the values turn on starts at the next tap, and off closes the gain stage, in `audioStage.test.ts`. New Hide player controls values apply as the user's changes do, in `playerControls.test.ts`.
+- The startup theme is `startup.theme`, which `index.html`, the recovery page, and the build output check use, in `themeBoot.test.ts` and `settings.test.ts`.
+- A resync before the server was ready could load the Library tab with the default filter in place of the profile's. It now waits for both, in `library.test.ts`.
+- Reset this device's settings and what only it used are gone.
+- `last.log` gets one line for each change of Don't record plays, a page load's or a switch's included, in place of a separate line as the page loads.
+- The chosen categories are kept sorted, so the same choice always compares as the same.
+- The panel always sits on the right, and the Shuffle cycle card follows its event and drops numbers asked for before a switch, in the panel's, the cycle card's, and the player's tests.
+- The new tests caught 75 deliberate breaks in the WebUI, one at a time, across this slice and the Profile filter slice. One more break changed nothing, since the condition it removed was redundant, so the condition went (measured).
+- The tests for the tabs' Apply caught 101 more as they were written, one at a time, some of them in code that has since gone, such as the wait for a running Apply: 52 in how the values and presets are kept and saved, and 49 in the tabs, the panel, switching, the reload, Enhanced audio, Edit Profile, and Show seconds. Eight were caught only once their tests were stronger. One more broke a check that turned out to be redundant, so the check went (measured).
+- The tests for the blocked picker and Apply, and the shared limit and footer, caught 31 more (measured).
+- The tests for the review's fixes and Clear all caught 41 more, 35 in the WebUI and 6 in the server, with the merge and the comparison broken in each language. One was caught only once its test was stronger, and one more broke a check that turned out to be redundant, so the check went (measured).
+- `npm run verify` (3,211 tests) and `dotnet test ReelRoulette.sln` (1,029 tests) pass.
+- `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, `docs/api.md`, and `CHANGELOG.md` describe what the profile keeps and how the page reads and saves it.
 
 #### Profile filter slice
 
@@ -360,6 +602,19 @@ Last milestone completed: M12u
 - An applied filter and preset are kept in the profile, and another device on the profile shows them after a reload or a switch, in WebUI tests for the profile filter.
 - Default, Load on Default, and Clear all load the profile's default filter, and the dropdowns name it Default, in WebUI tests for the Filter and Library tabs.
 - `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+**Evidence**
+
+- The filter and its preset load from the profile and are saved there, once for each change the user makes with the dropdown or Apply, and not for one the page only follows or loads, in `appStore.test.ts`, `filterDialog.test.ts`, `profileState.test.ts`, and the Library and Tags tabs' tests.
+- Another page shows them after a reload or a switch, in `profileState.test.ts` and the profiles' tests.
+- A profile on Default keeps no filter, so it follows its default filter, and an Apply that makes the filter the default saves null, in `appStore.test.ts` and `filterDialog.test.ts`.
+- Updating a filter preset gives its new filter to the profiles whose current filter is the preset's own, in the same write, in `LibraryProfileStateTests`, which caught 3 deliberate breaks (measured). The page no longer applies a remembered preset again once presets load, since the server already has its filter, so the first pick never uses an old one.
+- The preset dropdown shows "Loading…" until both the presets and the profile's filter are there, in `appStore.test.ts`.
+- A switch still asks "Discard changes?" first, in the profiles' tests.
+- Default, Load on Default, and Clear all load the profile's default filter, and the dropdowns name it Default, in the Filter and Library tabs' tests.
+- Load and Update on Default, their tooltips, and the popup say Default, and a new or renamed preset can't be named Default in any case, in the Filter tab's tests and `filterDialogModel.test.ts`, which caught 3 more deliberate breaks (measured).
+- `npm run verify` (3,211 tests) and `dotnet test ReelRoulette.sln` (1,029 tests) pass.
+- `CONTEXT.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml`, `ISSUES.md`, and `CHANGELOG.md` say Default.
 
 #### Release checks
 
@@ -551,7 +806,7 @@ Last milestone completed: M12u
 
 - **Status**: ⏳ Planned
 - **Goal**: The server remembers playback position for the WebUI on every device and counts only plays that start.
-- **Depends on**: WebUI Developer Settings, whose Don't record plays on this device every recorded play still follows.
+- **Depends on**: WebUI Developer Settings, whose Don't record plays in this profile every recorded play still follows.
 
 #### Scope
 
@@ -561,15 +816,15 @@ Last milestone completed: M12u
 - Loop iterations do not count as plays and do not create resume points.
 - A play counts only once its media starts: the WebUI records it through `POST /api/record-playback` once the video first fires `playing` or the photo loads, so a file that fails to load isn't counted.
 - No playback start request records a play, so their `recordPlayback` option goes.
-- Don't record plays on this device keeps working: while it is on, the WebUI posts no `POST /api/record-playback`.
+- Don't record plays in this profile keeps working: while it is on, the WebUI posts no `POST /api/record-playback`.
 - Resume positions are kept per server, shared by every device, until accounts exist.
 
 #### Traps
 
 - `POST /api/play/{itemId}` records a play before the browser loads anything, for a library play and a history step.
 - A random pick records its play through `POST /api/record-playback` as its attempt starts (`beginAttempt` in `src/playback/player.ts`).
-- Apart from Don't record plays on this device, only the recovery of a video that had played and the recheck after a `404` send `recordPlayback: false`.
-- Don't record plays on this device skips `POST /api/record-playback` for a random pick and sends `recordPlayback: false` for a library play and a history step, so with every play recorded through `POST /api/record-playback`, its one check moves there.
+- Apart from Don't record plays in this profile, only the recovery of a video that had played and the recheck after a `404` send `recordPlayback: false`.
+- Don't record plays in this profile skips `POST /api/record-playback` for a random pick and sends `recordPlayback: false` for a library play and a history step, so with every play recorded through `POST /api/record-playback`, its one check moves there.
 - A file Safari rejected at load still counted a play: one file's only recorded play was its failed attempt (measured).
 
 #### Acceptance
@@ -580,7 +835,7 @@ Last milestone completed: M12u
 - Resume settings are stored and enforced by the server, and documented, checked by reading the docs.
 - A video or photo that fails before it plays or shows records no play, and one that plays or shows records one, in WebUI tests of play recording for a library play, a history step, and a random pick.
 - No playback start request records a play, in server tests of the start routes.
-- With Don't record plays on this device on, a library play, a history step, and a random pick record no play, in WebUI tests of play recording.
+- With Don't record plays in this profile on, a library play, a history step, and a random pick record no play, in WebUI tests of play recording.
 - Loop iterations record no play and create no resume point, in server tests for the loop rule.
 
 #### Not included
@@ -648,20 +903,22 @@ Last milestone completed: M12u
 ### P5 - Customizable Keyboard Shortcuts
 
 - **Status**: ⏳ Planned
-- **Goal**: Let WebUI users rebind keyboard shortcuts on each device while keeping the defaults.
-- **Depends on**: WebUI Keyboard Shortcuts, which adds the default bindings and the shortcut reference.
+- **Goal**: Let WebUI users rebind keyboard shortcuts in each profile while keeping the defaults.
+- **Depends on**: WebUI Keyboard Shortcuts, which adds the default bindings and the shortcut reference, and Profile Settings and Presets, whose Settings tab and settings presets keep the bindings.
 
 #### Scope
 
 - A shortcut editor in the WebUI Settings tab: it lists actions and bindings, captures keys with `Ctrl`, `Shift`, and `Alt`, detects conflicts, and resets one or all bindings.
-- Bindings are stored per device with the other WebUI preferences.
+- Bindings are kept in the profile with the other settings, and settings presets include them.
+- A changed binding previews on the page and is saved with the Settings tab's Apply.
 - Keys resolve through a binding map instead of fixed checks.
 - Keys the browser keeps for itself cannot be bound.
 - A combination with Ctrl, Alt, or Meta runs its shortcut once bound, and one bound to nothing stays the browser's.
 
 #### Acceptance
 
-- Rebound actions work and survive a reload on that device, in binding-map tests.
+- Rebound actions work on the page before Apply, and after Apply on every device that loads the profile, in binding-map tests.
+- Discard changes puts the saved bindings back, and a settings preset keeps and loads its bindings, in Settings tab tests.
 - Conflicts cannot leave two actions on one binding, in conflict tests.
 - Defaults can be restored, in reset tests.
 - Browser-reserved keys cannot be bound.
@@ -1508,8 +1765,8 @@ Last milestone completed: M12u
 
 - Favorite, blacklist, play count, and last played are columns of `items`, and Item Ratings adds the rating there too.
 - `item_tags` refers to tags by their folded name.
-- Every event goes to every subscriber through one shared history of 256 events (`ServerStateService.cs`), so sending events per account needs a filter per subscriber.
-- Random Pick Options keeps each device's shuffle memory by `clientId` (`LibraryPlaybackService.cs`), so a device that switches accounts keeps one memory (inferred).
+- Every event goes to every subscriber through one shared history of 512 events (`ServerStateService.cs`), so sending events per account needs a filter per subscriber.
+- Each profile's shuffle cycle is in the catalog, keyed by its profile's id (`profile_picks` and `profile_recent_picks`), so it moves to an account with its profile.
 - Account Store keeps accounts out of `library.db`, so catalog export carries no PIN hashes and import doesn't replace accounts.
 
 #### Acceptance
@@ -1659,7 +1916,7 @@ Last milestone completed: M12u
 #### Traps
 
 - `src/api/coreApi.ts` keeps the client id in `localStorage` and the session id in `sessionStorage`, and `sseClient.ts` puts both in the event stream URL, where proxy access logs record them.
-- Random Pick Options keys each device's random-pick state by the client id alone, and neither id is a credential today.
+- Neither id is a credential today, and random picks are kept by profile, not by client id.
 
 #### Acceptance
 
@@ -1859,19 +2116,21 @@ Last milestone completed: M12u
 ### P53b - Animation Settings and More Surfaces
 
 - **Status**: ⏳ Planned
-- **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them on each device.
-- **Depends on**: Animations, whose style these animations follow.
+- **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them in each profile.
+- **Depends on**: Animations, whose style these animations follow, and Profile Settings and Presets, whose Settings tab and settings presets keep the choices.
 
 #### Scope
 
 - Animations for most other surfaces, such as collapsing sections and tab switches.
-- A Settings section, saved per device, turns animations on or off and adjusts them, possibly with a style per device.
-- Decides whether the system's reduce-motion setting overrides the user's choice.
+- A Settings section turns animations on or off and adjusts them. Its choices are kept in the profile with the other settings, and settings presets include them.
+- A changed choice previews on the page and is saved with the Settings tab's Apply.
+- A device whose system asks for reduced motion still shows no animations, whatever the profile says.
+- Animations' temporary Developer switch stays on the device, as its entry says.
 - This milestone's plan describes how the Settings section looks.
 
 #### Traps
 
-- The WebUI keeps per-device settings in `localStorage` through `createDeviceStore` (`src/state/deviceStore.ts`).
+- The profile's settings are kept through `createProfileValues` (`src/state/profileValues.ts`), not `createDeviceStore`, which keeps what stays on the device.
 - A setting's More chevron already turns over 150 ms, and reduced motion turns that off (`.setting-more-chevron` in `src/styles.css`).
 
 #### Acceptance
@@ -1879,8 +2138,8 @@ Last milestone completed: M12u
 - The surfaces it covers animate, and with animations off they change at once, in WebUI tests of each.
 - The surfaces animate in the style Animations sets, checked in a spot check on the user's phone and iPad.
 - The new Settings section looks as this milestone's plan describes, checked in a spot check on the user's phone and iPad.
-- The Settings section's choices are kept on the device across a page refresh, in Settings tab tests.
-- The system's reduce-motion setting and the user's choice combine as this milestone decides, in WebUI tests of each combination.
+- The Settings section's choices preview on the page, are kept in the profile by Apply, and are put back by Discard changes, and a settings preset keeps and loads them, in Settings tab tests.
+- With the system's reduce-motion setting on, nothing animates whatever the profile's choice, and with it off, the choice decides, in WebUI tests of each combination.
 - `npm run verify` passes.
 
 ### P54 - Extended Metadata
@@ -2446,12 +2705,12 @@ Last milestone completed: M12u
 **Traps**
 
 - `tagEditor.ts` is 1,303 lines (measured) and mixes four jobs: the tag editor's state, background saves and their echoes, Auto Tag's dialog and scan state, and `retargetFilters`.
-- `retargetFilters` changes `store.presets` objects in place without setting the signal, so `rememberedFilterOf` (`src/state/appStore.ts`), which reads `store.presets.value`, can keep a stale "unchanged" flag when only a preset changed (inferred).
+- `retargetFilters` changes `store.presets` objects in place without setting the signal, and rebuilds the preset dropdown itself.
 - Services are factories wired in `src/state/appServices.ts`, with state in signals and models kept apart from components.
 
 **Acceptance**
 
-- A tag rename retargets a preset through the presets signal, so a filter that matched the preset still reads as unchanged, in WebUI tests of retargeting.
+- A tag rename that only a preset names gives the presets signal a new list with the renamed tag, so an effect that reads the signal runs, in WebUI tests of retargeting that fail when the preset changes in place.
 - The Tags, Filter, and Auto Tag screen tests and the tag save tests pass unchanged, in `npm run verify`.
 
 #### Player modules slice
@@ -2491,14 +2750,14 @@ Last milestone completed: M12u
 
 **Scope**
 
-- The tag retarget rule, which renames or removes a tag in a filter's tag arrays, compares names trimmed and folded as the catalog folds them (`LibraryCatalogStore.Fold`), in `ServerStateService` and in the WebUI's `retargetTagFilter` (`src/library/tagSave.ts`).
+- The tag retarget rule, which renames or removes a tag in a filter's tag arrays, compares names trimmed and folded as the catalog folds them (`LibraryCatalogStore.Fold`), in `FilterTagRevision` and in the WebUI's `retargetTagFilter` (`src/library/tagSave.ts`).
 - The tag rename and delete routes pass trimmed names.
-- A rename removes a name the array then holds twice, ignoring case, in both, which fixes the duplicate names in "A tag delete or rename can leave a preset that shows as None or as another preset", and that part leaves the issue.
+- A rename removes a name the array then holds twice, ignoring case, in both, which fixes the duplicate names in "A tag delete or rename can leave a preset that shows as Default or as another preset", and that part leaves the issue.
 - `shared/fixtures/filter-tag-retarget.json`, read by a C# test and a WebUI test, locks the rule.
 
 **Traps**
 
-- `RenameTagInFilterArray` and `RemoveTagFromFilterArray` (`ServerStateService.cs`) compare untrimmed entries with `OrdinalIgnoreCase`, while the WebUI trims each entry and compares with `toLowerCase`.
+- `RenameIn` and `RemoveFrom` (`FilterTagRevision.cs`), which rewrite presets and each profile's default and current filters, compare untrimmed entries with `OrdinalIgnoreCase`, while the WebUI trims each entry and compares with `toLowerCase`.
 - The rename and delete routes pass untrimmed names (`ServerHostComposition.cs`), while the catalog trims.
 - Every other shared fixture under `shared/fixtures/` is read by both C# and the WebUI (measured).
 
@@ -2514,22 +2773,19 @@ Last milestone completed: M12u
 
 - `presetId` leaves `POST /api/random` and `POST /api/random/cycle`: the server's preset lookup (`ResolvePreset`), the `all-media` id, and the preset 404 go, and a request without `filterState` picks with the default filter.
 - The WebUI's pick body stops sending it.
-- A pick no longer clones the preset list under `_filterSessionLock`, so it no longer waits on a preset write.
-- `LibraryPlaybackService.GetPresets` no longer removes duplicate preset names a second time.
+- A pick no longer clones the filter presets under `LibraryPresetService`'s lock, so it no longer waits on a preset write.
 - OpenAPI, the generated WebUI types, and `docs/api.md` drop it.
 
 **Traps**
 
 - The WebUI always sends `filterState`, which wins over `presetId`, so `ResolvePreset`, the `all-media` id, and the preset 404 never run for the only client.
-- Every pick still clones the preset list under `_filterSessionLock`, which preset writes also hold.
-- `LibraryPlaybackService.GetPresets` removes duplicate preset names again, which `ServerStateService` already makes impossible.
+- Every pick still clones the filter presets under `LibraryPresetService`'s lock, which preset writes also hold.
 
 **Acceptance**
 
 - A random pick and the cycle route take no `presetId`, and one without `filterState` picks with the default filter, in server tests of both routes.
 - The random request in OpenAPI and the generated types has no `presetId`, in contract tests, and `npm run verify:contracts` passes.
-- A pick doesn't wait on a preset write that holds `_filterSessionLock`, in server tests of a pick during a held preset write.
-- `GetPresets` passes the presets on as `ServerStateService` holds them, checked by reading it, and the preset tests still pass.
+- A pick doesn't wait on a preset write that holds `LibraryPresetService`'s lock, in server tests of a pick during a held preset write.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass.
 
 #### Server helpers slice

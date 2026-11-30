@@ -2,6 +2,7 @@ import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createAudioStage,
+  ENHANCED_AUDIO_KEY,
   FADE_OUT_MS,
   GAIN_GLIDE_SECONDS,
   GAIN_STAGE_FAILED_NOTICE,
@@ -9,12 +10,14 @@ import {
   COMPRESSION_GLIDE_SECONDS,
   TURN_OFF_ENHANCED_AUDIO,
   VOLUME_INDICATOR_MS,
+  VOLUME_STEP_KEY,
   type AudioVideoElement,
   type GainStageContext
 } from "../playback/audioStage";
 import { COMPRESSION_PRESETS, compressionGainDb, type CompressorSetting } from "../playback/compression";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
+import { profileState, profileValues } from "./profileFixtures";
 
 /** A stand-in for the `<video>` element: `play` and `pause` fire their events as a browser does. */
 function fakeVideo() {
@@ -177,10 +180,14 @@ function fakeContext(options: { refuse?: boolean } = {}) {
   return context;
 }
 
-/** An audio stage on a device whose store starts with `saved`, with each context it builds, the notices it shows, and the lines it relays. */
+/**
+ * An audio stage on a device whose store starts with `saved` and whose profile keeps `settings`, with each context it
+ * builds, the notices it shows, and the lines it relays.
+ */
 function setup(
   options: {
     saved?: Record<string, string>;
+    settings?: Record<string, unknown>;
     volumeReadOnly?: boolean;
     refuse?: boolean;
     unavailable?: boolean;
@@ -191,6 +198,7 @@ function setup(
 ) {
   const kept = new Map(Object.entries(options.saved ?? {}));
   const device = createDeviceStore(memoryStorage(kept));
+  const profile = profileValues(options.settings);
   const contexts: Array<ReturnType<typeof fakeContext>> = [];
   const notices: Array<{ message: string; action: string }> = [];
   const relayed: string[] = [];
@@ -200,6 +208,7 @@ function setup(
   const compressor = signal<CompressorSetting>(options.compressor ?? { on: false, values: COMPRESSION_PRESETS.medium });
   const audio = createAudioStage({
     device,
+    values: profile.values,
     dialogs: {
       noticeWithAction(message, action) {
         notices.push({ message, action });
@@ -219,12 +228,14 @@ function setup(
     },
     activation
   });
+  profile.take();
   const video = fakeVideo();
   audio.attach(video);
   return {
     audio,
     video,
     kept,
+    profile,
     contexts,
     notices,
     relayed,
@@ -326,7 +337,7 @@ describe("createAudioStage", () => {
     page.audio.pause(page.video);
     expect(page.video.paused).toBe(true);
 
-    const off = setup({ saved: { "rr_device.audio.enhanced": "false" } });
+    const off = setup({ settings: { [ENHANCED_AUDIO_KEY]: false } });
     await off.tap();
     expect(off.contexts).toHaveLength(0);
     off.audio.setVolume(55);
@@ -348,7 +359,7 @@ describe("createAudioStage", () => {
     page.audio.setEnhanced(true);
     expect(page.audio.volumeShown.value).toBe(true);
 
-    expect(setup({ volumeReadOnly: false, saved: { "rr_device.audio.enhanced": "false" } }).audio.volumeShown.value).toBe(true);
+    expect(setup({ volumeReadOnly: false, settings: { [ENHANCED_AUDIO_KEY]: false } }).audio.volumeShown.value).toBe(true);
   });
 
   it("turning Enhanced audio off closes the gain stage and asks for a new element only once the video went through it", async () => {
@@ -371,7 +382,25 @@ describe("createAudioStage", () => {
     expect([fresh.volume, fresh.muted]).toEqual([0.7, false]);
   });
 
-  it("says so once when the gain stage can't start, and its action turns Enhanced audio off on this device", async () => {
+  it("follows a profile's Enhanced audio without a tap: off closes the gain stage, and on waits for the next tap, trying again after one that couldn't start", async () => {
+    const page = setup({ refuse: true });
+    const take = (on: boolean) => page.profile.values.take(profileState({ settings: { [ENHANCED_AUDIO_KEY]: on } }));
+    await page.tap();
+    await Promise.resolve();
+    expect([page.contexts.length, page.notices.length]).toEqual([1, 1]);
+    take(false);
+    expect([page.contexts[0]!.state, page.renewals()]).toEqual(["closed", 1]);
+    page.audio.attach(fakeVideo());
+
+    take(true);
+    expect([page.audio.enhanced.value, page.contexts.length]).toEqual([true, 1]);
+    await page.tap();
+    await Promise.resolve();
+    expect([page.contexts.length, page.notices.length]).toEqual([2, 2]);
+    expect(page.profile.kept.settings).toEqual({});
+  });
+
+  it("says so once when the gain stage can't start, and its action turns Enhanced audio off in the profile", async () => {
     const unavailable = setup({ unavailable: true });
     await unavailable.tap();
     await unavailable.tap();
@@ -387,12 +416,12 @@ describe("createAudioStage", () => {
     expect(refused.notices).toHaveLength(1);
     expect(refused.relayed).toEqual(["audio=gain-stage-failed error=NotAllowedError"]);
     expect(refused.audio.enhanced.value).toBe(false);
-    expect(refused.kept.get("rr_device.audio.enhanced")).toBe("false");
+    expect(refused.profile.kept.settings).toEqual({ [ENHANCED_AUDIO_KEY]: false });
     // The video went through the stage before it failed, so a new element takes over.
     expect(refused.renewals()).toBe(1);
   });
 
-  it("keeps the volume, Mute, Enhanced audio, and the volume step on this device, and a new page reads them back", () => {
+  it("keeps the volume and Mute on this device, and Enhanced audio and the volume step in the profile, and a new page reads them back", () => {
     const page = setup();
     expect([page.audio.volume.value, page.audio.muted.value, page.audio.enhanced.value, page.audio.volumeStep.value]).toEqual([100, false, true, 5]);
     page.audio.setVolume(42.4);
@@ -401,12 +430,11 @@ describe("createAudioStage", () => {
     page.audio.setVolumeStep(10);
     expect(Object.fromEntries(page.kept)).toEqual({
       "rr_device.player.volume": "42",
-      "rr_device.player.muted": "true",
-      "rr_device.audio.enhanced": "false",
-      "rr_device.audio.volumeStep": "10"
+      "rr_device.player.muted": "true"
     });
+    expect(page.profile.kept.settings).toEqual({ [ENHANCED_AUDIO_KEY]: false, [VOLUME_STEP_KEY]: 10 });
 
-    const next = setup({ saved: Object.fromEntries(page.kept) });
+    const next = setup({ saved: Object.fromEntries(page.kept), settings: page.profile.kept.settings });
     expect([next.audio.volume.value, next.audio.muted.value, next.audio.enhanced.value, next.audio.volumeStep.value]).toEqual([42, true, false, 10]);
     // While muted, the slider shows 0, and unmuting brings back the kept volume.
     expect(next.audio.shownVolume.value).toBe(0);
@@ -415,7 +443,7 @@ describe("createAudioStage", () => {
     // A kept volume outside 1 to 100, 0 among them since 0 is muted, and a volume step not offered read as the defaults.
     expect(setup({ saved: { "rr_device.player.volume": "140" } }).audio.volume.value).toBe(100);
     expect(setup({ saved: { "rr_device.player.volume": "0" } }).audio.volume.value).toBe(100);
-    expect(setup({ saved: { "rr_device.audio.volumeStep": "3" } }).audio.volumeStep.value).toBe(5);
+    expect(setup({ settings: { [VOLUME_STEP_KEY]: 3 } }).audio.volumeStep.value).toBe(5);
   });
 });
 
@@ -484,7 +512,7 @@ describe("loudness normalization's chain", () => {
   });
 
   it("starts a gain stage turned on during a video at that video's gain", async () => {
-    const page = setup({ saved: { "rr_device.audio.enhanced": "false" }, normalizationGainDb: -3 });
+    const page = setup({ settings: { [ENHANCED_AUDIO_KEY]: false }, normalizationGainDb: -3 });
     await page.audio.play(page.video);
     page.normalizationGainDb.value = -4.5;
     page.audio.setEnhanced(true);

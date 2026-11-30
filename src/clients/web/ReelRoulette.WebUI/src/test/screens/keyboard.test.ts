@@ -6,6 +6,7 @@ import {
   contextMenuShown,
   FakeServer,
   json,
+  keepSetting,
   mountPage,
   popupsShown,
   presetSelect,
@@ -294,7 +295,7 @@ describe("keyboard shortcuts", () => {
 
   it("after a pick from a dropdown, focus has left it, so → after a preset pick plays the next item", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
-    server.on("GET", "/api/presets", () => json([{ id: "preset-favorites", name: "Favorites", filterState: { favoritesMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] } }]));
+    server.on("GET", "/api/presets", () => json([{ id: "preset-favorites", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] } }]));
     await mount(server);
     await press("k");
     await loadVideo(65);
@@ -399,7 +400,7 @@ describe("keyboard shortcuts", () => {
   });
 
   it("← and → play the previous and next item, and R, with Play behavior on Jump, picks a new one from the middle of the history", async () => {
-    localStorage.setItem("rr_device.playback.playBehavior", '"jump"');
+    keepSetting("playback.playBehavior", "jump");
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, THIRD_VIDEO);
     await mount(server);
     await press("k");
@@ -695,8 +696,8 @@ describe("keyboard shortcuts", () => {
   });
 
   it("J, L, and a frame step start Timer mode's repeating stretch where they land", async () => {
-    localStorage.setItem("rr_device.playback.autoplayMode", '"timer"');
-    localStorage.setItem("rr_device.playback.advanceAfter", "10");
+    keepSetting("playback.autoplayMode", "timer");
+    keepSetting("playback.advanceAfter", 10);
     await mount(serverPicking(VIDEO_ITEM));
     await click(button("Autoplay"));
     await click(button("Loop"));

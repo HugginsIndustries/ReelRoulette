@@ -344,6 +344,7 @@ public sealed class LibraryUnavailableCompositionTests : IDisposable
         Assert.Equal(expectedMessage, catalog.UnavailableMessage);
         provider.GetRequiredService<ServerStateService>();
         provider.GetRequiredService<LibraryOperationsService>();
+        provider.GetRequiredService<LibraryPresetService>();
         var refresh = provider.GetRequiredService<RefreshPipelineService>();
 
         var hostedServices = provider.GetServices<IHostedService>().ToList();

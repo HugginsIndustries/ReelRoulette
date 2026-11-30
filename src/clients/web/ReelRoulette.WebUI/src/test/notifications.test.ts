@@ -9,36 +9,33 @@ import {
   readPopupSettings,
   RECENT_MESSAGES_KEY,
   SAMPLE_POPUP_KEY,
-  SHOW_SECONDS_KEY,
   type Notifications
 } from "../notifications/notifications";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
+import { profileValues } from "./profileFixtures";
 
-function memoryDevice(saved?: unknown) {
-  const values = new Map<string, string>();
-  if (saved !== undefined) {
-    values.set(`rr_device.${POPUP_SETTINGS_KEY}`, JSON.stringify(saved));
-  }
-  return createDeviceStore(memoryStorage(values));
-}
-
+/** The notifications of a page whose profile keeps the popup settings `saved`, with what it keeps now. */
 function setup(saved?: unknown) {
   const relayed: string[] = [];
   const inFullscreen = signal(false);
-  const notes = createNotifications({ relay: (line) => relayed.push(line), device: memoryDevice(saved), inFullscreen });
+  const { values, kept, take } = profileValues({ [POPUP_SETTINGS_KEY]: saved });
+  const notes = createNotifications({ relay: (line) => relayed.push(line), device: createDeviceStore(memoryStorage()), values, inFullscreen });
+  take();
   const shown = () => notes.popups.value.filter((popup) => !popup.leaving).map((popup) => popup.entry.text);
-  return { notes, relayed, inFullscreen, shown };
+  return { notes, relayed, inFullscreen, shown, kept };
 }
 
-/** One device's storage, with popup settings kept, where each `page()` starts the notifications as a page that loads does. */
+/** One device's storage, where each `page()`, whose profile keeps the popup settings `saved`, starts the notifications. */
 function keptDevice(saved?: unknown) {
   const values = new Map<string, string>();
-  if (saved !== undefined) {
-    values.set(`rr_device.${POPUP_SETTINGS_KEY}`, JSON.stringify(saved));
-  }
   const device = createDeviceStore(memoryStorage(values));
-  const page = () => createNotifications({ relay: () => {}, device, inFullscreen: signal(false) });
+  const page = () => {
+    const profile = profileValues({ [POPUP_SETTINGS_KEY]: saved });
+    const notes = createNotifications({ relay: () => {}, device, values: profile.values, inFullscreen: signal(false) });
+    profile.take();
+    return notes;
+  };
   const kept = () => JSON.parse(values.get(`rr_device.${RECENT_MESSAGES_KEY}`) ?? "null");
   return { values, page, kept };
 }
@@ -357,24 +354,8 @@ describe("notifications", () => {
     expect(page().entries.value).toEqual([]);
   });
 
-  it("has Show seconds off by default, and keeps it on this device apart from the popup settings", () => {
-    const values = new Map<string, string>();
-    const device = createDeviceStore(memoryStorage(values));
-    const notes = createNotifications({ relay: () => {}, device, inFullscreen: signal(false) });
-    expect(notes.showSeconds.value).toBe(false);
-
-    notes.setShowSeconds(true);
-    expect(notes.showSeconds.value).toBe(true);
-    expect(values.get(`rr_device.${SHOW_SECONDS_KEY}`)).toBe("true");
-    expect(values.has(`rr_device.${POPUP_SETTINGS_KEY}`)).toBe(false);
-    expect(createNotifications({ relay: () => {}, device, inFullscreen: signal(false) }).showSeconds.value).toBe(true);
-
-    values.set(`rr_device.${SHOW_SECONDS_KEY}`, JSON.stringify("yes"));
-    expect(createNotifications({ relay: () => {}, device, inFullscreen: signal(false) }).showSeconds.value).toBe(false);
-  });
-
-  it("reads the popup settings kept on this device, each field falling back to its default", () => {
-    expect(readPopupSettings(memoryDevice())).toEqual(DEFAULT_POPUP_SETTINGS);
+  it("reads the popup settings the profile keeps, each field falling back to its default", () => {
+    expect(readPopupSettings(undefined)).toEqual(DEFAULT_POPUP_SETTINGS);
     expect(DEFAULT_POPUP_SETTINGS).toEqual({
       popups: true,
       kinds: { actions: true, devices: true, refresh: true, skips: true, connection: true },
@@ -382,15 +363,15 @@ describe("notifications", () => {
       fullscreen: true,
       seconds: 5
     });
-    expect(readPopupSettings(memoryDevice({ popups: false, kinds: { skips: false, other: false }, position: "top-left", fullscreen: false, seconds: 10 }))).toEqual({
+    expect(readPopupSettings({ popups: false, kinds: { skips: false, other: false }, position: "top-left", fullscreen: false, seconds: 10 })).toEqual({
       popups: false,
       kinds: { actions: true, devices: true, refresh: true, skips: false, connection: true },
       position: "top-left",
       fullscreen: false,
       seconds: 10
     });
-    expect(readPopupSettings(memoryDevice({ popups: "yes", position: "middle", seconds: 7, kinds: [] }))).toEqual(DEFAULT_POPUP_SETTINGS);
-    expect(readPopupSettings(memoryDevice([1, 2]))).toEqual(DEFAULT_POPUP_SETTINGS);
+    expect(readPopupSettings({ popups: "yes", position: "middle", seconds: 7, kinds: [] })).toEqual(DEFAULT_POPUP_SETTINGS);
+    expect(readPopupSettings([1, 2])).toEqual(DEFAULT_POPUP_SETTINGS);
   });
 
   it("follows Show popups, the kinds that pop up, and Show for", () => {
@@ -431,19 +412,15 @@ describe("notifications", () => {
     expect(on.shown()).toEqual(["Filters applied.", "Paired."]);
   });
 
-  it("changes the popup settings named, a kind at a time, keeps them all on this device, and applies them to the next message", () => {
-    const values = new Map<string, string>();
-    const device = createDeviceStore(memoryStorage(values));
-    const notes = createNotifications({ relay: () => {}, device, inFullscreen: signal(false) });
-    const shown = () => notes.popups.value.filter((popup) => !popup.leaving).map((popup) => popup.entry.text);
+  it("changes the popup settings named, a kind at a time, keeps each change, and applies them to the next message", () => {
+    const { notes, shown, kept } = setup();
     notes.notify({ kind: "actions", text: "Filters applied." });
 
     notes.updateSettings({ kinds: { actions: false } });
     notes.updateSettings({ position: "top-left", seconds: 10 });
     const expected = { ...DEFAULT_POPUP_SETTINGS, kinds: { ...DEFAULT_POPUP_SETTINGS.kinds, actions: false }, position: "top-left", seconds: 10 };
     expect(notes.settings.value).toEqual(expected);
-    expect(JSON.parse(values.get(`rr_device.${POPUP_SETTINGS_KEY}`)!)).toEqual(expected);
-    expect(readPopupSettings(device)).toEqual(expected);
+    expect(kept.settings[POPUP_SETTINGS_KEY]).toEqual({ kinds: { actions: false }, position: "top-left", seconds: 10 });
     // The popup showing stays.
     expect(shown()).toEqual(["Filters applied."]);
 

@@ -10,6 +10,7 @@ import {
   FakeServer,
   IPHONE_USER_AGENT,
   json,
+  keepSetting,
   mountPage,
   nextFrame,
   openNotices,
@@ -242,19 +243,6 @@ describe("panel button", () => {
     expect(panelButton().title).toBe("Close panel");
     expect(panelButton().classList.contains("active")).toBe(true);
   });
-
-  it("shows the left panel's icons when the panel sits on the left", async () => {
-    localStorage.setItem("rr_device.panel.side", '"left"');
-    useStylesheet();
-    await mount();
-    expect(icon(panelButton())).toBe("left_panel_open");
-
-    await click(panelButton());
-
-    expect(icon(panelButton())).toBe("left_panel_close");
-    expect(stage().dataset.side).toBe("left");
-    expect(getComputedStyle(stage()).flexDirection).toBe("row-reverse");
-  });
 });
 
 describe("tabs", () => {
@@ -449,7 +437,7 @@ describe("width", () => {
   });
 
   it("shows its width and the range the handle allows below its tab row with Show layout measurements, and as the overlay its width alone", async () => {
-    localStorage.setItem("rr_device.developer.layoutMeasurements", "true");
+    keepSetting("developer.layoutMeasurements", true);
     await mountWideStage();
     // Beside the player the panel takes the width the stage gives it, on the right; as the overlay it covers the
     // window.
@@ -491,13 +479,12 @@ describe("width", () => {
 });
 
 describe("memory", () => {
-  it("keeps whether the panel is open, its side, width, and last tab across a page refresh", async () => {
-    localStorage.setItem("rr_device.panel.side", '"left"');
+  it("keeps whether the panel is open, its width, and last tab across a page refresh", async () => {
     const first = await mountWideStage();
     await click(panelButton());
     await click(tab("Tags"));
-    // On the left, the panel grows as its handle moves right.
-    await drag(420, 436);
+    // The panel grows as its handle moves left.
+    await drag(780, 764);
     await release();
     expect(shownWidth()).toBe(436);
     first.unmount();
@@ -505,7 +492,6 @@ describe("memory", () => {
     const again = await mount();
     expect(isOpen()).toBe(true);
     expect(shownPages()).toEqual(["Tags"]);
-    expect(stage().dataset.side).toBe("left");
     expect(shownWidth()).toBe(436);
     expect(again.server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
     const calls = again.server.calls.map((call) => `${call.method} ${call.path}`);
@@ -742,6 +728,37 @@ describe("unsaved changes", () => {
     expect(topDialog()).toBeNull();
     expect(marked(tab("Tags")).dot).toBe(false);
     expect(marked(panelButton()).dot).toBe(false);
+  });
+
+  it.each([
+    ["Settings", "Show file names on tiles"],
+    ["Randomization", "Newly added"]
+  ] as const)("mark the %s tab and the panel button with a dot, kept while it hides, until Apply or Discard changes", async (name, label) => {
+    await mount();
+    await click(panelButton());
+    await click(tab(name));
+    const page = () => document.getElementById(`${name.toLowerCase()}-tab`)!;
+    const box = () => within(page()).getByRole("checkbox", { name: new RegExp(`^${label}`), hidden: true }) as HTMLInputElement;
+    const press = (action: string) => click(within(page()).getByRole("button", { name: action, hidden: true }));
+    expect([marked(tab(name)).dot, marked(panelButton()).dot]).toEqual([false, false]);
+
+    await click(box());
+    expect(marked(tab(name))).toEqual({ dot: true, name: `${name}, unsaved changes`, title: `${name} (unsaved changes)` });
+    expect(marked(panelButton()).dot).toBe(true);
+    await click(tab("Library"));
+    expect(topDialog()).toBeNull();
+    await click(document.getElementById("panel-close-btn")!);
+    expect(marked(panelButton())).toEqual({ dot: true, name: "Open panel, unsaved changes", title: "Open panel, unsaved changes" });
+    await click(panelButton());
+    await click(tab(name));
+    expect(box().checked).toBe(true);
+
+    await press("Apply");
+    expect([marked(tab(name)).dot, marked(panelButton()).dot, box().checked]).toEqual([false, false, true]);
+    await click(box());
+    expect([marked(tab(name)).dot, marked(panelButton()).dot]).toEqual([true, true]);
+    await press("Discard changes");
+    expect([marked(tab(name)).dot, marked(panelButton()).dot, box().checked]).toEqual([false, false, true]);
   });
 
   it("clear the dots on the Filter tab and the panel button when a change is put back", async () => {

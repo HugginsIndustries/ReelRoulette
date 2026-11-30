@@ -17,7 +17,8 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-profile-visibility-tests", Guid.NewGuid().ToString("N"));
     private readonly LibraryCatalogHost _host;
-    private readonly ServerStateService _state;
+    private readonly ServerStateService _state = new();
+    private readonly LibraryPresetService _presets;
     private readonly LibraryProfileService _profiles;
     private readonly LibraryOperationsService _operations;
     private readonly string _kids;
@@ -33,7 +34,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
             tags: [new SeedTag("Ann", "people"), new SeedTag("Bob", "people"), new SeedTag("Paris", "places")],
             presets: [new SeedPreset("Night", """{"favoritesMode":"only"}"""), new SeedPreset("Clips", """{"mediaTypeFilter":1}""")]);
         _host = CatalogOpen.Host(_tempDir);
-        _state = new ServerStateService(catalog: _host);
+        _presets = new LibraryPresetService(_state, _host);
         _profiles = new LibraryProfileService(_host, _state);
         _operations = new LibraryOperationsService(_host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null).Profile!.Id;
@@ -47,7 +48,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     {
         Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = _kids }));
         Assert.True(_operations.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets", OnlyProfileId = _kids }));
-        Assert.Equal(PresetWriteStatus.Done, _state.CreatePreset("Kids only", Filter("""{"onlyUnrated":true}"""), null, _kids).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Kids only", Filter("""{"onlyUnrated":true}"""), null, _kids).Status);
 
         Assert.Empty(Hides(_kids));
         Assert.Equal(["category pets", "preset Kids only", "tag Cid"], Hides(_travel));
@@ -197,7 +198,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["preset Night"], Hides(_travel));
         Assert.Equal(["preset Clips", "tag Paris"], Hides(_kids));
 
-        Assert.Equal(PresetWriteStatus.Done, _state.DeletePreset(_night, null).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.DeletePreset(_night, null).Status);
         Assert.Empty(Hides(_travel));
         Assert.Equal(2, CatalogSeed.ReadVisibility(DatabasePath).DifferingRows);
 
@@ -214,19 +215,19 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         var revision = _state.GetCurrentRevision();
         int Published() => ProfileEvents(revision).Count;
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Bob", NewName = "Bobby" }, _state, _operations, _profiles);
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Bob", NewName = "Bobby" }, _state, _presets, _operations, _profiles);
         Assert.Equal(0, Published());
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _operations, _profiles);
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _presets, _operations, _profiles);
         Assert.Equal(1, Published());
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Bobby" }, _state, _operations, _profiles);
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Bobby" }, _state, _presets, _operations, _profiles);
         Assert.Equal(1, Published());
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Anna" }, _state, _operations, _profiles);
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Anna" }, _state, _presets, _operations, _profiles);
         Assert.Equal(2, Published());
         ServerHostComposition.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, _state, _operations, _profiles);
         Assert.Equal(3, Published());
-        ServerHostComposition.DeletePreset(_clips, null, _state, _profiles);
+        ServerHostComposition.DeletePreset(_clips, null, _presets, _profiles);
         Assert.Equal(3, Published());
-        ServerHostComposition.DeletePreset(_night, new DeletePresetRequest { ClientId = "client-2" }, _state, _profiles);
+        ServerHostComposition.DeletePreset(_night, new DeletePresetRequest { ClientId = "client-2" }, _presets, _profiles);
         Assert.Equal(4, Published());
         Assert.Equal("client-2", ProfileEvents(revision)[^1].ClientId);
     }
@@ -241,18 +242,18 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["tag Bob"], Hides(_travel));
         var revision = _state.GetCurrentRevision();
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Bob", NewName = "Bobby" }, _state, _operations, _profiles);
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Bob", NewName = "Bobby" }, _state, _presets, _operations, _profiles);
         Assert.Equal("""{"selectedTags":["Paris"],"excludedTags":["Bobby"]}""", DefaultFilterOf(_kids));
         Assert.Equal(["tag Bobby"], Hides(_travel));
         var renamed = Assert.Single(ProfileEvents(revision));
         Assert.Equal("Bobby", renamed.Profiles.Single(profile => profile.Id == _kids).DefaultFilter!.Value.GetProperty("excludedTags")[0].GetString());
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Paris" }, _state, _operations, _profiles);
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Paris" }, _state, _presets, _operations, _profiles);
         Assert.Equal("""{"selectedTags":[],"excludedTags":["Bobby"]}""", DefaultFilterOf(_kids));
         Assert.Equal(2, ProfileEvents(revision).Count);
 
         // A tag no default filter names, and no profile hides, changes none and publishes nothing.
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _operations, _profiles);
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _presets, _operations, _profiles);
         Assert.Equal(2, ProfileEvents(revision).Count);
         Assert.Null(DefaultFilterOf(_travel));
     }
@@ -266,7 +267,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         var revision = _state.GetCurrentRevision();
 
         // The WebUI sends a move to another category as a rename to the same name.
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Paris", NewName = "Paris", NewCategoryId = "people" }, _state, _operations, _profiles);
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Paris", NewName = "Paris", NewCategoryId = "people" }, _state, _presets, _operations, _profiles);
         Assert.Equal("people", _host.Session.ReadTagEditor(null).Tags.Single(tag => tag.Name == "Paris").CategoryId);
         Assert.Equal(stored, DefaultFilterOf(_kids));
         Assert.Empty(ProfileEvents(revision));
@@ -282,7 +283,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 
     private string DatabasePath => Path.Combine(_tempDir, LibraryCatalogStore.DatabaseFileName);
 
-    private string PresetId(string name) => _state.GetPresetCatalogSnapshot().Single(preset => preset.Name == name).Id;
+    private string PresetId(string name) => _presets.GetPresets(LibraryPresetKind.Filter).Single(preset => preset.Name == name).Id;
 
     /// <summary>A profile's default filter as the catalog keeps it, or null for the built-in one.</summary>
     private string? DefaultFilterOf(string profileId) => _host.Session.ReadProfile(profileId)!.DefaultFilterJson;
@@ -294,7 +295,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 
     private List<string> Describe(LibraryCatalogHidden hidden)
     {
-        var presetNames = _state.GetPresetCatalogSnapshot().ToDictionary(preset => preset.Id, preset => preset.Name);
+        var presetNames = _presets.GetPresets(LibraryPresetKind.Filter).ToDictionary(preset => preset.Id, preset => preset.Name);
         return hidden.TagNames.Select(name => "tag " + name)
             .Concat(hidden.CategoryIds.Select(id => "category " + id))
             .Concat(hidden.PresetIds.Select(id => "preset " + presetNames.GetValueOrDefault(id, id)))

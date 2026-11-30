@@ -3,8 +3,8 @@ import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, Unexpe
 import { HEADER_PRESET_STARRED_VALUE, createDefaultFilterState } from "../filter/filterStateModel";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import {
-  createRandomPicker,
   randomPickRequest,
+  sendRandomPick,
   type RandomPickInputs,
   type RandomPickOutcome,
   type RandomPickSend
@@ -58,71 +58,32 @@ describe("randomPick", () => {
     expect(PLAYBACK_REQUEST_TIMEOUT_MS).toBe(10_000);
   });
 
-  it("sends one pick at a time and sends nothing for presses while one is waiting", async () => {
+  it("sends the pick and answers what the server picked", async () => {
     const { sent, send } = heldSend();
-    const picker = createRandomPicker(send);
+    const pick = sendRandomPick(send, { press: 1 });
+    expect(JSON.parse(sent[0]!.body)).toEqual({ press: 1 });
 
-    const first = picker.pick({ press: 1 });
-    await expect(picker.pick({ press: 2 })).resolves.toEqual({ kind: "busy" });
-    await expect(picker.pick({ press: 3 })).resolves.toEqual({ kind: "busy" });
-    expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0].body)).toEqual({ press: 1 });
-
-    sent[0].resolve(randomAnswer(randomItem("a")));
-    await expect(first).resolves.toEqual({ kind: "picked", item: randomItem("a"), cycle: answerCycle(true) });
-
-    const next = picker.pick({ press: 4 });
-    expect(sent).toHaveLength(2);
-    sent[1].resolve(randomAnswer(randomItem("b")));
-    await expect(next).resolves.toEqual({ kind: "picked", item: randomItem("b"), cycle: answerCycle(true) });
+    sent[0]!.resolve(randomAnswer(randomItem("a")));
+    await expect(pick).resolves.toEqual({ kind: "picked", item: randomItem("a"), cycle: answerCycle(true) });
   });
 
-  it("cancels a pick the server does not answer within the timeout and lets the next press start a fresh one", async () => {
+  it("cancels a pick the server does not answer within the timeout", async () => {
     const { sent, send } = heldSend();
-    const picker = createRandomPicker(send);
     let outcome: RandomPickOutcome | undefined;
-    void picker.pick({ press: 1 }).then((result) => {
+    void sendRandomPick(send, {}).then((result) => {
       outcome = result;
     });
 
     await vi.advanceTimersByTimeAsync(PLAYBACK_REQUEST_TIMEOUT_MS - 1);
     expect(outcome).toBeUndefined();
-    expect(sent[0].signal.aborted).toBe(false);
-    await expect(picker.pick({ press: 2 })).resolves.toEqual({ kind: "busy" });
+    expect(sent[0]!.signal.aborted).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome).toEqual({ kind: "timedOut", timeoutMs: PLAYBACK_REQUEST_TIMEOUT_MS });
-    expect(sent[0].signal.aborted).toBe(true);
-    // A cancelled fetch rejects; that must not reach anyone.
-    sent[0].reject(new DOMException("The operation was aborted.", "AbortError"));
-
-    const fresh = picker.pick({ press: 3 });
-    expect(sent).toHaveLength(2);
-    expect(sent[1].signal.aborted).toBe(false);
-    sent[1].resolve(randomAnswer(randomItem("b")));
-    await expect(fresh).resolves.toEqual({ kind: "picked", item: randomItem("b"), cycle: answerCycle(true) });
+    expect(sent[0]!.signal.aborted).toBe(true);
   });
 
-  it("ignores an answer that arrives after a newer pick was sent", async () => {
-    const { sent, send } = heldSend();
-    const picker = createRandomPicker(send);
-
-    const stale = picker.pick({ press: 1 });
-    await vi.advanceTimersByTimeAsync(PLAYBACK_REQUEST_TIMEOUT_MS);
-    await expect(stale).resolves.toEqual({ kind: "timedOut", timeoutMs: PLAYBACK_REQUEST_TIMEOUT_MS });
-
-    const newer = picker.pick({ press: 2 });
-    sent[0].resolve(randomAnswer(randomItem("late")));
-    await vi.advanceTimersByTimeAsync(0);
-    // The late answer neither completes the newer pick nor frees it for another press.
-    await expect(picker.pick({ press: 3 })).resolves.toEqual({ kind: "busy" });
-
-    sent[1].resolve(randomAnswer(randomItem("b")));
-    await expect(newer).resolves.toEqual({ kind: "picked", item: randomItem("b"), cycle: answerCycle(true) });
-    expect(sent).toHaveLength(2);
-  });
-
-  it("maps each kind of answer and frees the next press after it", async () => {
+  it("maps each kind of answer", async () => {
     const answers: Array<() => Promise<Response>> = [
       async () => {
         throw new UnauthorizedError();
@@ -132,27 +93,24 @@ describe("randomPick", () => {
       async () => {
         throw new TypeError("Failed to fetch");
       },
-      async () => new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }),
-      async () => randomAnswer(randomItem("a"))
+      async () => new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })
     ];
-    const picker = createRandomPicker(() => answers.shift()!());
+    const pick = () => sendRandomPick(() => answers.shift()!(), {});
 
-    await expect(picker.pick({})).resolves.toEqual({ kind: "unauthorized" });
-    const refused = await picker.pick({});
+    await expect(pick()).resolves.toEqual({ kind: "unauthorized" });
+    const refused = await pick();
     expect(refused).toEqual({ kind: "failed", error: expect.any(HttpStatusError) });
     expect(refused).toMatchObject({ error: { status: 503, reason: LIBRARY_EMPTY } });
-    await expect(picker.pick({})).resolves.toEqual({ kind: "none", cycle: answerCycle(null) });
-    await expect(picker.pick({})).resolves.toEqual({ kind: "failed", error: new TypeError("Failed to fetch") });
-    const unexpected = await picker.pick({});
+    await expect(pick()).resolves.toEqual({ kind: "none", cycle: answerCycle(null) });
+    await expect(pick()).resolves.toEqual({ kind: "failed", error: new TypeError("Failed to fetch") });
+    const unexpected = await pick();
     expect(unexpected).toEqual({ kind: "failed", error: expect.any(UnexpectedResponseError) });
-    await expect(picker.pick({})).resolves.toEqual({ kind: "picked", item: randomItem("a"), cycle: answerCycle(true) });
   });
 });
 
 describe("randomPickRequest", () => {
-  const favorites = { id: " preset-favorites ", name: "Favorites", filterState: { ...createDefaultFilterState(), favoritesMode: "only" as const } };
+  const favorites = { id: " preset-favorites ", kind: "filter" as const, name: "Favorites", filterState: { ...createDefaultFilterState(), favoritesMode: "only" as const } };
   const inputs: RandomPickInputs = {
-    clientId: "client-1",
     appliedFilter: { ...createDefaultFilterState(), favoritesMode: "only" },
     presets: [favorites],
     selectedPresetValue: " preset-favorites ",
@@ -163,13 +121,12 @@ describe("randomPickRequest", () => {
   it("names the preset dropdown's preset while its filter equals the applied filter", () => {
     const body = randomPickRequest(inputs);
     expect(body).toMatchObject({
-      clientId: "client-1",
       includeVideos: true,
       includePhotos: true,
       presetId: "preset-favorites"
     });
     expect(body.filterState?.favoritesMode).toBe("only");
-    expect(Object.keys(body)).toEqual(["clientId", "includeVideos", "includePhotos", "filterState", "options", "presetId"]);
+    expect(Object.keys(body)).toEqual(["includeVideos", "includePhotos", "filterState", "options", "presetId"]);
   });
 
   it("sends the Randomization tab's options, the defaults until they change", () => {
@@ -205,7 +162,7 @@ describe("randomPickRequest", () => {
     expect("profileId" in randomPickRequest(inputs)).toBe(false);
   });
 
-  it("leaves the preset out for None, the starred row, and a preset whose filter no longer matches", () => {
+  it("leaves the preset out for Default, the starred row, and a preset whose filter no longer matches", () => {
     for (const selectedPresetValue of ["", HEADER_PRESET_STARRED_VALUE]) {
       expect(randomPickRequest({ ...inputs, selectedPresetValue }).presetId).toBeUndefined();
     }

@@ -243,7 +243,7 @@ public sealed class LibraryListQueryTests
     }
 
     [Fact]
-    public void QueryRandomCandidates_MatchesListQuery_ForFilterEnabledSourcesAndMediaType_InOrdinalIdOrder()
+    public void QueryRandomCandidates_MatchesListQuery_ForFilterEnabledSourcesAndMediaType()
     {
         using var dir = new TempDirectory();
         var session = Open(dir);
@@ -267,7 +267,7 @@ public sealed class LibraryListQueryTests
             SelectedTags = ["Ann"]
         };
         var listed = session.QueryList(new LibraryListRequest { Filter = filter, Limit = 50 });
-        var eligible = session.QueryRandomCandidates(filter);
+        var eligible = Candidates(session, filter);
         Assert.Equal(
             listed.Items.Select(item => item.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             eligible.Select(item => item.Id).ToArray());
@@ -286,13 +286,13 @@ public sealed class LibraryListQueryTests
             MediaTypeFilter = MediaTypeFilterValue.VideosOnly
         };
         var listedVideos = session.QueryList(new LibraryListRequest { Filter = videosOnly, Limit = 50 });
-        var eligibleVideos = session.QueryRandomCandidates(filter, MediaTypeValue.Video);
+        var eligibleVideos = Candidates(session, filter, MediaTypeValue.Video);
         Assert.Equal(
             listedVideos.Items.Select(item => item.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             eligibleVideos.Select(item => item.Id).ToArray());
         Assert.Equal(["Upper", "video"], eligibleVideos.Select(item => item.Id).ToArray());
 
-        var eligiblePhotos = session.QueryRandomCandidates(filter, MediaTypeValue.Photo);
+        var eligiblePhotos = Candidates(session, filter, MediaTypeValue.Photo);
         Assert.Equal("photo", Assert.Single(eligiblePhotos).Id);
     }
 
@@ -323,7 +323,7 @@ public sealed class LibraryListQueryTests
         }));
         Add(session, "bare", "on", "bare.mp4", "bare.mp4");
 
-        var withoutTags = session.QueryRandomCandidates(new FilterStateModel());
+        var withoutTags = Candidates(session, new FilterStateModel());
         Assert.Equal(["bare", "full"], withoutTags.Select(item => item.Id).ToArray());
         Assert.All(withoutTags, item => Assert.Empty(item.Tags));
         var full = withoutTags[1];
@@ -335,7 +335,7 @@ public sealed class LibraryListQueryTests
         Assert.Null(bare.DateCreatedUtc);
         Assert.Null(bare.RatingHalfStars);
 
-        var withTags = session.QueryRandomCandidates(new FilterStateModel(), includeTags: true);
+        var withTags = Candidates(session, new FilterStateModel(), includeTags: true);
         Assert.Equal(["bare", "full"], withTags.Select(item => item.Id).ToArray());
         Assert.Empty(withTags[0].Tags);
         Assert.Equal(
@@ -610,7 +610,7 @@ public sealed class LibraryListQueryTests
                 GlobalMatchMode = random.Next(3) switch { 0 => null, 1 => true, _ => false }
             };
             var expected = ReferenceMatches(filter, catalogTags, itemTags).Order(StringComparer.Ordinal).ToArray();
-            var eligible = session.QueryRandomCandidates(filter).Select(item => item.Id).ToArray();
+            var eligible = Candidates(session, filter).Select(item => item.Id).ToArray();
             var listed = session.QueryList(new LibraryListRequest { Filter = filter, Limit = 100 });
             var listedIds = listed.Items.Select(item => item.Id).Order(StringComparer.Ordinal).ToArray();
             if (!expected.SequenceEqual(eligible) || !expected.SequenceEqual(listedIds) || listed.TotalCount != expected.Length)
@@ -781,8 +781,7 @@ public sealed class LibraryListQueryTests
     {
         var listed = session.QueryList(new LibraryListRequest { Filter = filter, Limit = 50 })
             .Items.Select(item => item.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray();
-        var eligible = session.QueryRandomCandidates(filter)
-            .Select(item => item.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        var eligible = Candidates(session, filter).Select(item => item.Id).ToArray();
         Assert.Equal(expected, listed);
         Assert.Equal(expected, eligible);
     }
@@ -1276,13 +1275,21 @@ public sealed class LibraryListQueryTests
         return filter!;
     }
 
-    // The list query's items and total, and random selection's candidates, which come back in ordinal id order.
+    /// <summary>Random selection's candidates, which come in no set order, by id.</summary>
+    private static List<RandomizationItem> Candidates(
+        LibraryCatalogSession session,
+        FilterStateModel filter,
+        MediaTypeValue? requiredMediaType = null,
+        bool includeTags = false) =>
+        session.QueryRandomCandidates(filter, requiredMediaType, includeTags).OrderBy(item => item.Id, StringComparer.Ordinal).ToList();
+
+    // The list query's items and total, and random selection's candidates.
     private static void AssertListedAndEligible(LibraryCatalogSession session, string filterJson, string[] expected)
     {
         var filter = ParseFilter(filterJson);
         var listed = session.QueryList(new LibraryListRequest { Filter = filter, Limit = 50 });
         var listedIds = listed.Items.Select(item => item.Id).Order(StringComparer.Ordinal).ToArray();
-        var eligibleIds = session.QueryRandomCandidates(filter).Select(item => item.Id).ToArray();
+        var eligibleIds = Candidates(session, filter).Select(item => item.Id).ToArray();
         Assert.True(
             expected.SequenceEqual(listedIds) && listed.TotalCount == expected.Length && expected.SequenceEqual(eligibleIds),
             $"{filterJson}: expected [{string.Join(", ", expected)}], listed [{string.Join(", ", listedIds)}] of {listed.TotalCount}, eligible [{string.Join(", ", eligibleIds)}].");

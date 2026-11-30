@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { APP_VERSION } from "../config/appVersion";
 import { SHORTCUT_LINES } from "../keyboard/shortcuts";
 import { POPUP_POSITIONS, type NotificationKind, type PopupPosition } from "../notifications/notifications";
-import type { PanelSide } from "../panel/panelHost";
 import { AMBIENT_RANGES, AMBIENT_SETTINGS, formatAmbientSetting, type AmbientSetting } from "../playback/ambient";
 import { VOLUME_STEPS, type VolumeStep } from "../playback/audioStage";
 import type { AutoPauseMode } from "../playback/autoPause";
@@ -22,14 +21,17 @@ import {
 } from "../settings/settings";
 import type { ThemeChoice } from "../settings/theme";
 import type { AutoplayMode, PlayBehavior } from "../state/appStore";
+import { profileHeldText } from "../state/lastingStates";
 import { WEBUI_API_VERSION } from "../state/serverCompatibility";
 import type { EventStreamState } from "../state/serverConnection";
 import type { FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import type { CopyWords } from "./copyText";
-import { SettingTextField } from "./FieldValidation";
+import { SettingTextField, type SettingTextFieldProps } from "./FieldValidation";
 import { useMenuSurface } from "./Menu";
+import { ProfileContents } from "./ProfileContents";
 import { Checkbox, Choices, OptionList, Section, type Choice } from "./SettingControls";
+import { revealInValues, ValuesTabPanel } from "./ValuesTab";
 
 const AUTOPLAY_MODE_CHOICES: readonly Choice<AutoplayMode>[] = [
   { value: "normal", title: "Normal", description: "Photos advance after the timer; videos play to the end." },
@@ -160,11 +162,6 @@ const HIDE_CONTROLS_CHOICES: readonly Choice<HideControlsMode>[] = [
   { value: "never", title: "Never" }
 ];
 
-const SIDE_CHOICES: readonly Choice<PanelSide>[] = [
-  { value: "left", title: "Left" },
-  { value: "right", title: "Right" }
-];
-
 const AUTO_PAUSE_CHOICES: readonly Choice<AutoPauseMode>[] = [
   { value: "responsive", title: "Responsive", description: "Pauses only while the panel or the admin view covers the player." },
   { value: "always", title: "Always", description: "Pauses whenever the panel opens." },
@@ -172,45 +169,77 @@ const AUTO_PAUSE_CHOICES: readonly Choice<AutoPauseMode>[] = [
 ];
 
 /**
- * The panel's Settings tab: the settings kept on this device, in sections, Diagnostics, and the Developer section, for
- * testing on a device. Each setting applies as it changes, so there is no Save.
+ * The panel's Settings tab. Its own section has the settings kept in the profile, in sections, the keyboard shortcuts,
+ * Diagnostics, and the Developer section, for testing. Each setting previews as it changes, until Apply saves it. The
+ * shortcuts and Diagnostics show without the profile too, once its settings aren't simply on their way, so nothing moves
+ * as they arrive.
  */
 export function SettingsTab() {
+  const { store, valuesTabs } = useApp();
+  const ready = store.profileReady.value;
+  const arriving = !ready && !store.pairingRequired.value && !store.reconnecting.value && profileHeldText(store) === null;
   return (
-    <div id="settings-tab" class="settings-tab">
-      <div class="settings-tab-header">
-        <h2>Settings</h2>
-      </div>
-      <div id="settings-body" class="settings-body themed-scrollbar">
-        <Section id="settings-playback" title="Playback">
-          <PlaybackSettings />
-        </Section>
-        <Section id="settings-audio" title="Audio">
-          <AudioSettings />
-        </Section>
-        <Section id="settings-player-controls" title="Player controls">
-          <PlayerControlsSettings />
-        </Section>
-        <Section id="settings-appearance" title="Appearance">
-          <AppearanceSettings />
-        </Section>
-        <Section id="settings-notifications" title="Notifications">
-          <NotificationSettings />
-          <ShowSeconds />
-        </Section>
-        <Section id="settings-panel" title="Panel">
-          <PanelSettings />
-        </Section>
-        <KeyboardShortcuts />
-        <Section id="settings-diagnostics" title="Diagnostics">
-          <Diagnostics />
-        </Section>
-        <Section id="settings-developer" title="Developer">
-          <DeveloperSettings />
-        </Section>
-        <p class="setting-hint">Settings apply at once and are kept on this device.</p>
-      </div>
-    </div>
+    <ValuesTabPanel tab={valuesTabs.settings} prefix="settings">
+        <ProfileContents>
+          <Section id="settings-playback" title="Playback">
+            <PlaybackSettings />
+          </Section>
+          <Section id="settings-audio" title="Audio">
+            <AudioSettings />
+          </Section>
+          <Section id="settings-player-controls" title="Player controls">
+            <PlayerControlsSettings />
+          </Section>
+          <Section id="settings-appearance" title="Appearance">
+            <AppearanceSettings />
+          </Section>
+          <Section id="settings-notifications" title="Notifications">
+            <NotificationSettings />
+          </Section>
+          <Section id="settings-panel" title="Panel">
+            <PanelSettings />
+          </Section>
+        </ProfileContents>
+        {arriving ? null : (
+          <>
+            <KeyboardShortcuts />
+            <Section id="settings-diagnostics" title="Diagnostics">
+              <Diagnostics />
+            </Section>
+          </>
+        )}
+        {ready ? (
+          <>
+            <Section id="settings-developer" title="Developer">
+              <DeveloperSettings />
+            </Section>
+            <p class="setting-hint">Changes show on this page right away. Apply saves them in this profile.</p>
+          </>
+        ) : null}
+    </ValuesTabPanel>
+  );
+}
+
+type SettingFieldProps = Omit<SettingTextFieldProps, "class" | "shown" | "revision" | "fields" | "onReveal"> & {
+  /** Whether what the field is under shows it, such as the choice it belongs to. */
+  within?: boolean;
+  /** Counts the resets around the field, which put its value back. */
+  resets?: number;
+};
+
+/** A number field of the Settings tab. */
+function SettingField({ within = true, resets = 0, ...field }: SettingFieldProps) {
+  const { panel, values, valuesTabs } = useApp();
+  const tab = valuesTabs.settings;
+  return (
+    <SettingTextField
+      {...field}
+      class="number-field"
+      shown={panel.isOpen.value && panel.tab.value === "settings" && tab.section.value === "values" && within}
+      revision={resets + values.revision.value}
+      fields={tab.fields}
+      onReveal={() => revealInValues("settings", field.id)}
+    />
   );
 }
 
@@ -259,7 +288,7 @@ function PlaybackSettings() {
 }
 
 /**
- * The volume step and Enhanced audio, which the audio stage keeps and applies at once, and Loudness normalization and
+ * The volume step and Enhanced audio, which the audio stage follows at once, and Loudness normalization and
  * Compression, which its gain stage applies.
  */
 function AudioSettings() {
@@ -289,17 +318,16 @@ function AudioSettings() {
 
 /**
  * Compression, off by default, which evens out loudness within a video, and its Compression settings, which start
- * closed: Strength, Medium by default, whose Custom shows its values only while it is chosen. They apply at once,
- * whether compression is on or off, and are kept on this device. Everything here is disabled while Enhanced audio is
- * off, since the sound then plays directly. Custom's values start at Medium's and stay while another strength is
- * chosen, and Reset to Medium puts Medium's back and shows them in the fields.
+ * closed: Strength, Medium by default, whose Custom shows its values only while it is chosen. They can be set whether
+ * compression is on or off. Everything here is disabled while Enhanced audio is off, since the sound then plays
+ * directly. Custom's values start at Medium's and stay while another strength is chosen, and Reset to Medium puts
+ * Medium's back and shows them in the fields.
  */
 function CompressionSetting() {
-  const { audio, compression, panel } = useApp();
+  const { audio, compression } = useApp();
   const [resets, setResets] = useState(0);
   const off = !audio.enhanced.value;
   const settings = compression.settings.value;
-  const shown = panel.isOpen.value && panel.tab.value === "settings";
   const custom = settings.strength === "custom";
   return (
     <div class="setting">
@@ -342,15 +370,15 @@ function CompressionSetting() {
                       </label>
                       <div class="filter-row">
                         {/* Threshold uses the full keyboard, since the numeric keypads on iOS have no minus key. */}
-                        <SettingTextField
+                        <SettingField
                           id={`settings-compression-${field.key}`}
-                          class="number-field"
+                          named={field.label}
                           inputMode={field.inputMode}
-                          shown={shown && custom}
-                          revision={resets}
-                          saved={() => customText(compression.settings.peek().custom, field)}
+                          within={custom}
+                          resets={resets}
+                          inUse={() => customText(compression.settings.peek().custom, field)}
                           problemOf={(text) => customProblem(text, field)}
-                          save={(text) => compression.updateCustom({ [field.key]: Number(text.trim()) / field.scale })}
+                          take={(text) => compression.updateCustom({ [field.key]: Number(text.trim()) / field.scale })}
                         />
                         <span>{field.unit}</span>
                       </div>
@@ -381,17 +409,15 @@ function CompressionSetting() {
 
 /**
  * Loudness normalization, on by default, and its Loudness normalization settings, which start closed: Target loudness,
- * the boost limit, and Allow limiting, which apply at once, whether normalization is on or off, and are kept on this
- * device. Everything here is disabled while Enhanced audio is off, since the sound then plays directly. Manual's target
- * shows only while Manual is chosen. Reset to defaults puts the settings back, leaving normalization on or off, and the
- * fields show them.
+ * the boost limit, and Allow limiting, which can be set whether normalization is on or off. Everything here is disabled
+ * while Enhanced audio is off, since the sound then plays directly. Manual's target shows only while Manual is chosen.
+ * Reset to defaults puts the settings back, leaving normalization on or off, and the fields show them.
  */
 function LoudnessNormalization() {
-  const { audio, normalization, panel } = useApp();
+  const { audio, normalization } = useApp();
   const [resets, setResets] = useState(0);
   const off = !audio.enhanced.value;
   const settings = normalization.settings.value;
-  const shown = panel.isOpen.value && panel.tab.value === "settings";
   const manual = settings.target === "manual";
   return (
     <div class="setting">
@@ -430,14 +456,14 @@ function LoudnessNormalization() {
                   <label class="setting-label" for="settings-loudness-manual-target">Target</label>
                   <div class="filter-row">
                     {/* The full keyboard, since the numeric keypads on iOS have no minus key. */}
-                    <SettingTextField
+                    <SettingField
                       id="settings-loudness-manual-target"
-                      class="number-field"
-                      shown={shown && manual}
-                      revision={resets}
-                      saved={() => String(normalization.settings.peek().manualTarget)}
+                      named="the target"
+                      within={manual}
+                      resets={resets}
+                      inUse={() => String(normalization.settings.peek().manualTarget)}
                       problemOf={manualTargetProblem}
-                      save={(text) => normalization.updateSettings({ manualTarget: Number(text.trim()) })}
+                      take={(text) => normalization.updateSettings({ manualTarget: Number(text.trim()) })}
                     />
                     <span>LUFS</span>
                   </div>
@@ -447,15 +473,14 @@ function LoudnessNormalization() {
           />
           <label class="setting-label" for="settings-loudness-boost">Boost quiet videos by up to</label>
           <div class="filter-row">
-            <SettingTextField
+            <SettingField
               id="settings-loudness-boost"
-              class="number-field"
+              named="the boost limit"
               inputMode="numeric"
-              shown={shown}
-              revision={resets}
-              saved={() => String(normalization.settings.peek().boostLimit)}
+              resets={resets}
+              inUse={() => String(normalization.settings.peek().boostLimit)}
               problemOf={boostLimitProblem}
-              save={(text) => normalization.updateSettings({ boostLimit: Number(text.trim()) })}
+              take={(text) => normalization.updateSettings({ boostLimit: Number(text.trim()) })}
             />
             <span>dB</span>
           </div>
@@ -495,22 +520,21 @@ function LoudnessNormalization() {
 
 /**
  * The timer both autoplay modes use, and how long a photo shows. A value that is not a whole number from 1 to 3600 is
- * flagged and not kept, and the one in use stays; a valid one is saved as a setting's field saves it.
+ * flagged and not taken, and the one in use stays; a valid one is taken as a setting's field takes it.
  */
 function AdvanceAfter() {
-  const { store, panel } = useApp();
+  const { store } = useApp();
   return (
     <div class="setting">
       <label class="setting-label" for="settings-advance-after">Advance after</label>
       <div class="filter-row">
-        <SettingTextField
+        <SettingField
           id="settings-advance-after"
-          class="number-field"
+          named="Advance after"
           inputMode="numeric"
-          shown={panel.isOpen.value && panel.tab.value === "settings"}
-          saved={() => String(store.advanceAfterSeconds.peek())}
+          inUse={() => String(store.advanceAfterSeconds.peek())}
           problemOf={advanceAfterProblem}
-          save={(text) => store.setAdvanceAfter(Number(text.trim()))}
+          take={(text) => store.setAdvanceAfter(Number(text.trim()))}
         />
         <span>seconds</span>
       </div>
@@ -520,11 +544,11 @@ function AdvanceAfter() {
 
 /**
  * Hide player controls, which the player's controls follow at once. Under Timeout, Hide after, a whole number of seconds
- * from 1 to 30 saved as a setting's field saves it, and Keep visible while paused show; they keep their values while
+ * from 1 to 30 taken as a setting's field takes it, and Keep visible while paused show; they keep their values while
  * another mode is chosen.
  */
 function PlayerControlsSettings() {
-  const { playerControls: controls, panel } = useApp();
+  const { playerControls: controls } = useApp();
   const timeout = controls.mode.value === "timeout";
   return (
     <div class="setting">
@@ -540,14 +564,14 @@ function PlayerControlsSettings() {
             <div class="setting-sub" id="settings-hide-timeout" hidden={!timeout}>
               <label class="setting-label" for="settings-hide-after">Hide after</label>
               <div class="filter-row">
-                <SettingTextField
+                <SettingField
                   id="settings-hide-after"
-                  class="number-field"
+                  named="Hide after"
                   inputMode="numeric"
-                  shown={panel.isOpen.value && panel.tab.value === "settings" && timeout}
-                  saved={() => String(controls.hideAfterSeconds.peek())}
+                  within={timeout}
+                  inUse={() => String(controls.hideAfterSeconds.peek())}
                   problemOf={hideAfterProblem}
-                  save={(text) => controls.setHideAfter(Number(text.trim()))}
+                  take={(text) => controls.setHideAfter(Number(text.trim()))}
                 />
                 <span>seconds</span>
               </div>
@@ -583,14 +607,21 @@ function AppearanceSettings() {
         checked={settings.tileNames.value}
         onChange={settings.setTileNames}
       />
+      <Checkbox
+        id="settings-show-seconds"
+        label="Show seconds"
+        hint="Adds seconds where times are shown."
+        checked={settings.showSeconds.value}
+        onChange={settings.setShowSeconds}
+      />
     </>
   );
 }
 
 /**
- * Ambient mode, and its Ambient mode settings, which start closed. Each setting's slider shows its value, applies as it
- * moves, whether ambient mode is on or off, and is kept on this device; Reset to defaults puts them all back. A slider
- * is named by its label alone.
+ * Ambient mode, and its Ambient mode settings, which start closed. Each setting's slider shows its value and applies as
+ * it moves, and can be set whether ambient mode is on or off; Reset to defaults puts them all back. A slider is named by
+ * its label alone.
  */
 function AmbientMode() {
   const { settings } = useApp();
@@ -646,7 +677,7 @@ function AmbientMode() {
 
 /**
  * Show popups and its Popup settings: which kinds pop up, where, whether in fullscreen, and for how long, which the
- * notifications service keeps and applies at once. Popup settings starts closed, and its controls are disabled while
+ * notifications service follows at once. Popup settings starts closed, and its controls are disabled while
  * Show popups is off, each one too, besides their fieldset. Changing where or how long shows a sample popup. The bell's
  * list's Notification settings opens Popup settings and scrolls to their section.
  */
@@ -736,27 +767,10 @@ function NotificationSettings() {
   );
 }
 
-/** Show seconds, for the bell's times, outside Popup settings, since the list shows its times with popups off too. */
-function ShowSeconds() {
-  const { notifications } = useApp();
-  return (
-    <Checkbox
-      id="settings-notify-seconds"
-      label="Show seconds"
-      hint="Adds seconds to the times in the bell's list."
-      checked={notifications.showSeconds.value}
-      onChange={notifications.setShowSeconds}
-    />
-  );
-}
-
 function PanelSettings() {
-  const { panel, settings } = useApp();
+  const { settings } = useApp();
   return (
-    <>
-      <Choices id="settings-side" label="Side" choices={SIDE_CHOICES} value={panel.side.value} onChange={panel.setSide} />
-      <Choices id="settings-auto-pause" label="Auto-Pause" choices={AUTO_PAUSE_CHOICES} value={settings.autoPauseMode.value} onChange={settings.setAutoPauseMode} />
-    </>
+    <Choices id="settings-auto-pause" label="Auto-Pause" choices={AUTO_PAUSE_CHOICES} value={settings.autoPauseMode.value} onChange={settings.setAutoPauseMode} />
   );
 }
 
@@ -863,9 +877,8 @@ function CopiedValue({ value, words }: { value: string; words: CopyWords }) {
 }
 
 /**
- * The Developer section, for testing on a device: Don't record plays on this device, which the store keeps and every
- * play reads, Show layout measurements, which the stage shows over the page, and Reset this device's settings, which
- * keeps the Developer settings.
+ * The Developer section, for testing: Don't record plays in this profile, which the store keeps and every play reads,
+ * and Show layout measurements, which the stage shows over the page.
  */
 function DeveloperSettings() {
   const { store, settings } = useApp();
@@ -873,8 +886,8 @@ function DeveloperSettings() {
     <>
       <Checkbox
         id="settings-dont-record-plays"
-        label="Don't record plays on this device"
-        hint="Plays here leave play counts and last played times as they were. The player shows Counts disabled while this is on."
+        label="Don't record plays in this profile"
+        hint="Plays in this profile leave play counts and last played times as they were. The player shows Counts disabled while this is on."
         checked={store.dontRecordPlays.value}
         onChange={store.setDontRecordPlays}
       />
@@ -885,12 +898,6 @@ function DeveloperSettings() {
         checked={settings.layoutMeasurements.value}
         onChange={settings.setLayoutMeasurements}
       />
-      <div class="setting">
-        <button class="btn" type="button" id="settings-reset-device" onClick={() => void settings.resetDevice()}>
-          Reset this device's settings
-        </button>
-        <p class="setting-hint">Puts every other setting on this device back to its default and reloads. The Developer settings stay.</p>
-      </div>
     </>
   );
 }

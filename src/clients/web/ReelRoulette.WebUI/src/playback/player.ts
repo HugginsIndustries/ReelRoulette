@@ -38,8 +38,9 @@ import {
 import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
 import { basenameFromPath, formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
+import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { showsSource, shownChangeCount } from "../profiles/profileModel";
-import { createRandomPicker, currentRandomPickRequest } from "./randomPick";
+import { currentRandomPickRequest, sendRandomPick, type RandomPickSend } from "./randomPick";
 import { createSeekIndicator, type SeekIndicator } from "./seekIndicator";
 
 /** An element the player shows and hides by setting its `display`. */
@@ -314,6 +315,8 @@ export interface PlayerOptions {
   audio: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause">;
   api: AppApi;
   connection: ServerConnection;
+  /** Loads the active profile's values, which a random pick and a history step wait for. */
+  profileLoader: Pick<ProfileLoader, "ensureLoaded">;
   /**
    * The in-app dialogs, for a pick or play that fails, a favorite or blacklist the server doesn't take, and media that
    * can't play and isn't skipped.
@@ -372,20 +375,19 @@ function absolutizeMediaUrl(apiBaseUrl: string, mediaUrl: string): string {
 }
 
 export function createPlayer(options: PlayerOptions): Player {
-  const { store, audio, api, connection, dialogs, notifications, ratings } = options;
+  const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings } = options;
   const apiBaseUrl = String(options.apiBaseUrl || "").replace(/\/+$/, "");
   const frames: FrameScheduler = options.frames ?? {
     request: (callback) => requestAnimationFrame(callback),
     cancel: (id) => cancelAnimationFrame(id)
   };
-  const randomPicker = createRandomPicker((body, signal) =>
+  const sendPick: RandomPickSend = (body, signal) =>
     api.request(api.url("/api/random"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body,
       signal
-    })
-  );
+    });
 
   const playButton = signal<PlayButtonView>({ disabled: false, showsPause: false });
   const paused = signal(true);
@@ -433,7 +435,7 @@ export function createPlayer(options: PlayerOptions): Player {
   let recovered = false;
   /** A history step waits for its fresh media URL, with nothing shown yet. */
   let stepWaiting = false;
-  /** A random pick waits for the server, holding Loading…. */
+  /** A random pick waits for the profile's values or the server, holding Loading…. */
   let pickWaiting = false;
   /**
    * The plays the user has started, each counted as it is asked for: a press of Next, Random, or Play with nothing
@@ -477,10 +479,10 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Records the play on start, so random picks and filters use fresh play counts. Nothing is recorded while the server
-   * fails the compatibility check or runs without a library, or while Don't record plays is on.
+   * fails the compatibility check or runs without a library, or while plays don't count.
    */
   function notifyPlaybackStarted(item: PlayingItem): void {
-    if (!item?.itemId || store.heldBack.peek() || store.dontRecordPlays.peek()) return;
+    if (!item?.itemId || store.heldBack.peek() || !store.recordsPlays.peek()) return;
     void api
       .post("/api/record-playback", {
         itemId: item.itemId,
@@ -1174,18 +1176,35 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * A history step's play: its fresh media URL replaces the entry's, and its media loads with it. Its favorite,
-   * blacklist, and rating become the entry's, so a change made while the entry wasn't playing shows. It counts a play
-   * unless Don't record plays is on.
+   * A history step's play, which waits for the profile's values: its fresh media URL replaces the entry's, and its media
+   * loads with it. Its favorite, blacklist, and rating become the entry's, so a change made while the entry wasn't
+   * playing shows. It counts as `recordsPlays` says.
    */
   async function playFresh(item: PlayingItem, attemptId: number): Promise<void> {
     const attempt: ArmedAttempt = { mediaType: item.mediaType, id: item.id, attemptId };
-    const answer = await requestPlay(item, !store.dontRecordPlays.peek());
+    const stale = () => {
+      if (elements && !isStale(attempt)) {
+        return false;
+      }
+      trace("info", "step-play-stale", { expectedPlayAttemptId: attemptId });
+      return true;
+    };
+    if (!store.profileReady.peek()) {
+      const load = await profileLoader.ensureLoaded();
+      if (stale()) {
+        return;
+      }
+      if (!loadedOrNotice(dialogs, load)) {
+        stepWaiting = false;
+        stopSilently();
+        return;
+      }
+    }
+    const answer = await requestPlay(item, store.recordsPlays.peek());
     if (!isStale(attempt)) {
       stepWaiting = false;
     }
-    if (!elements || isStale(attempt)) {
-      trace("info", "step-play-stale", { expectedPlayAttemptId: attemptId });
+    if (stale()) {
       return;
     }
     if (answer.kind !== "played") {
@@ -1422,6 +1441,12 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
+  /** Counts the profile switches, so a pick's cycle numbers that answer after one are dropped. */
+  let profileSwitches = 0;
+  store.on("profileSwitched", () => {
+    profileSwitches += 1;
+  });
+
   /**
    * A play the user started, which starts the count of files skipped in a row over and ends Auto-Pause's hold, so the
    * item it starts plays. What Auto-Pause paused still resumes until an item starts, since a press can start nothing,
@@ -1439,9 +1464,9 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Picks with the applied filter and the Randomization tab's options, and puts the pick at the end of the history or,
-   * with `afterCurrent`, right after the playing item. Each answer brings this device's Shuffle cycle numbers. A pick
-   * that answers after the user started another play since it was last asked for, such as with Previous or a library
+   * Picks with the applied filter and the Randomization tab's options, once the page holds the profile's values, and
+   * puts the pick at the end of the history or, with `afterCurrent`, right after the playing item. Each answer brings
+   * the profile's Shuffle cycle numbers. A pick that answers after the user started another play since it was last asked for, such as with Previous or a library
    * tile, is dropped, so the user's choice stands.
    */
   async function pick(placement: "end" | "afterCurrent" = "end"): Promise<void> {
@@ -1452,20 +1477,24 @@ export function createPlayer(options: PlayerOptions): Player {
       return;
     }
 
-    const body = currentRandomPickRequest(store);
-
-    // A press while a pick is waiting sends nothing and holds nothing more; the pick that waits shows Loading….
-    if (!pickWaiting) {
-      pickWaiting = true;
-      store.loading.hold("pick");
-    }
     pickAskedAt = userPlays;
-    const outcome = await randomPicker.pick(body);
-    if (outcome.kind === "busy") {
+    // A press while a pick is waiting sends nothing and holds nothing more; the pick that waits shows Loading….
+    if (pickWaiting) {
       return;
     }
+    pickWaiting = true;
+    store.loading.hold("pick");
+    if (!store.profileReady.peek() && !loadedOrNotice(dialogs, await profileLoader.ensureLoaded())) {
+      pickWaiting = false;
+      store.loading.release("pick");
+      settleFailedMedia();
+      return;
+    }
+    const switches = profileSwitches;
+    const outcome = await sendRandomPick(sendPick, currentRandomPickRequest(store));
     pickWaiting = false;
-    if ((outcome.kind === "picked" || outcome.kind === "none") && outcome.cycle) {
+    // The cycle is the one of the profile the pick was sent in.
+    if ((outcome.kind === "picked" || outcome.kind === "none") && outcome.cycle && switches === profileSwitches) {
       store.randomCycle.value = outcome.cycle;
     }
     try {

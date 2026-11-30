@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   click,
   FakeServer,
+  keepSetting,
   mountPage,
   nextFrame,
   resetPage,
@@ -30,7 +31,7 @@ beforeEach(() => {
  * the figures' first frame.
  */
 async function mount(options: { on?: boolean } = {}): Promise<MountedPage> {
-  localStorage.setItem("rr_device.developer.layoutMeasurements", String(options.on ?? true));
+  keepSetting("developer.layoutMeasurements", options.on ?? true);
   stubPageSize();
   const server = new FakeServer();
   const page = mountPage({ server });
@@ -79,7 +80,7 @@ describe("Show layout measurements", () => {
     expect(ownObserved()).toEqual([]);
     expect(visible.listenerCount()).toBe(0);
 
-    await click(screen.getByRole("tab", { name: "Settings", hidden: true }));
+    await click(document.getElementById("panel-tab-settings")!);
     const setting = screen.getByRole("checkbox", { name: "Show layout measurements", hidden: true });
     await click(setting);
     await nextFrame();
@@ -156,7 +157,7 @@ describe("Show layout measurements", () => {
 
     expect(details()).toEqual([
       "Pixel ratio: 1",
-      "Layout: beside the player, right",
+      "Layout: beside the player",
       "Safe area: 0 top · 0 right · 34 bottom · 20 left",
       "Library controls: not showing",
       "Pointer: mouse",

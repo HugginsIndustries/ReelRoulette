@@ -118,7 +118,7 @@ public sealed class CatalogSeedTests
             Assert.Equal(["Alice", "Extra"], item.Tags);
 
             var preset = Assert.Single(opened.Session!.ReadPresets());
-            Assert.Equal(("night-id", "Night", """{"favoritesMode":"only"}"""), (preset.Id, preset.Name, preset.FilterStateJson));
+            Assert.Equal(("night-id", "Night", """{"favoritesMode":"only"}"""), (preset.Id, preset.Name, preset.ContentJson));
         }
         finally
         {
@@ -130,8 +130,9 @@ public sealed class CatalogSeedTests
     }
 
     /// <summary>
-    /// Lists the user version, then each table with its columns (type, nullability, key, default) and its
-    /// indexes with their columns and, since an expression column has no name, their SQL.
+    /// Lists the user version, then each table with whether it has row ids, its columns (type, nullability, key,
+    /// default), and its indexes with their columns and, since an expression column has no name, their SQL. The key of
+    /// a table without row ids is the table itself, so that index has no row of its own.
     /// </summary>
     internal static List<string> DescribeSchema(string databasePath)
     {
@@ -148,7 +149,7 @@ public sealed class CatalogSeedTests
             .Select(row => (string)row[0]!);
         foreach (var table in tables)
         {
-            lines.Add($"table {table}");
+            lines.Add($"table {table} withoutRowId={Query(connection, "SELECT wr FROM pragma_table_list($name);", table).Single()[0]}");
             foreach (var column in Query(connection, "SELECT name, type, \"notnull\", pk, dflt_value FROM pragma_table_info($name) ORDER BY cid;", table))
             {
                 lines.Add($"  column {column[0]} {column[1]} notnull={column[2]} pk={column[3]} default={column[4] ?? "none"}");
@@ -160,7 +161,7 @@ public sealed class CatalogSeedTests
                     .Select(row => row[0]);
                 lines.Add($"  index {index[0]} unique={index[1]} origin={index[2]} partial={index[3]} ({string.Join(", ", columns)})");
                 var sql = Query(connection, "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = $name;", (string)index[0]!)
-                    .Single()[0] as string;
+                    .SingleOrDefault()?[0] as string;
                 if (sql != null)
                 {
                     lines.Add("    " + string.Join(' ', sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));

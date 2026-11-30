@@ -95,7 +95,7 @@ const MEDIA_ROUTE = "/api/media/";
 const PRESET_ID_ROUTE = /^\/api\/presets\/[^/]+\/(update|rename|delete)$/;
 
 /** The routes that name a profile by id, which `requestRoute` names as `{profileId}`. */
-const PROFILE_ID_ROUTE = /^\/api\/profiles\/[^/]+\/(update|delete)$/;
+const PROFILE_ID_ROUTE = /^\/api\/profiles\/[^/]+\/(update|delete|state|values|filter)$/;
 
 /**
  * The request's method and route, such as "POST /api/play/{itemId}": without the server, any path the server is
@@ -245,8 +245,9 @@ export async function requestWithNotice(dialogs: NoticeDialogs, failed: string, 
 }
 
 /**
- * How long a playback request may wait for the server before the WebUI cancels it: a random pick, a play request, and
- * the range request about a file whose media failed.
+ * How long a playback request may wait for the server before the WebUI cancels it: a random pick, a play request, the
+ * range request about a file whose media failed, and the read and the saves of what a profile keeps, which a play and a
+ * profile switch wait for.
  */
 export const PLAYBACK_REQUEST_TIMEOUT_MS = 10_000;
 

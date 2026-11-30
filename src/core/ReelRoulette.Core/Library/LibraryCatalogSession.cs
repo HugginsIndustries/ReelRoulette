@@ -215,10 +215,9 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// The items random selection picks from: the list filter over enabled sources and the profile's sources
-    /// (<see cref="LibraryListRequest.Profile"/>), plus the media type, with only the columns selection reads, in ordinal
-    /// id order. The order is applied here rather than with ORDER BY, which walks the id index and looks up every row.
-    /// With <paramref name="includeTags"/>, each item also gets the tags the profile shows, each with its category from
-    /// the tag catalog, or none for a tag the catalog doesn't have. Everything comes from one read.
+    /// (<see cref="LibraryListRequest.Profile"/>), plus the media type, with only the columns selection reads, in no set
+    /// order. With <paramref name="includeTags"/>, each item also gets the tags the profile shows, each with its category
+    /// from the tag catalog, or none for a tag the catalog doesn't have. Everything comes from one read.
     /// </summary>
     public List<RandomizationItem> QueryRandomCandidates(
         FilterStateModel filter,
@@ -267,7 +266,6 @@ public sealed class LibraryCatalogSession
         }
 
         transaction.Commit();
-        items.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
         return items;
     }
 
@@ -683,11 +681,12 @@ public sealed class LibraryCatalogSession
         return items;
     }
 
+    /// <summary>Every preset of every kind, each kind's in its own order.</summary>
     public IReadOnlyList<LibraryCatalogPreset> ReadPresets()
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, name, filter_state FROM presets ORDER BY position;";
+        command.CommandText = "SELECT id, name, content, kind FROM presets ORDER BY position;";
         using var reader = command.ExecuteReader();
         var presets = new List<LibraryCatalogPreset>();
         while (reader.Read())
@@ -696,7 +695,8 @@ public sealed class LibraryCatalogSession
             {
                 Id = reader.GetString(0),
                 Name = reader.GetString(1),
-                FilterStateJson = reader.GetString(2)
+                ContentJson = reader.GetString(2),
+                Kind = LibraryPresetKinds.Parse(reader.GetString(3)) ?? LibraryPresetKind.Filter
             });
         }
 
@@ -722,16 +722,80 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    /// <summary>Replaces the filter state of the preset with this id. False when there is none.</summary>
-    public bool UpdatePresetFilter(string id, string filterStateJson)
+    /// <summary>
+    /// Replaces what the preset with this id holds, and gives it to the profiles using it unchanged: those that still
+    /// have the values they copied from it, or whose current filter is its own. False when there is no such preset.
+    /// </summary>
+    public bool UpdatePresetContent(string id, string contentJson)
     {
+        var content = StoredPresetContent(contentJson);
         return Commit((connection, transaction) =>
+        {
+            if (ScalarString(connection, transaction, "SELECT content FROM presets WHERE id = $id;", ("$id", id)) is not { } replaced)
+            {
+                return false;
+            }
+
             LibraryCatalogStore.Execute(
                 connection,
                 transaction,
-                "UPDATE presets SET filter_state = $filter WHERE id = $id;",
+                "UPDATE presets SET content = $content WHERE id = $id;",
                 ("$id", id),
-                ("$filter", StoredFilterState(filterStateJson))) > 0);
+                ("$content", content));
+            UpdateProfilesUsing(connection, transaction, LibraryPresetKind.Settings, id, replaced, content);
+            UpdateProfilesUsing(connection, transaction, LibraryPresetKind.Randomization, id, replaced, content);
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                """
+                UPDATE profiles
+                SET current_filter = $content
+                WHERE current_filter_preset_id = $id AND current_filter_unchanged = 1;
+                """,
+                ("$id", id),
+                ("$content", content));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Gives <paramref name="content"/> to each profile whose <paramref name="kind"/> of values came from the preset and
+    /// are still the ones it held, <paramref name="replaced"/>.
+    /// </summary>
+    private static void UpdateProfilesUsing(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        LibraryPresetKind kind,
+        string presetId,
+        string replaced,
+        string content)
+    {
+        var column = ValuesColumn(kind);
+        var unchanged = new List<string>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = $"SELECT id, {column} FROM profiles WHERE {column}_preset_id = $preset;";
+            read.Parameters.AddWithValue("$preset", presetId);
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                if (LibraryProfileValues.Same(reader.GetString(1), replaced))
+                {
+                    unchanged.Add(reader.GetString(0));
+                }
+            }
+        }
+
+        foreach (var id in unchanged)
+        {
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                $"UPDATE profiles SET {column} = $values WHERE id = $id;",
+                ("$id", id),
+                ("$values", content));
+        }
     }
 
     /// <summary>Renames the preset with this id. False when there is none.</summary>
@@ -748,23 +812,26 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Puts the presets in the order of <paramref name="ids"/>, changing nothing else. False, changing nothing, unless
-    /// it names every preset once.
+    /// Puts one kind's presets in the order of <paramref name="ids"/>, changing nothing else. False, changing nothing,
+    /// unless it names every preset of that kind once.
     /// </summary>
-    public bool ReorderPresets(IReadOnlyList<string> ids)
+    public bool ReorderPresets(LibraryPresetKind kind, IReadOnlyList<string> ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
         return Commit((connection, transaction) =>
         {
             var stored = new List<string>();
+            var positions = new List<int>();
             using (var read = connection.CreateCommand())
             {
                 read.Transaction = transaction;
-                read.CommandText = "SELECT id FROM presets;";
+                read.CommandText = "SELECT id, position FROM presets WHERE kind = $kind ORDER BY position;";
+                read.Parameters.AddWithValue("$kind", kind.Name());
                 using var reader = read.ExecuteReader();
                 while (reader.Read())
                 {
                     stored.Add(reader.GetString(0));
+                    positions.Add(reader.GetInt32(1));
                 }
             }
 
@@ -773,15 +840,20 @@ public sealed class LibraryCatalogSession
                 return false;
             }
 
-            // Positions are the key, so every preset moves out of the way before each takes its new one.
-            LibraryCatalogStore.Execute(connection, transaction, "UPDATE presets SET position = -1 - position;");
+            // Positions are the key across every kind, so the kind's presets keep their positions between them, and each
+            // moves out of the way before it takes its new one.
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "UPDATE presets SET position = -1 - position WHERE kind = $kind;",
+                ("$kind", kind.Name()));
             for (var i = 0; i < ids.Count; i++)
             {
                 LibraryCatalogStore.Execute(
                     connection,
                     transaction,
                     "UPDATE presets SET position = $position WHERE id = $id;",
-                    ("$position", i),
+                    ("$position", positions[i]),
                     ("$id", ids[i]));
             }
 
@@ -805,19 +877,20 @@ public sealed class LibraryCatalogSession
             connection,
             transaction,
             """
-            INSERT INTO presets (position, name, name_fold, filter_state, id)
-            VALUES ($position, $name, $fold, $filter, $id);
+            INSERT INTO presets (position, name, name_fold, content, id, kind)
+            VALUES ($position, $name, $fold, $content, $id, $kind);
             """,
             ("$position", position),
             ("$name", preset.Name),
             ("$fold", LibraryCatalogStore.Fold(preset.Name)),
-            ("$filter", StoredFilterState(preset.FilterStateJson)),
-            ("$id", preset.Id));
+            ("$content", StoredPresetContent(preset.ContentJson)),
+            ("$id", preset.Id),
+            ("$kind", preset.Kind.Name()));
     }
 
-    private static string StoredFilterState(string filterStateJson)
+    private static string StoredPresetContent(string contentJson)
     {
-        return string.IsNullOrWhiteSpace(filterStateJson) ? "{}" : filterStateJson;
+        return string.IsNullOrWhiteSpace(contentJson) ? "{}" : contentJson;
     }
 
     /// <summary>Every profile, in the order they were added, so the default profile comes first.</summary>
@@ -910,16 +983,275 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    /// <summary>Deletes the profile with this id, its chosen sources, and its visibility. False when there is none.</summary>
+    /// <summary>
+    /// Deletes the profile with this id, with what it keeps, its chosen sources, its visibility, and its random picks.
+    /// False when there is none.
+    /// </summary>
     public bool DeleteProfile(string id)
     {
         return Commit((connection, transaction) =>
         {
             LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM profile_sources WHERE profile_id = $id;", ("$id", id));
             DeleteProfileVisibility(connection, transaction, id);
+            DeletePicks(connection, transaction, id);
+            LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM profile_recent_picks WHERE profile_id = $id;", ("$id", id));
             return LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM profiles WHERE id = $id;", ("$id", id)) > 0;
         });
     }
+
+    /// <summary>What the profile with this id keeps for its devices, or null when there is no such profile.</summary>
+    public LibraryProfileState? ReadProfileState(string id)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var command = connection.CreateCommand();
+        // One read, so whether the values are still the preset's own fits both.
+        command.CommandText = """
+            SELECT settings, settings_preset_id, own_settings.content,
+                   randomization, randomization_preset_id, own_randomization.content,
+                   current_filter, current_filter_preset_id, current_filter_unchanged
+            FROM profiles
+            LEFT JOIN presets own_settings ON own_settings.id = settings_preset_id AND own_settings.kind = 'settings'
+            LEFT JOIN presets own_randomization
+                ON own_randomization.id = randomization_preset_id AND own_randomization.kind = 'randomization'
+            WHERE profiles.id = $id;
+            """;
+        command.Parameters.AddWithValue("$id", id);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+        {
+            return null;
+        }
+
+        string? Text(int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+        LibraryProfileValues Values(int ordinal)
+        {
+            var (json, presetId) = (reader.GetString(ordinal), Text(ordinal + 1));
+            var own = presetId == null ? LibraryProfileValues.DefaultJson : Text(ordinal + 2);
+            return new LibraryProfileValues(json, presetId, own != null && LibraryProfileValues.Same(json, own));
+        }
+
+        return new LibraryProfileState(
+            Values(0),
+            Values(3),
+            Text(6) is { } filter ? new LibraryProfileFilter(filter, Text(7), reader.GetInt32(8) != 0) : null);
+    }
+
+    /// <summary>
+    /// Changes the values <paramref name="changes"/> names of a profile's settings or randomization options, keeping the
+    /// rest (see <see cref="LibraryProfileValues.Merge"/>) and the preset they came from. False when there is no such
+    /// profile.
+    /// </summary>
+    public bool MergeProfileValues(string id, LibraryPresetKind kind, JsonObject changes)
+    {
+        var column = ValuesColumn(kind);
+        return Commit((connection, transaction) =>
+        {
+            var stored = ScalarString(connection, transaction, $"SELECT {column} FROM profiles WHERE id = $id;", ("$id", id));
+            return stored != null && LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                $"UPDATE profiles SET {column} = $values WHERE id = $id;",
+                ("$id", id),
+                ("$values", LibraryProfileValues.Merge(stored, changes))) > 0;
+        });
+    }
+
+    /// <summary>
+    /// Replaces every one of a profile's settings or randomization options with <paramref name="valuesJson"/>, and keeps
+    /// <paramref name="presetId"/> as the preset they came from, or null for Default, whether or not the library still
+    /// has it. False when there is no such profile.
+    /// </summary>
+    public bool ReplaceProfileValues(string id, LibraryPresetKind kind, string valuesJson, string? presetId)
+    {
+        var column = ValuesColumn(kind);
+        return Commit((connection, transaction) =>
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                $"UPDATE profiles SET {column} = $values, {column}_preset_id = $preset WHERE id = $id;",
+                ("$id", id),
+                ("$values", valuesJson),
+                ("$preset", (object?)presetId ?? DBNull.Value)) > 0);
+    }
+
+    /// <summary>
+    /// Keeps a profile's current filter with its preset, or for null its default filter, as it is whenever it is read.
+    /// One that is its preset's own is kept as the preset has it now, since a page can send it as it was before another
+    /// device's update. False when there is no such profile.
+    /// </summary>
+    public bool SetProfileFilter(string id, LibraryProfileFilter? filter)
+    {
+        return Commit((connection, transaction) =>
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                """
+                UPDATE profiles
+                SET current_filter = coalesce(
+                        (SELECT content FROM presets WHERE id = $preset AND kind = 'filter' AND $unchanged = 1),
+                        $filter),
+                    current_filter_preset_id = $preset,
+                    current_filter_unchanged = $unchanged
+                WHERE id = $id;
+                """,
+                ("$id", id),
+                ("$filter", (object?)filter?.FilterJson ?? DBNull.Value),
+                ("$preset", (object?)filter?.PresetId ?? DBNull.Value),
+                ("$unchanged", filter is { Unchanged: true } ? 1 : 0)) > 0);
+    }
+
+    /// <summary>
+    /// Replaces each profile's current filter with what <paramref name="revise"/> gives for it, where null keeps it.
+    /// False, changing nothing, when it keeps them all.
+    /// </summary>
+    public bool ReviseProfileFilters(Func<string, string?> revise)
+    {
+        ArgumentNullException.ThrowIfNull(revise);
+        return Commit((connection, transaction) =>
+        {
+            var filters = new List<(string Id, string Filter)>();
+            using (var read = connection.CreateCommand())
+            {
+                read.Transaction = transaction;
+                read.CommandText = "SELECT id, current_filter FROM profiles WHERE current_filter IS NOT NULL;";
+                using var reader = read.ExecuteReader();
+                while (reader.Read())
+                {
+                    filters.Add((reader.GetString(0), reader.GetString(1)));
+                }
+            }
+
+            var changed = false;
+            foreach (var (id, filter) in filters)
+            {
+                if (revise(filter) is { } revised)
+                {
+                    LibraryCatalogStore.Execute(
+                        connection,
+                        transaction,
+                        "UPDATE profiles SET current_filter = $filter WHERE id = $id;",
+                        ("$id", id),
+                        ("$filter", revised));
+                    changed = true;
+                }
+            }
+
+            return changed;
+        });
+    }
+
+    /// <summary>The <c>profiles</c> column of one kind's values, with the preset they came from in <c>{column}_preset_id</c>.</summary>
+    private static string ValuesColumn(LibraryPresetKind kind) => kind switch
+    {
+        LibraryPresetKind.Settings => "settings",
+        LibraryPresetKind.Randomization => "randomization",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "A filter is not kept as values.")
+    };
+
+    /// <summary>A profile's random picks, empty for one without any. Its picks and last picks come from one read.</summary>
+    public RandomPickMemory ReadRandomPicks(string profileId)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var memory = new RandomPickMemory();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "SELECT item_id, picked_utc FROM profile_picks WHERE profile_id = $profile;";
+            command.Parameters.AddWithValue("$profile", profileId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                memory.Picks[reader.GetString(0)] = new DateTime(reader.GetInt64(1), DateTimeKind.Utc);
+            }
+        }
+
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "SELECT item_id, folder_key FROM profile_recent_picks WHERE profile_id = $profile ORDER BY sequence;";
+            command.Parameters.AddWithValue("$profile", profileId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                memory.AddRecentPick(reader.GetString(0), reader.GetString(1));
+            }
+        }
+
+        transaction.Commit();
+        return memory;
+    }
+
+    /// <summary>
+    /// Saves what a pick changed in a profile's random picks. False, changing nothing, when the profile is gone, as when
+    /// another request deleted it during the pick.
+    /// </summary>
+    public bool SaveRandomPick(string profileId, RandomPickChange change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return Commit((connection, transaction) =>
+        {
+            if (!ReadProfileIds(connection, transaction).Contains(profileId, StringComparer.Ordinal))
+            {
+                return false;
+            }
+
+            ForEachIdChunk(
+                connection,
+                transaction,
+                change.DroppedIds,
+                "DELETE FROM profile_picks WHERE profile_id = $profile AND item_id IN ({0});",
+                command =>
+                {
+                    command.Parameters.AddWithValue("$profile", profileId);
+                    command.ExecuteNonQuery();
+                });
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "INSERT OR REPLACE INTO profile_picks (profile_id, item_id, picked_utc) VALUES ($profile, $item, $picked);",
+                ("$profile", profileId),
+                ("$item", change.PickedId),
+                ("$picked", change.PickedUtc.Ticks));
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                """
+                INSERT INTO profile_recent_picks (profile_id, sequence, item_id, folder_key)
+                SELECT $profile, COALESCE(MAX(sequence) + 1, 0), $item, $folder FROM profile_recent_picks WHERE profile_id = $profile;
+                """,
+                ("$profile", profileId),
+                ("$item", change.PickedId),
+                ("$folder", change.FolderKey));
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                """
+                DELETE FROM profile_recent_picks
+                WHERE profile_id = $profile
+                  AND sequence <= (SELECT MAX(sequence) FROM profile_recent_picks WHERE profile_id = $profile) - $limit;
+                """,
+                ("$profile", profileId),
+                ("$limit", RandomSelectionEngineCore.RecentPickLimit));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Clears a profile's picks, which starts its shuffle cycle over, and keeps the last picks Spread looks at. False,
+    /// changing nothing, when it has none.
+    /// </summary>
+    public bool ResetRandomPicks(string profileId)
+    {
+        return Commit((connection, transaction) => DeletePicks(connection, transaction, profileId) > 0);
+    }
+
+    private static int DeletePicks(SqliteConnection connection, SqliteTransaction transaction, string profileId) =>
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            "DELETE FROM profile_picks WHERE profile_id = $profile;",
+            ("$profile", profileId));
 
     /// <summary>The chosen sources of a profile that has a chosen list; one that follows all sources has no rows.</summary>
     private static void WriteProfileSources(SqliteConnection connection, SqliteTransaction transaction, LibraryCatalogProfile profile)
@@ -1662,10 +1994,17 @@ public sealed class LibraryCatalogSession
         return removal;
     }
 
-    /// <summary>Deletes the items with these ids, which are distinct, and their tags.</summary>
+    /// <summary>Deletes the items with these ids, which are distinct, with their tags and every profile's picks of them.</summary>
     private static void DeleteItemRows(SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<string> ids)
     {
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM item_tags WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
+        // Naming the profiles too finds the picks by their key.
+        ForEachIdChunk(
+            connection,
+            transaction,
+            ids,
+            "DELETE FROM profile_picks WHERE profile_id IN (SELECT id FROM profiles) AND item_id IN ({0});",
+            command => command.ExecuteNonQuery());
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM items WHERE id IN ({0});", command => command.ExecuteNonQuery());
     }
 

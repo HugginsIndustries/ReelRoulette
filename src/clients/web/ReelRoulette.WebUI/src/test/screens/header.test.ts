@@ -10,6 +10,7 @@ import {
   FakeServer,
   contextMenuShown,
   json,
+  keepSetting,
   menuItemIn,
   menuLabels,
   mountPage,
@@ -52,7 +53,7 @@ afterEach(() => {
  * changes.
  */
 async function mountStyledPage(theme: "dark" | "light", width: number): Promise<HTMLElement> {
-  localStorage.setItem("rr_device.appearance.theme", JSON.stringify(theme));
+  keepSetting("appearance.theme", theme);
   setViewport({ width, height: 800 });
   style = document.createElement("style");
   style.textContent = STYLESHEET;

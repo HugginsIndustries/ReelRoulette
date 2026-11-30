@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { LIMITER_MAKEUP_DB, LIMITER_RATIO, LIMITER_THRESHOLD_DB } from "../playback/audioStage";
 import {
+  COMPRESSION_KEY,
   COMPRESSION_PRESETS,
+  COMPRESSION_SETTINGS_KEY,
   COMPRESSOR_OFF,
   compressionGainDb,
   createCompression,
@@ -9,14 +11,7 @@ import {
   readCompressionSettings,
   webAudioMakeupDb
 } from "../playback/compression";
-import { createDeviceStore } from "../state/deviceStore";
-import { memoryStorage } from "./memoryStorage";
-
-/** A device whose store starts with `saved`, and what it keeps. */
-function device(saved: Record<string, string> = {}) {
-  const kept = new Map(Object.entries(saved));
-  return { kept, store: createDeviceStore(memoryStorage(kept)) };
-}
+import { profileValues } from "./profileFixtures";
 
 describe("Web Audio's makeup gain", () => {
   it("without a knee, is 0.6 times the curve's cut at full scale, the limiter's 0.57 dB among them", () => {
@@ -60,15 +55,15 @@ describe("Web Audio's makeup gain", () => {
 
 describe("Compression's settings", () => {
   it("are off with Medium by default, and Custom starts at Medium's values", () => {
-    const compression = createCompression({ device: device().store });
+    const compression = createCompression({ values: profileValues().values });
     expect(compression.enabled.value).toBe(false);
     expect(compression.settings.value).toEqual({ strength: "medium", custom: COMPRESSION_PRESETS.medium });
     expect(compression.compressor.value).toEqual({ on: false, values: COMPRESSION_PRESETS.medium });
   });
 
   it("give the audio stage the chosen strength's values, and Custom keeps its own while another strength is chosen", () => {
-    const { store, kept } = device();
-    const compression = createCompression({ device: store });
+    const { values, kept } = profileValues();
+    const compression = createCompression({ values });
     compression.setEnabled(true);
     compression.setStrength("strong");
     expect(compression.compressor.value).toEqual({ on: true, values: COMPRESSION_PRESETS.strong });
@@ -78,15 +73,14 @@ describe("Compression's settings", () => {
     compression.setStrength("light");
     expect(compression.compressor.value.values).toEqual(COMPRESSION_PRESETS.light);
     expect(compression.settings.value.custom).toEqual({ ...COMPRESSION_PRESETS.medium, ratio: 6, makeupDb: 3 });
-    expect(JSON.parse(kept.get("rr_device.audio.compression")!)).toBe(true);
-    expect(JSON.parse(kept.get("rr_device.audio.compressionSettings")!)).toEqual({
-      strength: "light",
-      custom: { ...COMPRESSION_PRESETS.medium, ratio: 6, makeupDb: 3 }
+    expect(kept.settings).toEqual({
+      [COMPRESSION_KEY]: true,
+      [COMPRESSION_SETTINGS_KEY]: { strength: "light", custom: { ratio: 6, makeupDb: 3 } }
     });
   });
 
   it("Reset to Medium puts Custom's values back to Medium's, leaving the strength", () => {
-    const compression = createCompression({ device: device().store });
+    const compression = createCompression({ values: profileValues().values });
     compression.setStrength("custom");
     compression.updateCustom({ thresholdDb: -40 });
     compression.resetCustom();
@@ -94,10 +88,8 @@ describe("Compression's settings", () => {
   });
 
   it("read each kept value outside its range, and a strength not offered, as its default", () => {
-    const { store } = device({
-      "rr_device.audio.compressionSettings": JSON.stringify({ strength: "loud", custom: { thresholdDb: -120, ratio: 6, kneeDb: 50, attackSeconds: 0.01, makeupDb: 30 } })
-    });
-    expect(readCompressionSettings(store)).toEqual({ strength: "medium", custom: { ...COMPRESSION_PRESETS.medium, ratio: 6, attackSeconds: 0.01 } });
+    const kept = { strength: "loud", custom: { thresholdDb: -120, ratio: 6, kneeDb: 50, attackSeconds: 0.01, makeupDb: 30 } };
+    expect(readCompressionSettings(kept)).toEqual({ strength: "medium", custom: { ...COMPRESSION_PRESETS.medium, ratio: 6, attackSeconds: 0.01 } });
     expect(DEFAULT_COMPRESSION_SETTINGS.strength).toBe("medium");
   });
 });

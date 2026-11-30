@@ -16,22 +16,6 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-library-playback-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public void GetPresets_GivesEachPresetsOwnId()
-    {
-        Directory.CreateDirectory(_tempDir);
-        var service = CreateService();
-        IReadOnlyList<StoredPreset> presets =
-        [
-            new StoredPreset { Id = "id-1", Name = "All Media", FilterState = ParseJson("{}") },
-            new StoredPreset { Id = "id-2", Name = "Favorites", FilterState = ParseJson("{}") }
-        ];
-
-        var responses = service.GetPresets(presets);
-
-        Assert.Equal([("id-1", "All Media"), ("id-2", "Favorites")], responses.Select(response => (response.Id, response.Name)));
-    }
-
-    [Fact]
     public void TrySelectRandom_ShouldReturnRealLibraryItemAndMediaTokenUrl()
     {
         Directory.CreateDirectory(_tempDir);
@@ -56,7 +40,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var service = CreateService();
         IReadOnlyList<StoredPreset> presets =
         [
-            new StoredPreset { Name = "All Media", FilterState = ParseJson("{}") }
+            new StoredPreset { Name = "All Media", Content = ParseJson("{}") }
         ];
         var request = new RandomRequest
         {
@@ -141,7 +125,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var service = CreateService();
         IReadOnlyList<StoredPreset> presets =
         [
-            new StoredPreset { Id = "preset-1", Name = "Favorites", FilterState = ParseJson("{\"favoritesMode\":\"only\"}") }
+            new StoredPreset { Id = "preset-1", Name = "Favorites", Content = ParseJson("{\"favoritesMode\":\"only\"}") }
         ];
 
         for (var attempt = 0; attempt < 5; attempt++)
@@ -862,7 +846,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             "favorNewlyAdded":true,"favorNewlyCreated":true,"favorHigherRated":true}}
             """);
         Assert.Null(Pick(playback, """{"filterState":{},"includeVideos":false,"includePhotos":false}""").Item);
-        playback.ResetRandom(null);
+        Assert.True(playback.TryResetRandom());
 
         var lines = File.ReadAllLines(Path.Combine(logDirectory, "last.log"));
         Assert.Equal(6, lines.Length);
@@ -875,7 +859,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Matches(
             @"\[server\] \[info\] Random pick options=shuffle,spreadByFolder,spreadByTags:allTags,favorLessPlayed,favorNewlyAdded,favorNewlyCreated,favorHigherRated remember=90d eligible=2 elapsedMs=\d+\.$",
             lines[4]);
-        Assert.EndsWith("[server] [info] Random pick memory reset.", lines[5], StringComparison.Ordinal);
+        Assert.EndsWith("[server] [info] Random picks reset.", lines[5], StringComparison.Ordinal);
         Assert.DoesNotContain("secret", string.Join('\n', lines), StringComparison.Ordinal);
     }
 
@@ -937,7 +921,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
     // With every option off, a roll of 0.25 picks a, then a again; under Shuffle the second pick leaves a out.
     [Fact]
-    public void TrySelectRandom_Shuffle_LeavesOutTheDevicesPicks()
+    public void TrySelectRandom_Shuffle_LeavesOutTheProfilesPicks()
     {
         var host = OpenCatalog();
         InsertItem(host, "a", "on", "/media/one/a.mp4");
@@ -1033,7 +1017,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal(["b"], PickWith(host, """{"shuffle":false,"spreadByFolder":false,"favorHigherRated":true}""", 0.25));
     }
 
-    // Under Shuffle the device picks a, then after the gap a again once its pick has passed the window, or b.
+    // Under Shuffle the profile picks a, then after the gap a again once its pick has passed the window, or b.
     [Theory]
     [InlineData("7", 8, "a")]
     [InlineData("30", 8, "b")]
@@ -1050,7 +1034,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         InsertItem(host, "b", "on", "/media/one/b.mp4");
         var clock = new TestClock(Now);
         var playback = CreateService(host, new ScriptedRandom(0.25, 0.25), clock);
-        var body = $$$"""{"filterState":{},"clientId":"device","options":{"shuffle":true,"spreadByFolder":false,"rememberPlaysForDays":{{{window}}}}}""";
+        var body = $$$"""{"filterState":{},"options":{"shuffle":true,"spreadByFolder":false,"rememberPlaysForDays":{{{window}}}}}""";
 
         Assert.Equal("a", Pick(playback, body).Item!.ItemId);
         clock.Advance(TimeSpan.FromDays(gapDays));
@@ -1077,69 +1061,187 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     }
 
     [Fact]
-    public void TrySelectRandom_KeepsOneMemoryPerClientId_AcrossSessionIds()
+    public void RandomPicks_DependOnlyOnTheirProfile_AndAreKeptAcrossARestart()
     {
         var host = OpenCatalog();
         InsertItem(host, "a", "on", "/media/one/a.mp4");
         InsertItem(host, "b", "on", "/media/one/b.mp4");
-        const string options = """{"shuffle":true,"spreadByFolder":false}""";
+        InsertItem(host, "c", "on", "/media/one/c.mp4");
+        var kids = NewProfile(host);
+        const string body = """{"filterState":{},"options":{"spreadByFolder":false}}""";
 
-        var shared = CreateService(host, new ScriptedRandom(0.25, 0.25));
-        Assert.Equal("a", Pick(shared, $$"""{"filterState":{},"clientId":"device","sessionId":"tab-a","options":{{options}}}""").Item!.ItemId);
-        var second = Pick(shared, $$"""{"filterState":{},"clientId":" device ","sessionId":"tab-b","options":{{options}}}""");
-        Assert.Equal("b", second.Item!.ItemId);
-        Assert.Equal(2, second.Cycle.Picked);
-        Assert.Equal(1, shared.RandomPickDeviceCount);
+        var playback = CreateService(host, new ScriptedRandom(0.1, 0.1, 0.1));
+        Assert.Equal("a", Pick(playback, body, kids).Item!.ItemId);
+        var second = Pick(playback, body, kids);
+        Assert.Equal(("b", 2), (second.Item!.ItemId, second.Cycle.Picked));
 
-        var apart = CreateService(host, new ScriptedRandom(0.25, 0.25));
-        Assert.Equal("a", Pick(apart, $$"""{"filterState":{},"clientId":"device-1","options":{{options}}}""").Item!.ItemId);
-        Assert.Equal("a", Pick(apart, $$"""{"filterState":{},"clientId":"device-2","options":{{options}}}""").Item!.ItemId);
-        Assert.Equal(2, apart.RandomPickDeviceCount);
+        // Another profile has a cycle of its own, and a request without one uses the default profile's.
+        Assert.Equal("a", Pick(playback, body).Item!.ItemId);
+        AssertCycle(Cycle(playback, body, LibraryProfileView.Everything), picked: 1, eligible: 3);
 
-        // Requests that name no device share one memory.
-        var anonymous = CreateService(host, new ScriptedRandom(0.25, 0.25));
-        Assert.Equal("a", Pick(anonymous, $$"""{"filterState":{},"options":{{options}}}""").Item!.ItemId);
-        Assert.Equal("b", Pick(anonymous, $$"""{"filterState":{},"clientId":"  ","options":{{options}}}""").Item!.ItemId);
-        Assert.Equal(1, anonymous.RandomPickDeviceCount);
+        var restarted = CreateService(CatalogOpen.Host(_tempDir), new ScriptedRandom(0.1));
+        AssertCycle(Cycle(restarted, body, kids), picked: 2, eligible: 3);
+        Assert.Equal("c", Pick(restarted, body, kids).Item!.ItemId);
+    }
+
+    // Each roll takes the first file left, so two picks from the same cycle would pick the same file. The picks start
+    // together, as from several devices on one profile.
+    [Fact]
+    public async Task RandomPicks_MadeAtOnceOnOneProfile_EachPickFromTheCycleTheOneBeforeLeft()
+    {
+        var host = OpenCatalog();
+        var ids = Enumerable.Range(0, 12).Select(index => $"clip-{index:D2}").ToList();
+        foreach (var id in ids)
+        {
+            InsertItem(host, id, "on", $"/media/one/{id}.mp4");
+        }
+
+        var kids = NewProfile(host);
+        var playback = CreateService(host, new FirstLeftRandom());
+        const string body = """{"filterState":{},"options":{"spreadByFolder":false}}""";
+        using var start = new Barrier(ids.Count);
+
+        var picks = await Task.WhenAll(ids.Select(_ => Task.Factory.StartNew(
+            () =>
+            {
+                start.SignalAndWait();
+                return Pick(playback, body, kids);
+            },
+            TaskCreationOptions.LongRunning)));
+
+        Assert.Equal(ids, picks.Select(pick => pick.Item!.ItemId).Order(StringComparer.Ordinal));
+        Assert.Equal(Enumerable.Range(1, ids.Count), picks.Select(pick => pick.Cycle.Picked).Order());
+        AssertCycle(Cycle(playback, body, kids), picked: ids.Count, eligible: ids.Count);
+        Assert.Equal(ids.Count, CountRows(host, "profile_picks"));
+    }
+
+    // Once each file has been picked, the new cycle leaves out only the last pick, and the folders of the last picks stay
+    // out, from the catalog alone.
+    [Fact]
+    public void RandomPicks_ANewCycleAndTheRecentFolders_CarryOnAfterARestart()
+    {
+        var host = OpenCatalog();
+        InsertItem(host, "a", "on", "/media/one/a.mp4");
+        InsertItem(host, "b", "on", "/media/two/b.mp4");
+        InsertItem(host, "c", "on", "/media/three/c.mp4");
+        const string shuffled = """{"filterState":{},"options":{"spreadByFolder":false}}""";
+        const string spread = """{"filterState":{},"options":{"shuffle":false}}""";
+        string PickAfterRestart(string body, LibraryProfileView profile, double roll) =>
+            Pick(CreateService(CatalogOpen.Host(_tempDir), new ScriptedRandom(roll)), body, profile).Item!.ItemId;
+
+        var cycles = NewProfile(host);
+        Assert.Equal(["a", "b", "c"], new[] { 0.1, 0.1, 0.1 }.Select(roll => PickAfterRestart(shuffled, cycles, roll)));
+        AssertCycle(Cycle(CreateService(host), shuffled, cycles), picked: 3, eligible: 3);
+        Assert.Equal("b", PickAfterRestart(shuffled, cycles, 0.9));
+        AssertCycle(Cycle(CreateService(host), shuffled, cycles), picked: 1, eligible: 3);
+
+        // Three folders skip the last pick's folder.
+        var folders = NewProfile(host);
+        Assert.Equal(["a", "b", "a"], new[] { 0.1, 0.1, 0.1 }.Select(roll => PickAfterRestart(spread, folders, roll)));
+    }
+
+    // Each roll takes the last file left, so the picks go against the order of the ids.
+    [Fact]
+    public void RandomPicks_KeepOnlyTheLast16ForSpread_InOrder_WithTheirFolders()
+    {
+        var host = OpenCatalog();
+        var paths = Enumerable.Range(0, 20).ToDictionary(index => $"clip-{index:D2}", index => $"/media/folder-{index:D2}/clip.mp4");
+        foreach (var (id, path) in paths)
+        {
+            InsertItem(host, id, "on", path);
+        }
+
+        var playback = CreateService(host, new ScriptedRandom(Enumerable.Repeat(0.999, paths.Count).ToArray()));
+        var picked = new List<string>();
+        for (var i = 0; i < paths.Count; i++)
+        {
+            picked.Add(Pick(playback, """{"filterState":{},"options":{"spreadByFolder":false}}""").Item!.ItemId);
+        }
+
+        Assert.Equal(paths.Keys.OrderDescending(StringComparer.Ordinal), picked);
+        Assert.Equal(
+            picked[^16..].Select(id => new RecentPick(id, Path.GetDirectoryName(paths[id])!)),
+            host.Session.ReadRandomPicks(LibraryCatalogStore.DefaultProfileId).RecentPicks);
+        Assert.Equal((20, 16), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
+    }
+
+    // One page has a week's window, another sends no options, which means 30 days, and a third keeps the picks until
+    // everything has played.
+    [Fact]
+    public void RandomPicks_MadeWithAShorterWindow_LeaveALongerWindowsCycleWhole()
+    {
+        var host = OpenCatalog();
+        foreach (var id in new[] { "a", "b", "c", "d", "e" })
+        {
+            InsertItem(host, id, "on", $"/media/one/{id}.mp4");
+        }
+
+        var clock = new TestClock(Now);
+        var playback = CreateService(host, new ScriptedRandom(0.1, 0.1, 0.9, 0.9), clock);
+        const string forever = """{"filterState":{},"options":{"spreadByFolder":false,"rememberPlaysForDays":null}}""";
+        const string week = """{"filterState":{},"options":{"spreadByFolder":false,"rememberPlaysForDays":7}}""";
+        const string noOptions = """{"filterState":{}}""";
+        Assert.Equal("a", Pick(playback, forever).Item!.ItemId);
+        Assert.Equal("b", Pick(playback, forever).Item!.ItemId);
+
+        clock.Advance(TimeSpan.FromDays(40));
+        var short7 = Pick(playback, week);
+        Assert.Equal(("e", 1), (short7.Item!.ItemId, short7.Cycle.Picked));
+        var short30 = Pick(playback, noOptions);
+        Assert.Equal(("d", 2), (short30.Item!.ItemId, short30.Cycle.Picked));
+
+        AssertCycle(Cycle(playback, forever), picked: 4, eligible: 5);
+        Assert.Equal(["a", "b", "d", "e"], host.Session.ReadRandomPicks(LibraryCatalogStore.DefaultProfileId).Picks.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(4, CountRows(host, "profile_picks"));
     }
 
     [Fact]
-    public void TrySelectRandom_DropsTheDevicesWhoseLastPickPassedItsWindow_AndKeepsUntilEverythingHasPlayed()
+    public void RandomPicks_OfADeletedItemOrProfile_AreDeleted()
     {
         var host = OpenCatalog();
         InsertItem(host, "a", "on", "/media/one/a.mp4");
         InsertItem(host, "b", "on", "/media/one/b.mp4");
+        var kids = NewProfile(host);
+        var playback = CreateService(host, new ScriptedRandom(0.1, 0.1, 0.1, 0.1));
+        foreach (var profile in new[] { LibraryProfileView.Everything, kids })
+        {
+            Assert.Equal("a", Pick(playback, """{"filterState":{}}""", profile).Item!.ItemId);
+            Assert.Equal("b", Pick(playback, """{"filterState":{}}""", profile).Item!.ItemId);
+        }
+
+        Assert.True(host.Session.DeleteItem("a"));
+        Assert.Equal(["b"], host.Session.ReadRandomPicks(LibraryCatalogStore.DefaultProfileId).Picks.Keys);
+        Assert.Equal(["b"], host.Session.ReadRandomPicks(kids.ProfileId).Picks.Keys);
+
+        Assert.True(host.Session.DeleteProfile(kids.ProfileId));
+        Assert.Empty(host.Session.ReadRandomPicks(kids.ProfileId).Picks);
+        Assert.Equal((1, 2), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
+
+        // A pick that was on its way as its profile was deleted saves nothing.
+        Assert.False(host.Session.SaveRandomPick(kids.ProfileId, new RandomPickChange([], "b", Now, "/media/one")));
+        Assert.Equal((1, 2), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
+    }
+
+    // Another write holds the catalog past the pick's busy timeout.
+    [Fact]
+    public void TrySelectRandom_WhosePickIsNotSaved_StillPlays_WithALastLogWarning()
+    {
+        var host = OpenCatalog();
+        InsertItem(host, "a", "on", "/media/one/a.mp4");
         var logDirectory = Path.Combine(_tempDir, "logs");
-        var clock = new TestClock(Now);
-        var playback = CreateService(host, time: clock, logDirectory: logDirectory);
-        static string DeviceBody(string device, string window) =>
-            $$$"""{"filterState":{},"clientId":"{{{device}}}","options":{"rememberPlaysForDays":{{{window}}}}}""";
+        var playback = CreateService(host, logDirectory: logDirectory);
 
-        Pick(playback, DeviceBody("daily", "1"));
-        Pick(playback, DeviceBody("forever", "null"));
-        Pick(playback, DeviceBody("monthly", "30"));
-        Assert.Equal(3, playback.RandomPickDeviceCount);
+        using (CatalogSeed.HoldWriteLock(host.Session.DatabasePath))
+        {
+            Assert.Equal("a", Pick(playback, """{"filterState":{}}""").Item!.ItemId);
+            Assert.False(playback.TryResetRandom());
+        }
 
-        clock.Advance(TimeSpan.FromDays(1) - TimeSpan.FromTicks(1));
-        Pick(playback, DeviceBody("other", "30"));
-        Assert.Equal(4, playback.RandomPickDeviceCount);
-
-        clock.Advance(TimeSpan.FromTicks(1));
-        Pick(playback, DeviceBody("other", "30"));
-        Assert.Equal(3, playback.RandomPickDeviceCount);
-        Assert.True(playback.TryGetRandomCycle(Body<RandomRequest>(DeviceBody("daily", "1")), [], out var dropped, out _, out _));
-        Assert.Equal(0, dropped!.Picked);
-        Assert.Equal(3, playback.RandomPickDeviceCount);
-
-        clock.Advance(TimeSpan.FromDays(400));
-        Pick(playback, DeviceBody("other", "30"));
-        Assert.Equal(2, playback.RandomPickDeviceCount);
-        Assert.True(playback.TryGetRandomCycle(Body<RandomRequest>(DeviceBody("forever", "null")), [], out var kept, out _, out _));
-        Assert.Equal(1, kept!.Picked);
-
-        var drops = File.ReadAllLines(Path.Combine(logDirectory, "last.log")).Where(line => line.Contains("dropped", StringComparison.Ordinal)).ToList();
-        Assert.Equal(2, drops.Count);
-        Assert.All(drops, line => Assert.EndsWith("[server] [info] Random pick memory dropped devices=1.", line, StringComparison.Ordinal));
+        Assert.Equal(0, CountRows(host, "profile_picks"));
+        var warnings = File.ReadAllLines(Path.Combine(logDirectory, "last.log")).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains("Random pick was not saved:", warnings[0], StringComparison.Ordinal);
+        Assert.Contains("Random picks were not reset:", warnings[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1150,7 +1252,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         InsertItem(host, "b", "on", "/media/one/b.mp4");
         InsertItem(host, "c", "on", "/media/one/c.mp4");
         var playback = CreateService(host, new ScriptedRandom(0.1, 0.1, 0.1, 0.1));
-        const string body = """{"filterState":{},"clientId":"device"}""";
+        const string body = """{"filterState":{}}""";
 
         AssertCycle(Pick(playback, body).Cycle, picked: 1, eligible: 3);
         AssertCycle(Pick(playback, body).Cycle, picked: 2, eligible: 3);
@@ -1161,7 +1263,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     }
 
     [Fact]
-    public void TryGetRandomCycle_AnswersTheDevicesCycleForTheFilter_AndChangesNothing()
+    public void TryGetRandomCycle_AnswersTheProfilesCycleForTheFilter_AndChangesNothing()
     {
         var host = OpenCatalog();
         InsertItem(host, "a", "on", "/media/one/a.mp4");
@@ -1169,17 +1271,17 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         InsertItem(host, "c", "on", "/media/one/c.mp4");
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["c"], CatalogItemFlag.Favorite, true)).Changed);
         var playback = CreateService(host, new ScriptedRandom(0.1, 0.1));
-        Assert.Equal("a", Pick(playback, """{"filterState":{},"clientId":"device"}""").Item!.ItemId);
-        Assert.Equal("b", Pick(playback, """{"filterState":{},"clientId":"device"}""").Item!.ItemId);
+        Assert.Equal("a", Pick(playback, """{"filterState":{}}""").Item!.ItemId);
+        Assert.Equal("b", Pick(playback, """{"filterState":{}}""").Item!.ItemId);
 
-        AssertCycle(Cycle(playback, """{"filterState":{},"clientId":"device"}"""), picked: 2, eligible: 3);
-        AssertCycle(Cycle(playback, """{"filterState":{},"clientId":"device"}"""), picked: 2, eligible: 3);
-        AssertCycle(Cycle(playback, """{"filterState":{"favoritesMode":"only"},"clientId":"device"}"""), picked: 0, eligible: 1);
-        AssertCycle(Cycle(playback, """{"filterState":{},"clientId":"device","includeVideos":false,"includePhotos":false}"""), picked: 0, eligible: 0);
-        AssertCycle(Cycle(playback, """{"filterState":{},"clientId":"stranger"}"""), picked: 0, eligible: 3);
-        Assert.Equal(1, playback.RandomPickDeviceCount);
+        AssertCycle(Cycle(playback, """{"filterState":{}}"""), picked: 2, eligible: 3);
+        AssertCycle(Cycle(playback, """{"filterState":{}}"""), picked: 2, eligible: 3);
+        AssertCycle(Cycle(playback, """{"filterState":{"favoritesMode":"only"}}"""), picked: 0, eligible: 1);
+        AssertCycle(Cycle(playback, """{"filterState":{},"includeVideos":false,"includePhotos":false}"""), picked: 0, eligible: 0);
+        AssertCycle(Cycle(playback, """{"filterState":{}}""", NewProfile(host)), picked: 0, eligible: 3);
+        Assert.Equal((2, 2), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
 
-        Assert.False(playback.TryGetRandomCycle(Body<RandomRequest>("""{"clientId":"device"}"""), [], out _, out var missingStatus, out var missingError));
+        Assert.False(playback.TryGetRandomCycle(Body<RandomRequest>("{}"), [], out _, out var missingStatus, out var missingError));
         Assert.Equal(StatusCodes.Status400BadRequest, missingStatus);
         Assert.Equal("Either filterState or presetId is required.", missingError);
         Assert.False(playback.TryGetRandomCycle(Body<RandomRequest>("""{"presetId":"Unknown"}"""), [], out _, out var unknownStatus, out var unknownError));
@@ -1187,27 +1289,31 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal("Preset 'Unknown' not found.", unknownError);
     }
 
+    // With three folders, Spread by folder still skips the folder picked last before the reset, b's, so the last roll
+    // picks c, and would pick b if nothing were skipped.
     [Fact]
-    public void ResetRandom_ClearsTheDevicesShuffleMemory_AndCreatesNoneForADeviceWithout()
+    public void TryResetRandom_ClearsOnlyThatProfilesCycle_AndKeepsTheLastPicksForSpread()
     {
         var host = OpenCatalog();
         InsertItem(host, "a", "on", "/media/one/a.mp4");
-        InsertItem(host, "b", "on", "/media/one/b.mp4");
-        InsertItem(host, "c", "on", "/media/one/c.mp4");
-        var playback = CreateService(host, new ScriptedRandom(0.1, 0.1, 0.1, 0.1));
-        Assert.Equal("a", Pick(playback, """{"filterState":{},"clientId":"device"}""").Item!.ItemId);
-        Assert.Equal("a", Pick(playback, """{"filterState":{},"clientId":"other"}""").Item!.ItemId);
-        Assert.Equal("b", Pick(playback, """{"filterState":{},"clientId":"device"}""").Item!.ItemId);
+        InsertItem(host, "b", "on", "/media/two/b.mp4");
+        InsertItem(host, "c", "on", "/media/three/c.mp4");
+        var kids = NewProfile(host);
+        var playback = CreateService(host, new ScriptedRandom(0.1, 0.1, 0.1, 0.6));
+        const string body = """{"filterState":{}}""";
+        Assert.Equal("a", Pick(playback, body, kids).Item!.ItemId);
+        Assert.Equal("a", Pick(playback, body).Item!.ItemId);
+        Assert.Equal("b", Pick(playback, body, kids).Item!.ItemId);
 
-        playback.ResetRandom(" DEVICE ");
+        Assert.True(playback.TryResetRandom(kids));
 
-        AssertCycle(Cycle(playback, """{"filterState":{},"clientId":"device"}"""), picked: 0, eligible: 3);
-        AssertCycle(Cycle(playback, """{"filterState":{},"clientId":"other"}"""), picked: 1, eligible: 3);
-        Assert.Equal("a", Pick(playback, """{"filterState":{},"clientId":"device"}""").Item!.ItemId);
+        AssertCycle(Cycle(playback, body, kids), picked: 0, eligible: 3);
+        AssertCycle(Cycle(playback, body), picked: 1, eligible: 3);
+        Assert.Equal(["a", "b"], host.Session.ReadRandomPicks(kids.ProfileId).RecentPicks.Select(pick => pick.Id));
+        Assert.Equal("c", Pick(playback, body, kids).Item!.ItemId);
 
-        playback.ResetRandom("stranger");
-        playback.ResetRandom(null);
-        Assert.Equal(2, playback.RandomPickDeviceCount);
+        // A profile without picks has nothing to clear.
+        Assert.True(playback.TryResetRandom(NewProfile(host)));
     }
 
     [Fact]
@@ -1266,18 +1372,19 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
     // A refresh can remove the picked item after the eligible query read it.
     [Fact]
-    public void TrySelectRandom_WhenThePickedItemLeavesTheLibraryDuringThePick_SaysItIsNoLongerThere()
+    public void TrySelectRandom_WhenThePickedItemLeavesTheLibraryDuringThePick_SaysItIsNoLongerThere_AndSavesNoPick()
     {
         var host = OpenCatalog();
         InsertItem(host, "a", "on", "/media/a.mp4");
         var playback = CreateService(host, new RemovingRandom(() => host.Session.DeleteItem("a")));
 
-        var ok = playback.TrySelectRandom(Body<RandomRequest>("""{"filterState":{},"clientId":"device"}"""), [], out var response, out var statusCode, out var error);
+        var ok = playback.TrySelectRandom(Body<RandomRequest>("""{"filterState":{}}"""), [], out var response, out var statusCode, out var error);
 
         Assert.False(ok);
         Assert.Null(response);
         Assert.Equal(StatusCodes.Status404NotFound, statusCode);
         Assert.Equal("The picked file is no longer in the library.", error);
+        Assert.Equal((0, 0), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
     }
 
     public void Dispose()
@@ -1285,6 +1392,18 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         if (Directory.Exists(_tempDir))
         {
             Directory.Delete(_tempDir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Rolls the first file with any odds, after a moment in which another pick could start from the same cycle.
+    /// </summary>
+    private sealed class FirstLeftRandom : Random
+    {
+        public override double NextDouble()
+        {
+            Thread.Sleep(5);
+            return 0;
         }
     }
 
@@ -1355,25 +1474,47 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             time ?? new TestClock(Now));
     }
 
-    /// <summary>The item ids one device picks with the options, one scripted roll each, from a new service.</summary>
+    /// <summary>The item ids a new profile picks with the options, one scripted roll each, from a new service.</summary>
     private string[] PickWith(LibraryCatalogHost host, string? options, params double[] rolls)
     {
+        var profile = NewProfile(host);
         var playback = CreateService(host, new ScriptedRandom(rolls));
         var body = options is null
-            ? """{"filterState":{},"clientId":"device"}"""
-            : $$"""{"filterState":{},"clientId":"device","options":{{options}}}""";
-        return rolls.Select(_ => Pick(playback, body).Item!.ItemId).ToArray();
+            ? """{"filterState":{}}"""
+            : $$"""{"filterState":{},"options":{{options}}}""";
+        return rolls.Select(_ => Pick(playback, body, profile).Item!.ItemId).ToArray();
     }
 
-    private static RandomPickResponse Pick(LibraryPlaybackService playback, string body)
+    /// <summary>A new profile that shows everything, with no picks of its own.</summary>
+    private static LibraryProfileView NewProfile(LibraryCatalogHost host)
     {
-        Assert.True(playback.TrySelectRandom(Body<RandomRequest>(body), [], out var response, out var statusCode, out var error), $"{statusCode} {error}");
+        var profile = new LibraryCatalogProfile { Id = Guid.NewGuid().ToString(), Name = "Profile", Color = "#3e7bfa" };
+        host.Session.CreateProfile(profile);
+        return LibraryProfileView.Of(profile);
+    }
+
+    private static int CountRows(LibraryCatalogHost host, string table)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = host.Session.DatabasePath, Pooling = false }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT COUNT(*) FROM {table};";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    private static RandomPickResponse Pick(LibraryPlaybackService playback, string body, LibraryProfileView? profile = null)
+    {
+        Assert.True(
+            playback.TrySelectRandom(Body<RandomRequest>(body), [], out var response, out var statusCode, out var error, profile),
+            $"{statusCode} {error}");
         return response!;
     }
 
-    private static RandomPickCycleResponse Cycle(LibraryPlaybackService playback, string body)
+    private static RandomPickCycleResponse Cycle(LibraryPlaybackService playback, string body, LibraryProfileView? profile = null)
     {
-        Assert.True(playback.TryGetRandomCycle(Body<RandomRequest>(body), [], out var response, out var statusCode, out var error), $"{statusCode} {error}");
+        Assert.True(
+            playback.TryGetRandomCycle(Body<RandomRequest>(body), [], out var response, out var statusCode, out var error, profile),
+            $"{statusCode} {error}");
         return response!;
     }
 

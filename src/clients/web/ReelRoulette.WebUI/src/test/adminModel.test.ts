@@ -97,15 +97,14 @@ describe("admin connected clients and API events", () => {
     expect(osFromUserAgent(null)).toBeNull();
   });
 
-  it("shows each client's id with its operating system, its type, address, and connection time, and no session id", () => {
+  it("shows each client's id with its operating system, its type, address, and connection time, with seconds when asked, and no session id", () => {
     const now = new Date(2026, 10, 28, 15, 0).getTime();
-    const rows = clientRows(
-      [
-        { connectionId: "c1", clientId: "web-3f9c2e81", sessionId: "secret-session", clientType: "web", userAgent: "Mozilla/5.0 (Windows NT 10.0)", remoteAddress: "192.168.1.20", connectedUtc: new Date(2026, 10, 28, 9, 5).toISOString() },
-        { connectionId: "c2", clientId: null, sessionId: null, clientType: "mobile-web", userAgent: "curl/8.0", remoteAddress: "192.168.1.31", connectedUtc: new Date(2026, 10, 27, 22, 41).toISOString() }
-      ] as never,
-      now
-    );
+    const clients = [
+      { connectionId: "c1", clientId: "web-3f9c2e81", sessionId: "secret-session", clientType: "web", userAgent: "Mozilla/5.0 (Windows NT 10.0)", remoteAddress: "192.168.1.20", connectedUtc: new Date(2026, 10, 28, 9, 5, 7).toISOString() },
+      { connectionId: "c2", clientId: null, sessionId: null, clientType: "mobile-web", userAgent: "curl/8.0", remoteAddress: "192.168.1.31", connectedUtc: new Date(2026, 10, 27, 22, 41, 30).toISOString() }
+    ] as never;
+    expect(clientRows(clients, now, true).map((row) => row.detail)).toEqual(["web · 192.168.1.20 · connected 09:05:07", "mobile-web · 192.168.1.31 · connected 11-27 22:41:30"]);
+    const rows = clientRows(clients, now, false);
     expect(rows).toEqual([
       { key: "c1", name: "web-3f9c2e81 · Windows", detail: "web · 192.168.1.20 · connected 09:05" },
       { key: "c2", name: "c2 · OS not reported", detail: "mobile-web · 192.168.1.31 · connected 11-27 22:41" }

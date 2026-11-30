@@ -5,6 +5,7 @@ using System.Text.Json;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Core.Randomization;
 using ReelRoulette.Core.Storage;
+using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.Server.Contracts;
 
@@ -67,13 +68,43 @@ public static class ApiContractMapper
         };
     }
 
-    public static PresetResponse MapPreset(string id, string name, JsonElement? filterState = null)
+    public static PresetResponse MapPreset(StoredPreset preset)
     {
+        var isFilter = preset.Kind == LibraryPresetKind.Filter;
         return new PresetResponse
         {
-            Id = id,
-            Name = name,
-            FilterState = filterState
+            Id = preset.Id,
+            Kind = preset.Kind.Name(),
+            Name = preset.Name,
+            FilterState = isFilter ? preset.Content : null,
+            Values = isFilter ? null : preset.Content
+        };
+    }
+
+    public static ProfileStateResponse MapProfileState(LibraryProfileState state)
+    {
+        return new ProfileStateResponse
+        {
+            Settings = MapProfileValues(state.Settings),
+            Randomization = MapProfileValues(state.Randomization),
+            Filter = state.Filter == null
+                ? null
+                : new ProfileFilter
+                {
+                    FilterState = JsonSerializer.Deserialize<JsonElement>(state.Filter.FilterJson),
+                    PresetId = state.Filter.PresetId,
+                    Unchanged = state.Filter.Unchanged
+                }
+        };
+    }
+
+    public static ProfileValuesResponse MapProfileValues(LibraryProfileValues values)
+    {
+        return new ProfileValuesResponse
+        {
+            PresetId = values.PresetId,
+            Values = JsonSerializer.Deserialize<JsonElement>(values.Json),
+            Unchanged = values.Unchanged
         };
     }
 

@@ -23,7 +23,7 @@ export function App({ services }: { services: AppServices }) {
   useLayoutEffect(() => listenForMenus(services.contextMenu), []);
 
   // The theme the Settings tab chooses, on the root element and in the metas the browser and an installed app read.
-  // `index.html` has already applied the one kept on this device while the page loaded.
+  // `index.html` has already applied the startup theme while the page loaded.
   useLayoutEffect(() => followTheme(services.settings.theme), []);
 
   // On a phone on its side the page shows only the player: the stylesheet hides the header by the body's class.

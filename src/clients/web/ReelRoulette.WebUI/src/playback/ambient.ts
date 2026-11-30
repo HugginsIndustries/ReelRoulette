@@ -1,11 +1,11 @@
 import { computed, effect, untracked, type ReadonlySignal } from "@preact/signals";
-import { isRecord, type DeviceStore } from "../state/deviceStore";
+import { isRecord } from "../state/deviceStore";
 import type { FrameScheduler } from "./player";
 
-/** The per-device store's key for whether ambient mode is on. */
+/** The name the profile keeps whether ambient mode is on under. */
 export const AMBIENT_KEY = "appearance.ambient";
 
-/** The per-device store's key for ambient mode's settings, kept together. */
+/** The name the profile keeps ambient mode's settings under, together. */
 export const AMBIENT_TUNING_KEY = "appearance.ambientSettings";
 
 /** Ambient mode's settings, which the Settings tab's Ambient mode settings change. */
@@ -55,9 +55,9 @@ export function formatAmbientSetting(setting: AmbientSetting, value: number): st
   }
 }
 
-/** Ambient mode's settings as this device keeps them, each one outside its range or not kept at its default. */
-export function readAmbientTuning(device: DeviceStore): AmbientTuning {
-  const saved = device.read<Record<string, unknown> | null>(AMBIENT_TUNING_KEY, null, isRecord) ?? {};
+/** Ambient mode's settings as the profile keeps them, each one outside its range or not kept at its default. */
+export function readAmbientTuning(kept: unknown): AmbientTuning {
+  const saved = isRecord(kept) ? kept : {};
   const tuning = { ...DEFAULT_AMBIENT_TUNING };
   for (const setting of AMBIENT_SETTINGS) {
     const value = saved[setting];

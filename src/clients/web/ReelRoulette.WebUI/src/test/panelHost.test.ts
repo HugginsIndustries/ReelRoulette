@@ -142,29 +142,6 @@ describe("panel host", () => {
     });
   });
 
-  describe("side", () => {
-    it("sits on the right by default, and on the left when this device says so", () => {
-      expect(setup().panel.side.value).toBe("right");
-      expect(setup({ saved: { "rr_device.panel.side": '"left"' } }).panel.side.value).toBe("left");
-      expect(setup({ saved: { "rr_device.panel.side": '"top"' } }).panel.side.value).toBe("right");
-    });
-
-    it("moves to the side it is given and remembers it, open or closed, without changing its tab", () => {
-      const { panel, storage, tabs } = setup();
-      panel.setSide("left");
-      expect(panel.side.value).toBe("left");
-      expect(storage.values.get("rr_device.panel.side")).toBe('"left"');
-
-      void panel.showTab("settings");
-      tabs.calls.length = 0;
-      panel.setSide("right");
-      expect(panel.side.value).toBe("right");
-      expect(storage.values.get("rr_device.panel.side")).toBe('"right"');
-      expect([panel.isOpen.value, panel.tab.value]).toEqual([true, "settings"]);
-      expect(tabs.calls).toEqual([]);
-    });
-  });
-
   describe("width", () => {
     it("starts at 420 px, and stays between 360 px and its widest, the width that leaves the player 400 px", () => {
       const { panel } = setup({ width: 1200 });

@@ -1,11 +1,12 @@
 import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { unauthorizedLogText } from "../api/serverRequest";
+import { unauthorizedLogText, type RequestFailure } from "../api/serverRequest";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createAudioStage, type AudioStage } from "../playback/audioStage";
 import { COMPRESSION_PRESETS } from "../playback/compression";
 import { createPlayer, type PlayerElements, type PlayOrigin } from "../playback/player";
 import { SEEK_INDICATOR_MS } from "../playback/seekIndicator";
+import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
@@ -13,6 +14,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { NO_LIBRARY_PLAY_NOTICE } from "../state/lastingStates";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
+import { enterProfile, LOADED_PROFILE, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { randomAnswer } from "./randomAnswer";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "./serverReasons";
 
@@ -180,13 +182,13 @@ function fakeFrames() {
 }
 
 /**
- * A player whose device store starts with `saved`, as the page's `localStorage` would hold it. Its sound comes from an
+ * A player whose profile keeps `settings`, on a device whose store starts with `options.saved`. Its sound comes from an
  * audio stage whose gain stage never starts, so the video plays directly, unless `audio` stands in for it.
  */
 function setup(
-  saved: Record<string, string> = {},
+  settings: Record<string, unknown> = {},
   audioStandIn?: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause">,
-  options: { frameTimings?: boolean } = {}
+  options: { frameTimings?: boolean; saved?: Record<string, string>; profileLoader?: Pick<ProfileLoader, "ensureLoaded"> } = {}
 ) {
   const requests: Array<{ path: string; method: string; body: any; headers: Headers }> = [];
   /** Answers for a path, given the request's body. One that answers nothing leaves the request to the default answer. */
@@ -216,13 +218,16 @@ function setup(
   }) as typeof fetch;
   const relayed: string[] = [];
   // Photos show for 15 seconds, the time these tests' photo timers assume.
-  const kept = new Map(Object.entries({ "rr_device.playback.advanceAfter": "15", ...saved }));
+  const { values, kept: keptValues } = profileValues({ "playback.advanceAfter": 15, ...settings });
+  const kept = new Map(Object.entries(options.saved ?? {}));
   const device = createDeviceStore(memoryStorage(kept));
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device,
+    values,
     relay: (_level, message) => relayed.push(message)
   });
+  enterProfile(store, [MAIN_PROFILE], MAIN_PROFILE, profileState(keptValues));
   /** The texts relayed without a message, such as "Playing". */
   const statuses: string[] = [];
   const relayStatus = store.relayStatus;
@@ -269,6 +274,7 @@ function setup(
   const frames = fakeFrames();
   const audio = createAudioStage({
     device,
+    values,
     dialogs: { noticeWithAction: () => Promise.resolve(false) },
     relay: () => {},
     renewVideo: () => player.renewVideo(),
@@ -278,7 +284,7 @@ function setup(
     activation: new EventTarget()
   });
   const ratings = { takeRead: () => {} };
-  const player = createPlayer({ apiBaseUrl: "http://server/", store, audio: audioStandIn ?? audio, api, connection, dialogs, notifications, ratings, frames });
+  const player = createPlayer({ apiBaseUrl: "http://server/", store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, frames });
   const elements = {
     video: options.frameTimings ? withFrameTimings(fakeVideo()) : fakeVideo(),
     photo: fakePhoto(),
@@ -428,7 +434,6 @@ describe("createPlayer", () => {
     const page = setup();
     await page.player.pickRandom();
     expect(page.requests("/api/random")[0]!.body).toMatchObject({
-      clientId: "client-1",
       includeVideos: true,
       includePhotos: true
     });
@@ -443,9 +448,11 @@ describe("createPlayer", () => {
     expect(page.requests("/api/random")).toHaveLength(1);
   });
 
-  it("sends the Randomization tab's options with each pick, and keeps the cycle numbers each answer brings, one that finds nothing included", async () => {
+  it("sends the random pick options the profile keeps with each pick, and keeps the cycle numbers each answer brings, one that finds nothing included", async () => {
     const page = setup();
-    page.store.setRandomOptions({ ...DEFAULT_RANDOM_OPTIONS, shuffle: false, rememberPlaysForDays: 7, favorLessPlayed: true });
+    enterProfile(page.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ randomization: { shuffle: false, rememberPlaysForDays: 7, favorLessPlayed: true } }));
+    // A change waits for the Randomization tab's Apply.
+    page.store.setRandomOptions(DEFAULT_RANDOM_OPTIONS);
     page.replies.set("/api/random", () => randomAnswer(VIDEO, { picked: 3, eligible: 10, remaining: 7 }));
     await page.player.pickRandom();
     expect(page.requests("/api/random")[0]!.body.options).toEqual({
@@ -1476,7 +1483,7 @@ describe("createPlayer", () => {
     page.audio.toggleMute();
     expect(page.kept.get("rr_device.player.muted")).toBe("true");
 
-    const next = setup(Object.fromEntries(page.kept));
+    const next = setup({}, undefined, { saved: Object.fromEntries(page.kept) });
     expect(next.audio.muted.value).toBe(true);
     next.play(VIDEO);
     expect(next.elements.video.plays).toEqual(["display=block muted=true src=http://server/api/media/item-video?token=t"]);
@@ -2810,7 +2817,7 @@ describe("a file that fails to load", () => {
   });
 
   it("skips a file this browser can't play that Insert put after the playing item by picking again with Insert, keeping the plays ahead after it", async () => {
-    const page = setup({ "rr_device.playback.playBehavior": '"insert"' });
+    const page = setup({ "playback.playBehavior": "insert" });
     seedHistory(page, [VIDEO, PHOTO], 0);
     page.answerRandom(MKV, SECOND_VIDEO);
     answerProbe(page, MKV, () => media(206));
@@ -3050,6 +3057,117 @@ describe("a file that fails to load", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(page.requests("/api/random")).toHaveLength(2);
     expect(page.store.current.value?.itemId).toBe("item-heic");
+  });
+});
+
+describe("a play while the page doesn't hold the profile's values", () => {
+  /** A page whose active profile another device deleted, with the loads its plays ask for, which the test answers. */
+  function unloaded() {
+    const loads: ((load: ProfileLoad) => void)[] = [];
+    const page = setup({}, undefined, {
+      profileLoader: { ensureLoaded: () => new Promise((resolve) => loads.push(resolve)) }
+    });
+    page.store.takeProfiles([TRAVEL_PROFILE]);
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return {
+      ...page,
+      loads,
+      settle,
+      /** Answers the newest load: the values came, with Don't record plays as given, or they couldn't be read. */
+      async loaded(dontRecordPlays: boolean) {
+        page.store.enterProfile(TRAVEL_PROFILE.id, profileState({ settings: { "developer.dontRecordPlays": dontRecordPlays } }));
+        loads.at(-1)!({ loaded: true });
+        await settle();
+      },
+      async failed(failure: RequestFailure | null) {
+        loads.at(-1)!({ loaded: false, failure });
+        await settle();
+      }
+    };
+  }
+
+  const FAILURE = { text: "Profile load failed: Couldn't reach the server.", logText: "Profile load failed: Couldn't reach the server." };
+
+  it.each([false, true])("waits for them, a pick once however often it's pressed, and counts as they say, with Don't record plays %s", async (dontRecordPlays) => {
+    const page = unloaded();
+    page.answerRandom(VIDEO);
+    void page.player.pickRandom();
+    void page.player.pickRandom();
+    expect([page.loads.length, page.requests("/api/random").length]).toEqual([1, 0]);
+    await page.loaded(dontRecordPlays);
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+    expect(page.requests("/api/random").map((request) => request.body.profileId)).toEqual([TRAVEL_PROFILE.id]);
+    expect(page.requests("/api/record-playback")).toHaveLength(dontRecordPlays ? 0 : 1);
+
+    const step = unloaded();
+    seedHistory(step, [VIDEO, SECOND_VIDEO], 1);
+    step.player.previous();
+    expect([step.loads.length, step.requests("/api/play/item-video").length]).toEqual([1, 0]);
+    await step.loaded(dontRecordPlays);
+    await vi.waitFor(() => expect(step.elements.video.src).toContain("item-video"));
+    expect(step.requests("/api/play/item-video").map((request) => request.body.recordPlayback)).toEqual([dontRecordPlays ? false : undefined]);
+  });
+
+  it.each([FAILURE, null])("doesn't start when they can't be read, and says why, unless the server asks for pairing, %o", async (failure) => {
+    const page = unloaded();
+    void page.player.pickRandom();
+    await page.failed(failure);
+    expect(page.notices).toEqual(failure ? [failure.text] : []);
+    expect(page.store.current.value).toBeNull();
+
+    seedHistory(page, [VIDEO, SECOND_VIDEO], 1);
+    page.player.previous();
+    await page.failed(failure);
+    expect(page.notices).toEqual(failure ? [failure.text, failure.text] : []);
+    expect([page.elements.video.src, page.player.mediaFailed.value]).toEqual(["", true]);
+
+    // Nothing was asked for or counted, and the next press asks again.
+    for (const path of ["/api/random", "/api/play/item-video", "/api/record-playback"]) {
+      expect([path, page.requests(path)]).toEqual([path, []]);
+    }
+    void page.player.pickRandom();
+    expect(page.loads).toHaveLength(3);
+  });
+
+  it("counts nothing, even for a play that doesn't wait for them", async () => {
+    const page = unloaded();
+    page.play(VIDEO);
+    await page.settle();
+    expect(page.elements.video.src).toContain("item-video");
+
+    // A load that says they came, though the page still doesn't hold them, lets a pick and a history step through.
+    page.answerRandom(SECOND_VIDEO);
+    void page.player.pickRandom();
+    page.loads.at(-1)!({ loaded: true });
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    page.player.previous();
+    page.loads.at(-1)!({ loaded: true });
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+
+    expect(page.requests("/api/play/item-video").map((request) => request.body.recordPlayback)).toEqual([false]);
+    expect(page.requests("/api/record-playback")).toEqual([]);
+  });
+
+  it("shows Loading… while a pick waits, until they can't be read", async () => {
+    vi.useFakeTimers();
+    const page = unloaded();
+    void page.player.pickRandom();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(page.store.loading.shown.value).toBe(true);
+    page.loads[0]!({ loaded: false, failure: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page.store.loading.shown.value).toBe(false);
+  });
+
+  it("gives way to the user's next step while it waits, which then plays alone", async () => {
+    const page = unloaded();
+    seedHistory(page, [VIDEO, SECOND_VIDEO], 1);
+    page.player.previous();
+    page.player.next();
+    page.loads[0]!({ loaded: true });
+    await page.loaded(false);
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    expect([page.requests("/api/play/item-video").length, page.requests("/api/play/item-other").length]).toEqual([0, 1]);
   });
 });
 

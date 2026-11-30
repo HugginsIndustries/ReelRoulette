@@ -642,12 +642,12 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
   /**
    * Renames or removes a renamed or deleted tag in the presets, in place, then in the applied filter, which is replaced,
-   * so the Filters line and the device's memory follow and see it still as its preset's own, and in the library's
-   * filter and the Filter tab's unsaved changes. The preset dropdown is rebuilt.
+   * so the Filters line follows, and in the library's filter and the Filter tab's unsaved changes, as the server renames
+   * or removes it in what each profile keeps. The preset dropdown is rebuilt.
    */
   function retargetFilters(step: TagSaveStep): void {
     let presetsChanged = false;
-    for (const preset of store.presets.peek() || []) {
+    for (const preset of store.filterPresets.peek()) {
       const filter = preset?.filterState as { selectedTags?: unknown; excludedTags?: unknown } | undefined;
       if (!filter || !Array.isArray(filter.selectedTags) || !Array.isArray(filter.excludedTags)) {
         continue;
@@ -656,7 +656,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
     const applied = cloneFilterState(store.appliedFilter.peek());
     const filterChanged = retargetTagFilter(applied.selectedTags, applied.excludedTags, step);
-    // Each profile's default filter and remembered filter take the tag with the applied filter, so None stays None.
+    // Each profile's default filter takes the tag with the applied filter, so Default stays Default.
     batch(() => {
       store.reviseFilterTags((selected, excluded) => retargetTagFilter(selected, excluded, step));
       if (filterChanged) {

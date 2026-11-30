@@ -1,5 +1,5 @@
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
-import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import { followChanges, readAccepted, readBoolean, type ProfileValues } from "../state/profileValues";
 
 /**
  * When the player's controls hide: after a time with no activity, on a click or tap on the player, or never.
@@ -8,7 +8,7 @@ export type HideControlsMode = "timeout" | "click" | "never";
 
 export const HIDE_CONTROLS_MODES: readonly HideControlsMode[] = ["timeout", "click", "never"];
 
-/** The mode a device starts with, until its Settings tab changes it. */
+/** The mode a profile starts with, until the Settings tab changes it. */
 export const DEFAULT_HIDE_CONTROLS_MODE: HideControlsMode = "timeout";
 
 /** Hide after takes a whole number of seconds in this range. */
@@ -16,7 +16,7 @@ export const HIDE_AFTER_RANGE = { min: 1, max: 30 } as const;
 
 export const DEFAULT_HIDE_AFTER_SECONDS = 3;
 
-/** The per-device store's keys for Hide player controls and its two settings. */
+/** The names the profile keeps Hide player controls and its two settings under. */
 export const HIDE_CONTROLS_KEY = "playerControls.hide";
 export const HIDE_AFTER_KEY = "playerControls.hideAfter";
 export const KEEP_WHILE_PAUSED_KEY = "playerControls.keepWhilePaused";
@@ -37,7 +37,7 @@ function isHideAfter(value: unknown): value is number {
 export type ControlsHold = "pointer" | "drag" | "menu";
 
 export interface PlayerControlsOptions {
-  device: DeviceStore;
+  values: Pick<ProfileValues, "setting">;
   /** Playback waits for the user, which keeps the controls shown while Keep visible while paused is on. */
   paused: ReadonlySignal<boolean>;
   /** The list behind the bell or the rating's stars are open, which keeps the controls shown in every mode. */
@@ -45,7 +45,7 @@ export interface PlayerControlsOptions {
 }
 
 /**
- * Whether the player's controls show, as Hide player controls sets, kept per device with its settings.
+ * Whether the player's controls show, as Hide player controls sets, kept in the profile with its settings.
  *
  * Timeout, the default: they hide after Hide after with no activity. Moving the mouse over the player, tapping or
  * clicking it, a press on the controls, a key press, the scroll wheel, and a two-finger drag show them and restart the
@@ -57,7 +57,7 @@ export interface PlayerControls {
   readonly mode: ReadonlySignal<HideControlsMode>;
   setMode(mode: HideControlsMode): void;
   readonly hideAfterSeconds: ReadonlySignal<number>;
-  /** Sets Hide after and keeps it on this device. Anything but a whole number from 1 to 30 seconds is ignored. */
+  /** Sets Hide after. Anything but a whole number from 1 to 30 seconds is ignored. */
   setHideAfter(seconds: number): void;
   readonly keepWhilePaused: ReadonlySignal<boolean>;
   setKeepWhilePaused(on: boolean): void;
@@ -86,10 +86,10 @@ export interface PlayerControls {
 }
 
 export function createPlayerControls(options: PlayerControlsOptions): PlayerControls {
-  const { device, paused, openFromControls } = options;
-  const mode = signal(device.read(HIDE_CONTROLS_KEY, DEFAULT_HIDE_CONTROLS_MODE, isHideControlsMode));
-  const hideAfterSeconds = signal(device.read(HIDE_AFTER_KEY, DEFAULT_HIDE_AFTER_SECONDS, isHideAfter));
-  const keepWhilePaused = signal(device.read(KEEP_WHILE_PAUSED_KEY, true, isBoolean));
+  const { values, paused, openFromControls } = options;
+  const { value: mode, set: setMode } = values.setting(HIDE_CONTROLS_KEY, readAccepted(DEFAULT_HIDE_CONTROLS_MODE, isHideControlsMode));
+  const { value: hideAfterSeconds, set: keepHideAfter } = values.setting(HIDE_AFTER_KEY, readAccepted(DEFAULT_HIDE_AFTER_SECONDS, isHideAfter));
+  const { value: keepWhilePaused, set: setKeepWhilePaused } = values.setting(KEEP_WHILE_PAUSED_KEY, readBoolean(true));
   const visible = signal(true);
   const holds = new Set<ControlsHold>();
   let countdown: ReturnType<typeof setTimeout> | null = null;
@@ -140,27 +140,22 @@ export function createPlayerControls(options: PlayerControlsOptions): PlayerCont
     wasOpen = open;
   });
 
+  followChanges(mode, () => {
+    visible.value = true;
+    restartCountdown();
+  });
+  followChanges(hideAfterSeconds, restartCountdown);
+  followChanges(keepWhilePaused, followPlayback);
+
   return {
     mode,
-    setMode(next) {
-      mode.value = next;
-      device.write(HIDE_CONTROLS_KEY, next);
-      visible.value = true;
-      restartCountdown();
-    },
+    setMode,
     hideAfterSeconds,
     setHideAfter(seconds) {
-      if (!isHideAfter(seconds)) return;
-      hideAfterSeconds.value = seconds;
-      device.write(HIDE_AFTER_KEY, seconds);
-      restartCountdown();
+      if (isHideAfter(seconds)) keepHideAfter(seconds);
     },
     keepWhilePaused,
-    setKeepWhilePaused(on) {
-      keepWhilePaused.value = on;
-      device.write(KEEP_WHILE_PAUSED_KEY, on);
-      followPlayback();
-    },
+    setKeepWhilePaused,
     shown: computed(() => visible.value || openFromControls.value),
     activity,
     tap() {

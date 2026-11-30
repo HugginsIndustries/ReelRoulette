@@ -1,7 +1,7 @@
 import type { RandomCycle } from "../state/appStore";
 
 /**
- * A `POST /api/random` answer: the picked item, or null when nothing is eligible, with this device's cycle numbers,
+ * A `POST /api/random` answer: the picked item, or null when nothing is eligible, with the profile's cycle numbers,
  * by default one picked of one eligible with a pick and none without. `POST /api/play/{itemId}` answers with the item
  * alone, so item fixtures stay unwrapped.
  */

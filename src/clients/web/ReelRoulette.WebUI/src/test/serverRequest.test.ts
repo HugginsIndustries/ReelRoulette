@@ -111,7 +111,7 @@ describe("requestRoute", () => {
   });
 
   it("names a profile route's id as {profileId}, and not create's last part", () => {
-    for (const action of ["update", "delete"]) {
+    for (const action of ["update", "delete", "state", "values", "filter"]) {
       expect(requestRoute(`http://server/api/profiles/kids/${action}`, { method: "POST" })).toBe(`POST /api/profiles/{profileId}/${action}`);
     }
     expect(requestRoute("http://server/api/profiles/add", { method: "POST" })).toBe("POST /api/profiles/add");

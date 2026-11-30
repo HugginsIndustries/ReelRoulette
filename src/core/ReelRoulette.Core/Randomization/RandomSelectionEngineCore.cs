@@ -3,7 +3,7 @@ using System.IO;
 namespace ReelRoulette.Core.Randomization;
 
 /// <summary>
-/// Picks a random file for a device. The filter decides the eligible files, Shuffle leaves out the files picked within
+/// Picks a random file for a profile. The filter decides the eligible files, Shuffle leaves out the files picked within
 /// its window, Spread by folder leaves out the files of recently used folders, the Favor options and tag spread weigh
 /// the rest, and one weighted roll picks.
 /// </summary>
@@ -17,8 +17,8 @@ public static class RandomSelectionEngineCore
     private static readonly TimeSpan NewFileAge = TimeSpan.FromDays(14);
 
     /// <summary>
-    /// Picks one of the eligible files, which callers pass in ordinal id order, and records the pick in the memory.
-    /// Returns null, leaving the memory unchanged, when there are no eligible files.
+    /// Picks one of the eligible files, records the pick in the memory, and answers what that changed. Returns null,
+    /// leaving the memory unchanged, when there are no eligible files.
     /// </summary>
     public static RandomPickResult? SelectItem(
         RandomPickMemory memory,
@@ -36,34 +36,37 @@ public static class RandomSelectionEngineCore
             return null;
         }
 
-        DropPicksPastWindow(memory, options, nowUtc);
-        var set = GetEligibleSetData(memory, eligibleItems, options);
-        var odds = ComputeOdds(memory, eligibleItems, set, options, nowUtc);
-        var index = Roll(odds.Odds, random);
-        var item = eligibleItems[index];
+        var odds = ComputeOdds(memory, eligibleItems, options, nowUtc);
+        var item = eligibleItems[Roll(odds.Odds, random)];
 
+        // Only a new cycle drops picks. One past this request's window stays, for a device with a longer one.
+        var dropped = new List<string>();
         var picked = odds.Picked;
         if (odds.StartsNewCycle)
         {
             foreach (var eligible in eligibleItems)
             {
-                memory.Picks.Remove(eligible.Id);
+                if (memory.Picks.Remove(eligible.Id))
+                {
+                    dropped.Add(eligible.Id);
+                }
             }
 
             picked = 0;
         }
 
-        if (!memory.Picks.ContainsKey(item.Id))
+        if (!IsPickedWithinWindow(memory, item.Id, WindowStart(options.RememberPlaysForDays, nowUtc)))
         {
             picked++;
         }
 
         memory.Picks[item.Id] = nowUtc;
-        memory.LastPickId = item.Id;
-        memory.LastPickUtc = nowUtc;
-        memory.LastPickWindowDays = options.RememberPlaysForDays;
-        memory.AddRecentPick(item.Id, set.FolderKeys[set.FolderIndex[index]]);
-        return new RandomPickResult(item, new RandomPickCycle(picked, eligibleItems.Count));
+        var folderKey = GetFolderKey(item.FullPath);
+        memory.AddRecentPick(item.Id, folderKey);
+        return new RandomPickResult(
+            item,
+            new RandomPickCycle(picked, eligibleItems.Count),
+            new RandomPickChange(dropped, item.Id, nowUtc, folderKey));
     }
 
     /// <summary>The cycle numbers for the eligible files, counting only picks within the window. Changes nothing.</summary>
@@ -90,54 +93,10 @@ public static class RandomSelectionEngineCore
         return new RandomPickCycle(picked, eligibleItems.Count);
     }
 
-    /// <summary>
-    /// Clears Shuffle's memory and the last pick. The recent picks Spread looks at stay, and so do the last pick's time
-    /// and window, which say when the memory is past its window.
-    /// </summary>
-    public static void Reset(RandomPickMemory memory)
-    {
-        ArgumentNullException.ThrowIfNull(memory);
-        memory.Picks.Clear();
-        memory.LastPickId = null;
-    }
-
     /// <summary>Each eligible file's odds for the next pick, without rolling or changing the picks memory.</summary>
     internal static RandomPickOdds ComputeOdds(
         RandomPickMemory memory,
-        IReadOnlyList<RandomizationItem> eligibleItems,
-        RandomPickOptions options,
-        DateTime nowUtc)
-    {
-        return ComputeOdds(memory, eligibleItems, GetEligibleSetData(memory, eligibleItems, options), options, nowUtc);
-    }
-
-    /// <summary>
-    /// Identifies the eligible set's contents by its ids, paths, and tags with their categories, in the order given,
-    /// so a moved file or a tag edit gives a new signature. Play counts, dates, and ratings are not part of it.
-    /// </summary>
-    internal static int ComputeEligibleSignature(IReadOnlyList<RandomizationItem> eligibleItems)
-    {
-        var hash = new HashCode();
-        hash.Add(eligibleItems.Count);
-        foreach (var item in eligibleItems)
-        {
-            hash.Add(item.Id, StringComparer.Ordinal);
-            hash.Add(item.FullPath, StringComparer.Ordinal);
-            hash.Add(item.Tags.Count);
-            foreach (var tag in item.Tags)
-            {
-                hash.Add(tag.Key, StringComparer.Ordinal);
-                hash.Add(tag.CategoryId, StringComparer.OrdinalIgnoreCase);
-            }
-        }
-
-        return hash.ToHashCode();
-    }
-
-    private static RandomPickOdds ComputeOdds(
-        RandomPickMemory memory,
         IReadOnlyList<RandomizationItem> items,
-        EligibleSetData set,
         RandomPickOptions options,
         DateTime nowUtc)
     {
@@ -167,10 +126,11 @@ public static class RandomSelectionEngineCore
 
         if (options.SpreadByFolder)
         {
-            LeaveOutRecentFolders(memory, set, candidates);
+            LeaveOutRecentFolders(memory, items, candidates);
         }
 
-        var tagWeights = options.SpreadByTags == TagSpreadValue.Off ? null : TagPenaltyWeights(memory, items, set.Tags!);
+        var tags = options.SpreadByTags == TagSpreadValue.Off ? null : BuildTags(items, options);
+        var tagWeights = tags == null ? null : TagPenaltyWeights(memory, items, tags);
         var weights = new double[count];
         var totalWeight = 0.0;
         for (var i = 0; i < count; i++)
@@ -194,7 +154,7 @@ public static class RandomSelectionEngineCore
             if (tagWeights != null)
             {
                 var penalty = 0.0;
-                foreach (var tag in set.Tags!.FileTags[i])
+                foreach (var tag in tags!.FileTags[i])
                 {
                     penalty += tagWeights[tag];
                 }
@@ -282,19 +242,33 @@ public static class RandomSelectionEngineCore
     /// Leaves out the files whose folder is among the folders of the last picks: 16 of them, or half the eligible set's
     /// folder count when that is smaller. When that would leave nothing to pick, nothing is left out.
     /// </summary>
-    private static void LeaveOutRecentFolders(RandomPickMemory memory, EligibleSetData set, bool[] candidates)
+    private static void LeaveOutRecentFolders(RandomPickMemory memory, IReadOnlyList<RandomizationItem> items, bool[] candidates)
     {
-        var lookBack = Math.Min(RecentPickLimit, set.FolderKeys.Length / 2);
+        var folderIndex = new int[items.Count];
+        var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var key = GetFolderKey(items[i].FullPath);
+            if (!indexByKey.TryGetValue(key, out var folder))
+            {
+                folder = indexByKey.Count;
+                indexByKey[key] = folder;
+            }
+
+            folderIndex[i] = folder;
+        }
+
+        var lookBack = Math.Min(RecentPickLimit, indexByKey.Count / 2);
         if (lookBack == 0)
         {
             return;
         }
 
-        var skipped = new bool[set.FolderKeys.Length];
+        var skipped = new bool[indexByKey.Count];
         var recent = memory.RecentPicks;
         for (var r = recent.Count - 1; r >= Math.Max(0, recent.Count - lookBack); r--)
         {
-            if (set.FolderIndexByKey.TryGetValue(recent[r].FolderKey, out var folder))
+            if (indexByKey.TryGetValue(recent[r].FolderKey, out var folder))
             {
                 skipped[folder] = true;
             }
@@ -303,7 +277,7 @@ public static class RandomSelectionEngineCore
         var anyLeft = false;
         for (var i = 0; i < candidates.Length && !anyLeft; i++)
         {
-            anyLeft = candidates[i] && !skipped[set.FolderIndex[i]];
+            anyLeft = candidates[i] && !skipped[folderIndex[i]];
         }
 
         if (!anyLeft)
@@ -313,7 +287,7 @@ public static class RandomSelectionEngineCore
 
         for (var i = 0; i < candidates.Length; i++)
         {
-            if (skipped[set.FolderIndex[i]])
+            if (skipped[folderIndex[i]])
             {
                 candidates[i] = false;
             }
@@ -431,7 +405,7 @@ public static class RandomSelectionEngineCore
     }
 
     /// <summary>A pick at or before this time is past the window. Null when the window is until everything has played.</summary>
-    internal static DateTime? WindowStart(int? windowDays, DateTime nowUtc)
+    private static DateTime? WindowStart(int? windowDays, DateTime nowUtc)
     {
         return windowDays is int days ? nowUtc.AddDays(-days) : null;
     }
@@ -439,83 +413,6 @@ public static class RandomSelectionEngineCore
     private static bool IsPickedWithinWindow(RandomPickMemory memory, string id, DateTime? windowStart)
     {
         return memory.Picks.TryGetValue(id, out var pickedAt) && (windowStart is not DateTime start || pickedAt > start);
-    }
-
-    private static void DropPicksPastWindow(RandomPickMemory memory, RandomPickOptions options, DateTime nowUtc)
-    {
-        if (WindowStart(options.RememberPlaysForDays, nowUtc) is not DateTime start)
-        {
-            return;
-        }
-
-        List<string>? expired = null;
-        foreach (var (id, pickedAt) in memory.Picks)
-        {
-            if (pickedAt <= start)
-            {
-                (expired ??= []).Add(id);
-            }
-        }
-
-        if (expired == null)
-        {
-            return;
-        }
-
-        foreach (var id in expired)
-        {
-            memory.Picks.Remove(id);
-        }
-    }
-
-    /// <summary>The device's cached folders and tags for the eligible set, built again when its contents change.</summary>
-    private static EligibleSetData GetEligibleSetData(
-        RandomPickMemory memory,
-        IReadOnlyList<RandomizationItem> items,
-        RandomPickOptions options)
-    {
-        var signature = ComputeEligibleSignature(items);
-        var set = memory.EligibleSet;
-        if (set == null || set.Signature != signature || set.Count != items.Count)
-        {
-            set = BuildFolders(items, signature);
-            memory.EligibleSet = set;
-        }
-
-        if (options.SpreadByTags != TagSpreadValue.Off && (set.Tags == null || !set.Tags.Matches(options)))
-        {
-            set.Tags = BuildTags(items, options);
-        }
-
-        return set;
-    }
-
-    private static EligibleSetData BuildFolders(IReadOnlyList<RandomizationItem> items, int signature)
-    {
-        var folderIndex = new int[items.Count];
-        var folderKeys = new List<string>();
-        var byKey = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < items.Count; i++)
-        {
-            var key = GetFolderKey(items[i].FullPath);
-            if (!byKey.TryGetValue(key, out var folder))
-            {
-                folder = folderKeys.Count;
-                byKey[key] = folder;
-                folderKeys.Add(key);
-            }
-
-            folderIndex[i] = folder;
-        }
-
-        return new EligibleSetData
-        {
-            Signature = signature,
-            Count = items.Count,
-            FolderIndex = folderIndex,
-            FolderKeys = [.. folderKeys],
-            FolderIndexByKey = byKey
-        };
     }
 
     /// <summary>
@@ -528,7 +425,7 @@ public static class RandomSelectionEngineCore
         var byCategory = options.SpreadByTags == TagSpreadValue.ByCategory;
         var tagIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var fileCounts = new List<int> { 0 };
-        int[] noTags = [TagSpreadData.NoTags];
+        int[] noTags = [0];
         var fileTags = new int[items.Count][];
         var counted = new List<int>();
         for (var i = 0; i < items.Count; i++)
@@ -572,14 +469,7 @@ public static class RandomSelectionEngineCore
             }
         }
 
-        return new TagSpreadData
-        {
-            Mode = options.SpreadByTags,
-            CategoryIds = categoryIds,
-            FileTags = fileTags,
-            FileCounts = [.. fileCounts],
-            Rarity = rarity
-        };
+        return new TagSpreadData(fileTags, [.. fileCounts], rarity);
     }
 
     /// <summary>A file's folder: its immediate parent, ignoring case.</summary>
@@ -599,3 +489,9 @@ public static class RandomSelectionEngineCore
 
 /// <summary>Each eligible file's odds for the next pick, by index, whether it starts a new cycle, and the files picked before it.</summary>
 internal sealed record RandomPickOdds(double[] Odds, bool StartsNewCycle, int Picked);
+
+/// <summary>
+/// Each eligible file's counted tags, as indexes into the set's tags, where index 0 is "no tags", and each tag's file
+/// count and rarity.
+/// </summary>
+internal sealed record TagSpreadData(int[][] FileTags, int[] FileCounts, double[] Rarity);

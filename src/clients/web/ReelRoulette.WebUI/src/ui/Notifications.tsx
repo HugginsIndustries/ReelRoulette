@@ -288,7 +288,7 @@ export function NotificationList() {
   const entries = notifications.entries.value;
   // Each render reads the day afresh, so a message's time gains its date the next time the list renders after midnight.
   const at = Date.now();
-  const seconds = notifications.showSeconds.value;
+  const seconds = settings.showSeconds.value;
   const recent: ListRow[] = open
     ? entries.map((entry) => ({
         key: String(entry.id),

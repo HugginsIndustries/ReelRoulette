@@ -122,6 +122,7 @@ internal static class CatalogSeed
             9 => Schema9,
             10 => Schema10,
             11 => Schema11,
+            12 => Schema12,
             _ => throw new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, "The seed has no tables for this schema version.")
         };
 
@@ -263,9 +264,10 @@ internal static class CatalogSeed
             {
                 if (schemaVersion >= 5)
                 {
+                    var content = schemaVersion >= 12 ? "content" : "filter_state";
                     Execute(
                         connection,
-                        "INSERT INTO presets (position, name, name_fold, filter_state, id) VALUES ($position, $name, $fold, $filter, $id);",
+                        $"INSERT INTO presets (position, name, name_fold, {content}, id) VALUES ($position, $name, $fold, $filter, $id);",
                         ("$position", position),
                         ("$name", preset.Name),
                         ("$fold", Fold(preset.Name)),
@@ -646,6 +648,38 @@ internal static class CatalogSeed
     /// table, and the visibility tables.
     /// </summary>
     private const string Schema11 = Schema10 + "\n" + VisibilitySchema;
+
+    /// <summary>
+    /// Schema version 12 added what each profile keeps, as the last columns of its row and its random picks' tables, and
+    /// each preset's kind, as its last column, with its filter renamed to its content.
+    /// </summary>
+    private const string Schema12 = Schema11 + "\n" + ProfileStateSchema;
+
+    private const string ProfileStateSchema =
+        """
+        ALTER TABLE profiles ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE profiles ADD COLUMN settings_preset_id TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN randomization TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE profiles ADD COLUMN randomization_preset_id TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN current_filter TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN current_filter_preset_id TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN current_filter_unchanged INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE presets RENAME COLUMN filter_state TO content;
+        ALTER TABLE presets ADD COLUMN kind TEXT NOT NULL DEFAULT 'filter';
+        CREATE TABLE profile_picks (
+            profile_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            picked_utc INTEGER NOT NULL,
+            PRIMARY KEY (profile_id, item_id)
+        ) WITHOUT ROWID;
+        CREATE TABLE profile_recent_picks (
+            profile_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            item_id TEXT NOT NULL,
+            folder_key TEXT NOT NULL,
+            PRIMARY KEY (profile_id, sequence)
+        ) WITHOUT ROWID;
+        """;
 
     /// <summary>The visibility columns and tables from version 11.</summary>
     private const string VisibilitySchema =

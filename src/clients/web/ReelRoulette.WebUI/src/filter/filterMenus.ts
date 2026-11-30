@@ -1,10 +1,8 @@
+import { applyChangesFirstReason, presetMenuGroups } from "../presets/presetMenus";
 import type { AppStore } from "../state/appStore";
-import type { MenuGroups, MenuItem } from "../ui/menuModel";
+import type { MenuGroups } from "../ui/menuModel";
 import type { FilterDialog } from "./filterDialog";
 import { SOURCE_OFF_REASON } from "./filterDialogModel";
-
-/** A preset row's Apply's tooltip while the Filter tab holds unsaved changes, which applying a preset would drop. */
-export const APPLY_CHANGES_FIRST_REASON = "Apply or discard the Filter tab's changes first";
 
 /**
  * The menus on the Filter tab's preset rows and sources. Each item works as the control it repeats does, with the same
@@ -24,7 +22,7 @@ export interface FilterMenus {
 }
 
 export interface FilterMenusOptions {
-  filterDialog: Pick<FilterDialog, "view" | "loadIntoFilter" | "updateFromFilter" | "editPreset" | "deletePreset" | "onlySource">;
+  filterDialog: Pick<FilterDialog, "view" | "applying" | "loadIntoFilter" | "updateFromFilter" | "editPreset" | "deletePreset" | "onlySource">;
   /** The Library tab's preset dropdown's preset, and its pick, which a row's Apply makes. */
   store: Pick<AppStore, "selectedPresetValue" | "pickHeaderPreset">;
 }
@@ -36,35 +34,25 @@ export function createFilterMenus({ filterDialog, store }: FilterMenusOptions): 
       if (!view?.presets.some((preset) => preset.id === id)) {
         return null;
       }
-      // The dropdown names the applied filter's preset, starred while the filter differs from it.
-      const apply: MenuItem | null =
-        store.selectedPresetValue() === id
-          ? null
-          : {
-              label: "Apply",
-              icon: "filter_alt",
-              onPick: () => store.pickHeaderPreset(id),
-              disabledReason: view.unsaved ? APPLY_CHANGES_FIRST_REASON : null
-            };
-      const own = view.filterPreset === id;
-      return [
-        apply ? [apply] : [],
-        own
-          ? []
-          : [
-              { label: "Load into filter", icon: "sync", onPick: () => filterDialog.loadIntoFilter(id) },
-              {
-                label: "Update from filter",
-                icon: "save",
-                onPick: () => filterDialog.updateFromFilter(id),
-                disabledReason: view.updateFromFilterReasons[id] ?? null
-              }
-            ],
-        [
-          { label: "Edit…", icon: "edit_note", onPick: () => filterDialog.editPreset(id) },
-          { label: "Delete…", icon: "delete", danger: true, onPick: () => void filterDialog.deletePreset(id) }
-        ]
-      ];
+      return presetMenuGroups({
+        applying: filterDialog.applying.peek(),
+        // The dropdown names the applied filter's preset, starred while the filter differs from it.
+        apply:
+          store.selectedPresetValue() === id
+            ? null
+            : {
+                icon: "filter_alt",
+                pick: () => store.pickHeaderPreset(id),
+                disabledReason: view.unsaved ? applyChangesFirstReason("Filter") : null
+              },
+        holds: "filter",
+        own: view.filterPreset === id,
+        load: () => filterDialog.loadIntoFilter(id),
+        update: () => filterDialog.updateFromFilter(id),
+        updateReason: view.updateFromFilterReasons[id] ?? null,
+        edit: () => filterDialog.editPreset(id),
+        remove: () => void filterDialog.deletePreset(id)
+      });
     },
 
     sourceGroups(index) {

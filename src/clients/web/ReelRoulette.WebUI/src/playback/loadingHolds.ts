@@ -3,8 +3,11 @@ import { signal, type ReadonlySignal } from "@preact/signals";
 /** How long something must keep loading before the player's indicator says Loading…, so a quick load shows nothing. */
 export const LOADING_GRACE_MS = 500;
 
-/** What is loading: a random pick waiting for the server, a library play waiting for it, or the media itself. */
-export type LoadingReason = "pick" | "play" | "media";
+/**
+ * What is loading: a random pick or a library play waiting for the server, the media itself, or a profile switch waiting
+ * for the profile's values.
+ */
+export type LoadingReason = "pick" | "play" | "media" | "profile";
 
 /**
  * What the player is waiting for. Loading… shows once something has been held for the grace time, counted once from

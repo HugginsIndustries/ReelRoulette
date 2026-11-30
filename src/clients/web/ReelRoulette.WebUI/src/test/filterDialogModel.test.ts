@@ -12,11 +12,8 @@ import {
   FILTER_ACTION_BESIDE,
   FILTER_ACTION_FIELDS,
   FLAG_MODES_PROBLEM,
-  HIDDEN_PRESET_NAME_PROBLEM,
-  PRESET_NAME_PROBLEM,
   RATING_FILTERS_PROBLEM,
   SOURCES_PROBLEM,
-  editPresetNameProblem,
   filterFieldProblems,
   filterAsFieldsRead,
   filterHeldReason,
@@ -31,6 +28,7 @@ import {
   type FilterSource,
   type GeneralDraft
 } from "../filter/filterDialogModel";
+import { HIDDEN_PRESET_NAME_PROBLEM, PRESET_NAME_PROBLEM, editPresetNameProblem } from "../presets/presetNames";
 import { TAG_MATCH_MODE, createDefaultFilterState, type FilterState, type FlagFilterMode } from "../filter/filterStateModel";
 import type { ProfileHidden } from "../profiles/profileVisibility";
 import { EMPTY_FIELD, isFlagged } from "../validation/fieldValidation";
@@ -405,6 +403,14 @@ describe("filterFieldProblems", () => {
     expect(isFlagged(filterFieldProblems(draft(), SOURCES, "  ", PRESETS).newPresetName)).toBe(false);
     expect(filterFieldProblems(draft(), SOURCES, " FAVORITES ", PRESETS).newPresetName).toEqual({ message: "Use a name no other preset has." });
     expect(filterFieldProblems(draft(), SOURCES, "Favorites 2", PRESETS).newPresetName).toBeNull();
+  });
+
+  it("flags Default, in any case, which the presets call the default filter, for a new preset and a renamed one", () => {
+    for (const text of ["Default", " default", "DEFAULT "]) {
+      const problem = { message: "Use a name no other preset has." };
+      expect([filterFieldProblems(draft(), SOURCES, text, PRESETS).newPresetName, editPresetNameProblem(text, PRESETS, PRESETS[0]!.id)]).toEqual([problem, problem]);
+    }
+    expect(filterFieldProblems(draft(), SOURCES, "Default 2", PRESETS).newPresetName).toBeNull();
   });
 
   it("flags a name only a preset the profile hides has, saying so, and a name a shown one has as before", () => {

@@ -22,8 +22,10 @@ import { createPlayingItemMenus, type PlayingItemMenus } from "../playback/playi
 import { createItemRatings } from "../rating/itemRatings";
 import { createPlayerRating, type PlayerRating } from "../rating/playerRating";
 import { createStageFullscreen, type StageFullscreen } from "../playback/stageFullscreen";
+import { createValuesTab, type ValuesTab } from "../presets/valuesTab";
+import { createProfileLoader } from "../profiles/profileLoader";
 import { createProfiles, type Profiles } from "../profiles/profiles";
-import { createRandomizationTab, type RandomizationTab } from "../random/randomizationTab";
+import { BY_CATEGORY_ID, createRandomizationTab, type RandomizationTab } from "../random/randomizationTab";
 import { createSettings, type Settings } from "../settings/settings";
 import { createLibraryBaseline } from "../stats/libraryBaseline";
 import { createStatsTab, type StatsTab } from "../stats/statsTab";
@@ -37,21 +39,30 @@ import { createAppApi, type AppApi } from "./appApi";
 import { createAppStore, type AppStore } from "./appStore";
 import { browserStorage, createDeviceStore } from "./deviceStore";
 import { createPlayerIndicator, type LastingState } from "./lastingStates";
+import { createProfileSaves } from "./profileSaves";
+import { createProfileValues, followChanges, type ProfileValues } from "./profileValues";
 import { createServerConnection, type ServerConnection } from "./serverConnection";
 import { createSourceList } from "./sourceList";
 import { webUiBuildOf } from "./webUiBuild";
 
-/** Whether the Filter and Tags tabs hold unsaved changes, which their tab icons and the panel button mark with a dot. */
+/** Whether each tab with changes that wait for its Apply or Save holds any, which its tab icon marks with a dot. */
 export interface UnsavedTabs {
   filter: boolean;
   tags: boolean;
+  randomization: boolean;
+  settings: boolean;
+}
+
+/** Whether any tab holds unsaved changes, which the panel button marks with a dot, and "Discard changes?" asks about. */
+export function anyUnsaved(unsaved: UnsavedTabs): boolean {
+  return Object.values(unsaved).some(Boolean);
 }
 
 /**
  * One page's runtime config, shared state, server requests, in-app dialogs, admin access, server connection, player,
  * when its controls show, its sound and loudness normalization and compression, ambient mode's glow, fullscreen, side
- * panel, the panel's library, tag editor, stats, filter, and randomization tabs, and the settings its Settings tab sets,
- * with Auto-Pause pausing the player as its mode says while the panel and Auto Tag cover it.
+ * panel, the panel's library, tag editor, stats, filter, randomization, and settings tabs, and the values the last two
+ * keep in the active profile, with Auto-Pause pausing the player as its mode says while the panel and Auto Tag cover it.
  */
 export interface AppServices {
   config: RuntimeConfig;
@@ -85,14 +96,16 @@ export interface AppServices {
   randomization: RandomizationTab;
   /** The profiles the header's picker switches between, and Add Profile and Edit Profile. */
   profiles: Profiles;
-  /** Whether the Filter and Tags tabs hold unsaved changes, which the tabs' dots and the panel button's dot both show. */
+  /** The Settings and Randomization tabs' values and presets, whose changes wait for their Apply. */
+  valuesTabs: { settings: ValuesTab; randomization: ValuesTab };
+  /** Whether each tab holds unsaved changes, which the tabs' dots and the panel button's dot both show. */
   unsaved: ReadonlySignal<UnsavedTabs>;
   /** The lasting state the player's indicator shows, or null. */
   indicator: ReadonlySignal<LastingState | null>;
   /**
    * The update notice's tap, on the player's indicator or its row in the bell's Now: reloads the page onto the server's
-   * build, after asking "Discard changes?" while the Filter or Tags tab holds unsaved changes, which a reload loses.
-   * Cancel leaves the page as it was.
+   * build, after asking "Discard changes?" while any tab holds unsaved changes, which a reload loses. Cancel leaves the
+   * page as it was.
    */
   reloadForUpdate(): Promise<void>;
   /** The one-off messages' popups and the list behind the player's bell. */
@@ -113,19 +126,19 @@ export interface AppServices {
   notificationMenus: NotificationMenus;
   /** The Settings tab's settings that nothing else keeps. */
   settings: Settings;
+  /** The values the active profile keeps, which each setting's owner reads and sets. */
+  values: Pick<ProfileValues, "revision">;
 }
 
 export interface AppServicesOptions {
-  /**
-   * Reloads the page, as Reset this device's settings does once it has cleared them and the update notice's tap does:
-   * the browser's own unless set.
-   */
+  /** Reloads the page, as the update notice's tap does: the browser's own unless set. */
   reloadPage?: () => void;
 }
 
 export function createAppServices(config: RuntimeConfig, options: AppServicesOptions = {}): AppServices {
   const reloadPage = options.reloadPage ?? (() => window.location.reload());
   const device = createDeviceStore(browserStorage("localStorage"));
+  const values = createProfileValues();
   const api = createAppApi(config.apiBaseUrl, {
     onUnauthorized(route) {
       store.pairingRequired.value = true;
@@ -141,6 +154,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
       deviceName: getDeviceName()
     },
     device,
+    values,
     relay(level, message) {
       void api.relayLog(level, message);
     }
@@ -149,6 +163,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const notifications = createNotifications({
     relay: (logText) => store.relayStatus(logText),
     device,
+    values,
     inFullscreen: fullscreen.active
   });
   const dialogs = createDialogs({
@@ -168,15 +183,19 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     notifications,
     pageBuild: webUiBuildOf(document)
   });
+  const saves = createProfileSaves({ api, dialogs, values, store });
+  // Before every screen, so the profile list and the profile's values start loading first as the server becomes ready.
+  const profileLoader = createProfileLoader({ store, api, connection, notifications, saves });
   const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection });
   const panel = createPanelHost({ device });
   const relay = (level: string, message: string) => void api.relayLog(level, message);
   // Automatic's target, the library's baseline, loaded from the library stats.
   const baseline = createLibraryBaseline({ store, api, connection, relay });
-  const normalization = createLoudnessNormalization({ device, current: store.current, baseline: baseline.lufs });
-  const compression = createCompression({ device });
+  const normalization = createLoudnessNormalization({ values, current: store.current, baseline: baseline.lufs });
+  const compression = createCompression({ values });
   const audio = createAudioStage({
     device,
+    values,
     dialogs,
     relay,
     // Once Enhanced audio is off, a new video element takes over from the one the gain stage took.
@@ -187,7 +206,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // The ratings this device sets and shows, which the Stats tab's stars, the player's, and the rating keys set, and
   // which a history step's play answer reads again.
   const ratings = createItemRatings({ store, api, connection, dialogs, notifications });
-  const player = createPlayer({ apiBaseUrl: config.apiBaseUrl, store, audio, api, connection, dialogs, notifications, ratings });
+  const player = createPlayer({ apiBaseUrl: config.apiBaseUrl, store, audio, api, connection, profileLoader, dialogs, notifications, ratings });
   const playerRating = createPlayerRating({ store, ratings, audio });
   // The panel opening closes the list behind the bell and the rating's popover.
   panel.isOpen.subscribe((open) => {
@@ -197,7 +216,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     }
   });
   const playerControls = createPlayerControls({
-    device,
+    values,
     paused: player.paused,
     openFromControls: computed(() => notifications.listOpen.value || playerRating.popoverOpen.value)
   });
@@ -224,6 +243,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     store,
     api,
     connection,
+    profileLoader,
     sources,
     player,
     dialogs,
@@ -249,11 +269,45 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     notifications,
     tagCatalog
   });
-  const unsaved = computed(() => ({
+  const randomization = createRandomizationTab({ store, api, connection, tagCatalog, dialogs, notifications, device });
+  const valuesTab = { values, saves, store, api, connection, panel, dialogs, notifications };
+  const valuesTabs = {
+    settings: createValuesTab({
+      ...valuesTab,
+      kind: values.kinds.settings,
+      words: { tab: "Settings", holds: "settings", current: "Settings", applied: "Settings applied." },
+      valuesPut: () => audio.startInPress()
+    }),
+    randomization: createValuesTab({
+      ...valuesTab,
+      kind: values.kinds.randomization,
+      words: { tab: "Randomization", holds: "options", current: "Options", applied: "Randomization options applied." },
+      onApplied: () => randomization.readCycle()
+    })
+  };
+  valuesTabs.randomization.fields.add(BY_CATEGORY_ID, {
+    problem: computed(() => randomization.view.value.byCategoryProblem),
+    heldReason: (ending) => `Choose at least one category ${ending}.`
+  });
+  const unsaved = computed<UnsavedTabs>(() => ({
     filter: filterDialog.view.value?.unsaved ?? false,
-    tags: tagEditor.view.value?.savePending ?? false
+    tags: tagEditor.view.value?.savePending ?? false,
+    randomization: store.profileReady.value && valuesTabs.randomization.view.value.unsaved,
+    settings: store.profileReady.value && valuesTabs.settings.view.value.unsaved
   }));
-  const profiles = createProfiles({ store, api, connection, dialogs, notifications, panel, fullscreen, unsaved, sources, tagCatalog });
+  const profiles = createProfiles({
+    store,
+    api,
+    loader: profileLoader,
+    dialogs,
+    notifications,
+    panel,
+    fullscreen,
+    unsaved: computed(() => anyUnsaved(unsaved.value)),
+    applying: computed(() => [filterDialog, valuesTabs.settings, valuesTabs.randomization].some((tab) => tab.applying.value)),
+    sources,
+    tagCatalog
+  });
   const statsTab = createStatsTab({
     store,
     api,
@@ -277,8 +331,11 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const tagMenus = createTagMenus({ tagEditor, filterDialog, fileLocation });
   const filterMenus = createFilterMenus({ filterDialog, store });
   const notificationMenus = createNotificationMenus({ notifications, copyText });
-  const randomization = createRandomizationTab({ store, api, connection, tagCatalog, dialogs, notifications, device });
-  const settings = createSettings({ device, dialogs, reloadPage });
+  const settings = createSettings({ device, values });
+  // The bell's list and H show what they ask for, which is in the Settings tab's own section.
+  for (const request of [settings.popupSettingsRequest, settings.shortcutsRequest]) {
+    followChanges(request, () => valuesTabs.settings.showSection("values"));
+  }
   const ambient = createAmbient({
     enabled: settings.ambient,
     tuning: settings.ambientTuning,
@@ -287,10 +344,14 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     failed: player.mediaFailed
   });
   // Auto Tag and admin each cover the whole page, the player with it.
-  createAutoPause({ mode: settings.autoPauseMode, panel, overPage: computed(() => tagEditor.autoTagOpen.value || admin.open.value), player });
+  createAutoPause({ mode: settings.autoPauseMode, ready: store.profileReady, panel, overPage: computed(() => tagEditor.autoTagOpen.value || admin.open.value), player });
+  // A tab that shows or uses what the profile keeps tries a failed read of it again as it opens.
   panel.connectTabs({
     library: {
-      enter: () => library.open(),
+      enter() {
+        profileLoader.retry();
+        library.open();
+      },
       leave() {
         library.close();
         return true;
@@ -311,23 +372,36 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
       }
     },
     filter: {
-      enter: () => void filterDialog.open(),
+      enter() {
+        profileLoader.retry();
+        void filterDialog.open();
+      },
       leave() {
         filterDialog.close();
         return true;
       }
     },
     randomization: {
-      enter: () => randomization.open(),
+      enter() {
+        profileLoader.retry();
+        valuesTabs.randomization.open();
+        randomization.open();
+      },
       leave() {
+        valuesTabs.randomization.close();
         randomization.close();
         return true;
       }
     },
-    // Settings load nothing and apply as they change, so there is nothing to keep.
     settings: {
-      enter() {},
-      leave: () => true
+      enter() {
+        profileLoader.retry();
+        valuesTabs.settings.open();
+      },
+      leave() {
+        valuesTabs.settings.close();
+        return true;
+      }
     }
   });
   // A panel remembered open starts its tab once the server has passed or failed the compatibility check, or turned out
@@ -365,12 +439,12 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagEditor,
     statsTab,
     randomization,
+    valuesTabs,
     profiles,
     unsaved,
     indicator: createPlayerIndicator(store),
     async reloadForUpdate() {
-      const held = unsaved.peek();
-      if ((held.filter || held.tags) && !(await dialogs.confirm(DISCARD_CHANGES))) {
+      if (anyUnsaved(unsaved.peek()) && !(await dialogs.confirm(DISCARD_CHANGES))) {
         return;
       }
       reloadPage();
@@ -383,6 +457,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagMenus,
     filterMenus,
     notificationMenus,
-    settings
+    settings,
+    values
   };
 }

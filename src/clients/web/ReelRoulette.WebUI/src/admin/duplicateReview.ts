@@ -17,7 +17,7 @@ export type DuplicateScope = { kind: "all" } | { kind: "enabled" } | { kind: "so
 /** Where each group starts: keeping every file, or the best one by Select Best's order. */
 export type DuplicateDefault = "keepAll" | "best";
 
-/** Where each device keeps where groups start. Reset this device's settings clears it with the other settings. */
+/** Where each device keeps where groups start. */
 export const DUPLICATE_DEFAULT_KEY = "admin.duplicateDefault";
 
 /** The Duplicates card's line until a scan. */

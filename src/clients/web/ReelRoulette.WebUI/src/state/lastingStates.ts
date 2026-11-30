@@ -18,8 +18,7 @@ export function noLibraryText(libraryMessage: string | null): string {
 }
 
 /**
- * Why the page loads nothing from the server, which the Library, Stats, and Randomization tabs say in place of what
- * they show: the compatibility message while the server fails the check, or its message for its library state while it
+ * Why the page loads nothing from the server, which the tabs that load from it say in place of what they show: the compatibility message while the server fails the check, or its message for its library state while it
  * runs without a library. Null otherwise. It reads the store's signals, so a computed follows them.
  */
 export function heldBackText(store: Pick<AppStore, "compatibilityBlocked" | "compatibilityMessage" | "noLibrary" | "libraryMessage">): string | null {
@@ -27,6 +26,14 @@ export function heldBackText(store: Pick<AppStore, "compatibilityBlocked" | "com
     return store.compatibilityMessage.value;
   }
   return store.noLibrary.value ? noLibraryText(store.libraryMessage.value) : null;
+}
+
+/**
+ * Why a tab that shows or uses what the profile keeps has nothing to show: `heldBackText`, or why the profile's values
+ * couldn't be read. Null while they're there or on their way. It reads the store's signals, as `heldBackText` does.
+ */
+export function profileHeldText(store: Parameters<typeof heldBackText>[0] & Pick<AppStore, "profileFailure">): string | null {
+  return heldBackText(store) ?? store.profileFailure.value;
 }
 
 /** The notice for Play, or a tile's play, while the server fails the compatibility check. */

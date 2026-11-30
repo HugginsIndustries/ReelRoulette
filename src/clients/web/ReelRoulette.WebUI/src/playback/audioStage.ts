@@ -2,19 +2,21 @@ import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
 import { errorType } from "../logging/relayLogLines";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import { followChanges, readAccepted, readBoolean, type ProfileValues } from "../state/profileValues";
 import { compressionGainDb, COMPRESSOR_OFF, type CompressorSetting } from "./compression";
 import { dbToGain } from "./loudnessNormalization";
 
-/** The per-device store's keys for the volume, whether sound is muted, Enhanced audio, and the volume step. */
+/** The per-device store's keys for the volume and whether sound is muted. */
 export const VOLUME_KEY = "player.volume";
 export const MUTED_KEY = "player.muted";
+/** The names the profile keeps Enhanced audio and the volume step under. */
 export const ENHANCED_AUDIO_KEY = "audio.enhanced";
 export const VOLUME_STEP_KEY = "audio.volumeStep";
 
 /** The volume a device starts at, in percent: full, as the video plays without the app. */
 export const DEFAULT_VOLUME = 100;
 
-/** The volume steps the Settings tab offers, in percent, and the one a device starts with. */
+/** The volume steps the Settings tab offers, in percent, and the one a profile starts with. */
 export const VOLUME_STEPS = [1, 2, 5, 10] as const;
 export type VolumeStep = (typeof VOLUME_STEPS)[number];
 export const DEFAULT_VOLUME_STEP: VolumeStep = 5;
@@ -109,7 +111,10 @@ export interface GainStageContext {
 export type ActivationTarget = Pick<EventTarget, "addEventListener" | "removeEventListener">;
 
 export interface AudioStageOptions {
+  /** Keeps the volume and whether sound is muted. */
   device: DeviceStore;
+  /** Keeps Enhanced audio and the volume step. */
+  values: Pick<ProfileValues, "setting">;
   /** The in-app notice, for a gain stage that can't start. */
   dialogs: Pick<Dialogs, "noticeWithAction">;
   /** Relays a line to `last.log`. */
@@ -132,8 +137,8 @@ export interface AudioStageOptions {
 }
 
 /**
- * The player's sound: the volume, Mute, and Enhanced audio, each kept on this device. With Enhanced audio, on by
- * default, the video's audio plays through a Web Audio gain stage on every device, which sets its level relative to the
+ * The player's sound: the volume and Mute, kept on this device, and Enhanced audio, kept in the profile. With Enhanced
+ * audio, on by default, the video's audio plays through a Web Audio gain stage on every device, which sets its level relative to the
  * system volume, so iPhone and iPad, where a media element's own volume is read-only, get an in-app volume too. The
  * stage starts on the first tap or key, as Web Audio needs one. Off, or until the stage runs, the sound plays directly
  * at the element's own volume and mute.
@@ -180,8 +185,16 @@ export interface AudioStage {
   /** The gain stage runs. */
   readonly running: ReadonlySignal<boolean>;
 
-  /** Off, the sound plays directly; on, the gain stage starts at once, since the setting's own click is a tap. */
+  /**
+   * Off, the sound plays directly; on, the gain stage starts at once, since the setting's own click is a tap. Turned on
+   * by the profile's values, it starts on the next tap or key.
+   */
   setEnhanced(on: boolean): void;
+  /**
+   * Starts the gain stage within a press that turned Enhanced audio on another way, such as Discard changes, whose
+   * click comes after the part of the tap the stage starts on. Nothing while it is off or running.
+   */
+  startInPress(): void;
   setVolumeStep(step: VolumeStep): void;
   /** Starts a slider drag's or a two-finger drag's change, keeping the volume from before it. */
   beginVolumeChange(): void;
@@ -250,15 +263,15 @@ function isVolumeStep(value: unknown): value is VolumeStep {
 }
 
 export function createAudioStage(options: AudioStageOptions): AudioStage {
-  const { device, dialogs, relay, renewVideo, normalizationGainDb, compressor } = options;
+  const { device, values, dialogs, relay, renewVideo, normalizationGainDb, compressor } = options;
   const createContext = options.createContext ?? browserAudioContext;
   const volumeReadOnly = options.volumeReadOnly ?? elementVolumeReadOnly();
 
-  const enhanced = signal(device.read(ENHANCED_AUDIO_KEY, true, isBoolean));
+  const { value: enhanced, set: holdEnhanced, save: saveEnhanced } = values.setting(ENHANCED_AUDIO_KEY, readBoolean(true));
   const volume = signal(device.read(VOLUME_KEY, DEFAULT_VOLUME, isVolume));
   const muted = signal(device.read(MUTED_KEY, false, isBoolean));
   const shownVolume = computed(() => (muted.value ? 0 : volume.value));
-  const volumeStep = signal(device.read(VOLUME_STEP_KEY, DEFAULT_VOLUME_STEP, isVolumeStep));
+  const { value: volumeStep, set: setVolumeStep } = values.setting(VOLUME_STEP_KEY, readAccepted(DEFAULT_VOLUME_STEP, isVolumeStep));
   const indicatorShown = signal(false);
   const running = signal(false);
   const volumeShown = computed(() => enhanced.value || !volumeReadOnly);
@@ -427,7 +440,7 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
     relay("warn", `audio=gain-stage-failed error=${errorType(error)}`);
     void dialogs.noticeWithAction(GAIN_STAGE_FAILED_NOTICE, TURN_OFF_ENHANCED_AUDIO).then((turnOff) => {
       if (turnOff) {
-        setEnhanced(false);
+        saveEnhanced(false);
       }
     });
   }
@@ -531,13 +544,15 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
 
   function setEnhanced(on: boolean): void {
     if (enhanced.peek() === on) return;
-    enhanced.value = on;
-    device.write(ENHANCED_AUDIO_KEY, on);
-    failed = false;
+    holdEnhanced(on);
     if (on) {
       start();
-      return;
     }
+  }
+
+  followChanges(enhanced, (on) => {
+    failed = false;
+    if (on) return;
     closeContext();
     if (routed) {
       // The element stays routed to the closed stage, so it is silent until a new one takes over the video.
@@ -545,7 +560,7 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
       renewVideo();
     }
     applyToElement();
-  }
+  });
 
   // A change of a normalization setting, its target, or the video reaches the sound at once, gliding to it.
   normalizationGainDb.subscribe(() => {
@@ -566,12 +581,8 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
     volumeShown,
     running,
     setEnhanced,
-
-    setVolumeStep(step) {
-      if (!isVolumeStep(step) || step === volumeStep.peek()) return;
-      volumeStep.value = step;
-      device.write(VOLUME_STEP_KEY, step);
-    },
+    startInPress: start,
+    setVolumeStep,
 
     beginVolumeChange() {
       volumeBeforeChange = volume.peek();

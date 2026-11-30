@@ -5,14 +5,24 @@ import {
   withoutAndLocalModes,
   type ApiFilterState
 } from "../filter/filterStateModel";
+import type { components } from "../types/openapi.generated";
 import { PRESET_GONE, PRESETS_CHANGED } from "./serverReasons";
 
-/** A preset as the fake keeps it: its id, its name, and its filter as the page posted it. */
+type PresetKind = components["schemas"]["PresetKind"];
+
+/**
+ * A preset as the fake keeps it: its id, its kind, its name, and its filter, or for a settings or randomization preset
+ * its values, as the page posted them.
+ */
 export interface FakePreset {
   id: string;
+  kind: PresetKind;
   name: string;
   filterState?: unknown;
+  values?: unknown;
 }
+
+const KINDS: readonly unknown[] = ["filter", "settings", "randomization"];
 
 /** A write the fake took or refused, as the page sent it. */
 export interface PresetWrite {
@@ -24,9 +34,10 @@ export interface PresetWrite {
 }
 
 /**
- * The server's presets, kept by id as the server keeps them, answering `GET /api/presets`, the per-preset routes, and
- * `POST /api/profiles/visibility` for a preset, with the server's refusals and their texts, so tabs on two devices can
- * share one. A new preset's id is `preset-{n}`, counting on from the presets it starts with.
+ * The server's presets of every kind, kept by id as the server keeps them, answering `GET /api/presets`, the per-preset
+ * routes, and `POST /api/profiles/visibility` for a preset, with the server's refusals and their texts, so tabs on two
+ * devices can share one. Names are unique, and the order is kept, within a kind. A new preset's id is `preset-{n}`,
+ * counting on from the presets it starts with.
  */
 export interface FakePresets {
   /** The presets as the server holds them, in order. A test may replace it, as another device's change does. */
@@ -47,6 +58,8 @@ export interface FakePresets {
   writeFailure: { status: number; error?: string } | "unreachable" | null;
   /** How many writes it answers, counting from the first, before `writeFailure` applies. */
   writesBeforeFailure: number;
+  /** Called with a preset an update changed, before and after. */
+  onUpdate: (before: FakePreset, after: FakePreset) => void;
   /** Answers a preset route, or returns null for any other route. A write that can't reach the server throws. */
   answer(method: string, path: string, body: any): Response | null;
 }
@@ -72,18 +85,26 @@ function readFilter(filterState: unknown) {
 export function createFakePresets(initial: readonly FakePreset[] = []): FakePresets {
   let created = initial.length;
 
-  /** The refusal for a name another preset than `own` has, ignoring case, or for an empty one. */
-  function nameRefusal(name: unknown, own: FakePreset | null): Response | null {
+  /** The refusal for a name another preset of `kind` than `own` has, ignoring case, or for an empty one. */
+  function nameRefusal(name: unknown, kind: PresetKind, own: FakePreset | null): Response | null {
     const trimmed = typeof name === "string" ? name.trim() : "";
     if (!trimmed) {
       return refused(400, "A preset needs a name.");
     }
-    const other = fake.list.find((preset) => preset !== own && sameName(preset.name, trimmed));
+    const other = fake.list.find((preset) => preset !== own && preset.kind === kind && sameName(preset.name, trimmed));
     return other ? refused(409, `Another preset is named "${other.name}".`) : null;
   }
 
-  /** The refusal for a filter that isn't an object, is the default one, or another preset than `own` has. */
-  function filterRefusal(filterState: unknown, own: FakePreset | null): Response | null {
+  /**
+   * The refusal for what `body` has a preset of `kind` hold: values that aren't an object, or a filter that isn't one, is
+   * the default one, or another preset than `own` has.
+   */
+  function contentRefusal(body: any, kind: PresetKind, own: FakePreset | null): Response | null {
+    if (kind !== "filter") {
+      const isObject = typeof body?.values === "object" && body.values !== null && !Array.isArray(body.values);
+      return isObject ? null : refused(400, "values must be an object");
+    }
+    const filterState: unknown = body?.filterState;
     if (filterState !== null && filterState !== undefined && (typeof filterState !== "object" || Array.isArray(filterState))) {
       return refused(400, "filterState must be an object");
     }
@@ -91,30 +112,42 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
     if (filterStatesEqualForPresetMatch(filter, createDefaultFilterState())) {
       return refused(400, "A preset can't hold the default filter.");
     }
-    const other = fake.list.find((preset) => preset !== own && filterStatesEqualForPresetMatch(readFilter(preset.filterState), filter));
+    const other = fake.list.find(
+      (preset) => preset !== own && preset.kind === "filter" && filterStatesEqualForPresetMatch(readFilter(preset.filterState), filter)
+    );
     return other ? refused(409, `Preset "${other.name}" already has this filter.`) : null;
+  }
+
+  /** What a preset of `kind` holds, as `body` posts it. */
+  function content(body: any, kind: PresetKind): Pick<FakePreset, "filterState" | "values"> {
+    return kind === "filter" ? { filterState: body.filterState } : { values: body.values };
   }
 
   function write(path: string, body: any): Response {
     if (path === VISIBILITY_ROUTE) {
       return fake.list.some((preset) => preset.id === body?.id) ? new Response(null, { status: 200 }) : refused(404, PRESET_GONE);
     }
+    if ((path === "/api/presets/add" || path === "/api/presets/reorder") && !KINDS.includes(body?.kind)) {
+      return refused(400, "kind must be filter, settings, or randomization");
+    }
     if (path === "/api/presets/add") {
-      const refusal = nameRefusal(body?.name, null) ?? filterRefusal(body?.filterState, null);
+      const kind: PresetKind = body.kind;
+      const refusal = nameRefusal(body.name, kind, null) ?? contentRefusal(body, kind, null);
       if (refusal) {
         return refusal;
       }
-      const preset: FakePreset = { id: `preset-${++created}`, name: body.name.trim(), filterState: body.filterState };
+      const preset: FakePreset = { id: `preset-${++created}`, kind, name: body.name.trim(), ...content(body, kind) };
       fake.list = [...fake.list, preset];
       return json(preset);
     }
     if (path === "/api/presets/reorder") {
       const ids: unknown[] = Array.isArray(body?.presetIds) ? body.presetIds : [];
-      const ordered = ids.map((id) => fake.list.find((preset) => preset.id === id));
-      if (ordered.length !== fake.list.length || new Set(ids).size !== ids.length || ordered.some((preset) => !preset)) {
+      const listed = fake.list.filter((preset) => preset.kind === body.kind);
+      const ordered = ids.map((id) => listed.find((preset) => preset.id === id));
+      if (ordered.length !== listed.length || new Set(ids).size !== ids.length || ordered.some((preset) => !preset)) {
         return refused(409, PRESETS_CHANGED);
       }
-      fake.list = ordered as FakePreset[];
+      fake.list = [...fake.list.filter((preset) => preset.kind !== body.kind), ...(ordered as FakePreset[])];
       return new Response(null, { status: 200 });
     }
     const match = /^\/api\/presets\/([^/]+)\/(update|rename|delete)$/.exec(path);
@@ -129,13 +162,16 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
       fake.list = fake.list.filter((candidate) => candidate !== preset);
       return new Response(null, { status: 200 });
     }
-    const refusal = match[2] === "rename" ? nameRefusal(body?.name, preset) : filterRefusal(body?.filterState, preset);
+    const refusal = match[2] === "rename" ? nameRefusal(body?.name, preset.kind, preset) : contentRefusal(body, preset.kind, preset);
     if (refusal) {
       return refusal;
     }
     const written: FakePreset =
-      match[2] === "rename" ? { ...preset, name: body.name.trim() } : { ...preset, filterState: body.filterState };
+      match[2] === "rename" ? { ...preset, name: body.name.trim() } : { ...preset, ...content(body, preset.kind) };
     fake.list = fake.list.map((candidate) => (candidate === preset ? written : candidate));
+    if (match[2] === "update") {
+      fake.onUpdate(preset, written);
+    }
     return json(written);
   }
 
@@ -163,6 +199,7 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
     writes: [],
     writeFailure: null,
     writesBeforeFailure: 0,
+    onUpdate: () => {},
     summaries() {
       return fake.writes.map(summary);
     },

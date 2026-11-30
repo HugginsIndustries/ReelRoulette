@@ -96,6 +96,48 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(0, visibility.DifferingRows);
     }
 
+    [Fact]
+    public void Open_Schema11Catalog_KeepsItsItemsPresetsAndProfiles_AndStartsEachProfileOnTheDefaults()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.WriteSchemaVersion(
+            dir.Path,
+            11,
+            items: [new SeedItem("a", "/media/a.mp4")],
+            presets: [new SeedPreset("Clips", """{"mediaTypeFilter":1}""", "clips"), new SeedPreset("Night", """{"favoritesMode":"only"}""", "night")]);
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(dir.Path, "library.db")};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO profiles VALUES ('kids', 1, 'Kids', 'kids', '#3e7bfa', 0, '{"onlyUnrated":true}');
+                INSERT INTO profile_sources VALUES ('kids', 'src-a');
+                INSERT INTO preset_differing_profiles VALUES ('night', 'kids');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var session = CatalogOpen.Open(dir.Path).Session!;
+
+        Assert.Equal("a", Assert.Single(session.ReadItemsByIds(["a"])).Id);
+        Assert.Equal(
+            [
+                ("clips", LibraryPresetKind.Filter, "Clips", """{"mediaTypeFilter":1}"""),
+                ("night", LibraryPresetKind.Filter, "Night", """{"favoritesMode":"only"}""")
+            ],
+            session.ReadPresets().Select(preset => (preset.Id, preset.Kind, preset.Name, preset.ContentJson)));
+        var profiles = session.ReadProfiles();
+        Assert.Equal([LibraryCatalogStore.DefaultProfileId, "kids"], profiles.Select(profile => profile.Id));
+        Assert.Equal(("Kids", """{"onlyUnrated":true}""", "src-a", "night"), (profiles[1].Name, profiles[1].DefaultFilterJson, profiles[1].SourceIds.Single(), profiles[1].Hidden.PresetIds.Single()));
+        foreach (var profile in profiles)
+        {
+            Assert.Equal(new LibraryProfileState(new LibraryProfileValues("{}", null, true), new LibraryProfileValues("{}", null, true), null), session.ReadProfileState(profile.Id));
+            var picks = session.ReadRandomPicks(profile.Id);
+            Assert.Empty(picks.Picks);
+            Assert.Empty(picks.RecentPicks);
+        }
+    }
+
     // Full filter states in the shapes presets were saved in before the flag modes, with no mode fields, one with modes
     // in mixed case, and one saved as null, which the step leaves as it is.
     [Fact]
@@ -120,10 +162,10 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(["Old favorites", "Old plain", "Modes", "Null"], presets.Select(preset => preset.Name));
         Assert.All(presets, preset => Assert.False(string.IsNullOrEmpty(preset.Id)));
         Assert.Equal(presets.Count, presets.Select(preset => preset.Id).Distinct(StringComparer.Ordinal).Count());
-        AssertFiltersAsBefore(presets[0].FilterStateJson, FlagFilterModeValue.Only, FlagFilterModeValue.Off);
-        AssertFiltersAsBefore(presets[1].FilterStateJson, FlagFilterModeValue.Off, FlagFilterModeValue.Excluded);
-        Assert.Equal("""{"favoritesMode":"excluded","blacklistedMode":"only"}""", presets[2].FilterStateJson);
-        Assert.Equal("null", presets[3].FilterStateJson);
+        AssertFiltersAsBefore(presets[0].ContentJson, FlagFilterModeValue.Only, FlagFilterModeValue.Off);
+        AssertFiltersAsBefore(presets[1].ContentJson, FlagFilterModeValue.Off, FlagFilterModeValue.Excluded);
+        Assert.Equal("""{"favoritesMode":"excluded","blacklistedMode":"only"}""", presets[2].ContentJson);
+        Assert.Equal("null", presets[3].ContentJson);
     }
 
     // Counted as audio, the digitally silent track would put the baseline, the 75th percentile, at -70. The video
@@ -422,7 +464,7 @@ public sealed class LibraryCatalogMigrationTests
     {
         Assert.Equal("Night", preset.Name);
         Assert.False(string.IsNullOrEmpty(preset.Id));
-        Assert.Equal("""{"favoritesMode":"only","blacklistedMode":"excluded"}""", preset.FilterStateJson);
+        Assert.Equal("""{"favoritesMode":"only","blacklistedMode":"excluded"}""", preset.ContentJson);
     }
 
     /// <summary>The filter the old-shape presets above held, with its modes written and the old fields gone.</summary>

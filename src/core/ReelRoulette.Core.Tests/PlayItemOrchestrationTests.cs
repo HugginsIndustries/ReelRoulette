@@ -50,7 +50,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
             NullLogger<LibraryPlaybackService>.Instance,
             catalog);
         var operations = new LibraryOperationsService(catalog, NullLogger<LibraryOperationsService>.Instance, _appData);
-        var state = new ServerStateService(NullLogger<ServerStateService>.Instance, catalog);
+        var state = new ServerStateService();
 
         Assert.True(playback.TryPlayItem("orch-item", false, out var playResponse, out _, out _, out _));
         Assert.NotNull(playResponse);
@@ -92,8 +92,8 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType == "playbackRecorded");
     }
 
-    // The WebUI sends it to get a fresh media URL for an item already playing, which counts no second play, and while the
-    // device's Don't record plays is on.
+    // The WebUI sends it to get a fresh media URL for an item already playing, which counts no second play, and while
+    // Don't record plays is on.
     [Fact]
     public void PlayItem_WithRecordPlaybackFalse_AnswersTheSameWithoutCountingAPlayOrPublishing()
     {

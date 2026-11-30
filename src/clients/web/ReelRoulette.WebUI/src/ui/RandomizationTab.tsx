@@ -1,10 +1,12 @@
 import { REMEMBER_PLAYS_FOR, type RandomOptions, type RememberPlaysFor } from "../random/randomOptions";
-import type { CategoryListView, CycleCardView } from "../random/randomizationTab";
+import { BY_CATEGORY_ID, type CategoryListView, type CycleCardView } from "../random/randomizationTab";
 import { isFlagged } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { useFieldValidation } from "./FieldValidation";
+import { ProfileContents } from "./ProfileContents";
 import { Checkbox, OptionList, Section, type Choice } from "./SettingControls";
 import { StatCards, StatCardsMessage } from "./StatCards";
+import { revealInValues, ValuesTabPanel } from "./ValuesTab";
 
 type FavorOption = "favorLessPlayed" | "favorNewlyAdded" | "favorNewlyCreated" | "favorHigherRated";
 
@@ -21,118 +23,121 @@ function windowValue(days: RememberPlaysFor): string {
 }
 
 /**
- * The panel's Randomization tab: the Shuffle cycle card, then Shuffle with Remember plays for and Reset now, Spread,
- * and Favor. Each option applies at once and is kept on this device.
+ * The panel's Randomization tab. Its own section has the Shuffle cycle card, then Shuffle with Remember plays for and
+ * Reset now, Spread, and Favor. Picks and the card use each option once Apply saves it in the profile.
  */
 export function RandomizationTab() {
-  const { store, randomization } = useApp();
-  const options = store.randomOptions.value;
-  const view = randomization.view.value;
-  const set = (change: Partial<RandomOptions>) => randomization.setOptions(change);
+  const { valuesTabs } = useApp();
   return (
-    <div id="randomization-tab" class="settings-tab">
-      <div class="settings-tab-header">
-        <h2>Randomization</h2>
-      </div>
-      <div id="randomization-body" class="settings-body themed-scrollbar">
-        <section class="stats-section">
-          <details
-            class="setting-more shortcuts-more"
-            id="randomization-cycle"
-            open={randomization.cycleOpen.value}
-            onToggle={(event) => randomization.setCycleOpen(event.currentTarget.open)}
-          >
-            <summary>
-              <span class="material-symbol-icon setting-more-chevron" aria-hidden="true">chevron_right</span>
-              <h3>Shuffle cycle</h3>
-            </summary>
-            <div id="randomization-cycle-body" class="cycle-body">
-              <CycleCard cycle={view.cycle} />
-            </div>
-          </details>
-        </section>
-        <Section id="randomization-shuffle" title="Shuffle">
-          <Checkbox
-            id="randomization-shuffle-on"
-            label="Shuffle"
-            hint="Nothing repeats until everything has played, or until Remember plays for has passed."
-            checked={options.shuffle}
-            onChange={(shuffle) => set({ shuffle })}
-          />
-          <div class="setting">
-            <label class="setting-label" for="randomization-window">
-              Remember plays for
-            </label>
-            <select
-              class="ctl ctl-wide"
-              id="randomization-window"
-              value={windowValue(options.rememberPlaysForDays)}
-              onChange={(event) => {
-                const choice = REMEMBER_PLAYS_FOR.find((entry) => windowValue(entry.value) === event.currentTarget.value);
-                if (choice) {
-                  set({ rememberPlaysForDays: choice.value });
-                }
-              }}
-            >
-              {REMEMBER_PLAYS_FOR.map((choice) => (
-                <option key={windowValue(choice.value)} value={windowValue(choice.value)}>
-                  {choice.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div class="setting">
-            <button
-              class="btn"
-              type="button"
-              id="randomization-reset"
-              disabled={view.resetBlockedReason !== null}
-              title={view.resetBlockedReason ?? undefined}
-              onClick={() => void randomization.reset()}
-            >
-              Reset now
-            </button>
-            <p class="setting-hint">Forgets this device's picks and starts a new cycle.</p>
-          </div>
-        </Section>
-        <Section id="randomization-spread" title="Spread">
-          <Checkbox
-            id="randomization-spread-folder"
-            label="Spread by folder"
-            hint="Skips the folders of recent picks."
-            checked={options.spreadByFolder}
-            onChange={(spreadByFolder) => set({ spreadByFolder })}
-          />
-          <Checkbox
-            id="randomization-spread-tags"
-            label="Spread by tags"
-            hint="Files that share tags with recent picks come up less, rarer tags more so."
-            checked={options.spreadByTags}
-            onChange={(spreadByTags) => set({ spreadByTags })}
-          >
-            <TagSpreadFields />
-          </Checkbox>
-        </Section>
-        <Section id="randomization-favor" title="Favor">
-          <OptionList
-            id="randomization-favor"
-            labelledBy="randomization-favor-heading"
-            type="checkbox"
-            choices={FAVOR_CHOICES}
-            isChecked={(option) => options[option]}
-            onChange={(option, checked) => set({ [option]: checked })}
-          />
-        </Section>
-        <p class="setting-hint">Options apply at once and are kept on this device.</p>
-      </div>
-    </div>
+    <ValuesTabPanel tab={valuesTabs.randomization} prefix="randomization">
+      <ProfileContents>
+        <RandomizationOptions />
+      </ProfileContents>
+    </ValuesTabPanel>
   );
 }
 
-/**
- * The cycle card's cards, with what they count under them, and while Shuffle is off that files can repeat; or a
- * message in their place.
- */
+function RandomizationOptions() {
+  const { store, randomization } = useApp();
+  const options = store.randomOptionsHeld.value;
+  const view = randomization.view.value;
+  const set = (change: Partial<RandomOptions>) => randomization.setOptions(change);
+  return (
+    <>
+      <section class="stats-section">
+        <details
+          class="setting-more shortcuts-more"
+          id="randomization-cycle"
+          open={randomization.cycleOpen.value}
+          onToggle={(event) => randomization.setCycleOpen(event.currentTarget.open)}
+        >
+          <summary>
+            <span class="material-symbol-icon setting-more-chevron" aria-hidden="true">chevron_right</span>
+            <h3>Shuffle cycle</h3>
+          </summary>
+          <div id="randomization-cycle-body" class="cycle-body">
+            <CycleCard cycle={view.cycle} />
+          </div>
+        </details>
+      </section>
+      <Section id="randomization-shuffle" title="Shuffle">
+        <Checkbox
+          id="randomization-shuffle-on"
+          label="Shuffle"
+          hint="Nothing repeats until everything has played, or until Remember plays for has passed."
+          checked={options.shuffle}
+          onChange={(shuffle) => set({ shuffle })}
+        />
+        <div class="setting">
+          <label class="setting-label" for="randomization-window">
+            Remember plays for
+          </label>
+          <select
+            class="ctl ctl-wide"
+            id="randomization-window"
+            value={windowValue(options.rememberPlaysForDays)}
+            onChange={(event) => {
+              const choice = REMEMBER_PLAYS_FOR.find((entry) => windowValue(entry.value) === event.currentTarget.value);
+              if (choice) {
+                set({ rememberPlaysForDays: choice.value });
+              }
+            }}
+          >
+            {REMEMBER_PLAYS_FOR.map((choice) => (
+              <option key={windowValue(choice.value)} value={windowValue(choice.value)}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div class="setting">
+          <button
+            class="btn"
+            type="button"
+            id="randomization-reset"
+            disabled={view.resetBlockedReason !== null}
+            title={view.resetBlockedReason ?? undefined}
+            onClick={() => void randomization.reset()}
+          >
+            Reset now
+          </button>
+          <p class="setting-hint">Forgets this profile's picks and starts a new cycle.</p>
+        </div>
+      </Section>
+      <Section id="randomization-spread" title="Spread">
+        <Checkbox
+          id="randomization-spread-folder"
+          label="Spread by folder"
+          hint="Skips the folders of recent picks."
+          checked={options.spreadByFolder}
+          onChange={(spreadByFolder) => set({ spreadByFolder })}
+        />
+        <Checkbox
+          id="randomization-spread-tags"
+          label="Spread by tags"
+          hint="Files that share tags with recent picks come up less, rarer tags more so."
+          checked={options.spreadByTags}
+          onChange={(spreadByTags) => set({ spreadByTags })}
+        >
+          <TagSpreadFields />
+        </Checkbox>
+      </Section>
+      <Section id="randomization-favor" title="Favor">
+        <OptionList
+          id="randomization-favor"
+          labelledBy="randomization-favor-heading"
+          type="checkbox"
+          choices={FAVOR_CHOICES}
+          isChecked={(option) => options[option]}
+          onChange={(option, checked) => set({ [option]: checked })}
+        />
+      </Section>
+      <p class="setting-hint">Apply saves these options in this profile, and random picks use them from then on.</p>
+    </>
+  );
+}
+
+/** The cycle card's cards, or a message in their place. */
 function CycleCard({ cycle }: { cycle: CycleCardView }) {
   if (cycle.kind === "message") {
     return <StatCardsMessage text={cycle.text} />;
@@ -140,24 +145,22 @@ function CycleCard({ cycle }: { cycle: CycleCardView }) {
   if (cycle.kind === "none") {
     return null;
   }
-  return (
-    <>
-      <StatCards cards={cycle.cards} />
-      <p class="setting-hint">On this device. A server restart starts a new cycle.</p>
-      {cycle.shuffleOff ? <p class="setting-hint">Shuffle is off, so files can repeat.</p> : null}
-    </>
-  );
+  return <StatCards cards={cycle.cards} />;
 }
 
 /**
  * All tags and By category, disabled while Spread by tags is off, and By category's list, shown while it is chosen.
- * By category with no category chosen is flagged, and nothing else is held, since the options apply at once.
+ * By category with no category chosen is flagged and holds Apply.
  */
 function TagSpreadFields() {
-  const { store, randomization } = useApp();
-  const options = store.randomOptions.value;
+  const { store, randomization, valuesTabs } = useApp();
+  const options = store.randomOptionsHeld.value;
   const view = randomization.view.value;
-  const byCategory = useFieldValidation<HTMLInputElement>({ problem: view.byCategoryProblem, flagged: isFlagged(view.byCategoryProblem) });
+  const byCategory = useFieldValidation<HTMLInputElement>({
+    problem: view.byCategoryProblem,
+    flagged: isFlagged(view.byCategoryProblem),
+    reveal: { from: valuesTabs.randomization.fields.reveal, field: BY_CATEGORY_ID, show: () => revealInValues("randomization", BY_CATEGORY_ID) }
+  });
   return (
     <fieldset class="setting-fields setting-sub" id="randomization-tag-fields" disabled={!options.spreadByTags}>
       <div class="choice-stack">
@@ -176,7 +179,7 @@ function TagSpreadFields() {
             <input
               {...byCategory.control}
               type="radio"
-              id="randomization-by-category"
+              id={BY_CATEGORY_ID}
               name="randomization-tag-spread"
               value="byCategory"
               checked={options.tagSpread === "byCategory"}

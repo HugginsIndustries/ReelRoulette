@@ -1,5 +1,5 @@
 import type { JSX, RefObject } from "preact";
-import { useCallback, useRef } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import type { FilterDialogTab, FilterDialogView } from "../filter/filterDialog";
 import { EARLIEST_DAY, LATEST_DAY } from "../filter/filterDateRange";
 import {
@@ -24,21 +24,20 @@ import {
   type FlagFilterChoice,
   type GeneralDraft
 } from "../filter/filterDialogModel";
-import { TAG_MATCH_MODE, type PresetRow } from "../filter/filterStateModel";
+import { TAG_MATCH_MODE } from "../filter/filterStateModel";
+import { UNLOADED_HEADING } from "../presets/presetHeading";
+import { APPLYING_REASON } from "../profiles/profiles";
 import { useApp } from "./appContext";
-import { NameDialog } from "./Dialog";
 import {
-  HeldButton,
   ValidatedField,
   useFieldValidation,
   type ValidatedControlProps
 } from "./FieldValidation";
 import { useMenuSurface } from "./Menu";
+import { EditPresetDialog, heldAction, PresetsSection, PresetTab } from "./PresetTab";
+import { ProfileContents } from "./ProfileContents";
 import { RatingStars } from "./RatingStars";
-import { DragHandle, useReorder, type Reorder } from "./Reorder";
-import { ShowIn } from "./ShowIn";
 import { TagCategory as Category, tagsInUse } from "./TagCategory";
-import { TextTabs } from "./TextTabs";
 
 // The `data-*` attributes keep the markup as it was before the dialog moved to a component; nothing reads them.
 
@@ -73,18 +72,9 @@ function sectionFlagged(view: FilterDialogView | null, section: FilterDialogTab)
   return !!view && fields.some((field) => FILTER_FIELD_SECTION[field] === section && view.flagged[field]);
 }
 
-/**
- * An action's state for its button: disabled, with why when no field says it, held by a field elsewhere, or, for
- * Apply, blocked by presets that would take each other's names or filters.
- */
-function heldAction(view: FilterDialogView | null, action: FilterAction) {
-  const block = view?.actions[action];
-  return {
-    disabled: block?.disabled ?? false,
-    heldReason: block?.heldBy ? filterHeldReason(action, block.heldBy) : null,
-    disabledReason: block?.reason ?? null,
-    blockedReason: block?.blocked ? (block.reason ?? null) : null
-  };
+/** An action's state for its button. */
+function actionState(view: FilterDialogView | null, action: FilterAction) {
+  return heldAction(view?.actions[action], (field) => filterHeldReason(action, field));
 }
 
 /** Before the dialog first opens, the panels keep the page's starting markup, where only General has no style. */
@@ -112,69 +102,42 @@ function showSection(shown: FilterDialogTab | null): void {
 
 /**
  * The Filter tab, which the panel shows and hides. It keeps its sections while hidden, and they are empty until the
- * tab first loads. Edit Preset renders after it rather than inside it, so the dialog's own styles apply and not the
- * Filter tab's.
+ * tab first loads, and while the page doesn't hold the profile's filter, when a message says why it couldn't be read.
  */
 export function FilterDialog() {
-  const { filterDialog } = useApp();
-  const view = filterDialog.view.value;
+  const { filterDialog, store } = useApp();
+  const view = store.profileReady.value ? filterDialog.view.value : null;
   const shown = filterDialog.tab.value;
-  const active = shown ?? "general";
+  const applying = filterDialog.applying.value;
   const [general, tags, presets] = TABS;
-  const apply = heldAction(view, "apply");
   return (
     <>
-      <div id="filter-dialog" class="filter-dialog">
-        <div class="filter-dialog-header">
-          <h2 id="filter-dialog-heading">{view ? view.heading : "Preset: None"}</h2>
-        </div>
-        <TextTabs
-          class="filter-dialog-tabstrip"
-          label="Filter sections"
-          tabClass="filter-tab"
-          tabs={TABS.map(({ tab, label }) => ({ tab, label, problem: sectionFlagged(view, tab) }))}
-          active={active}
-          onShow={(tab) => filterDialog.showTab(tab)}
-        />
-        <div class="filter-dialog-body themed-scrollbar">
+      <PresetTab
+        id="filter-dialog"
+        prefix="filter"
+        heading={view?.heading ?? UNLOADED_HEADING}
+        sections={TABS.map(({ tab, label }) => ({ tab, label, problem: sectionFlagged(view, tab) }))}
+        active={shown ?? "general"}
+        sectionsLabel="Filter sections"
+        onShow={(tab) => filterDialog.showTab(tab)}
+        unsaved={!!view?.unsaved}
+        applying={applying}
+        apply={actionState(view, "apply")}
+        onDiscard={() => filterDialog.discardChanges()}
+        onApply={() => void filterDialog.apply()}
+        footer={
+          <button id="filter-clear-all-btn" class="icon-btn" type="button" title={applying ? APPLYING_REASON : "Clear all filters"} aria-label="Clear all filters" disabled={!view || view.filterIsDefault || applying} onClick={() => filterDialog.clearAll()}><span class="material-symbol-icon">filter_alt_off</span></button>
+        }
+      >
+        <div class="preset-tab-body themed-scrollbar">
+          <ProfileContents />
           <div id="filter-panel-general" class="filter-panel" style={panelStyle(shown, general!)}>{view ? <GeneralPanel view={view} /> : null}</div>
           <div id="filter-panel-tags" class="filter-panel" style={panelStyle(shown, tags!)}>{view ? <TagsPanel view={view} /> : null}</div>
           <div id="filter-panel-presets" class="filter-panel" style={panelStyle(shown, presets!)}>{view ? <PresetsPanel view={view} /> : null}</div>
         </div>
-        <div class="filter-dialog-footer">
-          <button id="filter-clear-all-btn" class="icon-btn" type="button" title="Clear all filters" aria-label="Clear all filters" disabled={!view || view.filterIsDefault} onClick={() => filterDialog.clearAll()}><span class="material-symbol-icon">filter_alt_off</span></button>
-          <button id="filter-discard-btn" class="icon-btn" type="button" title="Discard changes" aria-label="Discard changes" disabled={!view?.unsaved} onClick={() => filterDialog.discardChanges()}><span class="material-symbol-icon">undo</span></button>
-          <HeldButton id="filter-apply-btn" class={view?.unsaved ? "icon-btn has-pending" : "icon-btn"} label="Apply" dot={!!view?.unsaved} {...apply} disabled={!view?.unsaved || apply.disabled} onClick={() => void filterDialog.apply()}><span class="material-symbol-icon">save</span></HeldButton>
-        </div>
-      </div>
-      {view?.presetEdit ? <EditPresetDialog view={view} /> : null}
+      </PresetTab>
+      {view?.presetEdit ? <EditPresetDialog prefix="filter" edit={view.presetEdit} view={view} actions={filterDialog} /> : null}
     </>
-  );
-}
-
-/**
- * Edit Preset: renames a preset and chooses the profiles that show it, or deletes it after asking. It shows while the
- * dialog's preset edit is open.
- */
-function EditPresetDialog({ view }: { view: FilterDialogView }) {
-  const { filterDialog } = useApp();
-  const edit = view.presetEdit;
-  return (
-    <NameDialog
-      title="Edit Preset"
-      label="Preset Name"
-      fieldId="filter-preset-edit-name"
-      saveId="filter-preset-edit-save-btn"
-      value={edit?.name ?? ""}
-      problem={view.presetEditProblem}
-      flagged={view.presetEditFlagged}
-      onInput={(text) => filterDialog.typePresetName(text)}
-      onSave={() => filterDialog.savePresetEdit()}
-      onCancel={() => filterDialog.cancelPresetEdit()}
-      onDelete={() => void filterDialog.deleteEditedPreset()}
-    >
-      {edit ? <ShowIn kind="preset" choice={edit.showIn} onChange={(choice) => filterDialog.choosePresetShowIn(choice)} /> : null}
-    </NameDialog>
   );
 }
 
@@ -579,80 +542,22 @@ function TagChip({ chip }: { chip: FilterTagChip }) {
   );
 }
 
-/** The presets the active profile shows, which Choose Preset offers and Manage Presets lists and reorders. */
 function PresetsPanel({ view }: { view: FilterDialogView }) {
-  const { filterDialog } = useApp();
-  const shown = view.shownPresets;
-  const ids = shown.map((preset) => preset.id);
-  const nameOf = (id: string) => shown.find((preset) => preset.id === id)?.name ?? id;
-  const chosen = view.chosenPreset ?? "";
-  const reorder = useReorder({ keys: ids, nameOf, onMove: (from, to) => filterDialog.movePreset(from, to) });
+  const { filterDialog, filterMenus } = useApp();
   return (
-    <>
-      <div class="filter-section">
-        <h3>Choose Preset</h3>
-        <div class="filter-row choose-preset-row">
-          <select id="filter-dialog-preset-select" class="ctl grow" aria-label="Choose preset" value={chosen} onChange={(event) => filterDialog.choosePreset(event.currentTarget.value)}>
-            <option value="">None</option>
-            {shown.map((preset) => (
-              <option key={preset.id} value={preset.id}>{preset.name}</option>
-            ))}
-          </select>
-          <button type="button" id="filter-load-preset-btn" class="icon-btn" aria-label="Load preset" title="Load preset" disabled={view.loadDisabled} onClick={() => filterDialog.loadPreset()}>
-            <span class="material-symbol-icon">sync</span>
-          </button>
-          <HeldButton id="filter-update-preset-btn" class="icon-btn" label={view.chosenPreset ? "Update preset" : "Update default filter"} heldDot {...heldAction(view, "updatePreset")} onClick={() => filterDialog.updatePreset()}>
-            <span class="material-symbol-icon">save</span>
-          </HeldButton>
-        </div>
-      </div>
-      <div class="filter-section">
-        <h3>Create New Preset From Current Filter</h3>
-        <div class="filter-row">
-          <ValidatedField class="new-preset-field" problem={view.problems.newPresetName} flagged={view.flagged.newPresetName} reveal={{ from: filterDialog.reveal, field: "newPresetName", show: () => showSection(filterDialog.tab.peek()) }}>
-            {(control) => (
-              <input {...control} type="text" id="filter-new-preset-name" class="ctl" aria-label="New preset name" placeholder="Enter preset name" autocomplete="off" value={view.newPresetName} onInput={(event) => filterDialog.typeNewPresetName(event.currentTarget.value)} />
-            )}
-          </ValidatedField>
-          <HeldButton id="filter-add-preset-btn" class="icon-btn" label="Add preset" heldDot {...heldAction(view, "addPreset")} onClick={() => void filterDialog.addPreset()}>
-            <span class="material-symbol-icon">add</span>
-          </HeldButton>
-        </div>
-      </div>
-      <div class="filter-section filter-section-manage">
-        <h3>Manage Presets</h3>
-        <div class="filter-preset-list themed-scrollbar">
-          {shown.length > 0 ? (
-            shown.map((preset, index) => <PresetListRow key={preset.id} preset={preset} index={index} reorder={reorder} />)
-          ) : (
-            <span class="filter-hint">No presets</span>
-          )}
-        </div>
-      </div>
-    </>
-  );
-}
-
-/**
- * A preset in Manage Presets: its drag handle and name, and a menu that applies, loads, updates, edits, or deletes the
- * preset, where Edit Preset opens.
- */
-function PresetListRow({ preset, index, reorder }: { preset: PresetRow; index: number; reorder: Reorder }) {
-  const { filterMenus } = useApp();
-  const element = useRef<HTMLDivElement | null>(null);
-  const rowRef = reorder.row(preset.id);
-  const ref = useCallback(
-    (row: HTMLDivElement | null) => {
-      element.current = row;
-      rowRef(row);
-    },
-    [rowRef]
-  );
-  useMenuSurface(element, () => filterMenus.presetGroups(preset.id));
-  return (
-    <div ref={ref} class={reorder.dragging === preset.id ? "filter-preset-row menu-surface is-dragging" : "filter-preset-row menu-surface"} data-preset-idx={String(index)}>
-      <DragHandle control={reorder.handle(preset.id)} />
-      <span class="filter-preset-name">{preset.name}</span>
-    </div>
+    <PresetsSection
+      id="filter-dialog"
+      prefix="filter"
+      presets={view}
+      holds="Filter"
+      applying={filterDialog.applying.value}
+      loadDisabled={view.loadDisabled}
+      update={actionState(view, "updatePreset")}
+      add={actionState(view, "addPreset")}
+      nameProblem={view.problems.newPresetName}
+      nameFlagged={view.flagged.newPresetName}
+      actions={filterDialog}
+      menu={(id) => filterMenus.presetGroups(id)}
+    />
   );
 }

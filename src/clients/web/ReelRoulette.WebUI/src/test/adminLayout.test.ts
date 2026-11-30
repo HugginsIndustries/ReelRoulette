@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { ADMIN_CARD_ORDER, ADMIN_LAYOUT_KEY, createAdminLayout, RESET_LAYOUT_MESSAGE } from "../admin/adminLayout";
-import { createSettings } from "../settings/settings";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 
@@ -59,12 +58,5 @@ describe("admin layout", () => {
     const { layout } = setup({ columns: [["server", "web", "control", "refresh", "transfer", "backups", "sources", "duplicates", "testing"]] }, false);
     await layout.reset();
     expect(layout.columns.value).toEqual([["server", "web", "control", "refresh", "transfer", "backups", "sources", "duplicates", "testing"]]);
-  });
-
-  it("goes with Reset this device's settings", async () => {
-    const { device, dialogs } = setup({ columns: [["web"], ["server", "control", "testing"]] });
-    const settings = createSettings({ device, dialogs, reloadPage: () => {} });
-    await settings.resetDevice();
-    expect(createAdminLayout({ device, dialogs }).columns.value).toBeNull();
   });
 });

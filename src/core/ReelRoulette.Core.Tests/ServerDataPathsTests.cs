@@ -97,6 +97,7 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
             provider.GetRequiredService<ServerStateService>();
             var settings = provider.GetRequiredService<CoreSettingsService>();
             provider.GetRequiredService<LibraryPlaybackService>();
+            provider.GetRequiredService<LibraryPresetService>();
             provider.GetRequiredService<RefreshPipelineService>();
             var operations = provider.GetRequiredService<LibraryOperationsService>();
             var logs = provider.GetRequiredService<ServerLogService>();

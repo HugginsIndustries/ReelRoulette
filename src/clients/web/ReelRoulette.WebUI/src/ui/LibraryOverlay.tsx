@@ -219,9 +219,9 @@ function LineParts({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** One line naming the applied filters, shown while a filter applies. It opens the Filter tab. */
+/** One line naming the applied filters, shown while one the profile keeps applies. It opens the Filter tab. */
 function FilterSummary({ collapsed }: { collapsed: boolean }) {
-  const { library } = useApp();
+  const { library, store } = useApp();
   const parts = library.filterSummary.value;
   return (
     <button
@@ -229,7 +229,7 @@ function FilterSummary({ collapsed }: { collapsed: boolean }) {
       class={collapsed ? "library-line is-collapsed" : "library-line"}
       type="button"
       title="Open the Filter tab"
-      hidden={parts.length === 0}
+      hidden={parts.length === 0 || !store.profileReady.value}
       onClick={() => void library.openFilterTab()}
     >
       <LineParts label={FILTER_SUMMARY_LABEL} text={parts.join(FILTER_SUMMARY_SEPARATOR)} />
@@ -237,9 +237,15 @@ function FilterSummary({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-/** One line naming the random pick options, always shown, in the Filters line's style. It opens the Randomization tab. */
+/**
+ * One line naming the random pick options, shown once the page holds the profile's, in the Filters line's style. It
+ * opens the Randomization tab.
+ */
 function RandomLine({ collapsed }: { collapsed: boolean }) {
-  const { library } = useApp();
+  const { library, store } = useApp();
+  if (!store.profileReady.value) {
+    return null;
+  }
   return (
     <button
       id="library-random-line"

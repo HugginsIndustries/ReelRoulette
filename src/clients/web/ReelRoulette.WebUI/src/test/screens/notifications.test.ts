@@ -2,7 +2,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { render } from "preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { POPUP_SETTINGS_KEY, SHOW_SECONDS_KEY, type NotifyRequest, type PopupSettings } from "../../notifications/notifications";
+import { POPUP_SETTINGS_KEY, type NotifyRequest, type PopupSettings } from "../../notifications/notifications";
+import { SHOW_SECONDS_KEY } from "../../settings/settings";
 import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import type { AppServices } from "../../state/appServices";
 import { RECONNECTING_DETAIL } from "../../state/lastingStates";
@@ -16,9 +17,9 @@ import {
   dialogWith,
   fingerPress,
   json,
+  keepSetting,
   menuItemIn,
   menuLabels,
-  mountPage,
   pageReady,
   pressKey,
   randomAnswer,
@@ -46,9 +47,9 @@ const VIDEO_ITEM = {
   isBlacklisted: false
 };
 
-/** Keeps popup settings on this device, as the Settings tab does, before the page reads them. */
+/** Keeps popup settings in the profile, as the Settings tab's Apply does, before the page reads them. */
 function keepSettings(settings: Partial<Omit<PopupSettings, "kinds">> & { kinds?: Partial<PopupSettings["kinds"]> }): void {
-  localStorage.setItem(`rr_device.${POPUP_SETTINGS_KEY}`, JSON.stringify(settings));
+  keepSetting(POPUP_SETTINGS_KEY, settings);
 }
 
 function useFakeClock(): void {
@@ -537,7 +538,7 @@ describe("the bell", () => {
 
   it("keeps the player's controls shown while the list is open, with Hide player controls on On click/tap", async () => {
     // On click/tap, so a click on the player hides them.
-    localStorage.setItem(`rr_device.${HIDE_CONTROLS_KEY}`, JSON.stringify("click"));
+    keepSetting(HIDE_CONTROLS_KEY, "click");
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     server.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
@@ -676,7 +677,7 @@ describe("the list", () => {
   it("adds seconds to today's and another day's times with Show seconds on", async () => {
     useFakeClock();
     vi.setSystemTime(new Date(2026, 9, 13, 23, 58, 30));
-    localStorage.setItem(`rr_device.${SHOW_SECONDS_KEY}`, "true");
+    keepSetting(SHOW_SECONDS_KEY, true);
     keepSettings({ popups: false });
     const services = await mountWithServices();
     await notify(services, { kind: "actions", text: "Filters applied." });

@@ -10,6 +10,9 @@ namespace ReelRoulette.Server.Services;
 /// </summary>
 public sealed class LibraryCatalogHost
 {
+    /// <summary>The reason for a write the catalog didn't take, as when another write holds it past its busy timeout.</summary>
+    internal const string WriteFailed = "The server couldn't write to the library.";
+
     /// <summary>The catalog and its state, replaced together, so a reader never sees one without the other.</summary>
     private sealed record State(LibraryCatalogSession? Session, LibraryCatalogOpenStatus Status, string? UnavailableMessage, string? UnavailableDetail);
 

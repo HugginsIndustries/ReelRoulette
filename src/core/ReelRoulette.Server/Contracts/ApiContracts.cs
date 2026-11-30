@@ -25,8 +25,17 @@ public sealed class VersionResponse
 public sealed class PresetResponse
 {
     public string Id { get; set; } = string.Empty;
+
+    /// <summary><c>filter</c>, <c>settings</c>, or <c>randomization</c>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>A filter preset's filter, or null for another kind's.</summary>
     public JsonElement? FilterState { get; set; }
+
+    /// <summary>A settings or randomization preset's values, or null for a filter preset.</summary>
+    public JsonElement? Values { get; set; }
 }
 
 /// <summary>A profile: a named view of the library that shows every source, following newly added ones, or a chosen list.</summary>
@@ -208,17 +217,16 @@ public sealed class RandomRequest
 {
     public string PresetId { get; set; } = string.Empty;
     public JsonElement? FilterState { get; set; }
-
-    /// <summary>The device whose random-pick memory the request uses. Requests without one share a memory.</summary>
-    public string? ClientId { get; set; }
-
     public bool IncludeVideos { get; set; } = true;
     public bool IncludePhotos { get; set; } = true;
 
     /// <summary>The options the pick combines, or null for every option's default.</summary>
     public RandomPickOptionsRequest? Options { get; set; }
 
-    /// <summary>The device's active profile, whose sources the request keeps to, or null for the default profile.</summary>
+    /// <summary>
+    /// The device's active profile, whose sources the request keeps to and whose shuffle cycle it uses, or null for the
+    /// default profile.
+    /// </summary>
     public string? ProfileId { get; set; }
 }
 
@@ -254,7 +262,7 @@ public sealed class RandomPickResponse
     public RandomPickCycleResponse Cycle { get; set; } = new();
 }
 
-/// <summary>A device's Shuffle cycle: the eligible items picked within the window, the eligible items, and those left.</summary>
+/// <summary>A profile's Shuffle cycle: the eligible items picked within the window, the eligible items, and those left.</summary>
 public sealed class RandomPickCycleResponse
 {
     public int Picked { get; set; }
@@ -264,8 +272,8 @@ public sealed class RandomPickCycleResponse
 
 public sealed class RandomResetRequest
 {
-    /// <summary>The device whose Shuffle memory to clear.</summary>
-    public string? ClientId { get; set; }
+    /// <summary>The device's active profile, whose shuffle cycle starts over, or null for the default profile.</summary>
+    public string? ProfileId { get; set; }
 }
 
 /// <summary>An item to play, as the play route and a random pick give it, with a media token for its file.</summary>
@@ -331,7 +339,7 @@ public sealed class PlayItemRequest
 
     /// <summary>
     /// Whether the play counts, recording it and publishing <c>playbackRecorded</c>. False gets a fresh media URL for an
-    /// item already playing, or plays an item without counting while the device's Don't record plays is on.
+    /// item already playing, or plays an item without counting while Don't record plays is on.
     /// </summary>
     public bool RecordPlayback { get; set; } = true;
 }
@@ -426,8 +434,16 @@ public sealed class PairRequest
 
 public sealed class AddPresetRequest
 {
+    /// <summary><c>filter</c>, <c>settings</c>, or <c>randomization</c>.</summary>
+    public string? Kind { get; set; }
+
     public string? Name { get; set; }
+
+    /// <summary>A filter preset's filter, read for that kind alone.</summary>
     public JsonElement? FilterState { get; set; }
+
+    /// <summary>A settings or randomization preset's values, read for those kinds alone.</summary>
+    public JsonElement? Values { get; set; }
 
     /// <summary>For "Only this profile": the profile that shows the new preset, with the default one. Null shows it in every profile.</summary>
     public string? OnlyProfileId { get; set; }
@@ -435,11 +451,17 @@ public sealed class AddPresetRequest
     public string? ClientId { get; set; }
 }
 
-public sealed class UpdatePresetFilterRequest
+public sealed class UpdatePresetRequest
 {
+    /// <summary>A filter preset's new filter, read for that kind alone.</summary>
     public JsonElement? FilterState { get; set; }
 
-    /// <summary>The profile the update is made in: the preset keeps its stored conditions on what the profile hides.</summary>
+    /// <summary>A settings or randomization preset's new values, read for those kinds alone.</summary>
+    public JsonElement? Values { get; set; }
+
+    /// <summary>
+    /// The profile a filter preset's update is made in: the preset keeps its stored conditions on what the profile hides.
+    /// </summary>
     public string? ProfileId { get; set; }
 
     public string? ClientId { get; set; }
@@ -453,7 +475,10 @@ public sealed class RenamePresetRequest
 
 public sealed class ReorderPresetsRequest
 {
-    /// <summary>Every preset's id, once each, in the new order.</summary>
+    /// <summary><c>filter</c>, <c>settings</c>, or <c>randomization</c>.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>The id of every preset of the kind, once each, in the new order.</summary>
     public List<string>? PresetIds { get; set; }
     public string? ClientId { get; set; }
 }
@@ -537,6 +562,78 @@ public sealed class SetVisibilityRequest
 public sealed class DeleteProfileRequest
 {
     public string? ClientId { get; set; }
+}
+
+/// <summary>What a profile keeps for the devices that use it.</summary>
+public sealed class ProfileStateResponse
+{
+    public ProfileValuesResponse Settings { get; set; } = new();
+    public ProfileValuesResponse Randomization { get; set; } = new();
+
+    /// <summary>The profile's current filter, or null for its default filter.</summary>
+    public ProfileFilter? Filter { get; set; }
+}
+
+/// <summary>A profile's settings or randomization options.</summary>
+public sealed class ProfileValuesResponse
+{
+    /// <summary>The preset the values came from, or null for Default. It may be gone.</summary>
+    public string? PresetId { get; set; }
+
+    /// <summary>The values by the WebUI's names, where a missing one is at its default.</summary>
+    public JsonElement Values { get; set; }
+
+    /// <summary>
+    /// Whether the values are still exactly what the preset holds now, or for Default, none, so an update of the preset
+    /// changes them too.
+    /// </summary>
+    public bool Unchanged { get; set; }
+}
+
+/// <summary>A profile's current filter.</summary>
+public sealed class ProfileFilter
+{
+    public JsonElement? FilterState { get; set; }
+
+    /// <summary>The preset the filter came from, or null for none.</summary>
+    public string? PresetId { get; set; }
+
+    /// <summary>
+    /// Whether the filter was the preset's own, unchanged, when it was saved, so an update of the preset changes it too.
+    /// </summary>
+    public bool Unchanged { get; set; }
+}
+
+/// <summary>
+/// Changes some of a profile's settings or randomization options, keeping the rest, or replaces every one, as after a
+/// page loads a preset.
+/// </summary>
+public sealed class SaveProfileValuesRequest
+{
+    /// <summary><c>settings</c> or <c>randomization</c>.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>
+    /// The changed values, where one that is an object changes only what it names within the stored one, or with
+    /// <see cref="ReplacesAll"/>, every value, where a missing one is at its default.
+    /// </summary>
+    public JsonElement? Values { get; set; }
+
+    /// <summary>Whether <see cref="Values"/> replace every stored value, in place of changing only the ones named.</summary>
+    public bool ReplacesAll { get; set; }
+
+    /// <summary>
+    /// With <see cref="ReplacesAll"/>, the preset the values came from, which the profile remembers, or null for
+    /// Default. Otherwise the profile keeps the one it remembers.
+    /// </summary>
+    public string? PresetId { get; set; }
+}
+
+/// <summary>Saves a profile's current filter.</summary>
+public sealed class SaveProfileFilterRequest
+{
+    /// <summary>The filter, or null for the profile's default filter, as it is whenever a page reads it.</summary>
+    public ProfileFilter? Filter { get; set; }
 }
 
 public sealed class TagCategorySnapshot
@@ -1070,6 +1167,17 @@ public sealed class PresetCatalogChangedPayload
 
     /// <summary>The client whose request changed the presets, so it can tell its own change from another device's.</summary>
     public string? ClientId { get; set; }
+}
+
+/// <summary>
+/// A profile's shuffle cycle changed, by a pick or a reset. It has no cycle numbers, since they depend on each page's own
+/// filter and options, so a page on the profile reads its own again.
+/// </summary>
+public sealed class RandomCycleChangedPayload
+{
+    public const string EventType = "randomCycleChanged";
+
+    public string ProfileId { get; set; } = string.Empty;
 }
 
 public sealed class ProfilesChangedPayload

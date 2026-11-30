@@ -14,13 +14,13 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>ReelRoulette</title>
     <script>
-      // Applies the theme kept on this device while the page loads, before it paints and before an installed iOS app
-      // reads its status bar style. It matches src/settings/theme.ts, which a test checks; without a kept theme or
-      // with one it can't read, it follows the system, as System does.
+      // Applies the startup theme, this device's copy of the profile's theme, while the page loads, before it paints and
+      // before an installed iOS app reads its status bar style. It matches src/settings/theme.ts, which a test checks;
+      // without a copy or with one it can't read, it follows the system, as System does.
       (function () {
         var choice = "system";
         try {
-          var kept = JSON.parse(localStorage.getItem("rr_device.appearance.theme"));
+          var kept = JSON.parse(localStorage.getItem("rr_device.startup.theme"));
           if (kept === "system" || kept === "dark" || kept === "light") choice = kept;
         } catch (e) {}
         var dark = choice === "system" ? !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches : choice === "dark";

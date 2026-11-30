@@ -7,12 +7,12 @@
 <link rel="icon" href="@LOGO_ICON@" type="image/svg+xml">
 <title>ReelRoulette Recovery</title>
 <script>
-  // Applies the theme kept on this device, as the WebUI's index.html does, before the page paints: this page shares
-  // its origin, so it reads the same setting. Without one it follows the system.
+  // Applies the startup theme, this device's copy of the profile's theme, as the WebUI's index.html does, before the
+  // page paints: this page shares its origin, so it reads the same copy. Without one it follows the system.
   (function () {
     var choice = "system";
     try {
-      var kept = JSON.parse(localStorage.getItem("rr_device.appearance.theme"));
+      var kept = JSON.parse(localStorage.getItem("rr_device.startup.theme"));
       if (kept === "system" || kept === "dark" || kept === "light") choice = kept;
     } catch (e) {}
     var dark = choice === "system" ? !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches : choice === "dark";

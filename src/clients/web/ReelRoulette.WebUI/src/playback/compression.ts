@@ -1,8 +1,9 @@
-import { computed, signal, type ReadonlySignal } from "@preact/signals";
-import { isBoolean, isRecord, type DeviceStore } from "../state/deviceStore";
+import { computed, type ReadonlySignal } from "@preact/signals";
+import { isRecord } from "../state/deviceStore";
+import { readBoolean, type ProfileValues } from "../state/profileValues";
 import { dbToGain } from "./loudnessNormalization";
 
-/** The per-device store's keys for Compression and its settings. */
+/** The names the profile keeps Compression and its settings under. */
 export const COMPRESSION_KEY = "audio.compression";
 export const COMPRESSION_SETTINGS_KEY = "audio.compressionSettings";
 
@@ -106,9 +107,9 @@ function inRange(value: unknown, key: keyof CompressorValues): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= range.min && value <= range.max;
 }
 
-/** Compression's settings as this device kept them, each one missing or outside its range read as its default. */
-export function readCompressionSettings(device: DeviceStore): CompressionSettings {
-  const saved = device.read<Record<string, unknown> | null>(COMPRESSION_SETTINGS_KEY, null, isRecord) ?? {};
+/** Compression's settings as the profile keeps them, each one missing or outside its range read as its default. */
+export function readCompressionSettings(kept: unknown): CompressionSettings {
+  const saved = isRecord(kept) ? kept : {};
   const strength = COMPRESSION_STRENGTHS.includes(saved.strength as CompressionStrength) ? (saved.strength as CompressionStrength) : DEFAULT_COMPRESSION_SETTINGS.strength;
   const custom = { ...DEFAULT_COMPRESSION_SETTINGS.custom };
   const savedCustom = isRecord(saved.custom) ? saved.custom : {};
@@ -127,7 +128,7 @@ export interface CompressorSetting {
 }
 
 /**
- * Compression, off by default and kept on this device with its settings, which evens out loudness within a video. The
+ * Compression, off by default and kept in the profile with its settings, which evens out loudness within a video. The
  * audio stage applies it, which Enhanced audio's gain stage needs.
  */
 export interface Compression {
@@ -143,32 +144,23 @@ export interface Compression {
   readonly compressor: ReadonlySignal<CompressorSetting>;
 }
 
-export function createCompression(options: { device: DeviceStore }): Compression {
-  const { device } = options;
-  const enabled = signal(device.read(COMPRESSION_KEY, false, isBoolean));
-  const settings = signal(readCompressionSettings(device));
-
-  function keep(next: CompressionSettings): void {
-    settings.value = next;
-    device.write(COMPRESSION_SETTINGS_KEY, next);
-  }
+export function createCompression(options: { values: Pick<ProfileValues, "setting"> }): Compression {
+  const { value: enabled, set: setEnabled } = options.values.setting(COMPRESSION_KEY, readBoolean(false));
+  const { value: settings, set: setSettings } = options.values.setting(COMPRESSION_SETTINGS_KEY, readCompressionSettings);
 
   return {
     enabled,
-    setEnabled(on) {
-      enabled.value = on;
-      device.write(COMPRESSION_KEY, on);
-    },
+    setEnabled,
     settings,
     setStrength(strength) {
-      keep({ ...settings.peek(), strength });
+      setSettings({ ...settings.peek(), strength });
     },
     updateCustom(changes) {
       const current = settings.peek();
-      keep({ ...current, custom: { ...current.custom, ...changes } });
+      setSettings({ ...current, custom: { ...current.custom, ...changes } });
     },
     resetCustom() {
-      keep({ ...settings.peek(), custom: { ...COMPRESSION_PRESETS.medium } });
+      setSettings({ ...settings.peek(), custom: { ...COMPRESSION_PRESETS.medium } });
     },
     compressor: computed(() => {
       const { strength, custom } = settings.value;

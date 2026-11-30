@@ -9,17 +9,15 @@ namespace ReelRoulette.Server.Services;
 
 public sealed class LibraryPlaybackService
 {
-    /// <summary>The memory key of requests that name no device.</summary>
-    private const string SharedDeviceKey = "";
-
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerMediaTokenStore _tokenStore;
     private readonly ILogger<LibraryPlaybackService> _logger;
     private readonly ServerLogService? _serverLog;
     private readonly Random _random;
     private readonly TimeProvider _time;
+
+    /// <summary>Held while a pick reads a profile's picks and saves its own, so each pick sees the one before it.</summary>
     private readonly object _randomizationLock = new();
-    private readonly Dictionary<string, RandomPickMemory> _deviceRandomPickMemories = new(StringComparer.OrdinalIgnoreCase);
 
     public LibraryPlaybackService(
         ServerMediaTokenStore tokenStore,
@@ -37,35 +35,10 @@ public sealed class LibraryPlaybackService
         _time = time ?? TimeProvider.System;
     }
 
-    /// <summary>How many devices have a random-pick memory.</summary>
-    internal int RandomPickDeviceCount
-    {
-        get
-        {
-            lock (_randomizationLock)
-            {
-                return _deviceRandomPickMemories.Count;
-            }
-        }
-    }
-
-    public IReadOnlyList<PresetResponse> GetPresets(IReadOnlyList<StoredPreset> presets)
-    {
-        return (presets ?? [])
-            .Where(p => !string.IsNullOrWhiteSpace(p.Name))
-            .GroupBy(p => p.Name.Trim(), StringComparer.OrdinalIgnoreCase)
-            .Select(group =>
-            {
-                var preset = group.First();
-                return ApiContractMapper.MapPreset(preset.Id, preset.Name.Trim(), filterState: preset.FilterState);
-            })
-            .ToList();
-    }
-
     /// <summary>
-    /// Picks one of the eligible items, as <paramref name="profile"/> shows the library (null for everything), with the
-    /// request's options and remembers it for the request's device. On success the response holds the item, or null
-    /// when nothing is eligible, and the cycle numbers after the pick.
+    /// Picks one of the eligible items, as <paramref name="profile"/> shows the library (null for everything, as the
+    /// default profile), with the request's options, and saves the pick in the profile's random picks. On success the
+    /// response holds the item, or null when nothing is eligible, and the cycle numbers after the pick.
     /// </summary>
     public bool TrySelectRandom(
         RandomRequest request,
@@ -94,36 +67,26 @@ public sealed class LibraryPlaybackService
             return true;
         }
 
-        var key = DeviceKey(request.ClientId);
+        var profileId = ProfileIdOf(profile);
         RandomPickResult picked;
-        int dropped;
+        CatalogPlaybackItem? selected;
         lock (_randomizationLock)
         {
-            if (!_deviceRandomPickMemories.TryGetValue(key, out var memory))
-            {
-                memory = new RandomPickMemory();
-                _deviceRandomPickMemories[key] = memory;
-            }
-
-            var now = _time.GetUtcNow().UtcDateTime;
+            var memory = _catalog.Session.ReadRandomPicks(profileId);
 
             // The engine picks nothing only from an empty eligible set, which returned above.
-            picked = RandomSelectionEngineCore.SelectItem(memory, eligible, options, now, _random)!;
-            dropped = DropDevicesPastWindow(now);
-        }
+            picked = RandomSelectionEngineCore.SelectItem(memory, eligible, options, _time.GetUtcNow().UtcDateTime, _random)!;
 
-        if (dropped > 0)
-        {
-            _serverLog?.Append("info", $"Random pick memory dropped devices={dropped}.");
-        }
+            // A refresh can remove the picked item after the eligible query read it, and its pick is then not saved.
+            selected = _catalog.Session.ReadPlaybackItem(picked.Item.Id);
+            if (selected == null || string.IsNullOrWhiteSpace(selected.FullPath))
+            {
+                error = "The picked file is no longer in the library.";
+                statusCode = StatusCodes.Status404NotFound;
+                return false;
+            }
 
-        // A refresh can remove the picked item after the eligible query read it.
-        var selected = _catalog.Session.ReadPlaybackItem(picked.Item.Id);
-        if (selected == null || string.IsNullOrWhiteSpace(selected.FullPath))
-        {
-            error = "The picked file is no longer in the library.";
-            statusCode = StatusCodes.Status404NotFound;
-            return false;
+            SavePick(profileId, picked.Change);
         }
 
         response = new RandomPickResponse
@@ -136,8 +99,7 @@ public sealed class LibraryPlaybackService
     }
 
     /// <summary>
-    /// The cycle numbers a pick with the same request and profile would start from, for the request's device.
-    /// Changes nothing, and a device without a memory has picked nothing.
+    /// The cycle numbers a pick with the same request and profile would start from. Changes nothing.
     /// </summary>
     public bool TryGetRandomCycle(
         RandomRequest request,
@@ -154,44 +116,53 @@ public sealed class LibraryPlaybackService
             return false;
         }
 
-        eligible ??= [];
-        RandomPickCycle cycle;
-        lock (_randomizationLock)
-        {
-            cycle = _deviceRandomPickMemories.TryGetValue(DeviceKey(request.ClientId), out var memory)
-                ? RandomSelectionEngineCore.GetCycle(memory, eligible, options, _time.GetUtcNow().UtcDateTime)
-                : new RandomPickCycle(0, eligible.Count);
-        }
-
-        response = ApiContractMapper.MapRandomPickCycle(cycle);
+        var memory = _catalog.Session.ReadRandomPicks(ProfileIdOf(profile));
+        response = ApiContractMapper.MapRandomPickCycle(
+            RandomSelectionEngineCore.GetCycle(memory, eligible ?? [], options, _time.GetUtcNow().UtcDateTime));
         return true;
     }
 
     /// <summary>
-    /// Forgets every device's random pick memory, after an import replaced the catalog, whose items the memories name by
-    /// id.
+    /// Starts the profile's shuffle cycle over, as <paramref name="profile"/> names it (null for the default profile),
+    /// and keeps the last picks Spread looks at. False, with a <c>last.log</c> warning, for a write the catalog doesn't
+    /// take.
     /// </summary>
-    internal void ForgetPicks()
+    public bool TryResetRandom(LibraryProfileView? profile = null)
     {
-        lock (_randomizationLock)
+        try
         {
-            _deviceRandomPickMemories.Clear();
-        }
-    }
-
-    /// <summary>Clears the device's Shuffle memory and its last pick. A device without a memory has nothing to clear.</summary>
-    public void ResetRandom(string? clientId)
-    {
-        lock (_randomizationLock)
-        {
-            if (_deviceRandomPickMemories.TryGetValue(DeviceKey(clientId), out var memory))
+            lock (_randomizationLock)
             {
-                RandomSelectionEngineCore.Reset(memory);
+                _catalog.Session.ResetRandomPicks(ProfileIdOf(profile));
             }
         }
+        catch (Exception ex)
+        {
+            _serverLog?.Append("warn", $"Random picks were not reset: {ex.Message}");
+            return false;
+        }
 
-        _serverLog?.Append("info", "Random pick memory reset.");
+        _serverLog?.Append("info", "Random picks reset.");
+        return true;
     }
+
+    /// <summary>
+    /// Saves a pick in the profile's random picks. One the catalog doesn't take, as when another write holds it past its
+    /// busy timeout, still plays but isn't remembered, and <c>last.log</c> gets a warning.
+    /// </summary>
+    private void SavePick(string profileId, RandomPickChange change)
+    {
+        try
+        {
+            _catalog.Session.SaveRandomPick(profileId, change);
+        }
+        catch (Exception ex)
+        {
+            _serverLog?.Append("warn", $"Random pick was not saved: {ex.Message}");
+        }
+    }
+
+    private static string ProfileIdOf(LibraryProfileView? profile) => (profile ?? LibraryProfileView.Everything).ProfileId;
 
     /// <summary>
     /// The pick options a request's options stand for. A missing option, an unknown window, and an unknown tag spread
@@ -236,32 +207,6 @@ public sealed class LibraryPlaybackService
         return string.Equals(value, "byCategory", StringComparison.OrdinalIgnoreCase)
             ? TagSpreadValue.ByCategory
             : TagSpreadValue.Off;
-    }
-
-    /// <summary>A device's memory key: its trimmed client id, or the shared key for a request that names none.</summary>
-    private static string DeviceKey(string? clientId)
-    {
-        return string.IsNullOrWhiteSpace(clientId) ? SharedDeviceKey : clientId.Trim();
-    }
-
-    /// <summary>Drops the memory of every device whose last pick has passed its window. Runs under the lock.</summary>
-    private int DropDevicesPastWindow(DateTime nowUtc)
-    {
-        List<string>? past = null;
-        foreach (var (key, memory) in _deviceRandomPickMemories)
-        {
-            if (memory.IsPastWindow(nowUtc))
-            {
-                (past ??= []).Add(key);
-            }
-        }
-
-        foreach (var key in past ?? [])
-        {
-            _deviceRandomPickMemories.Remove(key);
-        }
-
-        return past?.Count ?? 0;
     }
 
     /// <summary>
@@ -478,7 +423,7 @@ public sealed class LibraryPlaybackService
         return _tokenStore.TryResolve(token, out fullPath);
     }
 
-    /// <summary>The preset whose id is <paramref name="presetId"/>, exactly. A preset's name finds nothing.</summary>
+    /// <summary>The filter preset whose id is <paramref name="presetId"/>, exactly. A preset's name finds nothing.</summary>
     private static StoredPreset? ResolvePreset(IReadOnlyList<StoredPreset> presets, string presetId)
     {
         if (string.IsNullOrWhiteSpace(presetId))
@@ -523,9 +468,9 @@ public sealed class LibraryPlaybackService
             }
 
             if (preset != null &&
-                preset.FilterState.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
+                preset.Content.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
             {
-                element = preset.FilterState;
+                element = preset.Content;
             }
         }
 

@@ -10,11 +10,15 @@ export const THEME_CHOICES: readonly ThemeChoice[] = ["system", "dark", "light"]
 
 export const DEFAULT_THEME_CHOICE: ThemeChoice = "system";
 
-/**
- * The per-device store's key for the theme. `index.html`'s boot script reads it too, as `rr_device.appearance.theme`,
- * to apply the theme while the page loads.
- */
+/** The name the profile keeps the theme under. */
 export const THEME_KEY = "appearance.theme";
+
+/**
+ * The per-device store's key for the startup theme, the device's copy of the theme chosen in the profile it last
+ * showed, for what paints before the profile's settings can load. `index.html`'s boot script and the server's recovery
+ * page read it, as `rr_device.startup.theme`.
+ */
+export const STARTUP_THEME_KEY = "startup.theme";
 
 /**
  * What each theme gives the browser and an installed app: `theme-color`, the page's background, for the browser's and

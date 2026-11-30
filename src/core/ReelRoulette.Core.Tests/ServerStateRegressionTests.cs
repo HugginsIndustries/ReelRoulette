@@ -12,7 +12,7 @@ public sealed class ServerStateRegressionTests
     {
         var service = new ServerStateService();
 
-        for (var i = 0; i < 300; i++)
+        for (var i = 0; i < ServerStateService.EventHistoryCapacity + 2; i++)
         {
             service.PublishExternal("itemStateChanged", new ItemStateChangedPayload
             {
@@ -180,52 +180,5 @@ public sealed class ServerStateRegressionTests
         Assert.Equal(2, replay.Events.Count);
         Assert.Equal("itemTagsChanged", replay.Events[0].EventType);
         Assert.Equal("tagCatalogChanged", replay.Events[1].EventType);
-    }
-
-    [Fact]
-    public void RenameTagInPresetCatalogOnly_ShouldRenameSelectedAndExcludedTags()
-    {
-        var appDataPath = Path.Combine(Path.GetTempPath(), "reelroulette-server-state-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(appDataPath);
-        try
-        {
-            var service = new ServerStateService(catalog: CatalogOpen.Host(appDataPath));
-            var created = service.CreatePreset(
-                "Tag test",
-                System.Text.Json.JsonSerializer.SerializeToElement(new
-                {
-                    selectedTags = new[] { "TagA" },
-                    excludedTags = new[] { "TagA" }
-                }),
-                null);
-            Assert.Equal(PresetWriteStatus.Done, created.Status);
-
-            Assert.True(service.RenameTagInPresetCatalogOnly("TagA", "TagB"));
-            var presets = service.GetPresetCatalogSnapshot();
-            var preset = Assert.Single(presets);
-            var raw = preset.FilterState.GetRawText();
-            Assert.Contains("TagB", raw, StringComparison.Ordinal);
-            Assert.DoesNotContain("TagA", raw, StringComparison.Ordinal);
-
-            var reloaded = new ServerStateService(catalog: CatalogOpen.Host(appDataPath));
-            var reloadedPreset = Assert.Single(reloaded.GetPresetCatalogSnapshot());
-            Assert.Contains("TagB", reloadedPreset.FilterState.GetRawText(), StringComparison.Ordinal);
-            Assert.True(reloaded.RemoveTagFromPresetCatalogOnly("TagB"));
-            var afterDelete = new ServerStateService(catalog: CatalogOpen.Host(appDataPath));
-            Assert.DoesNotContain("TagB", Assert.Single(afterDelete.GetPresetCatalogSnapshot()).FilterState.GetRawText(), StringComparison.Ordinal);
-
-            var coreSettings = new CoreSettingsService(
-                new ServerRuntimeOptions(),
-                appDataPath);
-            coreSettings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest { AutoRefreshEnabled = false, AutoRefreshIntervalMinutes = 15 });
-            Assert.True(File.Exists(Path.Combine(appDataPath, "core-settings.json")));
-        }
-        finally
-        {
-            if (Directory.Exists(appDataPath))
-            {
-                Directory.Delete(appDataPath, recursive: true);
-            }
-        }
     }
 }

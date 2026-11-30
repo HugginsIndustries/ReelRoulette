@@ -2,8 +2,7 @@ import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 
 export type PanelTab = "library" | "tags" | "stats" | "filter" | "randomization" | "settings";
-export type PanelSide = "left" | "right";
-/** Beside the player, or as a full-screen overlay over it. */
+/** To the right of the player, or as a full-screen overlay over it. */
 export type PanelMode = "side" | "overlay";
 
 export const PANEL_TABS: readonly PanelTab[] = ["library", "tags", "stats", "filter", "randomization", "settings"];
@@ -28,15 +27,10 @@ const HANDLE_WIDTH = { fine: 12, coarse: 20 };
 
 const OPEN_KEY = "panel.open";
 const TAB_KEY = "panel.tab";
-const SIDE_KEY = "panel.side";
 const WIDTH_KEY = "panel.width";
 
 function isPanelTab(value: unknown): value is PanelTab {
   return (PANEL_TABS as readonly unknown[]).includes(value);
-}
-
-function isPanelSide(value: unknown): value is PanelSide {
-  return value === "left" || value === "right";
 }
 
 function isWidth(value: unknown): value is number {
@@ -81,16 +75,15 @@ export interface PanelElements {
 }
 
 /**
- * The side panel: whether it is open, the tab it shows, its side, its width beside the player, and whether it sits
+ * The side panel, at the player's right: whether it is open, the tab it shows, its width beside the player, and whether it sits
  * beside the player or covers it as the overlay. Its tabs hold the library, the tag editor, the stats, the filter, the
  * random pick options, and the settings. The host shows and hides the panel and its pages by their `hidden`, before a tab's `enter`, so a tab
- * measures itself shown. It remembers whether the panel is open, its tab, side, and width on this device.
+ * measures itself shown. It remembers whether the panel is open, its tab, and width on this device.
  */
 export interface PanelHost {
   readonly isOpen: ReadonlySignal<boolean>;
   /** The tab shown while the panel is open, and the one it opens on next. */
   readonly tab: ReadonlySignal<PanelTab>;
-  readonly side: ReadonlySignal<PanelSide>;
   readonly mode: ReadonlySignal<PanelMode>;
   /** A phone on its side, where the panel is the overlay and the page shows only the player. */
   readonly shortScreen: ReadonlySignal<boolean>;
@@ -133,8 +126,6 @@ export interface PanelHost {
   closeIfOverlay(): Promise<void>;
   /** Sets the width beside the player, within its limits, and remembers it when `remember`. */
   setWidth(width: number, remember: boolean): void;
-  /** Moves the panel to `side` and remembers it. An open panel beside the player moves at once. */
-  setSide(side: PanelSide): void;
 }
 
 export interface PanelHostOptions {
@@ -183,7 +174,6 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
   const isOpen = signal(device.read(OPEN_KEY, false, isBoolean));
   const tab = signal(device.read(TAB_KEY, "library", isPanelTab));
-  const side = signal(device.read(SIDE_KEY, "right", isPanelSide));
   const remembered = signal(Math.max(PANEL_MIN_WIDTH, device.read(WIDTH_KEY, PANEL_DEFAULT_WIDTH, isWidth)));
   const mode = signal(panelModeFor(viewport));
   const shortScreen = signal(isShortScreen(viewport));
@@ -310,7 +300,6 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   return {
     isOpen,
     tab,
-    side,
     mode,
     shortScreen,
     coarsePointer,
@@ -379,11 +368,6 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       if (remember) {
         device.write(WIDTH_KEY, remembered.peek());
       }
-    },
-
-    setSide(next) {
-      side.value = next;
-      device.write(SIDE_KEY, next);
     }
   };
 }

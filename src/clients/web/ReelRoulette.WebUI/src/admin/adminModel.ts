@@ -297,12 +297,15 @@ export interface ClientRow {
   detail: string;
 }
 
-/** Each connected client's row, leaving out the session id, with its connection time as the bell shows times. */
-export function clientRows(clients: readonly SseClientInfoSnapshot[], nowMs: number): ClientRow[] {
+/**
+ * Each connected client's row, leaving out the session id, with its connection time as the bell shows times, with
+ * seconds while `seconds` is on.
+ */
+export function clientRows(clients: readonly SseClientInfoSnapshot[], nowMs: number, seconds: boolean): ClientRow[] {
   return clients.map((client) => {
     const id = client.clientId?.trim() || client.connectionId;
     const os = osFromUserAgent(client.userAgent) ?? "OS not reported";
-    const parts = [client.clientType?.trim() || "unknown", client.remoteAddress?.trim() || "address not reported", `connected ${whenText(Date.parse(client.connectedUtc), nowMs)}`];
+    const parts = [client.clientType?.trim() || "unknown", client.remoteAddress?.trim() || "address not reported", `connected ${whenText(Date.parse(client.connectedUtc), nowMs, seconds)}`];
     return { key: client.connectionId, name: `${id} · ${os}`, detail: parts.join(" · ") };
   });
 }

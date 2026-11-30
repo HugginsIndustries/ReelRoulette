@@ -16,6 +16,9 @@ import {
   flagAnswer,
   IPHONE_USER_AGENT,
   json,
+  keepSetting,
+  keptSetting,
+  keptState,
   menuItemIn,
   menuLabels,
   mountPage,
@@ -37,11 +40,13 @@ import {
   type FakeGain,
   type MountedPage
 } from "./pageHarness";
+import { readPopupSettings } from "../../notifications/notifications";
+import { readAmbientTuning } from "../../playback/ambient";
 import { COMPRESSION_GLIDE_SECONDS } from "../../playback/audioStage";
-import { COMPRESSION_PRESETS, compressionGainDb, webAudioMakeupDb } from "../../playback/compression";
+import { COMPRESSION_PRESETS, compressionGainDb, readCompressionSettings, webAudioMakeupDb } from "../../playback/compression";
+import { readNormalizationSettings } from "../../playback/loudnessNormalization";
 import { THEME_META } from "../../settings/theme";
 import { FADE_MS } from "../../ui/FieldValidation";
-import { SETTING_SAVED_MS } from "../../validation/fieldValidation";
 
 const VIDEO_ITEM = {
   id: "C:\\media\\clip 1.mp4",
@@ -85,8 +90,19 @@ async function mount(server = new FakeServer()): Promise<MountedPage> {
 }
 
 
+/** A panel tab, whether or not it has unsaved changes. */
 function tab(name: string): HTMLElement {
-  return screen.getByRole("tab", { name, hidden: true });
+  const row = document.getElementById("panel")!.querySelector<HTMLElement>(".panel-tablist")!;
+  return within(row).getByRole("tab", { name: new RegExp(`^${name}(, unsaved changes)?$`), hidden: true });
+}
+
+function applyButton(): HTMLButtonElement {
+  return document.getElementById("settings-apply-btn") as HTMLButtonElement;
+}
+
+/** Saves the Settings tab's changes. */
+async function apply(): Promise<void> {
+  await click(applyButton());
 }
 
 /** Opens the panel on the Settings tab. */
@@ -175,9 +191,9 @@ function diagnostics(): Record<string, string> {
   return Object.fromEntries(terms.map((term) => [term.textContent, term.nextElementSibling!.textContent]));
 }
 
-/** Advance after as kept on this device, or null while nothing is kept. */
-function kept(): string | null {
-  return localStorage.getItem("rr_device.playback.advanceAfter");
+/** Advance after as the profile keeps it, or null while it keeps none. */
+function kept(): number | null {
+  return keptSetting("playback.advanceAfter") ?? null;
 }
 
 /**
@@ -214,17 +230,16 @@ describe("the Settings tab", () => {
     expect(tab("Settings").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("says settings apply at once, with no Save", async () => {
+  it("says its changes show right away and wait for Apply, and has no other way to save them", async () => {
     await mount();
     await openSettings();
-    expect(within(settingsPage()).getByText("Settings apply at once and are kept on this device.")).toBeTruthy();
-    // Loudness normalization settings' and Ambient mode settings' Reset to defaults, Custom's Reset to Medium, and Reset
-    // this device's settings are the tab's only buttons.
-    expect(new Set(within(settingsPage()).queryAllByRole("button", { hidden: true }).map((button) => [button.id, button.textContent]))).toEqual(new Set([
+    expect(within(settingsPage()).getByText("Changes show on this page right away. Apply saves them in this profile.")).toBeTruthy();
+    // Loudness normalization settings' and Ambient mode settings' Reset to defaults and Custom's Reset to Medium are its
+    // own section's only buttons.
+    expect(new Set(within(document.getElementById("settings-body")!).queryAllByRole("button", { hidden: true }).map((button) => [button.id, button.textContent]))).toEqual(new Set([
       ["settings-loudness-reset", "Reset to defaults"],
       ["settings-compression-reset", "Reset to Medium"],
-      ["settings-ambient-reset", "Reset to defaults"],
-      ["settings-reset-device", "Reset this device's settings"]
+      ["settings-ambient-reset", "Reset to defaults"]
     ]));
   });
 
@@ -254,6 +269,7 @@ describe("Enhanced audio", () => {
     moveSlider(volumeSlider(), 35);
     await click(checkbox("Enhanced audio"));
     expect(checkbox("Enhanced audio").checked).toBe(false);
+    await apply();
     page.unmount();
 
     await mount();
@@ -282,6 +298,7 @@ describe("Volume step", () => {
     fireEvent.wheel(document.getElementById("media-container")!, { deltaY: -100 });
     await settle();
     expect(volumeSlider().value).toBe("60");
+    await apply();
     page.unmount();
 
     await mount();
@@ -323,10 +340,9 @@ describe("Loudness normalization", () => {
     fireEvent.keyDown(input, { key: "Enter" });
   }
 
-  /** The settings as this device keeps them, or null while it keeps none. */
-  function keptSettings(): Record<string, unknown> | null {
-    const raw = localStorage.getItem("rr_device.audio.normalizationSettings");
-    return raw === null ? null : JSON.parse(raw);
+  /** The settings as a page reads them from the profile. */
+  function keptSettings() {
+    return readNormalizationSettings(keptSetting("audio.normalizationSettings"));
   }
 
   const gain = (db: number) => Math.pow(10, db / 20);
@@ -381,7 +397,8 @@ describe("Loudness normalization", () => {
     expect(manualTarget().hasAttribute("inputmode")).toBe(false);
     await click(radio("Standard"));
     expect(manual.hidden).toBe(true);
-    expect(keptSettings()?.target).toBe("standard");
+    await apply();
+    expect(keptSettings().target).toBe("standard");
   });
 
   it("flags a target outside -50 to -10 LUFS and a boost limit that isn't a whole number from 0 to 24 dB, keeping none of them", async () => {
@@ -401,11 +418,19 @@ describe("Loudness normalization", () => {
     fireEvent.blur(boostLimit());
     await settle();
     expect([boostLimit().value, problemOf(boostLimit())]).toEqual(["15", null]);
+    // The target, still flagged, holds Apply, which moves to it.
+    expect(applyButton().title).toBe("Correct the target to apply.");
+    await apply();
+    expect([document.activeElement, keptSetting("audio.normalizationSettings")]).toEqual([manualTarget(), undefined]);
+    fireEvent.blur(manualTarget());
+    await settle();
+    await apply();
     expect(keptSettings()).toEqual({ target: "manual", manualTarget: -18, boostLimit: 15, allowLimiting: true });
 
     enter(manualTarget(), "-30.5");
     enter(boostLimit(), "6");
     await settle();
+    await apply();
     expect(keptSettings()).toEqual({ target: "manual", manualTarget: -30.5, boostLimit: 6, allowLimiting: true });
   });
 
@@ -441,8 +466,6 @@ describe("Loudness normalization", () => {
     expect(document.getElementById("settings-loudness-manual")!.hidden).toBe(true);
     expect([manualTarget().value, problemOf(manualTarget()), boostLimit().value]).toEqual(["-18", null, "15"]);
     expect(checkbox("Allow limiting").checked).toBe(true);
-    // No field shows it saved: a check left from an earlier save fades out.
-    expect(settingsPage().querySelector("#settings-loudness-more .vfield-saved:not(.is-fading-out)")).toBeNull();
     expect(keptSettings()).toEqual({ target: "automatic", manualTarget: -18, boostLimit: 15, allowLimiting: true });
     expect(loudnessBox().checked).toBe(false);
   });
@@ -455,6 +478,7 @@ describe("Loudness normalization", () => {
     enter(manualTarget(), "-30.5");
     enter(boostLimit(), "6");
     await click(checkbox("Allow limiting"));
+    await apply();
     page.unmount();
 
     await mount(serverWith());
@@ -532,10 +556,9 @@ describe("Compression", () => {
     fireEvent.keyDown(input, { key: "Enter" });
   }
 
-  /** The settings as this device keeps them, or null while it keeps none. */
-  function keptSettings(): Record<string, unknown> | null {
-    const raw = localStorage.getItem("rr_device.audio.compressionSettings");
-    return raw === null ? null : JSON.parse(raw);
+  /** The settings as a page reads them from the profile. */
+  function keptSettings() {
+    return readCompressionSettings(keptSetting("audio.compressionSettings"));
   }
 
   it("is off by default, with its hint, and its settings closed at first", async () => {
@@ -573,6 +596,7 @@ describe("Compression", () => {
     ]);
     // The full keyboard for Threshold, since the numeric keypads on iOS have no minus key.
     expect(FIELDS.map((name) => field(name).getAttribute("inputmode"))).toEqual([null, "decimal", "decimal", "numeric", "numeric", "decimal"]);
+    await apply();
     expect(keptSettings()).toEqual({ strength: "custom", custom: { thresholdDb: -24, ratio: 4, kneeDb: 6, attackSeconds: 0.005, releaseSeconds: 0.25, makeupDb: 9.7 } });
   });
 
@@ -594,7 +618,7 @@ describe("Compression", () => {
     ]);
     type(field("Attack"), "2.5");
     expect(problemOf(field("Attack"))).toBe("Use a whole number from 0 to 1000 ms.");
-    expect(keptSettings()?.custom ?? null).toEqual({ thresholdDb: -24, ratio: 4, kneeDb: 6, attackSeconds: 0.005, releaseSeconds: 0.25, makeupDb: 9.7 });
+    expect(keptSettings().custom).toEqual({ thresholdDb: -24, ratio: 4, kneeDb: 6, attackSeconds: 0.005, releaseSeconds: 0.25, makeupDb: 9.7 });
   });
 
   it("keeps Custom's values while another strength is chosen, and Reset to Medium puts back Medium's, staying on Custom", async () => {
@@ -612,6 +636,7 @@ describe("Compression", () => {
     await click(document.getElementById("settings-compression-reset")!);
     expect(fieldTexts()).toEqual(MEDIUM_TEXTS);
     expect(strength("Custom").checked).toBe(true);
+    await apply();
     expect(keptSettings()).toEqual({ strength: "custom", custom: { thresholdDb: -24, ratio: 4, kneeDb: 6, attackSeconds: 0.005, releaseSeconds: 0.25, makeupDb: 9.7 } });
   });
 
@@ -636,6 +661,7 @@ describe("Compression", () => {
     await click(strength("Custom"));
     enter(field("Threshold"), "-30.5");
     await click(strength("Strong"));
+    await apply();
     page.unmount();
 
     await mount();
@@ -752,7 +778,8 @@ describe("Seek step", () => {
     expect(names.filter((name) => radioOf("Seek step", name!).checked)).toEqual(["5 seconds"]);
 
     await click(radioOf("Seek step", "1 second"));
-    expect(localStorage.getItem("rr_device.player.seekStep")).toBe("1");
+    await apply();
+    expect(keptSetting("player.seekStep")).toBe(1);
     page.unmount();
 
     await mount();
@@ -774,7 +801,8 @@ describe("Play behavior", () => {
     expect(hintOf(group)).toBe("For the player's Random button, R, and files played from the library.");
 
     await click(radioOf("Play behavior", "Jump"));
-    expect(localStorage.getItem("rr_device.playback.playBehavior")).toBe('"jump"');
+    await apply();
+    expect(keptSetting("playback.playBehavior")).toBe("jump");
     page.unmount();
 
     await mount();
@@ -797,13 +825,13 @@ describe("Keyboard shortcuts", () => {
 });
 
 describe("Advance after", () => {
-  it("starts at 10 seconds, or as this device saved it", async () => {
+  it("starts at 10 seconds, or as the profile keeps it", async () => {
     await mount();
     await openSettings();
     expect(advanceAfter().value).toBe("10");
 
     resetPage();
-    localStorage.setItem("rr_device.playback.advanceAfter", "42");
+    keepSetting("playback.advanceAfter", 42);
     await mount();
     await openSettings();
     expect(advanceAfter().value).toBe("42");
@@ -823,34 +851,54 @@ describe("Advance after", () => {
       expect([text, input.closest(".vfield")!.querySelector(".vfield-icon")]).not.toEqual([text, null]);
       fireEvent.keyDown(input, { key: "Enter" });
       await flush();
-      expect([text, kept()]).toEqual([text, null]);
+      expect([text, applyButton().disabled]).toEqual([text, true]);
     }
     // The text stays as typed while the field has focus, so it can be corrected, and leaving shows the value in use.
     expect(input.value).toBe("");
     fireEvent.blur(input);
     await flush();
-    expect([input.value, kept()]).toEqual(["10", null]);
+    expect([input.value, applyButton().disabled]).toEqual(["10", true]);
   });
 
-  it("saves nothing while it is typed, however long typing pauses, so typing 120 saves only 120 once the field is left", async () => {
+  it("takes nothing while it is typed, however long typing pauses, so typing 120 takes only 120 once the field is left", async () => {
     await mount();
     await openSettings();
     fakeTimers();
     const input = advanceAfter();
+    const heading = () => document.getElementById("settings-tab-heading")!.textContent;
     input.focus();
 
     for (const text of ["1", "12", "120"]) {
       type(input, text);
       await vi.advanceTimersByTimeAsync(10_000);
-      expect([text, problemOf(input), kept()]).toEqual([text, null, null]);
+      expect([text, problemOf(input), heading()]).toEqual([text, null, "Preset: Default"]);
     }
     fireEvent.blur(input);
     await flush();
-    expect(kept()).toBe("120");
+    expect(heading()).toBe("Preset: Default*");
+    await apply();
+    expect(kept()).toBe(120);
     expect(input.value).toBe("120");
   });
 
-  it("saves at once on Enter, or when the field loses focus, showing the value saved", async () => {
+  it("counts a valid change as unsaved while it is typed, which one press of Apply saves with the field still focused, and Discard changes drops", async () => {
+    await mount();
+    await openSettings();
+    const input = advanceAfter();
+    input.focus();
+    type(input, "42");
+    await settle();
+    expect([applyButton().disabled, kept()]).toEqual([false, null]);
+    await apply();
+    expect([document.activeElement, input.value, kept(), applyButton().disabled]).toEqual([input, "42", 42, true]);
+
+    type(input, "77");
+    await settle();
+    await click(document.getElementById("settings-discard-btn")!);
+    expect([input.value, kept(), applyButton().disabled]).toEqual(["42", 42, true]);
+  });
+
+  it("takes a value on Enter, or when the field loses focus, showing it, and Apply saves it", async () => {
     await mount();
     await openSettings();
     fakeTimers();
@@ -860,26 +908,27 @@ describe("Advance after", () => {
     type(input, "42");
     fireEvent.keyDown(input, { key: "Enter" });
     await flush();
-    expect(kept()).toBe("42");
+    expect([kept(), applyButton().disabled]).toEqual([null, false]);
+    await apply();
+    expect([kept(), applyButton().disabled]).toEqual([42, true]);
 
     type(input, " 007 ");
     fireEvent.blur(input);
     await flush();
-    expect(kept()).toBe("7");
     expect(input.value).toBe("7");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(kept()).toBe("7");
+    await apply();
+    expect(kept()).toBe(7);
 
     // Up to an hour.
     input.focus();
     type(input, "3600");
     fireEvent.keyDown(input, { key: "Enter" });
-    await flush();
-    expect([kept(), problemOf(input)]).toEqual(["3600", null]);
+    await apply();
+    expect([kept(), problemOf(input)]).toEqual([3600, null]);
   });
 
   it("keeps the value in use when the field is cleared with Backspace and left", async () => {
-    localStorage.setItem("rr_device.playback.advanceAfter", "15");
+    keepSetting("playback.advanceAfter", 15);
     await mount();
     await openSettings();
     fakeTimers();
@@ -892,14 +941,14 @@ describe("Advance after", () => {
     type(input, "");
     await vi.advanceTimersByTimeAsync(2_000);
     expect(problemOf(input)).toBe("Use a whole number from 1 to 3600 seconds.");
-    expect(kept()).toBe("15");
+    expect(kept()).toBe(15);
 
     fireEvent.blur(input);
     await flush();
-    expect([input.value, problemOf(input), kept()]).toEqual(["15", null, "15"]);
+    expect([input.value, problemOf(input), kept()]).toEqual(["15", null, 15]);
   });
 
-  it("shows the value saved again, unflagged, when the field loses focus with a value that isn't valid", async () => {
+  it("shows the value in use again, unflagged, when the field loses focus with a value that isn't valid", async () => {
     await mount();
     await openSettings();
     fakeTimers();
@@ -942,13 +991,15 @@ describe("Advance after", () => {
     expect([advanceAfter().value, problemOf(advanceAfter())]).toEqual(["10", null]);
     expect(kept()).toBeNull();
 
-    // A valid value typed is saved as the panel closes, as when the field loses focus: the field hides with focus still
-    // in it, and saves as its hiding takes effect, after the next frame.
+    // A valid value typed is taken as the panel closes, as when the field loses focus: the field hides with focus still
+    // in it, and takes it as its hiding takes effect, after the next frame.
     advanceAfter().focus();
     type(advanceAfter(), "33");
     closePanel();
     await vi.advanceTimersByTimeAsync(100);
-    expect(kept()).toBe("33");
+    expect(applyButton().disabled).toBe(false);
+    await apply();
+    expect(kept()).toBe(33);
   });
 
   it("changes only the length of a photo showing beside the player, keeping the time it has shown", async () => {
@@ -1006,7 +1057,6 @@ describe("Advance after", () => {
     type(advanceAfter(), "20");
     fireEvent.keyDown(advanceAfter(), { key: "Enter" });
     await flush();
-    expect(kept()).toBe("20");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
     expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
@@ -1061,7 +1111,8 @@ describe("Player controls", () => {
 
     await click(hideMode("On click/tap"));
     expect(timeoutSettings().hidden).toBe(true);
-    expect(localStorage.getItem("rr_device.playerControls.hide")).toBe('"click"');
+    await apply();
+    expect(keptSetting("playerControls.hide")).toBe("click");
     await click(hideMode("Never"));
     expect(timeoutSettings().hidden).toBe(true);
     await click(hideMode("Timeout"));
@@ -1081,114 +1132,20 @@ describe("Player controls", () => {
       expect([text, problemOf(input)]).toEqual([text, "Use a whole number from 1 to 30 seconds."]);
       fireEvent.keyDown(input, { key: "Enter" });
       await flush();
-      expect([text, localStorage.getItem("rr_device.playerControls.hideAfter")]).toEqual([text, null]);
+      expect([text, applyButton().disabled]).toEqual([text, true]);
     }
     for (const text of ["1", "30"]) {
       type(input, text);
       fireEvent.keyDown(input, { key: "Enter" });
-      await flush();
-      expect([text, problemOf(input), localStorage.getItem("rr_device.playerControls.hideAfter")]).toEqual([text, null, text]);
+      await apply();
+      expect([text, problemOf(input), keptSetting("playerControls.hideAfter")]).toEqual([text, null, Number(text)]);
     }
   });
 });
 
-describe("Advance after's saved check", () => {
-  /** An icon's or tooltip's state: shown, fading out while still rendered, or gone. */
-  function fade(element: Element | null): "shown" | "fading" | "gone" {
-    return !element ? "gone" : element.classList.contains("is-fading-out") ? "fading" : "shown";
-  }
-
-  function check(): Element | null {
-    return settingsPage().querySelector(".vfield-saved");
-  }
-
-  it("shows a check when Enter or leaving the field saves a new value, then fades the check out", async () => {
-    await mount();
-    await openSettings();
-    fakeTimers();
-    const input = advanceAfter();
-    input.focus();
-
-    type(input, "42");
-    expect(fade(check())).toBe("gone");
-    fireEvent.keyDown(input, { key: "Enter" });
-    await flush();
-    expect(fade(check())).toBe("shown");
-    expect(check()!.parentElement).toBe(input.closest(".vfield"));
-    await vi.advanceTimersByTimeAsync(SETTING_SAVED_MS - 1);
-    expect(fade(check())).toBe("shown");
-    await vi.advanceTimersByTimeAsync(1);
-    expect(fade(check())).toBe("fading");
-    await vi.advanceTimersByTimeAsync(FADE_MS);
-    expect(fade(check())).toBe("gone");
-
-    type(input, "43");
-    fireEvent.blur(input);
-    await flush();
-    expect([kept(), fade(check())]).toEqual(["43", "shown"]);
-  });
-
-  it("shows none when the value stays as it was or a value that is not valid goes back, and typing again fades it out", async () => {
-    await mount();
-    await openSettings();
-    fakeTimers();
-    const input = advanceAfter();
-    input.focus();
-
-    type(input, " 010 ");
-    fireEvent.keyDown(input, { key: "Enter" });
-    await flush();
-    expect(fade(check())).toBe("gone");
-    type(input, "abc");
-    fireEvent.blur(input);
-    await flush();
-    expect([input.value, fade(check())]).toEqual(["10", "gone"]);
-
-    // Typing over a saved value fades the check out as the red icon fades in.
-    input.focus();
-    type(input, "20");
-    fireEvent.keyDown(input, { key: "Enter" });
-    await flush();
-    type(input, "2x");
-    await flush();
-    expect([fade(check()), fade(input.closest(".vfield")!.querySelector(".vfield-icon"))]).toEqual(["fading", "shown"]);
-    await vi.advanceTimersByTimeAsync(FADE_MS);
-    expect(fade(check())).toBe("gone");
-  });
-
-  it("is only for typed settings: a choice such as Side shows none", async () => {
-    await mount();
-    await openSettings();
-    await click(radio("Left"));
-    expect(settingsPage().querySelector(".vfield-saved")).toBeNull();
-  });
-
-  it("with reduced motion, shows and hides the check, the red icon, and its tooltip at once", async () => {
-    stubReducedMotion();
-    await mount();
-    await openSettings();
-    fakeTimers();
-    const input = advanceAfter();
-    const field = input.closest(".vfield")!;
-    input.focus();
-
-    type(input, "abc");
-    await flush();
-    expect([fade(field.querySelector(".vfield-icon")), fade(field.querySelector(".vfield-tip.is-shown"))]).toEqual(["shown", "shown"]);
-    type(input, "42");
-    await flush();
-    expect([fade(field.querySelector(".vfield-icon")), fade(field.querySelector(".vfield-tip.is-shown"))]).toEqual(["gone", "gone"]);
-    fireEvent.keyDown(input, { key: "Enter" });
-    await flush();
-    expect(fade(check())).toBe("shown");
-    await vi.advanceTimersByTimeAsync(SETTING_SAVED_MS);
-    expect(fade(check())).toBe("gone");
-  });
-});
-
 describe("the field validation pattern's fades", () => {
-  /** What fades: the red icons, in a field, on a held action, and after a section's name, the saved check, and the tooltip. */
-  const FADED = [".vfield-icon", ".btn-problem", ".section-problem", ".vfield-saved", ".vfield-tip.is-shown"];
+  /** What fades: the red icons, in a field, on a held action, and after a section's name, and the tooltip. */
+  const FADED = [".vfield-icon", ".btn-problem", ".section-problem", ".vfield-tip.is-shown"];
 
   /** The stylesheet's style rules, at its top level, or inside its media rules whose query includes `media`. */
   function styleRules(media?: string): CSSStyleRule[] {
@@ -1215,6 +1172,26 @@ describe("the field validation pattern's fades", () => {
     return style;
   }
 
+  it("show and hide at once with reduced motion", async () => {
+    stubReducedMotion();
+    await mount();
+    await openSettings();
+    fakeTimers();
+    const input = advanceAfter();
+    const marks = () => [".vfield-icon", ".vfield-tip.is-shown"].map((mark) => {
+      const found = input.closest(".vfield")!.querySelector(mark);
+      return !found ? "gone" : found.classList.contains("is-fading-out") ? "fading" : "shown";
+    });
+    input.focus();
+
+    type(input, "abc");
+    await flush();
+    expect(marks()).toEqual(["shown", "shown"]);
+    type(input, "42");
+    await flush();
+    expect(marks()).toEqual(["gone", "gone"]);
+  });
+
   it("fade out by the stylesheet over the time the app keeps them rendered, and take no motion under reduced motion", async () => {
     useStylesheet();
     await mount();
@@ -1228,40 +1205,6 @@ describe("the field validation pattern's fades", () => {
       expect([fading, styleOf(rules, fading)]).toEqual([fading, { opacity: "0", animation: "none" }]);
       expect([selector, styleOf(reduced, selector)]).toEqual([selector, { animation: "none", transition: "none" }]);
     }
-  });
-});
-
-describe("the panel's side", () => {
-  it("starts on the right, and moves the panel and its button to the chosen side at once", async () => {
-    useStylesheet();
-    await mount();
-    const button = document.getElementById("panel-btn")!;
-    const bell = document.getElementById("notify-btn")!;
-    const stage = document.getElementById("fullscreen-stage")!;
-    expect(currentStyle(button).right).toBe("168px");
-
-    await openSettings();
-    expect(radio("Right").checked).toBe(true);
-    expect(radio("Left").checked).toBe(false);
-
-    await click(radio("Left"));
-    expect(stage.dataset.side).toBe("left");
-    expect(button.querySelector(".material-symbol-icon")!.textContent).toBe("left_panel_close");
-    // Just right of the bell, which sits 12 px in and is 40 px wide.
-    expect(currentStyle(bell).left).toBe("12px");
-    expect(currentStyle(button).left).toBe("64px");
-    expect(currentStyle(button).right).toBe("auto");
-    expect(localStorage.getItem("rr_device.panel.side")).toBe('"left"');
-
-    await click(button);
-    expect(button.querySelector(".material-symbol-icon")!.textContent).toBe("left_panel_open");
-
-    await openSettings();
-    await click(radio("Right"));
-    expect(stage.dataset.side).toBe("right");
-    expect(button.querySelector(".material-symbol-icon")!.textContent).toBe("right_panel_close");
-    expect(currentStyle(button).right).toBe("168px");
-    expect(localStorage.getItem("rr_device.panel.side")).toBe('"right"');
   });
 });
 
@@ -1285,7 +1228,8 @@ describe("Auto-Pause", () => {
     // Always pauses at once, since the panel is open, and Responsive resumes what it paused.
     await click(radio("Always"));
     expect(video().paused).toBe(true);
-    expect(localStorage.getItem("rr_device.panel.autoPause")).toBe('"always"');
+    await apply();
+    expect(keptSetting("panel.autoPause")).toBe("always");
     await click(radio("Responsive"));
     expect(video().paused).toBe(false);
 
@@ -1480,52 +1424,39 @@ describe("Diagnostics", () => {
 });
 
 describe("the Developer section", () => {
-  const DONT_RECORD_PLAYS = "Don't record plays on this device";
+  const DONT_RECORD_PLAYS = "Don't record plays in this profile";
   const LAYOUT_MEASUREMENTS = "Show layout measurements";
-
-  function resetButton(): HTMLButtonElement {
-    return within(settingsPage()).getByRole("button", { name: "Reset this device's settings", hidden: true }) as HTMLButtonElement;
-  }
-
-  /** The confirmation open now, or null. */
-  function confirmation(): HTMLDialogElement | null {
-    return document.querySelector<HTMLDialogElement>('dialog.app-dialog[role="alertdialog"]');
-  }
-
-  function confirmationButton(label: "Cancel" | "Reset"): HTMLButtonElement {
-    return within(confirmation()!).getByRole("button", { name: label }) as HTMLButtonElement;
-  }
 
   /** The lines the page relayed about the Developer settings. */
   function developerLines(page: MountedPage): string[] {
     return page.server.logLines().filter((line) => line.startsWith("developer="));
   }
 
-  it("has Don't record plays and Show layout measurements off by default and Reset this device's settings, each with its hint", async () => {
+  it("has Don't record plays and Show layout measurements off by default, each with its hint", async () => {
     await mount();
     await openSettings();
     const box = checkbox(DONT_RECORD_PLAYS);
     const section = box.closest("section")!;
     expect(section.querySelector("h3")!.textContent).toBe("Developer");
     expect(box.checked).toBe(false);
-    expect(hintOf(box)).toBe("Plays here leave play counts and last played times as they were. The player shows Counts disabled while this is on.");
+    expect(hintOf(box)).toBe("Plays in this profile leave play counts and last played times as they were. The player shows Counts disabled while this is on.");
     const measurements = checkbox(LAYOUT_MEASUREMENTS);
-    expect(new Set(section.querySelectorAll("input, button"))).toEqual(new Set([box, measurements, resetButton()]));
+    expect(new Set(section.querySelectorAll("input, button"))).toEqual(new Set([box, measurements]));
     expect(measurements.checked).toBe(false);
     expect(hintOf(measurements)).toBe("Shows the layout's sizes and details over the page, as they change.");
-    expect(section.contains(resetButton())).toBe(true);
-    expect(resetButton().nextElementSibling!.textContent).toBe("Puts every other setting on this device back to its default and reloads. The Developer settings stay.");
   });
 
-  it("writes a last.log line each time Don't record plays changes, keeps it on this device, and writes one when a page loads with it on", async () => {
+  it("writes a last.log line each time Don't record plays changes, keeps it in the profile, and writes one when a page loads with it on", async () => {
     const page = await mount();
     await openSettings();
     expect(developerLines(page)).toEqual([]);
 
     await click(checkbox(DONT_RECORD_PLAYS));
-    expect(localStorage.getItem("rr_device.developer.dontRecordPlays")).toBe("true");
+    await apply();
+    expect(keptSetting("developer.dontRecordPlays")).toBe(true);
     await click(checkbox(DONT_RECORD_PLAYS));
-    expect(localStorage.getItem("rr_device.developer.dontRecordPlays")).toBe("false");
+    await apply();
+    expect(keptSetting("developer.dontRecordPlays")).toBe(false);
     await click(checkbox(DONT_RECORD_PLAYS));
     await waitFor(() =>
       expect(developerLines(page)).toEqual([
@@ -1534,26 +1465,30 @@ describe("the Developer section", () => {
         "developer=dont-record-plays-changed on=true"
       ])
     );
+    await apply();
     page.unmount();
 
     const again = await mount();
-    expect(developerLines(again)).toEqual(["developer=dont-record-plays-on-at-load"]);
+    expect(developerLines(again)).toEqual(["developer=dont-record-plays-changed on=true"]);
     await openSettings();
     expect(checkbox(DONT_RECORD_PLAYS).checked).toBe(true);
   });
 
-  it("shows the layout measurements while Show layout measurements is on, keeping it on this device, with no last.log line", async () => {
+  it("shows the layout measurements while Show layout measurements is on, keeping it in the profile, with no last.log line", async () => {
     const page = await mount();
     await openSettings();
     expect(document.getElementById("layout-measurements")).toBeNull();
 
     await click(checkbox(LAYOUT_MEASUREMENTS));
-    expect(localStorage.getItem("rr_device.developer.layoutMeasurements")).toBe("true");
+    await apply();
+    expect(keptSetting("developer.layoutMeasurements")).toBe(true);
     expect(document.getElementById("layout-measurements")).not.toBeNull();
     await click(checkbox(LAYOUT_MEASUREMENTS));
-    expect(localStorage.getItem("rr_device.developer.layoutMeasurements")).toBe("false");
+    await apply();
+    expect(keptSetting("developer.layoutMeasurements")).toBe(false);
     expect(document.getElementById("layout-measurements")).toBeNull();
     await click(checkbox(LAYOUT_MEASUREMENTS));
+    await apply();
     page.unmount();
 
     const again = await mount();
@@ -1564,76 +1499,9 @@ describe("the Developer section", () => {
   });
 
   it("writes no line when a page loads with it off", async () => {
-    localStorage.setItem("rr_device.developer.dontRecordPlays", "false");
+    keepSetting("developer.dontRecordPlays", false);
     const page = await mount();
     expect(developerLines(page)).toEqual([]);
-  });
-
-  it("Reset asks first, and Cancel changes nothing", async () => {
-    const page = await mount();
-    await openSettings();
-    await click(themeRadio("Light"));
-    const keptBefore = { ...localStorage };
-
-    await click(resetButton());
-    expect(confirmation()!.querySelector(".dialog-message")!.textContent).toBe(
-      "Reset this device's settings? Every setting on this device except the Developer ones goes back to its default, and the page reloads."
-    );
-    await click(confirmationButton("Cancel"));
-
-    expect(confirmation()).toBeNull();
-    expect({ ...localStorage }).toEqual(keptBefore);
-    expect(page.reloadPage).not.toHaveBeenCalled();
-  });
-
-  it("Reset clears every setting on this device but the Developer ones, keeps the client and session ids, and reloads", async () => {
-    const page = await mount();
-    const clientId = page.clientId();
-    const sessionId = page.sessionId();
-    await openSettings();
-    await click(themeRadio("Light"));
-    await click(tileNamesBox());
-    await click(radio("Left"));
-    await click(checkbox(DONT_RECORD_PLAYS));
-    await click(checkbox(LAYOUT_MEASUREMENTS));
-    expect(Object.keys(localStorage).filter((key) => key.startsWith("rr_device.")).length).toBeGreaterThan(5);
-
-    await click(resetButton());
-    await click(confirmationButton("Reset"));
-
-    expect(Object.keys(localStorage).sort()).toEqual(["rr_clientId", "rr_device.developer.dontRecordPlays", "rr_device.developer.layoutMeasurements"]);
-    expect([page.clientId(), page.sessionId()]).toEqual([clientId, sessionId]);
-    expect(page.reloadPage).toHaveBeenCalledTimes(1);
-    page.unmount();
-
-    // The page that loads next starts from the defaults, but plays still don't count.
-    await mount();
-    expect(pageTheme()).toEqual(DARK);
-    await openSettings();
-    expect(themeRadio("System").checked).toBe(true);
-    expect(tileNamesBox().checked).toBe(false);
-    expect(radio("Right").checked).toBe(true);
-    expect(checkbox(DONT_RECORD_PLAYS).checked).toBe(true);
-    expect(checkbox(LAYOUT_MEASUREMENTS).checked).toBe(true);
-  });
-
-  it("Reset keeps the bell's messages, which aren't settings", async () => {
-    stubClipboard();
-    const page = await mount();
-    await openSettings();
-    rightClick(within(settingsPage()).getByText(page.clientId()));
-    await settle();
-    fireEvent.click(menuItemIn(contextMenuShown()!, "Copy"));
-    await waitFor(() => expect(popupsShown()).toEqual(["Client ID copied."]));
-
-    await click(resetButton());
-    await click(confirmationButton("Reset"));
-    expect(Object.keys(localStorage)).toContain("rr_device.notifications.recent");
-    page.unmount();
-
-    await mount();
-    await click(document.getElementById("notify-btn")!);
-    expect([...document.querySelectorAll("#notify-list .notify-entry .notify-text")].map((text) => text.textContent)).toEqual(["Client ID copied."]);
   });
 });
 
@@ -1683,15 +1551,18 @@ describe("Theme", () => {
 
     await click(themeRadio("Light"));
     expect(pageTheme()).toEqual(LIGHT);
-    expect(localStorage.getItem("rr_device.appearance.theme")).toBe('"light"');
+    await apply();
+    expect(keptSetting("appearance.theme")).toBe("light");
 
     await click(radio("Dark"));
     expect(pageTheme()).toEqual(DARK);
-    expect(localStorage.getItem("rr_device.appearance.theme")).toBe('"dark"');
+    await apply();
+    expect(keptSetting("appearance.theme")).toBe("dark");
 
     await click(radio("System"));
     expect(pageTheme()).toEqual(DARK);
-    expect(localStorage.getItem("rr_device.appearance.theme")).toBe('"system"');
+    await apply();
+    expect(keptSetting("appearance.theme")).toBe("system");
   });
 
   it("follows the system's scheme as it changes while System is chosen, and not while Dark or Light is", async () => {
@@ -1757,9 +1628,10 @@ function ambientFilters(): string[] {
   return filters;
 }
 
-function keptAmbientSettings(): unknown {
-  const raw = localStorage.getItem("rr_device.appearance.ambientSettings");
-  return raw === null ? null : JSON.parse(raw);
+/** Ambient mode's settings as a page reads them from the profile, or null while it keeps none. */
+function keptAmbientSettings() {
+  const kept = keptSetting("appearance.ambientSettings");
+  return kept === undefined ? null : readAmbientTuning(kept);
 }
 
 /** Ambient mode's sliders: each one's name, with its range, step, value, and the value shown. */
@@ -1827,10 +1699,12 @@ describe("Ambient mode", () => {
 
     await click(ambientBox());
     expect(ambientLayer().hidden).toBe(true);
-    expect(localStorage.getItem("rr_device.appearance.ambient")).toBe("false");
+    await apply();
+    expect(keptSetting("appearance.ambient")).toBe(false);
     await click(ambientBox());
     expect(ambientLayer().hidden).toBe(false);
-    expect(localStorage.getItem("rr_device.appearance.ambient")).toBe("true");
+    await apply();
+    expect(keptSetting("appearance.ambient")).toBe(true);
   });
 
   it("applies each setting as its slider moves, showing and keeping its value: the glow's update rate, blur, strengths, and saturation", async () => {
@@ -1870,6 +1744,7 @@ describe("Ambient mode", () => {
       ["Saturation", "0", "200", "5", "150", "150%"]
     ]);
     expect(ambientFilters()).toEqual(["blur(40px) brightness(0.3) saturate(1.5)", "blur(40px) brightness(0.6) saturate(1.5)"]);
+    await apply();
     expect(keptAmbientSettings()).toEqual({ rate: 4, fade: 3, blur: 40, dark: 30, light: 60, saturation: 150 });
   });
 
@@ -1888,7 +1763,8 @@ describe("Ambient mode", () => {
     await click(within(ambientSettings()).getByRole("button", { name: "Reset to defaults", hidden: true }));
     expect(ambientSliders()).toEqual(DEFAULT_AMBIENT_SLIDERS);
     expect(ambientFilters()).toEqual(["blur(64px) brightness(0.5) saturate(1)", "blur(64px) brightness(0.75) saturate(1)"]);
-    expect(keptAmbientSettings()).toEqual({ rate: 1, fade: 2, blur: 64, dark: 50, light: 75, saturation: 100 });
+    // Every value is the saved one again, so there is nothing to apply.
+    expect([applyButton().disabled, keptAmbientSettings()]).toEqual([true, null]);
     expect(ambientBox().checked).toBe(true);
   });
 });
@@ -1915,7 +1791,8 @@ describe("Show file names on tiles", () => {
     expect(tileNamesBox().checked).toBe(false);
     expect(hintOf(tileNamesBox())).toBe("Hovering a tile shows its name either way.");
     await click(tileNamesBox());
-    expect(localStorage.getItem("rr_device.appearance.tileNames")).toBe("true");
+    await apply();
+    expect(keptSetting("appearance.tileNames")).toBe(true);
     await click(tab("Library"));
     // The same tile, not rendered again.
     expect(document.querySelector('.library-grid-tile[data-item-id="item-1"]')).toBe(tile);
@@ -1954,9 +1831,10 @@ function bellTimes(): string[] {
   return Array.from(document.querySelectorAll("#notify-list [data-part='recent'] .notify-time"), (time) => time.textContent ?? "");
 }
 
-function keptPopupSettings(): unknown {
-  const raw = localStorage.getItem("rr_device.notifications.popups");
-  return raw === null ? null : JSON.parse(raw);
+/** The popup settings as a page reads them from the profile, or null while it keeps none. */
+function keptPopupSettings() {
+  const kept = keptSetting("notifications.popups");
+  return kept === undefined ? null : readPopupSettings(kept);
 }
 
 const SAMPLE = "Popups show here.";
@@ -2009,7 +1887,6 @@ describe("Notifications", () => {
 
     // Your actions off: a favorite goes only to the list, and the bell counts it.
     await click(checkbox("Your actions"));
-    expect(keptPopupSettings()).toMatchObject({ kinds: { actions: false, devices: true } });
     await click(playerButton("Favorite"));
     await waitFor(() => expect(bell().getAttribute("aria-label")).toBe("Notifications, 1 unread"));
     expect(popupsShown()).toEqual([]);
@@ -2024,6 +1901,7 @@ describe("Notifications", () => {
     expect(document.getElementById("toasts")!.dataset.pos).toBe("top-right");
     await click(checkbox("Show in fullscreen"));
     await click(radioOf("Show for", "10 seconds"));
+    await apply();
     expect(keptPopupSettings()).toMatchObject({ position: "top-right", fullscreen: false, seconds: 10 });
 
     // Show popups off: nothing pops up, and the list keeps it.
@@ -2031,6 +1909,7 @@ describe("Notifications", () => {
     await click(playerButton("Favorite"));
     await waitFor(() => expect(bell().getAttribute("aria-label")).toBe("Notifications, 2 unread"));
     expect(popupsShown().filter((popup) => popup.startsWith("Added to favorites"))).toEqual([]);
+    await apply();
     expect(keptPopupSettings()).toMatchObject({ popups: false });
   });
 
@@ -2069,7 +1948,7 @@ describe("Notifications", () => {
     expect(within(document.getElementById("notify-list")!).queryByText(SAMPLE)).toBeNull();
   });
 
-  it("has Show seconds off by default, with its hint, usable with Show popups off, and on, it adds seconds to the bell's times", async () => {
+  it("has Show seconds, off by default, with its hint, and on, it adds seconds to the bell's times", async () => {
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     server.on("POST", "/api/favorite", flagAnswer);
@@ -2077,10 +1956,7 @@ describe("Notifications", () => {
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await openSettings();
     expect(checkbox("Show seconds").checked).toBe(false);
-    expect(hintOf(checkbox("Show seconds"))).toBe("Adds seconds to the times in the bell's list.");
-    await click(checkbox("Show popups"));
-    // happy-dom doesn't disable the controls in a disabled fieldset, so the check looks for one, as a browser does.
-    expect([checkbox("Show seconds").disabled, checkbox("Show seconds").closest("fieldset[disabled]")]).toEqual([false, null]);
+    expect(hintOf(checkbox("Show seconds"))).toBe("Adds seconds where times are shown.");
 
     await click(playerButton("Favorite"));
     await click(bell());
@@ -2088,9 +1964,10 @@ describe("Notifications", () => {
     await click(bell());
 
     await click(checkbox("Show seconds"));
-    expect(localStorage.getItem("rr_device.notifications.showSeconds")).toBe("true");
     await click(bell());
     expect(bellTimes()).toEqual([expect.stringMatching(/^\d\d:\d\d:\d\d$/)]);
+    await apply();
+    expect(keptSetting("appearance.showSeconds")).toBe(true);
   });
 
   it("opens from the bell's list scrolled to Show popups, with Popup settings open, closing the list", async () => {
@@ -2125,8 +2002,8 @@ describe("Notifications", () => {
   });
 });
 
-describe("kept on this device", () => {
-  it("keeps every popup setting and Show seconds after a page refresh", async () => {
+describe("kept in the profile", () => {
+  it("keeps every popup setting after a page refresh", async () => {
     const page = await mount();
     await openSettings();
     await click(popupSettings().querySelector("summary")!);
@@ -2136,7 +2013,7 @@ describe("kept on this device", () => {
     await click(checkbox("Show in fullscreen"));
     await click(radio("3 seconds"));
     await click(checkbox("Show popups"));
-    await click(checkbox("Show seconds"));
+    await apply();
     page.unmount();
 
     await mount();
@@ -2148,7 +2025,6 @@ describe("kept on this device", () => {
     expect(positionSelect().value).toBe("bottom-right");
     expect(checkbox("Show in fullscreen").checked).toBe(false);
     expect(radio("3 seconds").checked).toBe(true);
-    expect(checkbox("Show seconds").checked).toBe(true);
   });
 
   it("keeps the theme and Show file names on tiles after a page refresh", async () => {
@@ -2156,6 +2032,7 @@ describe("kept on this device", () => {
     await openSettings();
     await click(themeRadio("Light"));
     await click(tileNamesBox());
+    await apply();
     page.unmount();
 
     await mount();
@@ -2178,6 +2055,7 @@ describe("kept on this device", () => {
     moveSlider(slider("Strength in the light theme"), 90);
     moveSlider(slider("Saturation"), 50);
     await settle();
+    await apply();
     page.unmount();
 
     await mount();
@@ -2194,18 +2072,18 @@ describe("kept on this device", () => {
     ]);
   });
 
-  it("keeps Advance after, the autoplay mode, Loop stops autoplay, the side, Auto-Pause, and the player's Autoplay, Loop, and Mute after a page refresh", async () => {
+  it("keeps Advance after, the autoplay mode, Loop stops autoplay, Auto-Pause, and the player's Autoplay, Loop, and Mute after a page refresh", async () => {
     const page = await mount();
     await openSettings();
     type(advanceAfter(), "42");
     fireEvent.keyDown(advanceAfter(), { key: "Enter" });
     await click(radio("Timer"));
     await click(checkbox("Loop stops autoplay"));
-    await click(radio("Left"));
     await click(radioOf("Auto-Pause", "Never"));
     await click(playerButton("Autoplay"));
     await click(playerButton("Loop"));
     await click(playerButton("Mute"));
+    await apply();
     page.unmount();
 
     await mount();
@@ -2213,11 +2091,9 @@ describe("kept on this device", () => {
       expect([name, playerButton(name).classList.contains("active")]).toEqual([name, true]);
     }
     expect(playerButton("Mute").querySelector(".material-symbol-icon")!.textContent).toBe("volume_off");
-    expect(document.getElementById("fullscreen-stage")!.dataset.side).toBe("left");
     await openSettings();
     expect(advanceAfter().value).toBe("42");
     expect([radio("Timer").checked, checkbox("Loop stops autoplay").checked]).toEqual([true, false]);
-    expect(radio("Left").checked).toBe(true);
     expect(radioOf("Auto-Pause", "Never").checked).toBe(true);
   });
 
@@ -2229,6 +2105,7 @@ describe("kept on this device", () => {
     fireEvent.keyDown(hideAfter(), { key: "Enter" });
     await click(checkbox("Keep visible while paused"));
     await click(radioOf("Hide player controls", "On click/tap"));
+    await apply();
     page.unmount();
 
     await mount();
@@ -2239,7 +2116,7 @@ describe("kept on this device", () => {
     expect(checkbox("Keep visible while paused").checked).toBe(false);
   });
 
-  it("keeps each setting only in this browser's storage, and tells the server nothing", async () => {
+  it("sends nothing until Apply, which saves only what changed, at once, and keeps only what belongs to the device in this browser's storage", async () => {
     const page = await mount();
     await openSettings();
     // The page's first tap starts the gain stage, which relays a line of its own.
@@ -2251,7 +2128,6 @@ describe("kept on this device", () => {
     fireEvent.keyDown(advanceAfter(), { key: "Enter" });
     await click(radio("Timer"));
     await click(checkbox("Loop stops autoplay"));
-    await click(radio("Left"));
     await click(radio("Always"));
     await click(themeRadio("Light"));
     await click(tileNamesBox());
@@ -2266,26 +2142,31 @@ describe("kept on this device", () => {
     moveSlider(volumeSlider(), 40);
     await click(checkbox("Enhanced audio"));
     await click(radio("10%"));
+    const ownKeys = () => storageKeys().filter((key) => !keysBefore.includes(key));
+    const deviceKeys = ["rr_device.player.autoplay", "rr_device.player.loop", "rr_device.player.muted", "rr_device.player.volume"];
+    expect([page.server.calls.length - requestsBefore, keptState().settings.values, ownKeys()]).toEqual([0, {}, deviceKeys]);
 
-    expect(page.server.calls.slice(requestsBefore)).toEqual([]);
-    expect(storageKeys().filter((key) => !keysBefore.includes(key))).toEqual([
-      "rr_device.appearance.ambient",
-      "rr_device.appearance.ambientSettings",
-      "rr_device.appearance.theme",
-      "rr_device.appearance.tileNames",
-      "rr_device.audio.enhanced",
-      "rr_device.audio.volumeStep",
-      "rr_device.notifications.popups",
-      "rr_device.notifications.showSeconds",
-      "rr_device.panel.autoPause",
-      "rr_device.panel.side",
-      "rr_device.playback.advanceAfter",
-      "rr_device.playback.autoplayMode",
-      "rr_device.playback.loopStopsAutoplay",
-      "rr_device.player.autoplay",
-      "rr_device.player.loop",
-      "rr_device.player.muted",
-      "rr_device.player.volume"
+    await apply();
+    const changes = {
+      "playback.advanceAfter": 20,
+      "playback.autoplayMode": "timer",
+      "playback.loopStopsAutoplay": false,
+      "panel.autoPause": "always",
+      "appearance.theme": "light",
+      "appearance.tileNames": true,
+      "appearance.ambient": false,
+      "appearance.ambientSettings": { blur: 30 },
+      "notifications.popups": { popups: false },
+      "appearance.showSeconds": true,
+      "audio.enhanced": false,
+      "audio.volumeStep": 10
+    };
+    const requests = page.server.calls.slice(requestsBefore).filter(({ path }) => !path.startsWith("/api/logs/"));
+    expect(requests.map(({ method, path, body }) => ({ method, path, body }))).toEqual([
+      { method: "POST", path: "/api/profiles/default/values", body: { kind: "settings", values: changes } }
     ]);
+    expect(keptState().settings.values).toEqual(changes);
+    // The startup theme, which is the saved one, and the message that says the settings were applied.
+    expect(ownKeys()).toEqual([...deviceKeys, "rr_device.notifications.recent", "rr_device.startup.theme"].sort());
   });
 });

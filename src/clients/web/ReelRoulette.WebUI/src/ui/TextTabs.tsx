@@ -15,8 +15,6 @@ export interface TextTabsProps<T extends string> {
   label: string;
   /** The strip's own class, which lays it out where it sits. */
   class: string;
-  /** Each tab's class beside `tab text-tab`, where its place needs its own. */
-  tabClass?: string;
   onShow(tab: T): void;
 }
 
@@ -24,14 +22,14 @@ export interface TextTabsProps<T extends string> {
  * A row of text tabs, the shared tab rule the Filter tab's sections and the profile dialog's pages follow: the tab shown
  * is orange and underlined, and one holding a flagged field shows the red badge, saying so as its tooltip.
  */
-export function TextTabs<T extends string>({ tabs, active, label, class: className, tabClass, onShow }: TextTabsProps<T>) {
+export function TextTabs<T extends string>({ tabs, active, label, class: className, onShow }: TextTabsProps<T>) {
   return (
     <div class={className} role="tablist" aria-label={label}>
       {tabs.map(({ tab, label: tabLabel, problem }) => (
         <button
           key={tab}
           type="button"
-          class={tabClass ? `tab text-tab ${tabClass}` : "tab text-tab"}
+          class="tab text-tab"
           role="tab"
           data-tab={tab}
           aria-selected={tab === active ? "true" : "false"}

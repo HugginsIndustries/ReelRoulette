@@ -8,7 +8,7 @@ import { createAppApi } from "../state/appApi";
 import { createAppStore, type ApiPreset, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
-import { KIDS_PROFILE, MAIN_PROFILE } from "./profileFixtures";
+import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createTagEditor } from "../tags/tagEditor";
 import type { TagEditorModel } from "../tags/tagEditorModel";
@@ -52,6 +52,7 @@ const OTHER = { itemId: "item-2", id: "C:\\other.mp4", displayName: "other.mp4",
 
 const BEACH_PRESET: ApiPreset = {
   id: "preset-beach",
+  kind: "filter",
   name: "Beach days",
   filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [] }
 };
@@ -143,6 +144,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
+    values: profileValues().values,
     relay: (_level, message) => {
       statuses.push(message);
     }
@@ -1180,7 +1182,7 @@ describe("profiles", () => {
     const context = setup();
     const { editor, store, choose } = context;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
-    store.enterProfile(KIDS_PROFILE.id);
+    store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
     editor.addCategory();
     editor.typeNewCategoryName("Food");
@@ -1206,7 +1208,7 @@ describe("profiles", () => {
     const { editor, store } = context;
     const kids = { ...KIDS_PROFILE, hiddenCategoryIds: ["places", "people", "uncategorized"] };
     store.takeProfiles([MAIN_PROFILE, kids]);
-    store.enterProfile(kids.id);
+    store.enterProfile(kids.id, profileState());
     await openOn(context);
     expect(context.view().categoryOptions).toEqual([]);
     editor.typeNewTag("Sunset");
@@ -1241,7 +1243,7 @@ describe("profiles", () => {
     const context = setup();
     const { editor, store, server } = context;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
-    store.enterProfile(KIDS_PROFILE.id);
+    store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
     editor.editTag("Beach");
     editor.chooseEditShowIn({ showsInNewProfiles: true, profileIds: [] });
@@ -1447,7 +1449,7 @@ describe("saving", () => {
   it("renames a saved tag in the applied filter, presets with tag lists, and the library's filter, then reloads once", async () => {
     const context = setup();
     const { editor, store, storedFilter, session } = context;
-    store.presets.value = [structuredClone(BEACH_PRESET), { id: "preset-bare", name: "Bare", filterState: { selectedTags: ["Beach"] } }];
+    store.presets.value = [structuredClone(BEACH_PRESET), { id: "preset-bare", kind: "filter", name: "Bare", filterState: { selectedTags: ["Beach"] } }];
     store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
     storedFilter.selectedTags.push("Beach");
     store.syncHeaderPresets();
@@ -1528,13 +1530,13 @@ describe("Auto Tag", () => {
     const context = setup();
     const { editor, server, store } = context;
     server.scan = SCAN;
+    enterProfile(store, [MAIN_PROFILE, KIDS_PROFILE]);
     await openOn(context);
     editor.toggleTag("Bob", "add");
     await editor.scan();
     expect([context.view().savePending, context.view().autoTag.hasRun]).toEqual([true, true]);
 
-    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
-    store.enterProfile(KIDS_PROFILE.id);
+    store.enterProfile(KIDS_PROFILE.id, profileState());
     await settle();
     expect(context.view().savePending).toBe(false);
     expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
@@ -1543,12 +1545,12 @@ describe("Auto Tag", () => {
     server.held.set("/api/autotag/scan", replies);
     const scanning = editor.scan();
     await settle();
-    store.enterProfile(MAIN_PROFILE.id);
+    store.enterProfile(MAIN_PROFILE.id, profileState());
     replies.forEach((reply) => reply());
     await scanning;
     expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [], scanning: false });
     // Each scan keeps to the profile active as it went.
-    expect(server.posts.filter((post) => post.path === "/api/autotag/scan").map((post) => post.body.profileId)).toEqual([undefined, KIDS_PROFILE.id]);
+    expect(server.posts.filter((post) => post.path === "/api/autotag/scan").map((post) => post.body.profileId)).toEqual([MAIN_PROFILE.id, KIDS_PROFILE.id]);
   });
 
   it("drops the kept scan when the active profile's sources change, keeping the tab's unsaved changes", async () => {
@@ -1556,7 +1558,7 @@ describe("Auto Tag", () => {
     const { editor, server, store } = context;
     server.scan = SCAN;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
-    store.enterProfile(KIDS_PROFILE.id);
+    store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
     editor.toggleTag("Bob", "add");
     await editor.scan();

@@ -8,10 +8,14 @@ import { vi, type Mock } from "vitest";
 import { unauthorizedLogText } from "../../api/serverRequest";
 import { statusLogLine, type RelayLogCurrentItem } from "../../logging/relayLogLines";
 import { renderApp } from "../../shell";
+import type { ProfileState } from "../../profiles/profileModel";
 import { createAppServices, type AppServices } from "../../state/appServices";
+import type { KeptFilter } from "../../state/appStore";
+import { mergeValues, sameValues, type KeptValues, type ProfileValuesKind } from "../../state/profileValues";
 import type { RuntimeConfig } from "../../types/runtimeConfig";
 import { App } from "../../ui/App";
-import { MAIN_PROFILE, profileList } from "../profileFixtures";
+import { createFakePresets, type FakePreset, type FakePresets } from "../fakePresetServer";
+import { enterProfile, MAIN_PROFILE, profileList, profileState } from "../profileFixtures";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "../stubs";
 export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
 export { randomAnswer } from "../randomAnswer";
@@ -91,20 +95,104 @@ export const LIBRARY_STATS = {
 /** The Shuffle cycle the fake server answers with until a test sets its own: a device with no picks of nothing eligible. */
 export const EMPTY_CYCLE = { picked: 0, eligible: 0, remaining: 0 };
 
+/**
+ * What each profile keeps, by its id. Every fake server in a test reads and writes it, as a page that loads again, or
+ * another device's, finds what was saved. It starts over with each test.
+ */
+let keptStates = new Map<string, ProfileState>();
 
-/** Where the device keeps each profile's applied filter, by profile id. */
-const REMEMBERED_FILTERS_KEY = "rr_device.filter.appliedByProfile";
+/** The settings and randomization presets the profiles can be on, which `keepPresets` sets. */
+let keptPresets: FakePresets = createFakePresets();
 
-/** Keeps `record` as the default profile's applied filter on this device, its active profile, as a page load finds it. */
-export function rememberFilter(record: unknown): void {
-  localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: MAIN_PROFILE.id, name: MAIN_PROFILE.name }));
-  localStorage.setItem(REMEMBERED_FILTERS_KEY, JSON.stringify({ [MAIN_PROFILE.id]: record }));
+/**
+ * The presets of every fake server in a test, which each one it is given answers the preset routes with. As on the
+ * server, updating one gives its new values to each profile that remembers it and still has exactly its old ones.
+ */
+export function keepPresets(presets: readonly FakePreset[], ...servers: FakeServer[]): FakePresets {
+  const fake = createFakePresets(presets);
+  keptPresets = fake;
+  fake.onUpdate = (before, after) => {
+    if (before.kind === "filter") {
+      return;
+    }
+    for (const state of keptStates.values()) {
+      const own = state[before.kind];
+      if (own.presetId === before.id && sameValues(own.values, before.values)) {
+        own.values = after.values as KeptValues;
+      }
+    }
+  };
+  for (const server of servers) {
+    server.on("GET", "/api/presets", () => json(fake.list));
+    server.fallback((call) => fake.answer(call.method, call.path, call.body));
+  }
+  return fake;
 }
 
-/** The applied filter this device keeps for the profile with `id`, the default profile's unless named, or null. */
-export function rememberedFilter(id: string = MAIN_PROFILE.id): any {
-  const raw = localStorage.getItem(REMEMBERED_FILTERS_KEY);
-  return raw === null ? null : (JSON.parse(raw)[id] ?? null);
+/** A profile's state as a read of it answers: whether each kind's values are still exactly its preset's, or Default's. */
+function answeredState(state: ProfileState): ProfileState {
+  const answered = (kind: ProfileValuesKind) => {
+    const { presetId, values } = state[kind];
+    const own = presetId === null ? {} : keptPresets.list.find((preset) => preset.id === presetId && preset.kind === kind)?.values;
+    return { presetId, values, unchanged: own !== undefined && sameValues(values, own) };
+  };
+  return { ...state, settings: answered("settings"), randomization: answered("randomization") };
+}
+
+/** What the profile with `id`, the default profile's unless given, keeps, which starts with the defaults and no filter. */
+export function keptState(id: string = MAIN_PROFILE.id): ProfileState {
+  let state = keptStates.get(id);
+  if (!state) {
+    state = profileState();
+    keptStates.set(id, state);
+  }
+  return state;
+}
+
+/** Keeps a setting in the profile, as its Settings tab saved it earlier or on another device. */
+export function keepSetting(name: string, value: unknown, id?: string): void {
+  keptState(id).settings.values[name] = value;
+}
+
+/** A setting as the profile keeps it, or undefined while it is at its default. */
+export function keptSetting(name: string, id?: string): any {
+  return keptState(id).settings.values[name];
+}
+
+/** Keeps some of the Randomization tab's options in the profile. */
+export function keepRandomOptions(options: Record<string, unknown>, id?: string): void {
+  Object.assign(keptState(id).randomization.values, options);
+}
+
+/** Keeps the profile's current filter. */
+export function keepFilter(filter: KeptFilter, id?: string): void {
+  keptState(id).filter = filter;
+}
+
+/** The current filter the profile keeps, or null for its default filter. */
+export function keptFilter(id?: string): KeptFilter {
+  return keptState(id).filter;
+}
+
+/** Answers a read or a save of what a profile keeps, as the server does, or null for another request. */
+function profileStateReply(call: FetchCall): Response | null {
+  const [, id, action] = /^\/api\/profiles\/([^/]+)\/(state|values|filter)$/.exec(call.path) ?? [];
+  if (id === undefined || call.method !== (action === "state" ? "GET" : "POST")) {
+    return null;
+  }
+  const state = keptState(decodeURIComponent(id));
+  if (action === "values") {
+    const own = state[call.body.kind as ProfileValuesKind];
+    if (call.body.replacesAll) {
+      own.values = call.body.values;
+      own.presetId = call.body.presetId ?? null;
+    } else {
+      own.values = mergeValues(own.values, call.body.values);
+    }
+  } else if (action === "filter") {
+    state.filter = call.body.filter;
+  }
+  return action === "state" ? json(answeredState(state)) : status(200);
 }
 
 /** Answers the page's requests by method and path. Unknown routes answer 404. */
@@ -112,6 +200,7 @@ export class FakeServer {
   readonly calls: FetchCall[] = [];
   private readonly routes = new Map<string, Reply>();
   private readonly fallbacks: Array<(call: FetchCall) => Response | null> = [];
+  private readonly held = new Map<string, Promise<void>>();
 
   constructor() {
     this.on("GET", "/api/version", () => json(COMPATIBLE_VERSION));
@@ -139,6 +228,17 @@ export class FakeServer {
     return this;
   }
 
+  /** Holds each answer to a route, and what the request does, until the returned function lets them go. */
+  hold(method: string, path: string): () => void {
+    const route = `${method} ${path}`;
+    let release!: () => void;
+    this.held.set(route, new Promise<void>((resolve) => (release = resolve)));
+    return () => {
+      this.held.delete(route);
+      release();
+    };
+  }
+
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const method = (init?.method || "GET").toUpperCase();
@@ -155,9 +255,18 @@ export class FakeServer {
     if (init?.signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
-    const reply = this.routes.get(`${method} ${url.pathname}`);
+    const route = `${method} ${url.pathname}`;
+    const held = this.held.get(route);
+    if (held) {
+      await held;
+    }
+    const reply = this.routes.get(route);
     if (reply) {
       return reply(call);
+    }
+    const state = profileStateReply(call);
+    if (state) {
+      return state;
     }
     for (const fallback of this.fallbacks) {
       const answer = fallback(call);
@@ -1243,7 +1352,7 @@ export interface MountedPage {
   stream(): FakeEventSource;
   clientId(): string;
   sessionId(): string;
-  /** Stands in for the page's reload, which Reset this device's settings ends with. */
+  /** Stands in for the page's reload, which the update notice's tap asks for. */
   reloadPage: Mock<() => void>;
   /** The page's Web Audio. */
   webAudio: FakeWebAudio;
@@ -1258,7 +1367,7 @@ export interface MountOptions {
 }
 
 /**
- * Clears what an earlier test left: storage, the page, the user agent, the window size, stubbed globals, and the
+ * Clears what an earlier test left: storage, what the profiles keep, the page, the user agent, the window size, stubbed globals, and the
  * stubbed Fullscreen API and layout size. The app's own
  * listeners on `document` and `window` outlive a test, so tests look only at the event streams that carry
  * their own page's client id, and storage is cleared so each page gets a new one.
@@ -1276,6 +1385,8 @@ export function resetPage(userAgent = DESKTOP_USER_AGENT): void {
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
+  keptStates = new Map();
+  keptPresets = createFakePresets();
   document.body.innerHTML = "";
   createdSources = [];
   setUserAgent(userAgent);
@@ -1339,7 +1450,7 @@ export function mountPage(options: MountOptions = {}): MountedPage {
 }
 
 export interface ServicesMountOptions {
-  /** Stands in for the page's reload, as Reset this device's settings and the update notice's tap do: none unless set. */
+  /** Stands in for the page's reload, which the update notice's tap asks for: none unless set. */
   reloadPage?: () => void;
   /** Connects to the server, as a page does, in place of leaving every lasting state and message to the test. */
   connect?: boolean;
@@ -1359,6 +1470,8 @@ export async function mountWithServices(server = new FakeServer(), options: Serv
   const services = createAppServices({ apiBaseUrl: API_BASE_URL, sseUrl: SSE_URL }, { reloadPage: options.reloadPage ?? (() => {}) });
   if (!options.connect) {
     services.connection.start = () => {};
+    // As the profile loads once the page connects.
+    enterProfile(services.store, [MAIN_PROFILE], MAIN_PROFILE, answeredState(keptState()));
   }
   render(h(App, { services }), root);
   mounted.push(() => render(null, root));

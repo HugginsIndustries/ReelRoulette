@@ -62,7 +62,7 @@ flowchart LR
 `src/core/ReelRoulette.Core` and server-side domain services are authoritative for behavior and state semantics.
 
 - Own domain mutation rules, projection inputs, and persistence semantics.
-- Execute library operations, refresh pipeline behavior, and randomization/filter logic. Random eligibility is the library list filter, and the server keeps each device's random pick memory by its client id. Direct play reads one item and its source.
+- Execute library operations, refresh pipeline behavior, and randomization/filter logic. Random eligibility is the library list filter, and each profile's random picks are kept in the catalog, which every device on the profile shares. Direct play reads one item and its source.
 - Expose deterministic APIs for every client flow.
 
 ### Client Layers
@@ -72,8 +72,10 @@ flowchart LR
   - The worker intercepts document navigations only.
   - Build-time sync copies the logo and icons from `assets/logo/` at their sizes (see `scripts/sync-shared-icon.mjs`), and the build output check confirms the manifest's declared sizes match the PNGs.
 - Playback filtering and preset catalogs are edited through the WebUI's API-backed UI (no client-authoritative filter catalogs).
-- The WebUI remembers on each device only which preset is active and the filter it applied; presets stay on the server.
-  - On the first preset load after a page refresh, a remembered preset whose own filter was applied applies again as the server has it, so changes made elsewhere in the meantime, such as tag renames, reach the filter.
+- Each profile keeps its settings, randomization options, and current filter with its preset in the catalog, and the WebUI reads them as a page loads and as it switches profile. It saves the current filter as it changes, and the settings and options when their tab's Apply is pressed. Each device keeps only what belongs to it, such as the volume, the panel's width, and the active profile.
+  - No play goes out, and none is counted, until the page holds its active profile's values.
+  - A page doesn't follow another page's change to them until it reloads or switches profile.
+  - A preset's update, and a tag's rename or delete, reaches the current filters that use it in the catalog, so the next page load has it.
   - While the page is open, a preset event or a resync reloads the presets, and when another device changes the filter of the preset the page has applied unchanged, the page applies the new filter.
 - Clients issue command/query calls through APIs and project state from API plus SSE.
 - WebUI Auto Tag's matching runs only on the server: a tag matches a file whose name, or path inside its source, contains the tag's name.
@@ -102,7 +104,7 @@ flowchart LR
 - `GET /api/library/catalog-checkpoint` writes a standalone copy of the live `library.db`, which admin's Export Library downloads.
 - An import replaces the catalog while the server runs (`LibraryCatalogTransferService`), through `LibraryCatalogStore`'s replace, which keeps the old `library.db` aside until the new one is in place; `Open` recovers an interrupted replace on every start.
   - Nothing reads the catalog during the renames: requests pass `LibraryCatalogGate`, which the import holds while new requests wait, refreshes are held back, and backups are deferred. Catalog connections are unpooled and last one call, so none is then open, as Windows needs to rename the file.
-  - The catalog host then holds a new session on the new file, the presets and random pick memories are read again or cleared, and `resyncRequired` makes every client read the library again.
+  - The catalog host then holds a new session on the new file, the presets are read again, and `resyncRequired` makes every client read the library again.
 
 ## Contracts and Compatibility
 

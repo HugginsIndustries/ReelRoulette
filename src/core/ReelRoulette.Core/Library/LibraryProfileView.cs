@@ -12,6 +12,9 @@ public sealed class LibraryProfileView
     /// <summary>A view of every source, tag, and category, as the default profile shows.</summary>
     public static LibraryProfileView Everything { get; } = new();
 
+    /// <summary>The profile's id, or the default profile's for <see cref="Everything"/>, whose random picks the request uses.</summary>
+    public string ProfileId { get; init; } = LibraryCatalogStore.DefaultProfileId;
+
     /// <summary>The sources the profile shows, or null when it shows every source.</summary>
     public IReadOnlyCollection<string>? SourceIds { get; init; }
 
@@ -30,6 +33,7 @@ public sealed class LibraryProfileView
         ArgumentNullException.ThrowIfNull(profile);
         return new LibraryProfileView
         {
+            ProfileId = profile.Id,
             SourceIds = profile.FollowsAllSources ? null : profile.SourceIds,
             HiddenTagFolds = profile.Hidden.TagNames.Select(LibraryCatalogStore.Fold).ToHashSet(StringComparer.Ordinal),
             HiddenCategoryIds = profile.Hidden.CategoryIds.ToHashSet(StringComparer.OrdinalIgnoreCase)

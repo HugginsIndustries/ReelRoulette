@@ -68,24 +68,4 @@ public sealed class RandomPickCycleTests
         Assert.Equal(2, memory.Picks.Count);
         Assert.Equal(new RandomPickCycle(2, 4), RandomSelectionEngineCore.GetCycle(memory, Four, thirtyDays, Now));
     }
-
-    [Fact]
-    public void Signature_CoversIdsPathsAndTagsWithTheirCategories_AndNotPlayStatsDatesOrRating()
-    {
-        RandomizationItem[] items = [Item("a", "/one/a.mp4", tags: Tag("red", "colors")), Item("b", "/one/b.mp4")];
-        var signature = RandomSelectionEngineCore.ComputeEligibleSignature(items);
-
-        Assert.Equal(signature, RandomSelectionEngineCore.ComputeEligibleSignature(
-        [
-            Item("a", "/one/a.mp4", playCount: 3, lastPlayed: Now, added: Now, created: Now, rating: 8, tags: Tag("red", "COLORS")),
-            Item("b", "/one/b.mp4", rating: 2)
-        ]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([items[0]]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([items[0], Item("c", "/one/b.mp4")]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([items[0], Item("b", "/two/b.mp4")]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([items[1], items[0]]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([items[0], Item("b", "/one/b.mp4", tags: Tag("red", "colors"))]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([Item("a", "/one/a.mp4", tags: Tag("blue", "colors")), items[1]]));
-        Assert.NotEqual(signature, RandomSelectionEngineCore.ComputeEligibleSignature([Item("a", "/one/a.mp4", tags: Tag("red", "sizes")), items[1]]));
-    }
 }

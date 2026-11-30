@@ -8,6 +8,9 @@ import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
  */
 export type Profile = components["schemas"]["ProfileResponse"];
 
+/** What a profile keeps for its devices: its settings, its randomization options, and its current filter. */
+export type ProfileState = components["schemas"]["ProfileStateResponse"];
+
 /** `GET /api/profiles`: every profile, the default first, and what a profile added later would hide. */
 export type ProfileListResponse = components["schemas"]["ProfileListResponse"];
 

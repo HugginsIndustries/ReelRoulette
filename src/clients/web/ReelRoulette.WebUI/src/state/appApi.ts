@@ -17,7 +17,7 @@ export interface AppApi {
    */
   requestAroundPairing(path: string, init?: RequestInit): Promise<Response>;
   /** Posts a JSON body. The caller checks the response. */
-  post(path: string, payload?: unknown): Promise<Response>;
+  post(path: string, payload?: unknown, options?: RequestInit): Promise<Response>;
   /**
    * Reads a JSON response. A failed status throws an `HttpStatusError`, with the server's reason when it gave one, and
    * a body that isn't JSON an `UnexpectedResponseError`.
@@ -71,9 +71,7 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     requestAroundPairing(path, requestOptions) {
       return sendRequest(send, url(path), requestOptions);
     },
-    post(path, payload) {
-      return post(path, payload);
-    },
+    post,
     async getJson(path, requestOptions = {}) {
       return readSuccess(await request(url(path), requestOptions));
     },

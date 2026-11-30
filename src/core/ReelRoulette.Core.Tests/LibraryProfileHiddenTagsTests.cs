@@ -21,7 +21,8 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
 
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-profile-hidden-tags-tests", Guid.NewGuid().ToString("N"));
     private readonly LibraryCatalogHost _host;
-    private readonly ServerStateService _state;
+    private readonly ServerStateService _state = new();
+    private readonly LibraryPresetService _presets;
     private readonly LibraryProfileService _profiles;
     private readonly LibraryOperationsService _operations;
     private readonly LibraryPlaybackService _playback;
@@ -49,7 +50,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
             ],
             presets: [new SeedPreset("Mix", MixFilter)]);
         _host = CatalogOpen.Host(_tempDir);
-        _state = new ServerStateService(catalog: _host);
+        _presets = new LibraryPresetService(_state, _host);
         _profiles = new LibraryProfileService(_host, _state);
         _operations = new LibraryOperationsService(_host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
         _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, _host, random: new Random(1));
@@ -97,7 +98,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     public void RandomPicksAndTheirCycle_IgnoreConditionsOnHiddenTags()
     {
         var kids = _profiles.ResolveView(_kids);
-        var request = new RandomRequest { FilterState = Filter("""{"selectedTags":["Paris"]}"""), ClientId = "device" };
+        var request = new RandomRequest { FilterState = Filter("""{"selectedTags":["Paris"]}""") };
 
         Assert.True(_playback.TrySelectRandom(request, [], out var picked, out var statusCode, out var error, kids), $"{statusCode} {error}");
         Assert.Equal(4, picked!.Cycle.Eligible);
@@ -113,7 +114,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     public void RandomCandidates_CarryOnlyTheTagsTheProfileShows()
     {
         static List<string> Tags(IEnumerable<RandomizationItem> items) =>
-            items.Select(item => $"{item.Id}:{string.Join("|", item.Tags.Select(tag => $"{tag.Key}@{tag.CategoryId}"))}").ToList();
+            items.OrderBy(item => item.Id, StringComparer.Ordinal).Select(item => $"{item.Id}:{string.Join("|", item.Tags.Select(tag => $"{tag.Key}@{tag.CategoryId}"))}").ToList();
 
         var kids = _host.Session.QueryRandomCandidates(new FilterStateModel(), includeTags: true, profile: _profiles.ResolveView(_kids));
         var everything = _host.Session.QueryRandomCandidates(new FilterStateModel(), includeTags: true);
@@ -137,7 +138,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     {
         var mix = MixId();
 
-        var updated = _state.UpdatePresetFilter(
+        var updated = _presets.UpdatePreset(
             mix,
             Filter("""{"selectedTags":["Ann"],"categoryLocalMatchModes":{"people":0},"includedSourceIds":["src-a"],"favoritesMode":"only"}"""),
             null,
@@ -158,12 +159,12 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         var trip = _profiles.ResolveView(_trip);
 
         // Every source, B as the stored list had it, written as an empty list.
-        Assert.Equal(PresetWriteStatus.Done, _state.UpdatePresetFilter(mix, Filter("""{"selectedTags":["Ann"]}"""), null, trip).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Ann"]}"""), null, trip).Status);
         Assert.Equal([], Sources(mix));
 
-        Assert.Equal(PresetWriteStatus.Done, _state.UpdatePresetFilter(mix, Filter("""{"selectedTags":["Ann"],"includedSourceIds":["src-a"]}"""), null, LibraryProfileView.Everything).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Ann"],"includedSourceIds":["src-a"]}"""), null, LibraryProfileView.Everything).Status);
         // B, left out by the stored list, stays out; A and C show, and the posted empty list means every source.
-        Assert.Equal(PresetWriteStatus.Done, _state.UpdatePresetFilter(mix, Filter("""{"selectedTags":["Ann"],"includedSourceIds":[]}"""), null, trip).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Ann"],"includedSourceIds":[]}"""), null, trip).Status);
         Assert.Equal(["src-a", "src-c"], Sources(mix));
     }
 
@@ -173,10 +174,10 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         var mix = MixId();
         const string posted = """{"selectedTags":["Ann"],"includedSourceIds":["src-a","src-b","src-c"]}""";
 
-        Assert.Equal(PresetWriteStatus.Done, _state.UpdatePresetFilter(mix, Filter(posted), null).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter(posted), null).Status);
         Assert.Equal(posted, Stored(mix));
         var all = _profiles.CreateProfile("All", "#30a46c", followsAllSources: true, null, null).Profile!.Id;
-        Assert.Equal(PresetWriteStatus.Done, _state.UpdatePresetFilter(mix, Filter("""{"selectedTags":["Bob"]}"""), null, _profiles.ResolveView(all)).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Bob"]}"""), null, _profiles.ResolveView(all)).Status);
         Assert.Equal("""{"selectedTags":["Bob"]}""", Stored(mix));
     }
 
@@ -186,9 +187,9 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     {
         var mix = MixId();
 
-        Assert.Equal(PresetWriteStatus.Done, _state.UpdatePresetFilter(mix, Filter("{}"), null, _profiles.ResolveView(_kids)).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("{}"), null, _profiles.ResolveView(_kids)).Status);
         Assert.Equal("""{"selectedTags":["Bob","Paris"],"excludedTags":["Rome"],"categoryLocalMatchModes":{"places":1}}""", Stored(mix));
-        Assert.Equal(PresetWriteStatus.DefaultFilter, _state.UpdatePresetFilter(mix, Filter("{}"), null).Status);
+        Assert.Equal(PresetWriteStatus.DefaultFilter, _presets.UpdatePreset(mix, Filter("{}"), null).Status);
     }
 
     public void Dispose()
@@ -211,15 +212,15 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
             body["searchBaselineCount"]!.GetValue<int>());
     }
 
-    private string MixId() => Assert.Single(_state.GetPresetCatalogSnapshot()).Id;
+    private string MixId() => Assert.Single(_presets.GetPresets(LibraryPresetKind.Filter)).Id;
 
     /// <summary>The preset's filter state as the catalog stores it, compact.</summary>
     private string Stored(string presetId) =>
-        JsonSerializer.Serialize(JsonDocument.Parse(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).FilterStateJson).RootElement);
+        JsonSerializer.Serialize(JsonDocument.Parse(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).ContentJson).RootElement);
 
     private List<string> Sources(string presetId)
     {
-        using var stored = JsonDocument.Parse(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).FilterStateJson);
+        using var stored = JsonDocument.Parse(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).ContentJson);
         return stored.RootElement.GetProperty("includedSourceIds").EnumerateArray().Select(id => id.GetString()!).ToList();
     }
 

@@ -651,8 +651,8 @@ const TAG_CATALOG = {
 };
 
 const PRESETS = [
-  { id: "preset-dogs", name: "Dogs", filterState: { selectedTags: ["Dogs"] } },
-  { id: "preset-cats", name: "Cats", filterState: { selectedTags: ["Cats"] } }
+  { id: "preset-dogs", kind: "filter" as const, name: "Dogs", filterState: { selectedTags: ["Dogs"] } },
+  { id: "preset-cats", kind: "filter" as const, name: "Cats", filterState: { selectedTags: ["Cats"] } }
 ];
 
 /** Serves the tag catalog and the presets above. */
@@ -685,8 +685,13 @@ function tagChecks(names: string[]): Record<string, boolean> {
   return Object.fromEntries(names.map((name) => [name, tagCheck(name).checked]));
 }
 
+/** The Presets tab, where each kind's presets are a group. */
+function presetPage(): HTMLElement {
+  return profileDialog().querySelector(".profile-check-list")!.parentElement!;
+}
+
 function presetCheck(name: string): HTMLInputElement {
-  return within(profileDialog().querySelector(".profile-check-list") as HTMLElement).getByLabelText(name) as HTMLInputElement;
+  return within(presetPage()).getByLabelText(name) as HTMLInputElement;
 }
 
 describe("Add Profile and Edit Profile's Tags and Presets", () => {
@@ -733,6 +738,50 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
     expect([...body.hiddenTags].sort()).toEqual(["Alice", "Mountains"]);
     expect(body.hiddenCategoryIds).toEqual(["uncategorized"]);
     expect(body.hiddenPresetIds).toEqual(["preset-dogs"]);
+  });
+
+  it("list the presets of each kind under its heading, none for a kind without any, all covered by Select all, Select none, and a save", async () => {
+    const night = { id: "preset-night", kind: "settings", name: "Night", values: { "appearance.theme": "dark" } };
+    const even = { id: "preset-even", kind: "randomization", name: "Even", values: { favorLessPlayed: true } };
+    const kids = { ...KIDS_PROFILE, hiddenPresetIds: ["preset-cats", night.id] };
+    let listed: unknown[] = [...PRESETS, night, even];
+    const { server, page } = await mountProfiles([MAIN_PROFILE, kids], (fake) => {
+      serveTagsAndPresets(fake);
+      fake.on("GET", "/api/presets", () => json(listed));
+    });
+    /** Each heading, with its presets and whether each is checked. */
+    const groups = () =>
+      Object.fromEntries(
+        Array.from(profileDialog().querySelectorAll(".profile-check-list")).map((group) => [
+          group.firstElementChild!.textContent,
+          Object.fromEntries(Array.from(group.querySelectorAll("label")).map((label) => [label.textContent!.trim(), label.querySelector("input")!.checked]))
+        ])
+      );
+    const edit = async () => {
+      await openPicker();
+      await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+      await click(dialogTab("Presets"));
+    };
+    await edit();
+    const filterPresets = Object.fromEntries(PRESETS.map(({ id, name }) => [name, id !== "preset-cats"]));
+    expect(groups()).toEqual({ "Filter presets": filterPresets, "Settings presets": { Night: false }, "Randomization presets": { Even: true } });
+
+    await click(within(presetPage()).getByRole("button", { name: "Select none" }));
+    expect(Object.values(groups()).flatMap((group) => Object.values(group))).toEqual(Array(PRESETS.length + 2).fill(false));
+    await click(within(presetPage()).getByRole("button", { name: "Select all" }));
+    expect(Object.values(groups()).flatMap((group) => Object.values(group))).toEqual(Array(PRESETS.length + 2).fill(true));
+    await click(presetCheck("Night"));
+    await click(presetCheck("Even"));
+    await click(saveButton());
+    await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+    expect(new Set(server.requests("POST", "/api/profiles/kids/update")[0]!.body.hiddenPresetIds)).toEqual(new Set([night.id, even.id]));
+
+    listed = [night];
+    page.stream().emit("presetCatalogChanged", 9, { presetId: null, clientId: "another-client" });
+    await waitFor(() => expect(server.requests("GET", "/api/presets").length).toBeGreaterThan(1));
+    await settle();
+    await edit();
+    expect(Object.keys(groups())).toEqual(["Settings presets"]);
   });
 
   it("check or uncheck every category, tag, and preset with Select all and Select none, each disabled while it would change nothing", async () => {
@@ -946,7 +995,7 @@ describe("switching", () => {
     expect((document.getElementById("filter-fav") as HTMLInputElement).checked).toBe(false);
   });
 
-  it("applies each profile's remembered filter, which a page refresh keeps with the active profile", async () => {
+  it("applies each profile's filter, which a page refresh keeps with the active profile", async () => {
     const { page, server } = await mountProfiles();
     await openPanelTab("Filter");
     await waitFor(() => expect(document.getElementById("filter-fav")).not.toBeNull());
@@ -1049,17 +1098,17 @@ describe("a profile deleted elsewhere", () => {
 
     await click(screen.getByLabelText("Only videos with known loudness"));
     await click(within(document.getElementById("filter-dialog")!).getByRole("tab", { name: "Presets", hidden: true }));
-    await click(screen.getByRole("button", { name: "Update default filter", hidden: true }));
-    await click(screen.getByRole("button", { name: "Apply", hidden: true }));
+    await click(within(document.getElementById("filter-dialog")!).getByRole("button", { name: "Update Default", hidden: true }));
+    await click(within(document.getElementById("filter-dialog")!).getByRole("button", { name: "Apply", hidden: true }));
     await waitFor(() => expect(server.requests("POST", "/api/profiles/default/update")).toHaveLength(1));
-    await waitFor(() => expect(selectedPresetLabel()).toBe("None"));
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Default"));
 
     await waitFor(() => expect(server.requests("POST", "/api/library/query").at(-1)!.body.filterState.onlyKnownLoudness).toBe(true));
 
     answer(json(before));
     await settle();
-    // The older list, without the new default filter, would take the device on None back to the built-in one.
-    expect(selectedPresetLabel()).toBe("None");
+    // The older list, without the new default filter, would take the device on Default back to the built-in one.
+    expect(selectedPresetLabel()).toBe("Default");
     expect(server.requests("POST", "/api/library/query").at(-1)!.body.filterState.onlyKnownLoudness).toBe(true);
   });
 

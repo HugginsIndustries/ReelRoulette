@@ -21,6 +21,7 @@ import {
   fingerPress,
   flush,
   json,
+  keepSetting,
   menuIcons,
   menuItemIn,
   menuLabels,
@@ -575,6 +576,14 @@ describe("admin Library refresh", () => {
     }
   });
 
+  it("has seconds in its time with Show seconds on", async () => {
+    keepSetting("appearance.showSeconds", true);
+    const last = refreshStatus({ runId: "run-1", completedUtc: new Date(Date.now() - 47 * 60000).toISOString() });
+    await mountAdmin(serveAdmin(new FakeServer(), { "GET /api/refresh/status": () => json(last) }));
+    await openAdmin();
+    expect(line()).toEqual(Array(2).fill(expect.stringMatching(/^Last refresh finished (\d\d-\d\d )?\d\d:\d\d:\d\d · No changes$/)));
+  });
+
   it("starts a refresh from Refresh Now, shows its stage, percent, and progress line while it runs, then its summary, which pops up", async () => {
     const server = serveAdmin(new FakeServer());
     const page = mountPage({ server });
@@ -782,6 +791,18 @@ describe("admin Backups restore", () => {
 
     expect(rowLabels()).toEqual([labelOf(listed[0]!, " (before import)"), labelOf(listed[1]!, " (before restore)"), labelOf(listed[2]!), labelOf(listed[3]!, " (daily)")]);
     expect(rows().every((row) => !restoreButton(row).disabled)).toBe(true);
+  });
+
+  it("has seconds in each backup's time with Show seconds on, in its question too", async () => {
+    keepSetting("appearance.showSeconds", true);
+    const listed = backups(Date.now());
+    await mountAdmin(serveAdmin(new FakeServer(), { "GET /api/library/backups": () => json({ backups: listed }) }));
+    await openAdmin();
+    const time = "(\\d\\d-\\d\\d )?\\d\\d:\\d\\d:\\d\\d";
+    expect(rowLabels()).toEqual([" \\(before import\\)", " \\(before restore\\)", "", " \\(daily\\)"].map((note) => expect.stringMatching(new RegExp(`^${time}${note}$`))));
+    const label = rowLabels()[2]!;
+    await click(restoreButton(rowLabeled(label)));
+    expect(findDialog(`Restore the backup from ${label}? The current library is kept aside until the backup opens.`)).not.toBeNull();
   });
 
   it("restores a backup after asking, from its Restore… button and from its menu, and reads the backups again", async () => {
@@ -1199,6 +1220,19 @@ describe("admin Library transfer", () => {
     await settle();
     expect(server.requests("POST", "/api/library/import").map((call) => call.body)).toEqual([{ remap: [] }]);
     expect(importLine()[0]).toBe(`Imported ${IMPORT_NAME} at ${whenText(Date.now(), Date.now())}.`);
+  });
+
+  it("has seconds in the import line's time with Show seconds on", async () => {
+    keepSetting("appearance.showSeconds", true);
+    await mountAdmin();
+    stubUploads();
+    await openAdmin();
+    await chooseFile();
+    await waitFor(() => expect(findDialog(REPLACE_QUESTION)).not.toBeNull());
+    await click(buttonIn(dialogWith(REPLACE_QUESTION), "Replace"));
+    await settle();
+    const [text, title] = importLine();
+    expect([text!.replace(IMPORT_NAME, "the file"), title]).toEqual([expect.stringMatching(/^Imported the file at (\d\d-\d\d )?\d\d:\d\d:\d\d\.$/), text]);
   });
 
   it("says a file that isn't a ReelRoulette library is one, in the line and a notice, and imports nothing", async () => {
@@ -1803,18 +1837,23 @@ describe("admin testing suite", () => {
 });
 
 describe("admin activity", () => {
-  it("shows connected clients with their operating system, type, address, and connection time, and the counts, without session ids", async () => {
+  it.each([
+    [false, "\\d\\d:\\d\\d"],
+    [true, "\\d\\d:\\d\\d:\\d\\d"]
+  ])("shows connected clients with their operating system, type, address, and connection time, and the counts, without session ids, with Show seconds %s", async (showSeconds, clock) => {
+    keepSetting("appearance.showSeconds", showSeconds);
     const writeText = stubClipboard();
     await mountAdmin();
     await openAdmin();
 
     await click(screen.getByRole("tab", { name: "Activity" }));
     expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
-    // Each time reads "HH:MM" for today and "MM-DD HH:MM" for another day, as the model's tests show.
+    // A time from another day has its date first, as the model's tests show.
+    const connected = (device: string) => new RegExp(`^${device} · connected (\\d\\d-\\d\\d )?${clock}$`);
     const rows = [...byId("admin-client-list").querySelectorAll(".list-row")].map((row) => [row.querySelector(".list-row-name")?.textContent, row.querySelector(".list-row-detail")?.textContent]);
     expect(rows).toEqual([
-      ["web-3f9c2e81 · Windows", expect.stringMatching(/^web · 192\.168\.1\.20 · connected (\d\d-\d\d )?\d\d:\d\d$/)],
-      ["web-a71d09c4 · iOS", expect.stringMatching(/^mobile-web · 192\.168\.1\.31 · connected (\d\d-\d\d )?\d\d:\d\d$/)]
+      ["web-3f9c2e81 · Windows", expect.stringMatching(connected("web · 192\\.168\\.1\\.20"))],
+      ["web-a71d09c4 · iOS", expect.stringMatching(connected("mobile-web · 192\\.168\\.1\\.31"))]
     ]);
     expect(byId("admin-card-clients").textContent).not.toContain("session-secret");
     expect([...byId("admin-client-counts").querySelectorAll(".chip")].map((chip) => chip.textContent)).toEqual(["API sessions: 3", "Control sessions: 1", "Event streams: 2"]);
@@ -1823,7 +1862,7 @@ describe("admin activity", () => {
 
     await click(byId("admin-clients-copy"));
     await waitFor(() => expect(popupsShown()).toContain("Client list copied."));
-    expect(writeText.mock.calls[0]![0]).toContain("web-3f9c2e81 · Windows — web · 192.168.1.20");
+    expect((writeText.mock.calls[0]![0] as string).split("\n")[0]).toMatch(new RegExp(`^web-3f9c2e81 · Windows — web · 192\\.168\\.1\\.20 · connected (\\d\\d-\\d\\d )?${clock}$`));
     expect(writeText.mock.calls[0]![0]).not.toContain("session-secret");
   });
 });
@@ -2363,7 +2402,7 @@ describe("admin and Auto-Pause", () => {
   };
 
   async function playWithAutoPause(mode: "always" | "responsive" | "never"): Promise<HTMLVideoElement> {
-    localStorage.setItem("rr_device.panel.autoPause", JSON.stringify(mode));
+    keepSetting("panel.autoPause", mode);
     const server = serveAdmin(new FakeServer().playsItems(VIDEO_ITEM));
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     await mountAdmin(server);

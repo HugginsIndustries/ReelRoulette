@@ -181,8 +181,11 @@ public sealed class LibraryCatalogPreset
     /// <summary>The preset's own id, kept across renames.</summary>
     public string Id { get; init; } = string.Empty;
 
+    public LibraryPresetKind Kind { get; init; }
     public string Name { get; init; } = string.Empty;
-    public string FilterStateJson { get; init; } = "{}";
+
+    /// <summary>What the preset holds, as it was posted: a filter, or the values of its kind's tab.</summary>
+    public string ContentJson { get; init; } = "{}";
 }
 
 /// <summary>
@@ -233,7 +236,7 @@ public enum LibraryCatalogVisibilityKind
 
 public static class LibraryCatalogStore
 {
-    public const int SchemaVersion = 11;
+    public const int SchemaVersion = 12;
 
     /// <summary>The default profile's fixed id. It always shows every source and can't be deleted.</summary>
     public const string DefaultProfileId = "default";
@@ -383,6 +386,35 @@ public static class LibraryCatalogStore
         );
         """;
 
+    /// <summary>
+    /// What each profile keeps, which a new catalog gets and the 11 to 12 step adds: its settings, randomization
+    /// options, and current filter (see <see cref="LibraryProfileState"/>), and its random picks, the picked items with
+    /// when each was picked, and the last picks, oldest first, with their folders. A later change to them needs a step
+    /// and SQL of its own.
+    /// </summary>
+    private const string ProfileStateSql = $$"""
+        ALTER TABLE profiles ADD COLUMN settings TEXT NOT NULL DEFAULT '{{LibraryProfileValues.DefaultJson}}';
+        ALTER TABLE profiles ADD COLUMN settings_preset_id TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN randomization TEXT NOT NULL DEFAULT '{{LibraryProfileValues.DefaultJson}}';
+        ALTER TABLE profiles ADD COLUMN randomization_preset_id TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN current_filter TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN current_filter_preset_id TEXT NULL;
+        ALTER TABLE profiles ADD COLUMN current_filter_unchanged INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE profile_picks (
+            profile_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            picked_utc INTEGER NOT NULL,
+            PRIMARY KEY (profile_id, item_id)
+        ) WITHOUT ROWID;
+        CREATE TABLE profile_recent_picks (
+            profile_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            item_id TEXT NOT NULL,
+            folder_key TEXT NOT NULL,
+            PRIMARY KEY (profile_id, sequence)
+        ) WITHOUT ROWID;
+        """;
+
     private static readonly string[] Schema2Tables =
     [
         "sources",
@@ -398,6 +430,8 @@ public static class LibraryCatalogStore
 
     private static readonly string[] Schema11Tables =
         [.. Schema10Tables, "tag_differing_profiles", "category_differing_profiles", "preset_differing_profiles"];
+
+    private static readonly string[] Schema12Tables = [.. Schema11Tables, "profile_picks", "profile_recent_picks"];
 
     private static readonly string[] Schema2ItemColumns =
     [
@@ -430,7 +464,8 @@ public static class LibraryCatalogStore
         [8] = new(Schema2Tables, Schema7ItemColumns),
         [9] = new(Schema2Tables, Schema9ItemColumns),
         [10] = new(Schema10Tables, Schema9ItemColumns),
-        [11] = new(Schema11Tables, Schema9ItemColumns)
+        [11] = new(Schema11Tables, Schema9ItemColumns),
+        [12] = new(Schema12Tables, Schema9ItemColumns)
     };
 
     /// <summary>
@@ -448,7 +483,8 @@ public static class LibraryCatalogStore
         [7] = UpgradeSchema7To8,
         [8] = UpgradeSchema8To9,
         [9] = UpgradeSchema9To10,
-        [10] = UpgradeSchema10To11
+        [10] = UpgradeSchema10To11,
+        [11] = UpgradeSchema11To12
     };
 
     /// <summary>
@@ -725,6 +761,18 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, "ALTER TABLE categories ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;");
         Execute(connection, transaction, "ALTER TABLE presets ADD COLUMN shows_in_new_profiles INTEGER NOT NULL DEFAULT 1;");
         Execute(connection, transaction, VisibilityTablesSql);
+    }
+
+    /// <summary>
+    /// Schema version 11 to 12: adds what each profile keeps (see <see cref="ProfileStateSql"/>), every value at its
+    /// default with no filter and no picks, and each preset's kind, a filter preset for every one, whose filter becomes
+    /// its content, since a preset can hold more than a filter.
+    /// </summary>
+    private static void UpgradeSchema11To12(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, ProfileStateSql);
+        Execute(connection, transaction, "ALTER TABLE presets RENAME COLUMN filter_state TO content;");
+        Execute(connection, transaction, "ALTER TABLE presets ADD COLUMN kind TEXT NOT NULL DEFAULT 'filter';");
     }
 
     private static string WithFlagModesWritten(string filterStateJson)
@@ -1278,9 +1326,10 @@ public static class LibraryCatalogStore
                 position INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
                 name_fold TEXT NOT NULL,
-                filter_state TEXT NOT NULL,
+                content TEXT NOT NULL,
                 id TEXT NOT NULL DEFAULT '',
-                shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
+                shows_in_new_profiles INTEGER NOT NULL DEFAULT 1,
+                kind TEXT NOT NULL DEFAULT 'filter'
             );
             CREATE TABLE catalog_meta (
                 key TEXT PRIMARY KEY,
@@ -1297,6 +1346,7 @@ public static class LibraryCatalogStore
         Execute(connection, DateSortIndexesSql);
         Execute(connection, transaction, ProfileTablesSql);
         Execute(connection, transaction, VisibilityTablesSql);
+        Execute(connection, transaction, ProfileStateSql);
 
         Execute(
             connection,

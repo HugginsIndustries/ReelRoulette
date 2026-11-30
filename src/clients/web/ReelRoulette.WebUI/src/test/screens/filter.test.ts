@@ -77,13 +77,14 @@ const TAG_MODEL = {
   itemCount: 0
 };
 
-const FAVORITES_PRESET = { id: "preset-favorites", name: "Favorites", filterState: { favoritesMode: "only" } };
-const BEACH_PRESET = { id: "preset-beach", name: "Beach days", filterState: { selectedTags: ["Beach"] } };
-const RECENT_PRESET = { id: "preset-recent", name: "Recent", filterState: { onlyNeverPlayed: true } };
+const FAVORITES_PRESET = { id: "preset-favorites", kind: "filter" as const, name: "Favorites", filterState: { favoritesMode: "only" } };
+const BEACH_PRESET = { id: "preset-beach", kind: "filter" as const, name: "Beach days", filterState: { selectedTags: ["Beach"] } };
+const RECENT_PRESET = { id: "preset-recent", kind: "filter" as const, name: "Recent", filterState: { onlyNeverPlayed: true } };
 
 /** A preset that sets something in every part of the dialog, with "Ghost", a tag the catalog does not have. */
 const RICH_PRESET = {
   id: "preset-rich",
+  kind: "filter" as const,
   name: "Rich",
   filterState: {
     favoritesMode: "only",
@@ -393,14 +394,14 @@ function presetSelectInDialog(): HTMLSelectElement {
   return byId<HTMLSelectElement>("filter-dialog-preset-select");
 }
 
-/** Chooses the preset Choose Preset names `name`, or None for an empty name. Its options' values are ids. */
+/** Chooses the preset Choose Preset names `name`, or Default for an empty name. Its options' values are ids. */
 async function chooseInDialog(name: string): Promise<void> {
   const option = [...presetSelectInDialog().options].find((candidate) => (name ? candidate.textContent === name : candidate.value === ""));
   fireEvent.change(presetSelectInDialog(), { target: { value: option?.value ?? "no-such-preset" } });
   await settle();
 }
 
-/** The name of the preset Choose Preset has chosen, or empty for None. */
+/** The name of the preset Choose Preset has chosen, or empty for Default. */
 function chosenInDialog(): string {
   const select = presetSelectInDialog();
   return select.value === "" ? "" : ([...select.options].find((option) => option.value === select.value)?.textContent ?? "");
@@ -410,19 +411,19 @@ function loadButton(): HTMLButtonElement {
   return byId<HTMLButtonElement>("filter-load-preset-btn");
 }
 
-/** Chooses a preset, or None for an empty name, and loads its filter into the tab with Load. */
+/** Chooses a preset, or Default for an empty name, and loads its filter into the tab with Load. */
 async function loadInDialog(name: string): Promise<void> {
   await chooseInDialog(name);
   await click(loadButton());
 }
 
 function presetRows(): string[] {
-  return Array.from(dialog().querySelectorAll(".filter-preset-name")).map((node) => node.textContent ?? "");
+  return Array.from(dialog().querySelectorAll(".preset-name")).map((node) => node.textContent ?? "");
 }
 
 function presetRow(name: string): HTMLElement {
-  const found = Array.from(dialog().querySelectorAll<HTMLElement>(".filter-preset-row")).find(
-    (candidate) => candidate.querySelector(".filter-preset-name")?.textContent === name
+  const found = Array.from(dialog().querySelectorAll<HTMLElement>(".preset-row")).find(
+    (candidate) => candidate.querySelector(".preset-name")?.textContent === name
   );
   if (!found) {
     throw new Error(`No preset row named ${name}.`);
@@ -440,7 +441,7 @@ function presetHandle(name: string): HTMLButtonElement {
  * lands on.
  */
 async function dragPreset(name: string, places: number): Promise<void> {
-  stubRowLayout("#filter-dialog .filter-preset-row", () => 40);
+  stubRowLayout("#filter-dialog .preset-row", () => 40);
   const from = presetRows().indexOf(name);
   const start = from * 40 + 20;
   const past = Math.sign(places) * 10;
@@ -476,7 +477,7 @@ async function press(button: HTMLElement): Promise<void> {
 
 /** Opens a preset row's menu with a right-click on its name and returns it. */
 async function openPresetMenu(name: string): Promise<HTMLElement> {
-  rightClick(presetRow(name).querySelector(".filter-preset-name")!);
+  rightClick(presetRow(name).querySelector(".preset-name")!);
   await settle();
   return contextMenuShown()!;
 }
@@ -583,7 +584,7 @@ describe("opening and closing", () => {
     expect(server.requests("GET", "/api/sources")).toHaveLength(1);
     expect(server.requests("POST", "/api/tag-editor/model").map((call) => call.body)).toEqual([{ itemIds: [] }]);
     expect(server.requests("GET", "/api/presets")).toHaveLength(presetLoads + 1);
-    expect(heading()).toBe("Preset: None");
+    expect(heading()).toBe("Preset: Default");
     expect(selectedTab()).toBe("General");
     expect(byId("filter-panel-general").style.display).toBe("block");
     expect(byId("filter-panel-tags").style.display).toBe("none");
@@ -594,7 +595,7 @@ describe("opening and closing", () => {
   it("has Clear all filters, Discard changes, and Apply, each with its tooltip", async () => {
     await mountFilter();
     await openDialog();
-    const footer = dialog().querySelector(".filter-dialog-footer")!;
+    const footer = dialog().querySelector(".preset-tab-footer")!;
     expect(
       new Set(Array.from(footer.querySelectorAll("button")).map((button) => [button.id, button.getAttribute("aria-label"), button.title]))
     ).toEqual(
@@ -923,11 +924,11 @@ describe("General tab", () => {
 
     await click(box("Favorites"));
     expect(applyShowsChanges()).toBe(true);
-    expect(heading()).toBe("Preset: None*");
+    expect(heading()).toBe("Preset: Default*");
 
     await click(box("Favorites"));
     expect(applyShowsChanges()).toBe(false);
-    expect(heading()).toBe("Preset: None");
+    expect(heading()).toBe("Preset: Default");
   });
 
   it("applies to the library, the next random pick, and the preset dropdown", async () => {
@@ -946,7 +947,7 @@ describe("General tab", () => {
     const pick = await nextPick(server);
     expect(pick.filterState).toMatchObject(expected);
     expect(pick.presetId).toBeUndefined();
-    expect(selectedPresetLabel()).toBe("None*");
+    expect(selectedPresetLabel()).toBe("Default*");
   });
 
   it("an empty duration means no limit, as its placeholder says", async () => {
@@ -1208,6 +1209,7 @@ describe("General tab", () => {
   it("loads a preset whose durations the server sends with fractional seconds as before", async () => {
     const fractional = {
       id: "preset-fraction",
+      kind: "filter" as const,
       name: "Fraction",
       filterState: { minDuration: "00:01:30.5000000", maxDuration: "01:00:00.2500000" }
     };
@@ -1235,14 +1237,14 @@ describe("General tab", () => {
   });
 
   it("keeps the preset it is named for while a duration that is not valid is left, and Apply keeps it", async () => {
-    const short = { id: "preset-short", name: "Short", filterState: { maxDuration: "00:01:00" } };
+    const short = { id: "preset-short", kind: "filter" as const, name: "Short", filterState: { maxDuration: "00:01:00" } };
     const { server } = await mountFilter([FAVORITES_PRESET, short]);
     await pickPreset("preset-short");
     await openDialog();
     expect(heading()).toBe("Preset: Short");
     const max = byId<HTMLInputElement>("filter-max-dur-text");
 
-    // Without the duration, the filter would be the default one, named None.
+    // Without the duration, the filter would be the default one, named Default.
     await type(max, "abc");
     expect(heading()).toBe("Preset: Short*");
     await click(box("Only never played"));
@@ -1437,6 +1439,7 @@ describe("Favorites and Blacklisted filters", () => {
     const pairs = MODES.flatMap((favorites) => MODES.map((blacklisted) => [favorites, blacklisted] as const));
     const list = pairs.map(([favorites, blacklisted]) => ({
       id: `preset-${favorites}-${blacklisted}`,
+      kind: "filter" as const,
       name: `Favorites ${favorites}, Blacklisted ${blacklisted}`,
       filterState: { favoritesMode: favorites, blacklistedMode: blacklisted }
     }));
@@ -1650,6 +1653,7 @@ const TODAY = new Date(2026, 9, 22, 12, 0, 0);
 
 const RANGE_PRESET = {
   id: "preset-ranges",
+  kind: "filter" as const,
   name: "Recently added",
   filterState: { addedRange: "last30Days", createdRange: { from: "2020-01-01", to: "2020-12-31" } }
 };
@@ -1717,7 +1721,7 @@ describe("Date Filter", () => {
     expect(fieldIcon(dateField("Added", "from"))).toBeNull();
     expect(heldState(applyButton()).held).toBe(false);
     expect(applyShowsChanges()).toBe(true);
-    expect(heading()).toBe("Preset: None*");
+    expect(heading()).toBe("Preset: Default*");
 
     // Some date pickers report only on change.
     fireEvent.change(dateField("Added", "from"), { target: { value: "2026-01-03" } });
@@ -1872,14 +1876,14 @@ describe("Date Filter", () => {
   });
 
   it("keeps the preset it is named for while a custom date is typed or has a problem, and Apply keeps it", async () => {
-    const q1 = { id: "preset-q1", name: "Q1", filterState: { addedRange: { from: "2026-01-03", to: "2026-03-31" } } };
+    const q1 = { id: "preset-q1", kind: "filter" as const, name: "Q1", filterState: { addedRange: { from: "2026-01-03", to: "2026-03-31" } } };
     const { server } = await mountFilter([FAVORITES_PRESET, q1]);
     await pickPreset("preset-q1");
     await openDialog();
     expect(heading()).toBe("Preset: Q1");
 
     // A desktop browser's date field is empty while a part is cleared, and passes through years such as 0002 while a
-    // year is typed. Without the range, the filter would be the default one, named None.
+    // year is typed. Without the range, the filter would be the default one, named Default.
     for (const text of ["", "0002-02-01", "0020-02-01", "0202-02-01", "2026-02-01"]) {
       await type(dateField("Added", "from"), text);
       expect(heading(), text).toBe("Preset: Q1*");
@@ -2108,17 +2112,17 @@ describe("Presets tab", () => {
     await openDialog();
     await showTab("Presets");
     expect(Array.from(presetSelectInDialog().options).map((option) => option.textContent)).toEqual([
-      "None",
+      "Default",
       "Favorites",
       "Beach days"
     ]);
-    // On None with the default filter, Load has nothing to load.
+    // On Default with the default filter, Load has nothing to load.
     expect(chosenInDialog()).toBe("");
     expect(loadButton().disabled).toBe(true);
 
     await chooseInDialog("Beach days");
     expect(chosenInDialog()).toBe("Beach days");
-    expect(heading()).toBe("Preset: None");
+    expect(heading()).toBe("Preset: Default");
     expect(chipState("Beach")).toBe("none");
     expect(applyShowsChanges()).toBe(false);
     expect(loadButton().disabled).toBe(false);
@@ -2137,12 +2141,12 @@ describe("Presets tab", () => {
     await click(box("Favorites"));
     expect(heading()).toBe("Preset: Beach days");
 
-    // None loads the default filter, and keeps the preset list's changes.
+    // Default loads the default filter, and keeps the preset list's changes.
     await chooseInDialog("");
     expect(heading()).toBe("Preset: Beach days");
     await dragPreset("Beach days", -1);
     await click(loadButton());
-    expect(heading()).toBe("Preset: None");
+    expect(heading()).toBe("Preset: Default");
     expect(chipState("Beach")).toBe("none");
     expect(presetRows()).toEqual(["Beach days", "Favorites"]);
     expect(chosenInDialog()).toBe("");
@@ -2301,11 +2305,11 @@ describe("Presets tab", () => {
       await showTab("Presets");
       useStylesheet();
       // Preset rows 40 px tall, one under another.
-      stubRowLayout("#filter-dialog .filter-preset-row", () => 40);
+      stubRowLayout("#filter-dialog .preset-row", () => 40);
       return page;
     }
 
-    const transforms = () => Array.from(dialog().querySelectorAll<HTMLElement>(".filter-preset-row")).map((row) => row.style.transform);
+    const transforms = () => Array.from(dialog().querySelectorAll<HTMLElement>(".preset-row")).map((row) => row.style.transform);
 
     it("follows the pointer past each preset its middle crosses, and moves there until Apply saves it", async () => {
       const { server, presets } = await mountLaidOut();
@@ -2327,7 +2331,7 @@ describe("Presets tab", () => {
       expect(transforms()).toEqual(["", "", ""]);
       expect(presetRow("Recent").classList.contains("is-dragging")).toBe(false);
       expect(Array.from(presetSelectInDialog().options).map((option) => option.textContent)).toEqual([
-        "None",
+        "Default",
         "Recent",
         "Favorites",
         "Beach days"
@@ -2343,7 +2347,7 @@ describe("Presets tab", () => {
       await mountLaidOut();
       // The tab's body scrolls the preset list with the rest of its section. It reaches well past the presets, so the
       // pointer stays away from its edges and it scrolls only when told to.
-      const list = dialog().querySelector<HTMLElement>(".filter-dialog-body")!;
+      const list = dialog().querySelector<HTMLElement>(".preset-tab-body")!;
       stubScroller(list, -200, 600, 1200);
 
       pointerDown(presetHandle("Favorites"), 20);
@@ -2362,7 +2366,7 @@ describe("Presets tab", () => {
       await mountLaidOut();
       // The tab's body scrolls the preset list with the rest of its section. It reaches well past the presets, so the
       // pointer stays away from its edges and it scrolls only when told to.
-      const list = dialog().querySelector<HTMLElement>(".filter-dialog-body")!;
+      const list = dialog().querySelector<HTMLElement>(".preset-tab-body")!;
       stubScroller(list, -200, 600, 1200);
       list.scrollTop = 30;
 
@@ -2389,7 +2393,7 @@ describe("Presets tab", () => {
       expect(presetRow("Favorites").classList.contains("is-dragging")).toBe(false);
       await pointerUp();
 
-      pointerDown(presetRow("Favorites").querySelector(".filter-preset-name")!, 10);
+      pointerDown(presetRow("Favorites").querySelector(".preset-name")!, 10);
       await pointerMove(100);
       expect(presetRow("Favorites").classList.contains("is-dragging")).toBe(false);
       await pointerUp();
@@ -2399,7 +2403,7 @@ describe("Presets tab", () => {
     });
   });
 
-  it("Edit Preset's Delete asks first in a dialog above it, and deleting the chosen preset leaves the heading on None", async () => {
+  it("Edit Preset's Delete asks first in a dialog above it, and deleting the chosen preset leaves the heading on Default", async () => {
     const { server, presets } = await mountFilter([FAVORITES_PRESET, BEACH_PRESET]);
     await openDialog();
     await showTab("Presets");
@@ -2432,14 +2436,14 @@ describe("Presets tab", () => {
     await press(buttonIn(topDialog(), "Delete"));
     expect(appDialogs()).toEqual([]);
     expect(presetRows()).toEqual(["Favorites"]);
-    expect(heading()).toBe("Preset: None*");
+    expect(heading()).toBe("Preset: Default*");
     expect(chosenInDialog()).toBe("");
     expect(chipState("Beach")).toBe("include");
     expect(applyShowsChanges()).toBe(true);
 
     await applyAndWait(server);
     expect(presets.summaries()).toEqual(["delete preset-beach"]);
-    await waitFor(() => expect(selectedPresetLabel()).toBe("None*"));
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Default*"));
   });
 
   it("Edit Preset flags a name another preset has, disables Save for it and an empty name, and renames, keeping the heading on the renamed preset", async () => {
@@ -2618,7 +2622,7 @@ describe("a preset save the server refuses", () => {
     await click(box("Only never played"));
     await click(dialogButton("Update preset"));
     // Another device saves that filter in a preset of its own first.
-    presets.list = [...presets.list, { id: "preset-other", name: "Other", filterState: { favoritesMode: "only", onlyNeverPlayed: true } }];
+    presets.list = [...presets.list, { id: "preset-other", kind: "filter" as const, name: "Other", filterState: { favoritesMode: "only", onlyNeverPlayed: true } }];
     const queries = libraryQueries(server).length;
 
     await apply();
@@ -2772,7 +2776,7 @@ describe("preset dropdown, server events, and clear all", () => {
     await waitFor(() => expect(presetRows()).toEqual(["Favorites", "Shore", "Recent"]));
     expect(applyShowsChanges()).toBe(true);
     expect(Array.from(document.querySelectorAll<HTMLOptionElement>("#preset-select option")).map((option) => option.textContent)).toEqual([
-      "None",
+      "Default",
       "Favorites",
       "Beach days",
       "Recent"
@@ -2790,7 +2794,7 @@ describe("preset dropdown, server events, and clear all", () => {
     await addPreset("Temporary");
 
     await click(clearAllButton());
-    expect(heading()).toBe("Preset: None");
+    expect(heading()).toBe("Preset: Default");
     // Rich is applied, so Apply has the default filter to apply, and Clear all has nothing more to clear.
     expect(applyShowsChanges()).toBe(true);
     expect(clearAllButton().disabled).toBe(true);
@@ -2811,7 +2815,7 @@ describe("preset dropdown, server events, and clear all", () => {
     expect(applied).toMatchObject({ favoritesMode: "off", mediaTypeFilter: 0, selectedTags: [], includedSourceIds: [] });
     expect(applied.minDuration).toBeUndefined();
     expect(presets.writes).toHaveLength(0);
-    await waitFor(() => expect(selectedPresetLabel()).toBe("None"));
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Default"));
   });
 
   it("Clear all is kept, with its dots and Apply's changes, through another tab until Apply", async () => {
@@ -2843,11 +2847,13 @@ describe("unsaved state", () => {
   /** Beach days, saved with an AND entry for its category, which says nothing. */
   const BEACH_LEFTOVER_PRESET = {
     id: "preset-beach",
+    kind: "filter" as const,
     name: "Beach days",
     filterState: { selectedTags: ["Beach"], categoryLocalMatchModes: { "cat-places": 0 } }
   };
   const EVERY_SOURCE_PRESET = {
     id: "preset-every",
+    kind: "filter" as const,
     name: "Every source",
     filterState: { includedSourceIds: ["source-1", "source-2", "source-3"] }
   };
@@ -2923,7 +2929,7 @@ describe("unsaved state", () => {
   it("each change put back clears the dot and Apply's changes, and a real change still shows them", async () => {
     await mountFilter([FAVORITES_PRESET, BEACH_PRESET]);
     await openDialog();
-    const clear = { heading: "Preset: None", apply: false, dot: false, panelDot: false };
+    const clear = { heading: "Preset: Default", apply: false, dot: false, panelDot: false };
 
     await showTab("Tags");
     await includeTag("Beach");
@@ -2970,12 +2976,12 @@ describe("unsaved state", () => {
       const field = byId<HTMLInputElement>(`filter-${which}-dur-text`);
 
       await type(field, "1:30");
-      expect(marks()).toEqual({ heading: "Preset: None*", apply: true, dot: true, panelDot: true });
+      expect(marks()).toEqual({ heading: "Preset: Default*", apply: true, dot: true, panelDot: true });
       field.focus();
       fireEvent.input(field, { target: { value: "" } });
       await settle();
       expect(document.activeElement).toBe(field);
-      expect(marks()).toEqual({ heading: "Preset: None", apply: false, dot: false, panelDot: false });
+      expect(marks()).toEqual({ heading: "Preset: Default", apply: false, dot: false, panelDot: false });
     });
   }
 
@@ -3014,12 +3020,12 @@ describe("unsaved state", () => {
         await mountFilter();
         await openDialog();
         const field = byId<HTMLInputElement>(`filter-${which}-dur-text`);
-        const clear = { heading: "Preset: None", apply: false, dot: false, panelDot: false };
+        const clear = { heading: "Preset: Default", apply: false, dot: false, panelDot: false };
 
         field.focus();
         await keystrokes(field, typing(text));
         await leave(field);
-        expect(marks()).toEqual({ heading: "Preset: None*", apply: true, dot: true, panelDot: true });
+        expect(marks()).toEqual({ heading: "Preset: Default*", apply: true, dot: true, panelDot: true });
 
         field.focus();
         await keystrokes(field, erasing(text));
@@ -3074,15 +3080,15 @@ describe("presets need a filter of their own", () => {
     expect(button.title, button.id).toBe(title);
   }
 
-  it("Add Preset and Update are unavailable while the filter is the default, with why as their tooltip, and Update on None says it is the default filter already", async () => {
+  it("Add Preset and Update are unavailable while the filter is the default, with why as their tooltip, and Update on Default says it is the default filter already", async () => {
     await mountFilter([FAVORITES_PRESET]);
     await openDialog();
     await showTab("Presets");
     fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
     await settle();
     expectReason(addButton(), DEFAULT_REASON);
-    // On None, Update writes into the default filter, which the filter is already.
-    expectReason(updateButton(), "This is the default filter already.");
+    // On Default, Update writes into the default filter, which the filter is already.
+    expectReason(updateButton(), "Default already has this filter.");
     await chooseInDialog("Favorites");
     expectReason(updateButton(), DEFAULT_REASON);
 
@@ -3091,7 +3097,7 @@ describe("presets need a filter of their own", () => {
     expectAvailable(addButton(), "Add preset");
     expectAvailable(updateButton(), "Update preset");
     await chooseInDialog("");
-    expectAvailable(updateButton(), "Update default filter");
+    expectAvailable(updateButton(), "Update Default");
   });
 
   it("Add Preset and Update are unavailable while a preset has the filter, the chosen one included, naming it", async () => {
@@ -3118,7 +3124,7 @@ describe("presets need a filter of their own", () => {
   });
 
   it("a duration that reads as another preset's filter disables them before its field is left", async () => {
-    const short = { id: "preset-short", name: "Short", filterState: { maxDuration: "00:02:00" } };
+    const short = { id: "preset-short", kind: "filter" as const, name: "Short", filterState: { maxDuration: "00:02:00" } };
     await mountFilter([FAVORITES_PRESET, short]);
     await openDialog();
     fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
@@ -3126,7 +3132,7 @@ describe("presets need a filter of their own", () => {
     const max = byId<HTMLInputElement>("filter-max-dur-text");
     fireEvent.input(max, { target: { value: "2:00" } });
     await settle();
-    expect(heading()).toBe("Preset: None*");
+    expect(heading()).toBe("Preset: Default*");
     expectReason(addButton(), shared("Short"));
     expectReason(updateButton(), shared("Short"));
 
@@ -3138,7 +3144,7 @@ describe("presets need a filter of their own", () => {
   });
 
   it("gives the default filter's reason before naming a preset that holds the default filter", async () => {
-    const everything = { id: "preset-everything", name: "Everything", filterState: {} };
+    const everything = { id: "preset-everything", kind: "filter" as const, name: "Everything", filterState: {} };
     await mountFilter([everything, FAVORITES_PRESET]);
     await openDialog();
     await showTab("Presets");
@@ -3149,19 +3155,21 @@ describe("presets need a filter of their own", () => {
     expectReason(updateButton(), DEFAULT_REASON);
   });
 
-  it("Load, Update, and Add Preset are named and titled Load preset, Update preset, and Add preset", async () => {
+  it("Load and Update are named and titled for a preset, or for Default while it is chosen, and Add preset either way", async () => {
     await mountFilter([FAVORITES_PRESET]);
     await openDialog();
     await click(box("Only never played"));
     await showTab("Presets");
-    await chooseInDialog("Favorites");
-    for (const [button, label] of [
-      [loadButton(), "Load preset"],
-      [updateButton(), "Update preset"],
-      [addButton(), "Add preset"]
-    ] as const) {
-      expect(button.getAttribute("aria-label"), label).toBe(label);
-      expect(button.title, label).toBe(label);
+    for (const [chosen, acts] of [["Favorites", "preset"], ["", "Default"]] as const) {
+      await chooseInDialog(chosen);
+      for (const [button, label] of [
+        [loadButton(), `Load ${acts}`],
+        [updateButton(), `Update ${acts}`],
+        [addButton(), "Add preset"]
+      ] as const) {
+        expect(button.getAttribute("aria-label"), label).toBe(label);
+        expect(button.title, label).toBe(label);
+      }
     }
   });
 });
@@ -3198,7 +3206,7 @@ describe("Choose Preset", () => {
       expect(chosenInDialog(), way).toBe("Beach days");
     }
 
-    // Without unsaved changes, on None.
+    // Without unsaved changes, on Default.
     await click(discardButton());
     expect(applyShowsChanges()).toBe(false);
     await chooseInDialog("Favorites");
@@ -3210,7 +3218,7 @@ describe("Choose Preset", () => {
 
 describe("names and storage", () => {
   it("shows source, tag, and preset names as text", async () => {
-    await mountFilter([{ id: "preset-mine", name: "<u>Mine</u>", filterState: { favoritesMode: "only" } }], (server) => {
+    await mountFilter([{ id: "preset-mine", kind: "filter" as const, name: "<u>Mine</u>", filterState: { favoritesMode: "only" } }], (server) => {
       server.on("GET", "/api/sources", () => json([{ id: "source-x", displayName: "<b>Movies</b>", rootPath: "C:\\m", isEnabled: true }]));
       server.on("POST", "/api/tag-editor/model", () =>
         json({ categories: [{ id: "cat-x", name: "<em>Places</em>", sortOrder: 0 }], tags: [{ name: "<i>Beach</i>", categoryId: "cat-x" }], tagCounts: [], itemCount: 0 })
@@ -3221,7 +3229,7 @@ describe("names and storage", () => {
     expect(within(dialog()).getByText("<b>Movies</b> (C:\\m)")).toBeTruthy();
     expect(within(dialog()).getByText("<em>Places</em>")).toBeTruthy();
     expect(within(dialog()).getByText("<i>Beach</i>")).toBeTruthy();
-    expect(within(dialog()).getByText("<u>Mine</u>", { selector: ".filter-preset-name" })).toBeTruthy();
+    expect(within(dialog()).getByText("<u>Mine</u>", { selector: ".preset-name" })).toBeTruthy();
     expect(dialog().querySelector("b, em, i, u")).toBeNull();
   });
 
@@ -3262,11 +3270,11 @@ describe("controls kept in place", () => {
     expect(categoryToggle("Places")).toBe(toggle);
 
     await showTab("Presets");
-    const list = dialog().querySelector(".filter-preset-list");
+    const list = dialog().querySelector(".preset-list");
     fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Draft" } });
     await dragPreset("Favorites", 1);
     expect(presetRows()).toEqual(["Beach days", "Favorites", "Recent"]);
-    expect(dialog().querySelector(".filter-preset-list")).toBe(list);
+    expect(dialog().querySelector(".preset-list")).toBe(list);
     expect(byId<HTMLInputElement>("filter-new-preset-name").value).toBe("Draft");
   });
 });
@@ -3409,7 +3417,7 @@ describe("menus on presets and sources", () => {
   });
 
   it("Only this source leaves a source turned off on the server unchecked when it was", async () => {
-    const enabledOnly = { id: "preset-enabled", name: "Enabled sources", filterState: { includedSourceIds: ["source-1", "source-2"] } };
+    const enabledOnly = { id: "preset-enabled", kind: "filter" as const, name: "Enabled sources", filterState: { includedSourceIds: ["source-1", "source-2"] } };
     const { server } = await mountFilter([enabledOnly]);
     await pickPreset(enabledOnly.id);
     await openDialog();
@@ -3434,7 +3442,7 @@ describe("menus on presets and sources", () => {
     await mountPresets();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-    await fingerPress(presetRow("Favorites").querySelector(".filter-preset-name")!, 500);
+    await fingerPress(presetRow("Favorites").querySelector(".preset-name")!, 500);
     expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Apply", "Load into filter", "Update from filter", "Edit…", "Delete…"]));
     await fingerPress(presetHandle("Favorites"), 500);
     expect([contextMenuShown(), presetRows()]).toEqual([null, ["Favorites", "Beach days"]]);
@@ -3449,29 +3457,29 @@ describe("menus on presets and sources", () => {
 });
 
 describe("the profile's default filter", () => {
-  it("is what Update on None writes into, named Update default filter, and Apply saves it into the active profile", async () => {
+  it("is what Update on Default writes into, named Update Default, and Apply saves it into the active profile", async () => {
     const { server } = await mountFilter([FAVORITES_PRESET], (fake) =>
       fake.fallback((call) => (call.path === "/api/profiles/default/update" ? json({ ...MAIN_PROFILE, defaultFilter: call.body.defaultFilter }) : null))
     );
     await openDialog();
     await showTab("Presets");
     const update = () => within(dialog()).getByRole("button", { name: /^Update/, hidden: true }) as HTMLButtonElement;
-    expect(update().getAttribute("aria-label")).toBe("Update default filter");
-    expect([update().disabled, update().title]).toEqual([true, "This is the default filter already."]);
+    expect(update().getAttribute("aria-label")).toBe("Update Default");
+    expect([update().disabled, update().title]).toEqual([true, "Default already has this filter."]);
 
     await showTab("General");
     await click(within(dialog()).getByLabelText("Only videos with known loudness"));
     await showTab("Presets");
-    expect([update().disabled, update().title]).toEqual([false, "Update default filter"]);
+    expect([update().disabled, update().title]).toEqual([false, "Update Default"]);
     await click(update());
-    expect(popupsShown()).toEqual(["Updated the default filter locally — Apply to save."]);
+    expect(popupsShown()).toEqual(["Updated Default locally — Apply to save."]);
     expect(update().disabled).toBe(true);
-    expect(dialog().querySelector("#filter-dialog-heading")!.textContent).toBe("Preset: None");
+    expect(dialog().querySelector("#filter-dialog-heading")!.textContent).toBe("Preset: Default");
 
     await apply();
     await waitFor(() => expect(server.requests("POST", "/api/profiles/default/update")).toHaveLength(1));
     expect(server.requests("POST", "/api/profiles/default/update")[0]!.body.defaultFilter.onlyKnownLoudness).toBe(true);
-    await waitFor(() => expect(selectedPresetLabel()).toBe("None"));
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Default"));
 
     // Choosing a preset names the button for it again.
     fireEvent.change(byId("filter-dialog-preset-select"), { target: { value: FAVORITES_PRESET.id } });
@@ -3545,7 +3553,7 @@ describe("in a profile", () => {
     expect(chipState("Ghost")).toBe("include");
     await showTab("Presets");
     expect(presetRows()).toEqual(["Favorites", "Rich"]);
-    expect([...presetSelectInDialog().options].map((option) => option.textContent)).toEqual(["None", "Favorites", "Rich"]);
+    expect([...presetSelectInDialog().options].map((option) => option.textContent)).toEqual(["Default", "Favorites", "Rich"]);
     expect(heading()).toBe("Preset: Rich");
     expect(applyShowsChanges()).toBe(false);
 
@@ -3569,7 +3577,7 @@ describe("in a profile", () => {
   it("loads a preset without its conditions on hidden tags, naming it unmodified with its hidden sources too, and Apply applies it so", async () => {
     // Kids shows only Movies and hides Beach, so the preset's Photos and Beach don't count.
     const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTags: ["Beach"] };
-    const sunny = { id: "preset-sunny", name: "Sunny", filterState: { selectedTags: ["alps", "Beach"], includedSourceIds: ["source-1", "source-2"] } };
+    const sunny = { id: "preset-sunny", kind: "filter" as const, name: "Sunny", filterState: { selectedTags: ["alps", "Beach"], includedSourceIds: ["source-1", "source-2"] } };
     const { server } = await mountInProfile(kids, [FAVORITES_PRESET, sunny]);
     await openDialog();
     await showTab("Presets");
@@ -3621,7 +3629,7 @@ describe("in a profile", () => {
       expect([button.disabled, button.title], title).toEqual([disabled, title]);
     }
 
-    it("disables Add Preset and Update, without naming it, while the filter is its, but not Update on None, nor for a filter no preset has", async () => {
+    it("disables Add Preset and Update, without naming it, while the filter is its, but not Update on Default, nor for a filter no preset has", async () => {
       await mountInProfile({ ...KIDS, hiddenPresetIds: [RECENT_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET]);
       await openDialog();
       await showTab("Presets");
@@ -3632,13 +3640,13 @@ describe("in a profile", () => {
       await click(box("Only never played"));
       expectState(dialogButton("Add preset"), true, HIDDEN_REASON);
       expectState(dialogButton("Update preset"), true, HIDDEN_REASON);
-      // Update on None writes the profile's default filter, which the server never compares with presets.
+      // Update on Default writes the profile's default filter, which the server never compares with presets.
       await chooseInDialog("");
-      expectState(dialogButton("Update default filter"), false, "Update default filter");
+      expectState(dialogButton("Update Default"), false, "Update Default");
 
       await click(box("Only videos with known duration"));
       expectState(dialogButton("Add preset"), false, "Add preset");
-      expectState(dialogButton("Update default filter"), false, "Update default filter");
+      expectState(dialogButton("Update Default"), false, "Update Default");
       await chooseInDialog("Beach days");
       expectState(dialogButton("Update preset"), false, "Update preset");
     });

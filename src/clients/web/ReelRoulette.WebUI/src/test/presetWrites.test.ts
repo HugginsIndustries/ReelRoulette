@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultFilterState, type FilterState, type FilterView, type PresetRow } from "../filter/filterStateModel";
-import { mergePresetLists, planPresetWrites, presetsReordered, type PresetWrite } from "../filter/presetWrites";
+import { presetsReordered, type PresetWrite } from "../presets/presetWrites";
+import { mergePresetLists, planPresetWrites } from "./filterPresets";
 
 function filter(change: Partial<FilterState>): FilterState {
   return { ...createDefaultFilterState(), ...change };

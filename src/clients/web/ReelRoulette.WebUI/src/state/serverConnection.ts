@@ -2,7 +2,7 @@ import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import { newRefreshCompletionRunId, refreshOutcome, refreshProgress, settledKeptSources } from "../events/refreshStatusProjection";
 import { errorText, noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
-import { findPresetById } from "../filter/filterStateModel";
+import { findPresetById } from "../presets/presetNames";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
 import { createSseClient, type EventSourceLike, type SseClient } from "../events/sseClient";
 import type { Notifications } from "../notifications/notifications";
@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
 import { serverCapabilitiesOf, serverCompatibilityError, serverVersionOf } from "./serverCompatibility";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";
 
+type RandomCycleChangedPayload = components["schemas"]["RandomCycleChangedPayload"];
 type SourceAddedPayload = components["schemas"]["SourceAddedPayload"];
 type SourceRenamedPayload = components["schemas"]["SourceRenamedPayload"];
 type SourceRemovedPayload = components["schemas"]["SourceRemovedPayload"];
@@ -77,6 +78,8 @@ export interface ServerConnectionEvents {
   sourceRemoved: (payload: SourceRemovedPayload) => void;
   /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
   profilesChanged: (payload: ProfilesChangedPayload) => void;
+  /** A pick or a reset, on this device or another, changed a profile's shuffle cycle. */
+  randomCycleChanged: (payload: RandomCycleChangedPayload) => void;
   /** A refresh run finished or failed, with its status. Sent once per run. */
   refreshCompleted: (snapshot: RefreshStatusSnapshot) => void;
   /**
@@ -167,6 +170,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     sourceRenamed: [],
     sourceRemoved: [],
     profilesChanged: [],
+    randomCycleChanged: [],
     refreshCompleted: [],
     refreshKeptSources: [],
     resyncRequired: [],
@@ -459,7 +463,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       updateReconnecting();
     });
     if (newlyDefaultSettings) {
-      notifications.notify({ kind: "connection", text: DEFAULT_SETTINGS_TITLE, detail: settingsMessage, key: "settings", warning: true });
+      notifications.notify({ kind: "connection", text: DEFAULT_SETTINGS_TITLE, detail: settingsMessage, key: "server-settings", warning: true });
     }
     if (!libraryReady) {
       serverReady = false;
@@ -604,6 +608,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         profilesChanged(payload: ProfilesChangedPayload) {
           emit("profilesChanged", payload);
+        },
+        randomCycleChanged(payload: RandomCycleChangedPayload) {
+          emit("randomCycleChanged", payload);
         },
         refreshStatusChanged(payload: RefreshStatusChangedPayload) {
           const snapshot = payload.snapshot;
