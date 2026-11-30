@@ -143,59 +143,7 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 
 ## Active Milestones
 
-Last milestone completed: M12w
-
-### M12t - Testing Suite Removal
-
-- **Status**: ✅ Complete
-- **Goal**: Admin's Testing suite and everything behind it are gone, since automated tests cover the kinds of failure it simulated.
-
-#### Scope
-
-- The Testing suite card leaves admin, with its place in the layout, its state and requests, its scenario list, and the tests that only cover it.
-- `GET /control/testing`, `POST /control/testing/update`, and `POST /control/testing/reset` go, with `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, and the generated WebUI types.
-- The server's fault checks go too: the API unavailable middleware, and the checks in `/api/version`, `/api/capabilities`, plays, media, and the event stream, with the parameters and tests that only serve them.
-- The admin layout keeps its other cards' default order and sizes, and a layout saved on a device still loads with its other cards as they were arranged.
-- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` no longer describe it.
-- `CHANGELOG.md`: the unreleased admin section bullet no longer lists the Testing suite. A short Removed bullet says that testing mode and its fault scenarios, which the Operator page had, are gone.
-- Other planned entries lose what this makes false: Auth Cutover for API and Admin's Traps about `OperatorTestingService` and `/control/testing/reset`, and the testing mode's exemption list in Server and WebUI Cleanup's Server helpers slice, in its Scope, Traps, and Acceptance.
-
-#### Traps
-
-- The Testing suite is one of the cards a device's saved layout (`admin.layout`) can name, and it's the last one in the default order.
-- The server tests and the WebUI's admin tests that build the app with `OperatorTestingService` or answer `/control/testing` need only that setup removed, not their own checks.
-- The SSE disconnect scenario checked its flag only as an event stream opened, so it never closed one that was already open.
-- Server and WebUI Cleanup removes the compatibility check that two of the scenarios exercised. The check and its tests stay until then.
-
-#### Acceptance
-
-- A saved layout that names the Testing suite still loads, with its other cards as they were arranged and sized, in an admin layout test.
-- The WebUI's tests for Reconnecting…, missing files, and an incompatible server still pass unchanged.
-- The server's tests for plays, media, the event stream, and `/api/version` pass, changed only where they set up the testing suite or tested its faults.
-- Nothing in `src/`, `shared/`, or the current-state docs names the testing suite, its routes, or its service, checked by searching.
-- `dotnet test ReelRoulette.sln`, the system checks, and `npm run verify` pass, and a quick spot check shows admin without the card.
-
-#### Evidence
-
-- 329 fewer lines of app code and 132 fewer of test code than before, counted without comments and blank lines, and without OpenAPI, the generated types, and scripts.
-- The admin layout code needed no change for saved layouts: `mergeSavedColumns` drops the cards it doesn't know and the columns that leaves empty, and `readHeights` reads only the known cards' heights.
-- The new admin layout test loads a saved layout that names the Testing suite, beside other cards and alone in its column. Both cases failed with the check for unknown cards taken out of `mergeSavedColumns`.
-- Also removed: `/control/status`'s `testing` field and the `control.testing.suite` capability, which nothing else read, and `verify-web-deploy.ps1`'s request to `/control/testing/reset`. The script's other control requests send no token either, a POST to `/control/settings` among them, so they still show that localhost needs none.
-- No style went, since other parts of the WebUI use all of the card's styles.
-- Tests removed: `OperatorTestingServiceTests`, the play test with missing media forced, admin's testing suite test, the layout test that Sources comes before the Testing suite, the testing route cases of the body-less POST and log route tests, and the contract checks of the removed routes and capability.
-- What still covers each kind of failure:
-  - The API unavailable: `LibraryUnavailableServerTests` checks which routes the server refuses without a library, and the WebUI's `serverConnection.test.ts` and `screens/foundation.test.ts` check Reconnecting… while the server can't be reached.
-  - Missing media: `LibraryPlaybackServiceTests` (plays) and `MediaResponseTests` (the media route) use files that aren't there, and the WebUI's `player.test.ts` and `screens/player.test.ts` check what the player does with the answer.
-  - Event stream disconnects: `EventStreamTests` checks streams that end as the server stops, replay, and revision gaps, and the WebUI's `serverConnection.test.ts` and `screens/foundation.test.ts` check a lost stream and its reconnect.
-  - An incompatible server: the WebUI's `serverCompatibility.test.ts`, `serverConnection.test.ts`, and `screens/foundation.test.ts` check its API version and capabilities, and `ServerContractTests` checks those the server reports.
-- Tests that used the suite only as an example keep their checks:
-  - The test that localhost needs no control token, over IPv4 and IPv6 with API pairing on, now asks for `/control/settings`. It failed with the control gate's localhost trust turned off.
-  - The Edit Layout tests use Backups, Sources, and Duplicates. The resize test failed with a list card's least height rounded down instead of up.
-- The WebUI's tests for Reconnecting…, missing files, and an incompatible server weren't changed.
-- A search of `src/`, `shared/`, and the current-state docs finds the suite only in the new admin layout test, which needs the saved card's name.
-- Beyond the Scope, `README.md` no longer lists testing among the control routes, Auth Cutover for API and Admin's Scope and Acceptance no longer name testing routes, and the changelog's Operator page bullet no longer says admin does all the page did.
-- `dotnet build ReelRoulette.sln` (no warnings), `dotnet test ReelRoulette.sln` (1,020 core and 35 server app tests), the system checks, `npm run verify` (3,211 tests), `verify-web-deploy.ps1`, and `check-milestones.ps1` pass.
-- The user's spot check on main after `2413b501` passed: admin looked right without the card.
+Last milestone completed: M12t
 
 ## Planned Milestones
 
