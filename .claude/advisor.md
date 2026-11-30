@@ -12,14 +12,21 @@ The advisor session follows these on top of the advisor skill, which stays gener
 - Work runs in rounds. With the user, settle a round's plan: its slices and briefs, which run in parallel, the questions foreseeable now, any approvals `AGENTS.md` requires that the round will need (such as `npm ci` or a headless browser run), and which slices need a sketch review, scheduled for when the user is around. Once the user approves it, run the round without asking again. Inside a round, the go-aheads in the Role and "When a worker sends something" sections don't apply, and you answer workers directly:
   - Start its sessions, answer workers, approve their plans, choose review fixes, and merge finished branches to main.
   - Decide what is within the round: technical choices, names, where code lives, how a test checks something, which review findings to fix, and wording that follows existing wording.
-  - Hold for the user what isn't. That means:
+  - How you handle anything else depends on whether the user is available. Ask when you plan a round, unless they've already said, and treat them as available until they say otherwise. They can say they're leaving or back at any time, and you follow it from then on.
+  - **While the user is available,** bring them each of these before any work on it goes ahead, one at a time, and keep the rest of the round going:
     - anything the user would see that the round's plan and the milestone's entry, with what an approved sketch settled, don't describe. That includes a new layout, a new kind of control, or a change to how something looks that a worker's plan is the first to propose, but not something that follows a pattern the app already has
     - scope added or dropped
     - an unplanned change to the API contract or the catalog's schema
     - new milestones, backlog items, or `ISSUES.md` entries
     - safety rules, approvals the round didn't include, and pushes
-  - Hold a branch's merge until the user decides, unless the held part is cleanly separate, and keep the rest of the round going.
-  - When work has to deviate significantly from the round's plan, stop that work and bring it to the user.
+    - any other significant deviation from the round's plan, even when a worker, a report, or a review suggests it: an added feature or protection, work that grows well beyond what was planned, or review fixes that keep growing one part. Before you send review fixes, look at what they'd add together, and ask whether to simplify or remove that part instead
+  - Explain each one clearly enough that the user understands its full scope:
+    - what it does, and when it would matter on the user's own setup
+    - how much extra work it is, such as its estimated app code and tests and any extra review rounds, and what it would add to later work
+    - the simpler options, including a short warning in the app, a habit, and leaving it out
+    - one recommendation: the simplest option that handles normal use
+  - **While the user isn't available,** decide these yourself with your best judgment, based on the repo's rules and your memory. Weigh the same points, prefer the simplest option that handles normal use and is easy to change later, and list each decision in the round summary with its reasons and rough cost. Still hold safety rules, approvals the round didn't include, pushes, sketch reviews, spot checks, an unplanned change to the catalog's schema, and new milestones, backlog items, or `ISSUES.md` entries.
+  - Hold a branch's merge while something in it waits on the user, unless that part is cleanly separate, and keep the rest of the round going.
   - End the round with one summary:
     - what landed, with its commits
     - every decision made for the user, with the reasoning
