@@ -1079,6 +1079,14 @@ export function stubClipboard(writeText: (text: string) => Promise<void> = () =>
   return spy;
 }
 
+/** Picks `label`, a copy, in the context menu showing, and answers each text it copied. */
+export async function copiedBy(label: string): Promise<string[]> {
+  const writeText = stubClipboard();
+  fireEvent.click(menuItemIn(contextMenuShown()!, label));
+  await settle();
+  return writeText.mock.calls.map(([text]) => text);
+}
+
 /** The browser has no Clipboard API until the page is reset, as on a page served over plain HTTP to another device. */
 export function removeClipboard(): void {
   stubProperty(restores, window.navigator, "clipboard", { value: undefined });
@@ -1305,6 +1313,17 @@ export function useStylesheet(): void {
   style.textContent = stylesheetText();
   document.head.append(style);
   restores.push(() => style.remove());
+}
+
+/** Whether the stylesheet lets `element`'s text be selected, as the nearest rule on it or around it says. */
+export function selectable(element: Element): boolean {
+  for (let each: Element | null = element; each; each = each.parentElement) {
+    const rule = currentStyle(each).userSelect;
+    if (rule) {
+      return rule !== "none";
+    }
+  }
+  return true;
 }
 
 let pointerY = 0;

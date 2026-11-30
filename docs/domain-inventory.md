@@ -364,7 +364,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Notifications' Show popups and Popup settings, a `details` group closed at first, whose Other devices kind names favorite, blacklist, rating, and preset changes, its controls each disabled with their fieldset while Show popups is off, a Position or Show for change showing the sample popup, and a request from the bell's list opening it and scrolling to Show popups.
     - Panel's Auto-Pause, radio buttons named by their choice, with its line under it.
     - Keyboard shortcuts, a `details` section closed at first that opens from its heading, listing the shortcuts' table with each key as a `kbd`, which a request from H opens and scrolls to.
-    - Diagnostics, the client and session ids, each with a menu whose Copy copies it, client type, and device name in full, the server's version with its API version, or "Unknown" before a version check answers, the server's address, the app's version with its API version, labeled ReelRoulette, and the event stream's state, last event number, or "None" before the first event, and resyncs since the page loaded, from the server connection.
+    - Diagnostics, each value with a menu whose Copy copies it: the client and session ids, client type, and device name in full, the server's version with its API version, or "Unknown" before a version check answers, the server's address, the app's version with its API version, labeled ReelRoulette, and the event stream's state, last event number, or "None" before the first event, and resyncs since the page loaded, from the server connection.
     - Developer's Don't record plays in this profile, a checkbox with its hint, kept by the store, and Show layout measurements, a checkbox with its hint, kept by the settings.
     - the line saying changes show on this page right away and Apply saves them in this profile.
   - Its number fields join the tab's fields, and show their values again when Discard changes, a loaded preset, or the profile's values change them.
@@ -483,13 +483,17 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the name dialog with its field, a text or password field, extra fields, Delete, Cancel, and Save or another label, disabled while the name has a problem, and Enter saving, which its caller closes or keeps open with the server's refusal as the problem.
     - the confirmation, with Cancel focused and its confirming button named, red for a delete or discard.
     - the notice, with one OK, focused, and after it the notice's action when it offers one.
+    - the confirmation's, choice's, and notice's message, with a menu whose Copy text copies it.
     - the choice, a question with two answers, one button each, the first focused, which Escape or a click outside answers with neither, as the creation question uses.
     - the host that shows the control-token prompt, a name dialog with a password field and Continue, and the service's confirmations, choices, and notices.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Menu.tsx`
   - the app's menu list: items with an icon at their left and a label, red for a destructive action, or disabled with their reason as their tooltip, in groups with a rule between them, a pick closing the menu before its action runs; its container places it.
-  - the context menu's host, in the fullscreen stage, or in the open dialog the element it acts on is in: the menu showing, at its point, below and to the right of it or on its other side where it would cross the window's edge, kept 8 px inside the window, closed on a press outside it, Escape, heard from the window before anything else unless a dialog it isn't in is open, a pick, a scroll outside it, a resize, or the browser tab hiding, and the element it acts on tinted while it is open.
+  - the context menu's host, in the fullscreen stage, or in the open dialog the element it acts on is in: the menu showing, at its point, below and to the right of it or on its other side where it would cross the window's edge, kept 8 px inside the window, closed on a press outside it, Escape, heard from the window before anything else unless a dialog opened over it, a pick, a scroll outside it, a resize, or the browser tab hiding, and the element it acts on tinted while it is open.
   - `inContextMenu`: whether a press landed in the context menu, so a popover it opened over, such as the bell's list, stays open.
   - `useMenuSurface`: gives a component's element a menu from the groups it gives at the press, tinting the element, with none while it gives null, the buttons a long press still opens it on, and an open in place of the context menu's own, which the menus on the playing item use to close it when another item plays.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/CopyMenu.tsx`
+  - `useCopyMenu`: gives an element a menu that only copies its text, and none while the text is empty.
+  - `CopiedValue`: a value in a `dl` with such a menu, as Diagnostics and admin's Server card show theirs.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/menuModel.ts`
   - the menu item type, whose action gets the item's own button, and the app's one context menu: its items, its point, the element it acts on, and what to do once it closes, told whether the user closed it, opening one closing the one before; and the surfaces with a menu, each an element, what a press in it opens the menu on, how to open it, and the buttons inside it that a long press still opens it on, the innermost one under a press winning.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/menuOpener.ts`
@@ -528,7 +532,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag, which starts after a few pixels with a mouse and after a hold with a finger, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
   - the Activity tab's Log Viewer beside Connected clients above API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
-  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, Connected clients, and API events.
+  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, Connected clients, and API events, each box with a menu that copies all of it.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
   - admin's library cards: Library refresh (its line, Refresh Now, the refresh settings, and Clear All Playback Stats…), Library transfer (its hint, Export Library, Import Library…, and the import line), Backups (the backup settings and the restore list, each backup's row with its label and Restore…, which its menu holds too), and Duplicates (the scan's scope, Scan, where each group starts, and its line).
@@ -539,7 +543,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the import dialog, which asks where an uploaded library's sources are on this server: a field for each, under the source's name, empty at first, with the source's old folder as its hint, which an empty field keeps.
   - The server checks a path once typing rests, and Import, which Enter in a field does too, is disabled while a path waits for that check or is refused, which flags its field.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LogViewer.tsx`
-  - the Log Viewer's card: its toolbar with Filters, the four chips, the live indicator, Resume, and Copy; its filters over it, closed by light dismiss; and its rows, newest first, rendering more as the list nears its end, each expanding to the whole line, with one menu surface for every row, whose Copy line copies it.
+  - the Log Viewer's card: its toolbar with Filters, the four chips, the live indicator, Resume, and Copy; its filters over it, closed by light dismiss; and its rows, newest first, rendering more as the list nears its end, each expanding to the whole line, with one menu surface for every row and its expanded line, whose Copy line copies it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/reducedMotion.ts`
   - whether the system asks for reduced motion, for the field validation pattern's fades and the library grid's tile moves.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LightDismiss.ts`
@@ -860,7 +864,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Filter by this tag, from a tag's menu: shows the tab on its Tags section, once the load it starts as it shows has landed, with the tag included in the working filter until Apply and the category that lists it expanded.
   - Load into filter, Update from filter, and Delete…, from a preset row's menu, and Only this source, from a source's menu, which share one path each with Load, Update, Edit Preset's Delete, and a source's check.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterMenus.ts`
-  - the menus on the Filter tab: a preset row's, through `presetMenus.ts`, with Apply, shown while the preset isn't the applied filter and disabled with its reason while the tab holds unsaved changes, through the Library tab's preset pick, then Load into filter and Update from filter, shown while the tab's filter isn't the preset's, Update from filter disabled with Update preset's reasons for that preset, then Edit… and Delete…; and a source's, with Only this source, or none while it is the only enabled source checked, disabled with its reason on a source turned off on the server.
+  - the menus on the Filter tab: a preset row's, through `presetMenus.ts`, with Apply, shown while the preset isn't the applied filter and disabled with its reason while the tab holds unsaved changes, through the Library tab's preset pick, then Load into filter and Update from filter, shown while the tab's filter isn't the preset's, Update from filter disabled with Update preset's reasons for that preset, then Edit…, Copy name, and Delete…; and a source's, with Only this source, shown unless it is the only enabled source checked and disabled with its reason on a source turned off on the server, then Copy name and Copy path.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterDialogModel.ts`
   - the General tab's Basic Filters, media type, and audio choices with their labels, which the Filters line names them by.
   - the General tab's fields as a draft beside the working filter and their reading into it.
@@ -871,7 +875,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the source list the fields were filled from, which checking the same sources again keeps, through loads of the sources.
   - include and exclude toggles.
   - the Tags section's categories with Uncategorized for filter tags the catalog does not have, each with how many of its tags the filter uses and whether they differ from the applied filter, leaving out those the active profile hides, which never count as tags the catalog doesn't have.
-  - source labels, preset rows from the API.
+  - source names, which admin uses too, and labels, preset rows from the API.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetNames.ts`
   - Default's name, a preset found by its id, and the problems with a new preset's name and Edit Preset's, flagging a name another preset has, worded apart when only one the active profile hides has it. `src/text/names.ts` compares two names ignoring case.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetHeading.ts`
@@ -888,7 +892,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - taking a loaded preset list by the merge (`takeLoaded`), but not while the writes are being sent: the Filter tab on `presetsReloaded`, and the other two whenever the store's presets change.
   - whether an action of the tab is disabled or held (`presetActionBlock`).
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetMenus.ts`
-  - a preset row's menu in the three tabs, every item disabled while the tab's Apply or a row's is saving, and why its Apply is disabled while its tab holds unsaved changes.
+  - a preset row's menu in the three tabs, every item but Copy name disabled while the tab's Apply or a row's is saving, and why its Apply is disabled while its tab holds unsaved changes.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/tabFields.ts`
   - the fields of the Settings or the Randomization tab that hold its actions while they have a problem, the move to one, whether a change is typed in one and not taken yet, and taking it before an action uses it.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/valuesTab.ts`
@@ -928,7 +932,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Another client's rename or delete of a tag no file has comes only as `tagCatalogChanged`, without the old name, and reaches none of those.
   - Nothing loads, saves, or scans while the server fails the compatibility check or runs without a library, and while the tab shows it loads once the server is ready, keeping its changes.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagMenus.ts`
-  - the menus on tags: a Tags tab tag's, with Filter by this tag, shown while the Filter tab's filter doesn't include the tag and disabled with its reason until Save has given the tag its name, then Edit… and Delete…; a category's, with New tag in this category, then Edit… and Delete…, which Uncategorized's leaves out; a Stats tab tag's, with Filter by this tag, or none while the filter includes it; and an Auto Tag file row's, with Copy path and Show in File Manager.
+  - the menus on tags: a Tags tab tag's, with Filter by this tag, shown while the Filter tab's filter doesn't include the tag and disabled with its reason until Save has given the tag its name, then Edit…, Copy name, and Delete…; a category's, with New tag in this category, then Edit…, Copy name, and Delete…, without Edit… and Delete… on Uncategorized; a Stats tab tag's, with Filter by this tag, shown while the filter doesn't include it, then Copy name; and an Auto Tag file row's, with Copy path and Show in File Manager.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`
   - the categories that have tags, by sort order and then name, each with its tags, which the Filter and Randomization tabs list.
   - the catalog with pending edits applied (category order, Uncategorized last only while a tag has none, renamed tags renamed on the items), the model as a save of the changes leaves it.
@@ -959,6 +963,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - on one item, Show stats, whose label and icon the menus on the playing item share, which shows the Stats tab with the item as its selected file, and Copy path and Show in File Manager through `fileLocation.ts`.
   - Each says what it did in a Your actions popup with the count the server answered, under one key, and a failure shows in the notice.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/copyText.ts`
+  - `copyItem`, a copy's menu item, whose label, popup, and failure notice all come from what it copies, with Copy name and Copy path from it.
   - every menu's copy: with the Clipboard API where the browser has it and otherwise, as over plain HTTP from another device, or when it refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in or else in the fullscreen stage, saying so in a Your actions popup or, when it can't, in the notice.
 - `src/clients/web/ReelRoulette.WebUI/src/library/fileLocation.ts`
   - a menu's file items:

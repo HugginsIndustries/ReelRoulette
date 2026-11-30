@@ -98,8 +98,8 @@ function CategoryOptions({ options }: { options: readonly CatalogCategory[] }) {
 
 /**
  * A category, which moves by its drag handle; Uncategorized's handle is dimmed, since it stays last. Its header's menu
- * adds a new tag to it, edits it, or deletes it. Its count's tooltip says whose tags they are: the selected items'
- * while `several`, or the item's.
+ * adds a new tag to it, edits it, copies its name, or deletes it. Its count's tooltip says whose tags they are: the
+ * selected items' while `several`, or the item's.
  */
 function Category({ category, reorder, several }: { category: TagCategoryRow; reorder: Reorder; several: boolean }) {
   const { tagEditor, tagMenus } = useApp();
@@ -126,8 +126,8 @@ function Category({ category, reorder, several }: { category: TagCategoryRow; re
 
 /**
  * A tag: green when every item being edited has it and orange when only some do, with only the add and remove that
- * would change something for them, and a menu that filters by it, edits it, or deletes it. They say "items" while the
- * tab edits the selected items, `several`.
+ * would change something for them, and a menu that filters by it, edits it, copies its name, or deletes it. They say
+ * "items" while the tab edits the selected items, `several`.
  */
 function Chip({ chip, several }: { chip: TagChipRow; several: boolean }) {
   const { tagEditor, tagMenus } = useApp();

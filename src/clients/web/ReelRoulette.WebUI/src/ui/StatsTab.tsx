@@ -54,7 +54,8 @@ export function StatsTab() {
 /**
  * A file's name and full path, each with a menu that copies them or shows the file in the file manager, then once they
  * load its rating, its stats, and its tags in a row of their own, which a file without tags doesn't show, each with a
- * menu that filters by it. `openMenu` opens the name's and the path's menus in place of the context menu's own open.
+ * menu that filters by it or copies its name. `openMenu` opens the name's and the path's menus in place of the context
+ * menu's own open.
  */
 function FileStats({ file, openMenu }: { file: StatsFileView; openMenu?: MenuSurfaceOptions["open"] }) {
   const { statsTab, fileLocation } = useApp();
@@ -97,7 +98,7 @@ function FileStats({ file, openMenu }: { file: StatsFileView; openMenu?: MenuSur
   );
 }
 
-/** One of the file's tags, whose menu filters by it while the Filter tab's filter doesn't include it already. */
+/** One of the file's tags, whose menu filters by it while the Filter tab's filter doesn't include it, or copies its name. */
 function StatsTag({ name }: { name: string }) {
   const { tagMenus } = useApp();
   const element = useRef<HTMLSpanElement>(null);

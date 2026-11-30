@@ -12,6 +12,7 @@ import {
   closeNotices,
   COMPATIBLE_VERSION,
   contextMenuShown,
+  copiedBy,
   DEFAULT_VIEWPORT,
   dialogWith,
   FakeServer,
@@ -3295,20 +3296,21 @@ describe("menus on presets and sources", () => {
 
   it("a preset row's menu offers Apply while the preset isn't the applied filter, and Load into filter and Update from filter while the tab's filter isn't the preset's, tinting the row", async () => {
     await mountPresets();
-    const every = new Set(["Apply", "Load into filter", "Update from filter", "Edit…", "Delete…"]);
+    const every = new Set(["Apply", "Load into filter", "Update from filter", "Edit…", "Copy name", "Delete…"]);
     expect(menuLabels(await openPresetMenu("Favorites"))).toEqual(every);
     expect(presetRow("Favorites").classList.contains("is-menu-target")).toBe(true);
+    expect(await copiedBy("Copy name")).toEqual(["Favorites"]);
 
     // Favorites is applied, and the tab starts over on it.
     await pickPreset("preset-favorites");
     await showTab("Presets");
-    expect(menuLabels(await openPresetMenu("Favorites"))).toEqual(new Set(["Edit…", "Delete…"]));
+    expect(menuLabels(await openPresetMenu("Favorites"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
     expect(menuLabels(await openPresetMenu("Beach days"))).toEqual(every);
 
     // Beach days' filter in the tab, not yet applied.
     await pickInMenu("Load into filter");
-    expect(menuLabels(await openPresetMenu("Beach days"))).toEqual(new Set(["Apply", "Edit…", "Delete…"]));
-    expect(menuLabels(await openPresetMenu("Favorites"))).toEqual(new Set(["Load into filter", "Update from filter", "Edit…", "Delete…"]));
+    expect(menuLabels(await openPresetMenu("Beach days"))).toEqual(new Set(["Apply", "Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(await openPresetMenu("Favorites"))).toEqual(new Set(["Load into filter", "Update from filter", "Edit…", "Copy name", "Delete…"]));
   });
 
   it("Apply applies the preset at once, as the Library tab's preset dropdown does, and is disabled while the tab holds unsaved changes", async () => {
@@ -3404,14 +3406,18 @@ describe("menus on presets and sources", () => {
   it("a source's Only this source checks only it until Apply, shown while other enabled sources are checked, tinting the row", async () => {
     const { server } = await mountFilter();
     await openDialog();
-    expect(menuLabels((await openSourceMenu(MOVIES))!)).toEqual(new Set(["Only this source"]));
+    expect(menuLabels((await openSourceMenu(MOVIES))!)).toEqual(new Set(["Only this source", "Copy name", "Copy path"]));
     expect(sourceRow(MOVIES).classList.contains("is-menu-target")).toBe(true);
     await pickInMenu("Only this source");
     expect([box(MOVIES).checked, box(PHOTOS).checked]).toEqual([true, false]);
 
-    // The only enabled source checked has none, and an unchecked one still does.
-    expect(await openSourceMenu(MOVIES)).toBeNull();
-    expect(menuLabels((await openSourceMenu(PHOTOS))!)).toEqual(new Set(["Only this source"]));
+    // The only enabled source checked has only its copies, and an unchecked one still has Only this source.
+    expect(menuLabels((await openSourceMenu(MOVIES))!)).toEqual(new Set(["Copy name", "Copy path"]));
+    expect(await copiedBy("Copy name")).toEqual(["Movies"]);
+    await openSourceMenu(MOVIES);
+    expect(await copiedBy("Copy path")).toEqual(["C:\\media\\movies"]);
+    expect(popupsShown()).toEqual(["Path copied. | Movies"]);
+    expect(menuLabels((await openSourceMenu(PHOTOS))!)).toEqual(new Set(["Only this source", "Copy name", "Copy path"]));
     // A source turned off on the server keeps its check, which can't change.
     expect((await applyAndWait(server)).includedSourceIds).toEqual(["source-1", "source-3"]);
   });
@@ -3443,7 +3449,7 @@ describe("menus on presets and sources", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     await fingerPress(presetRow("Favorites").querySelector(".preset-name")!, 500);
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Apply", "Load into filter", "Update from filter", "Edit…", "Delete…"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Apply", "Load into filter", "Update from filter", "Edit…", "Copy name", "Delete…"]));
     await fingerPress(presetHandle("Favorites"), 500);
     expect([contextMenuShown(), presetRows()]).toEqual([null, ["Favorites", "Beach days"]]);
 
@@ -3451,7 +3457,7 @@ describe("menus on presets and sources", () => {
     await showTab("General");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await fingerPress(sourceRow(PHOTOS), 500);
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Only this source"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Only this source", "Copy name", "Copy path"]));
     expect(box(PHOTOS).checked).toBe(true);
   });
 });

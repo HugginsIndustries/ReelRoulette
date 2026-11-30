@@ -415,16 +415,9 @@ html.theme-light .app-dialog {
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
 }
-/* A surface with a menu, which a long press opens, shows no callout of the browser's own, such as Safari's image menu,
-   and on a touch screen selects no text under the finger; with a mouse, its text still selects. */
+/* A surface with a menu, which a long press opens, shows no callout of the browser's own, such as Safari's image menu. */
 .menu-surface {
   -webkit-touch-callout: none;
-}
-@media (hover: none) {
-  .menu-surface {
-    user-select: none;
-    -webkit-user-select: none;
-  }
 }
 
 /* Icon-only buttons in the panel's tabs and Auto Tag. */
@@ -525,6 +518,19 @@ input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
 
 html, body {
   height: 100%;
+}
+/* The app's text can't be selected: its menus copy it. The header and the stage hold all of it, so the startup error and
+   the recovery page, which have no menus, keep theirs. Text fields select, the hidden one a copy can go through
+   included; Safari, which hands the rule down to them, can otherwise stop typing in one. */
+.top-bar,
+.fullscreen-stage {
+  user-select: none;
+  -webkit-user-select: none;
+}
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 body {
   margin: 0;
@@ -1505,7 +1511,7 @@ html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
    it never scrolls the tab. */
 .stats-rating { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 6px; font-size: 0.92rem; }
 .stats-rating-label { color: var(--muted-fg); }
-.rating { display: flex; margin-left: auto; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.rating { display: flex; margin-left: auto; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .rating-star { position: relative; display: flex; align-items: center; justify-content: center; width: 36px; height: 30px; color: var(--page-fg); }
 .rating-star .material-symbol-icon { font-size: 30px; }
 /* A full star is the filled star in orange. A half star lays it, cut off at its middle, over the empty star's outline,
@@ -1738,8 +1744,6 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
   color: var(--muted-fg);
   cursor: grab;
   touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
   -webkit-touch-callout: none;
   display: inline-flex;
   align-items: center;
@@ -1763,8 +1767,6 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 body.sorting,
 body.sorting * {
   cursor: grabbing !important;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
 /* The Library tab. Its controls and the Filters and Random lines share one height. */
@@ -1807,8 +1809,7 @@ body.sorting * {
 }
 /* The grid scrolls with one finger and claims pinches, which zoom its rows rather than the page. A scrollbar that takes
    room always keeps it, in the tab's right margin, where the grid controller places it, so the tiles stay where they
-   are as it comes and goes. Its text isn't selectable, so Shift+click selects tiles and not the text across them, and a
-   long press doesn't select text. */
+   are as it comes and goes. */
 .library-grid-scroll {
   flex: 1;
   min-height: 0;
@@ -1817,8 +1818,6 @@ body.sorting * {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   scrollbar-gutter: stable;
-  user-select: none;
-  -webkit-user-select: none;
 }
 /* The grid's scrollbar is the thin one, which fits inside the tab's 12 px margin: Chrome's and Firefox's own thin
    scrollbar where it takes room, and in Safari, which draws the page's own style, 12 px with a 2 px clear border, an
@@ -2431,7 +2430,7 @@ html.theme-light .panel {
    short hold, so a swipe still scrolls; the cards' own touch handling stays the browser's until it does. */
 .edit-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--surface-border); flex: 0 0 auto; font-size: 0.9rem; color: var(--muted-fg); }
 .edit-strip-hint { flex: 1 1 16rem; min-width: 0; }
-.admin-grid.is-editing > .card { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border-style: dashed; border-color: var(--control-border); }
+.admin-grid.is-editing > .card { cursor: grab; -webkit-touch-callout: none; border-style: dashed; border-color: var(--control-border); }
 .admin-grid.is-editing > .card > :not(.resize-handle) { opacity: var(--disabled-opacity); pointer-events: none; }
 .admin-grid.is-editing > .card:not(.is-dragging) { transition: left 0.18s ease, top 0.18s ease; }
 .admin-grid > .card.is-dragging { z-index: 5; cursor: grabbing; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); border-color: var(--huggins-orange); }
@@ -2598,12 +2597,12 @@ body.short-screen .dialog-body {
 }
 
 /* The element a context menu acts on is tinted while the menu is open, as a pointer tints a menu's item, with 4 px
-   corners unless it has its own shape, as a popup and a tag do. A library tile keeps its ring instead. It comes last,
-   so it shows over an element's own shadow, such as a green or orange tag's ring. */
+   corners unless it has its own shape, as a popup, a tag, and an API events box do. A library tile keeps its ring
+   instead. It comes last, so it shows over an element's own shadow, such as a green or orange tag's ring. */
 .is-menu-target:not(.library-grid-tile) {
   box-shadow: inset 0 0 0 100vmax rgba(127, 127, 127, 0.16);
 }
-.is-menu-target:not(.toast, .tag-chip, .stats-tag, .library-grid-tile) {
+.is-menu-target:not(.toast, .tag-chip, .stats-tag, .library-grid-tile, .logbox) {
   border-radius: 4px;
 }
 

@@ -12,15 +12,17 @@ import {
   runningForText,
   sharedTokenProblem,
   SOURCE_PATH_CHECK_MS,
-  sourceName,
   sourceNameProblem,
   sourceStatsLine,
   updateView
 } from "../admin/adminModel";
+import { sourceName } from "../filter/filterDialogModel";
 import { noLibraryText } from "../state/lastingStates";
 import type { components } from "../types/openapi.generated";
 import { actionBlock, createFieldReveal, EMPTY_FIELD, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
+import { CopiedValue, useCopyMenu } from "./CopyMenu";
+import { copyNameItem, copyPathItem } from "./copyText";
 import { NameDialog } from "./Dialog";
 import { HeldButton, ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
@@ -54,6 +56,7 @@ export function ServerCard({ cardRef }: { cardRef: CardRef }) {
   const libraryText = status ? libraryLine(status.libraryState ?? "ready", library) : "";
   // Running without a library, the line's tooltip holds the server's message.
   const libraryTip = status && (status.libraryState ?? "ready") !== "ready" ? noLibraryText(status.libraryMessage ?? null) : undefined;
+  const updateLine = useCopyMenu<HTMLParagraphElement>("update status", view.line, "Copy");
   return (
     <section class="card" id="admin-card-server" ref={cardRef}>
       <div class="card-head">
@@ -68,13 +71,11 @@ export function ServerCard({ cardRef }: { cardRef: CardRef }) {
       </div>
       <dl class="facts">
         <dt>Version</dt>
-        <dd id="admin-version">{update?.runningVersion ?? ""}</dd>
+        <CopiedValue id="admin-version" what="server version" value={update?.runningVersion ?? ""} />
         <dt>Running for</dt>
-        <dd id="admin-running-for">{runningFor}</dd>
+        <CopiedValue id="admin-running-for" what="running time" value={runningFor} />
         <dt>Library</dt>
-        <dd id="admin-library" title={libraryTip}>
-          {libraryText}
-        </dd>
+        <CopiedValue id="admin-library" what="library status" title={libraryTip} value={libraryText} />
       </dl>
       <div class="card-row">
         <button id="admin-restart" type="button" class="btn" onClick={() => void admin.restart()}>
@@ -93,7 +94,7 @@ export function ServerCard({ cardRef }: { cardRef: CardRef }) {
           Check for Updates
         </ReasonButton>
       </div>
-      <p id="admin-update-line" class="card-status" title={view.line}>
+      <p id="admin-update-line" class="card-status menu-surface" ref={updateLine} title={view.line}>
         {view.line}
       </p>
       <div class="card-row">
@@ -448,18 +449,20 @@ export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; 
   );
 }
 
-/** A source's row: its switch, name, path, and statistics, and Edit. Its menu acts as the switch, Edit, and Remove do. */
+/**
+ * A source's row: its switch, name, path, and statistics, and Edit. Its menu acts as the switch, Edit, and Remove do, and
+ * copies its name or path.
+ */
 function SourceRow({ source, onEdit }: { source: SourceStatsResponse; onEdit: () => void }) {
-  const { admin } = useApp();
+  const { admin, copyText } = useApp();
   const row = useRef<HTMLDivElement>(null);
   const name = sourceName(source);
   const enabled = source.isEnabled;
   useMenuSurface(row, () => [
     [{ label: enabled ? "Disable" : "Enable", icon: enabled ? "visibility_off" : "visibility", onPick: () => void admin.setSourceEnabled(source, !enabled) }],
-    [
-      { label: "Edit…", icon: "edit_note", onPick: onEdit },
-      { label: "Remove…", icon: "remove", danger: true, onPick: () => void admin.removeSource(source) }
-    ]
+    [{ label: "Edit…", icon: "edit_note", onPick: onEdit }],
+    [copyNameItem(copyText, name), copyPathItem(copyText, source.rootPath, name)],
+    [{ label: "Remove…", icon: "remove", danger: true, onPick: () => void admin.removeSource(source) }]
   ]);
   return (
     <div class="list-row menu-surface" ref={row}>
@@ -558,9 +561,14 @@ export function ClientsCard() {
   );
 }
 
+/** The API events, each box with a menu that copies all of it. */
 export function EventsCard() {
   const { admin } = useApp();
   const status = admin.data.value.status;
+  const incoming = (status?.incomingApiEvents ?? []).map(eventLine).join("\n");
+  const outgoing = (status?.outgoingApiEvents ?? []).map(eventLine).join("\n");
+  const incomingBox = useCopyMenu<HTMLDivElement>("incoming events", incoming, "Copy");
+  const outgoingBox = useCopyMenu<HTMLDivElement>("outgoing events", outgoing, "Copy");
   return (
     <section class="card is-sized" id="admin-card-events">
       <h3>
@@ -570,14 +578,14 @@ export function EventsCard() {
       <div class="events card-fill">
         <div>
           <h4>Incoming</h4>
-          <div class="logbox mono themed-scrollbar" id="admin-events-in">
-            {(status?.incomingApiEvents ?? []).map(eventLine).join("\n")}
+          <div class="logbox mono themed-scrollbar menu-surface" id="admin-events-in" ref={incomingBox}>
+            {incoming}
           </div>
         </div>
         <div>
           <h4>Outgoing</h4>
-          <div class="logbox mono themed-scrollbar" id="admin-events-out">
-            {(status?.outgoingApiEvents ?? []).map(eventLine).join("\n")}
+          <div class="logbox mono themed-scrollbar menu-surface" id="admin-events-out" ref={outgoingBox}>
+            {outgoing}
           </div>
         </div>
       </div>

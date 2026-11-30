@@ -4,6 +4,7 @@ import { useRef } from "preact/hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "../../state/appServices";
 import { AppContext } from "../../ui/appContext";
+import { CopiedValue } from "../../ui/CopyMenu";
 import { ContextMenuHost, Menu, useMenuSurface } from "../../ui/Menu";
 import { createContextMenu, type ContextMenuView, type MenuItem } from "../../ui/menuModel";
 import { menuItemIn as item, menuParts as parts } from "./pageHarness";
@@ -208,5 +209,18 @@ describe("a menu surface", () => {
     const { contextMenu, surface } = pressSurface(open);
     expect(open.mock.calls).toEqual([[{ point: { x: 5, y: 6 }, target: surface, groups: GROUPS }]]);
     expect(contextMenu.isOpen.peek()).toBe(false);
+  });
+
+  it("copies an element's text, and is none while the element has none, as before a value loads", () => {
+    const contextMenu = createContextMenu();
+    const values = (value: string) => (
+      <AppContext.Provider value={{ contextMenu } as unknown as AppServices}>
+        <CopiedValue id="value" what="server version" value={value} />
+      </AppContext.Provider>
+    );
+    const { rerender } = render(values(""));
+    expect(contextMenu.surfaceAt(document.getElementById("value")!)).toBeNull();
+    rerender(values("0.15.0"));
+    expect(contextMenu.surfaceAt(document.getElementById("value")!)).not.toBeNull();
   });
 });

@@ -45,6 +45,7 @@ import {
   REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
+  selectable,
   selectedPresetLabel,
   serveControlFromAnotherMachine,
   setViewport,
@@ -2112,7 +2113,7 @@ describe("selection", () => {
     useStylesheet();
     const { server } = await mountLibrary(libraryItems(6));
     await openLibrary();
-    expect(currentStyle(gridScroll()).userSelect).toBe("none");
+    expect(selectable(tile("item-1")!)).toBe(false);
 
     await click(check("item-2"));
     await click(tile("item-3")!);
@@ -3332,11 +3333,9 @@ describe("a tile's menu", () => {
     stubContextMenuSize(MENU_WIDTH, MENU_HEIGHT);
     const { server } = await mountLibrary(libraryItems(3));
     await openLibrary();
-    // As a surface with a menu, a tile shows no callout of the browser's own, and on a touch screen selects no text.
+    // As a surface with a menu, a tile shows no callout of the browser's own.
     expect(tile("item-1")!.classList.contains("menu-surface")).toBe(true);
-    const css = stylesheetText().replace(/\/\*[\s\S]*?\*\//g, "");
-    expect(css).toMatch(/\.menu-surface \{\s*-webkit-touch-callout: none;\s*\}/);
-    expect(mediaBlocks(css, "(hover: none)").join("")).toMatch(/\.menu-surface \{\s*user-select: none;\s*-webkit-user-select: none;\s*\}/);
+    expect(stylesheetText()).toMatch(/\.menu-surface \{\s*-webkit-touch-callout: none;\s*\}/);
 
     fireEvent.pointerDown(tile("item-1")!, { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, clientX: 120, clientY: 140 });
     await vi.advanceTimersByTimeAsync(500);

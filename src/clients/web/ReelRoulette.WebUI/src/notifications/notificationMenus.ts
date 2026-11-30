@@ -1,8 +1,6 @@
-import type { CopyText, CopyWords } from "../ui/copyText";
+import { copyItem, type CopyText } from "../ui/copyText";
 import type { MenuGroups, MenuItem } from "../ui/menuModel";
 import type { NotificationEntry, Notifications, Popup } from "./notifications";
-
-const TEXT_COPY: CopyWords = { copied: "Text copied.", failed: "Couldn't copy the text.", key: "copy" };
 
 /**
  * The menus on the bell's list entries and on the popups. Copy text copies the message, with its second line on a line
@@ -23,8 +21,8 @@ export interface NotificationMenusOptions {
 }
 
 export function createNotificationMenus({ notifications, copyText }: NotificationMenusOptions): NotificationMenus {
-  function copyItem(text: string, detail: string | null): MenuItem {
-    return { label: "Copy text", icon: "content_copy", onPick: (element) => void copyText(detail ? `${text}\n${detail}` : text, TEXT_COPY, element) };
+  function copyTextItem(text: string, detail: string | null): MenuItem {
+    return copyItem(copyText, "text", detail ? `${text}\n${detail}` : text);
   }
 
   function dismissItem(onPick: () => void): MenuItem {
@@ -33,15 +31,15 @@ export function createNotificationMenus({ notifications, copyText }: Notificatio
 
   return {
     entryGroups(entry) {
-      return [[copyItem(entry.text, entry.detail), dismissItem(() => notifications.removeEntry(entry.id))]];
+      return [[copyTextItem(entry.text, entry.detail), dismissItem(() => notifications.removeEntry(entry.id))]];
     },
 
     stateGroups(text, detail) {
-      return [[copyItem(text, detail)]];
+      return [[copyTextItem(text, detail)]];
     },
 
     popupGroups(popup) {
-      return [[copyItem(popup.entry.text, popup.entry.detail), dismissItem(() => notifications.dismiss(popup.id))]];
+      return [[copyTextItem(popup.entry.text, popup.entry.detail), dismissItem(() => notifications.dismiss(popup.id))]];
     }
   };
 }

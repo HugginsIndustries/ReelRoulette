@@ -182,14 +182,15 @@ function removeIgnoringCase(list: string[], value: string): void {
 /** A source turned off on the server's tooltip, on its row and its Only this source, since its check can't change. */
 export const SOURCE_OFF_REASON = "This source is turned off on the server";
 
+/** A source's name, or its folder's path while it has none. */
+export function sourceName(source: Pick<FilterSource, "displayName" | "rootPath">): string {
+  return source.displayName?.trim() || source.rootPath || "";
+}
+
 /** A source's name and, when it has a different one, its folder: "Videos (/media/videos)". */
 export function sourceLabel(source: FilterSource): string {
-  const name = source.displayName || "";
-  const path = source.rootPath || "";
-  if (name && path && name !== path) {
-    return `${name} (${path})`;
-  }
-  return name || path || source.id;
+  const name = sourceName(source) || source.id;
+  return source.rootPath && name !== source.rootPath ? `${name} (${source.rootPath})` : name;
 }
 
 function flagChoice(mode: FlagFilterMode, fallback: FlagFilterChoice): FlagFilterChoice {

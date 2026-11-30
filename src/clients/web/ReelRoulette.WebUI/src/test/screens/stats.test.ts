@@ -6,6 +6,7 @@ import {
   CLEAR_EDGE_X,
   COMPATIBLE_VERSION,
   contextMenuShown,
+  copiedBy,
   currentStyle,
   FakeServer,
   json,
@@ -1012,13 +1013,13 @@ describe("Stats tab's tag menus", () => {
       .map((chip) => chip.querySelector(".tag-chip-label")?.textContent ?? "");
   }
 
-  it("filter by the tag, including it in the Filter tab's filter until Apply, on that tab's Tags section, and none opens once it does", async () => {
+  it("filter by the tag, including it in the Filter tab's filter until Apply, on that tab's Tags section, and only copy its name once it does", async () => {
     await mountStats({ items: [itemRow(VIDEO, { tags: ["Beach", "Calm"] })] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm"]));
     expect(statsTag("Beach").classList.contains("menu-surface")).toBe(true);
 
-    expect(menuLabels(await openMenuOn(statsTag("Beach")))).toEqual(new Set(["Filter by this tag"]));
+    expect(menuLabels(await openMenuOn(statsTag("Beach")))).toEqual(new Set(["Filter by this tag", "Copy name"]));
     expect(statsTag("Beach").classList.contains("is-menu-target")).toBe(true);
     fireEvent.click(menuItemIn(contextMenuShown()!, "Filter by this tag"));
     await waitFor(() => expect(filterIncluded()).toEqual(["Beach"]));
@@ -1026,13 +1027,12 @@ describe("Stats tab's tag menus", () => {
     expect(document.querySelector("#filter-dialog [data-tab][aria-selected='true']")?.getAttribute("data-tab")).toBe("tags");
     expect(document.getElementById("filter-apply-btn")!.classList.contains("has-pending")).toBe(true);
 
-    // Back on the Stats tab, the tag the filter includes has no menu, and the browser's own stays off.
+    // Back on the Stats tab, the tag the filter includes has only Copy name.
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm"]));
-    expect(rightClick(statsTag("Beach"))).toBe(false);
-    await settle();
-    expect(contextMenuShown()).toBeNull();
-    expect(menuLabels(await openMenuOn(statsTag("Calm")))).toEqual(new Set(["Filter by this tag"]));
+    expect(menuLabels(await openMenuOn(statsTag("Beach")))).toEqual(new Set(["Copy name"]));
+    expect(await copiedBy("Copy name")).toEqual(["Beach"]);
+    expect(menuLabels(await openMenuOn(statsTag("Calm")))).toEqual(new Set(["Filter by this tag", "Copy name"]));
   });
 });
 

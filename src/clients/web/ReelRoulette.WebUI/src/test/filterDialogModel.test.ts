@@ -23,6 +23,7 @@ import {
   presetRowsFromApi,
   sourceChecksForLoaded,
   sourceLabel,
+  sourceName,
   toggleFilterTag,
   type DateRangeDraft,
   type FilterSource,
@@ -634,6 +635,11 @@ describe("presets and sources", () => {
       { id: "and", name: "And", filterState: { categoryLocalMatchModes: { places: 0 } } }
     ]);
     expect(rows.map((row) => row.filterState.categoryLocalMatchModes)).toEqual([{ people: 1 }, null]);
+  });
+
+  it("names a source by its display name, or its folder without one", () => {
+    expect(sourceName({ displayName: "Videos", rootPath: "/media/videos" })).toBe("Videos");
+    expect(sourceName({ displayName: null, rootPath: "/media/videos" })).toBe("/media/videos");
   });
 
   it("labels a source by its display name and its folder, or whichever it has, then its id", () => {

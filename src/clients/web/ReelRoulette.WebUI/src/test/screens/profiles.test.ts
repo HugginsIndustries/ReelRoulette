@@ -10,6 +10,7 @@ import {
   buttonIn,
   closeNotices,
   contextMenuShown,
+  copiedBy,
   dialogWith,
   FakeServer,
   findDialog,
@@ -408,12 +409,12 @@ describe("the profile button and its picker", () => {
 });
 
 describe("a picker row's menu", () => {
-  it("has Edit…, which opens Edit Profile, and Delete…, which asks first, and opens on a long press on the name", async () => {
+  it("has Edit…, which opens Edit Profile, Copy name, and Delete…, which asks first, and opens on a long press on the name", async () => {
     const { profiles } = await mountProfiles();
     await openPicker();
     expect(rightClick(profileRow("Kids"))).toBe(false);
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Edit…", "Delete…"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
     await click(menuItemIn(contextMenuShown()!, "Edit…"));
     expect(findDialog("Edit Profile")).not.toBeNull();
     expect(nameField().value).toBe("Kids");
@@ -436,6 +437,10 @@ describe("a picker row's menu", () => {
     expect(profiles.list.map((profile) => profile.name)).toEqual(["Main", "Kids"]);
     expect(popupsShown()).toEqual(['Profile "Travel" deleted.']);
     expect(pickerOpen()).toBe(true);
+
+    rightClick(profileRow("Kids"));
+    await settle();
+    expect([await copiedBy("Copy name"), pickerOpen()]).toEqual([["Kids"], true]);
   });
 
   it("has Delete… disabled on the default profile, saying why", async () => {

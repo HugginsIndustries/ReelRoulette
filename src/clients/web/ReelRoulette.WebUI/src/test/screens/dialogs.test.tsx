@@ -9,14 +9,19 @@ import { createAppApi } from "../../state/appApi";
 import type { AppServices } from "../../state/appServices";
 import { AppContext, useApp } from "../../ui/appContext";
 import { DialogHost, NameDialog } from "../../ui/Dialog";
+import { createContextMenu } from "../../ui/menuModel";
 import { EMPTY_FIELD, isFlagged, type FieldProblem } from "../../validation/fieldValidation";
 import {
+  contextMenuShown,
+  copiedBy,
   FakeServer,
   json,
+  menuLabels,
   mountWithServices,
   openNotices,
   pageReady,
   resetPage,
+  rightClick,
   settle,
   status,
   stubFullscreenApi
@@ -137,7 +142,7 @@ function renderWithDialogs(
   });
   const controlAccess = createControlAccess({ api, dialogs });
   render(
-    <AppContext.Provider value={{ dialogs, controlAccess } as unknown as AppServices}>
+    <AppContext.Provider value={{ dialogs, controlAccess, contextMenu: createContextMenu() } as unknown as AppServices}>
       <EditTagHarness saved={saved} />
     </AppContext.Provider>
   );
@@ -429,6 +434,29 @@ describe("the dialog in the page", () => {
     expect(stage().classList.contains("fullscreen-pseudo")).toBe(true);
     await escape();
     expect(stage().classList.contains("fullscreen-pseudo")).toBe(false);
+  });
+
+  it("gives a confirmation's, a choice's, and a notice's message a menu in its dialog, stacked or not, whose Copy text copies it, and which takes Escape before the dialogs", async () => {
+    const { dialogs } = await mountWithServices(new FakeServer(), { connect: true });
+    for (const show of [
+      () => dialogs.confirm({ message: "Discard changes?", confirmLabel: "Discard" }),
+      () => dialogs.choose({ message: "Which profiles?", choices: ["Only this profile", "All profiles"] }),
+      () => dialogs.notice("Saving presets failed.")
+    ]) {
+      void show();
+      await settle();
+      const message = top().querySelector(".dialog-message")!;
+      rightClick(message);
+      await settle();
+      expect(top().contains(contextMenuShown())).toBe(true);
+      expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Copy text"]));
+      fireEvent.keyDown(contextMenuShown()!, { key: "Escape" });
+      await settle();
+      expect([contextMenuShown(), message.isConnected]).toEqual([null, true]);
+      rightClick(message);
+      await settle();
+      expect(await copiedBy("Copy text")).toEqual([message.textContent]);
+    }
   });
 
   it("a notice shows its message, pops nothing up, and is relayed to last.log with the line a popup gets", async () => {

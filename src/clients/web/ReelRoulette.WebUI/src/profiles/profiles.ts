@@ -9,6 +9,7 @@ import type { AppStore } from "../state/appStore";
 import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
+import { copyNameItem, type CopyText } from "../ui/copyText";
 import type { MenuGroups } from "../ui/menuModel";
 import { loadedOrNotice, type ProfileLoader } from "./profileLoader";
 import { DEFAULT_PROFILE_KEPT_REASON, type Profile } from "./profileModel";
@@ -84,7 +85,7 @@ export interface Profiles {
    * device to the default profile. Says whether it deleted.
    */
   confirmDelete(id: string): Promise<boolean>;
-  /** A picker row's menu: Edit…, then Delete…, which the default profile has disabled, saying why. */
+  /** A picker row's menu: Edit…, Copy name, and Delete…, which the default profile has disabled, saying why. */
   rowGroups(profile: Profile): MenuGroups;
 }
 
@@ -127,10 +128,11 @@ export interface ProfilesOptions {
   sources: SourceList;
   /** The tag catalog, whose categories and tags Add Profile and Edit Profile's Tags list. */
   tagCatalog: Pick<TagCatalog, "ensureLoaded">;
+  copyText: CopyText;
 }
 
 export function createProfiles(options: ProfilesOptions): Profiles {
-  const { store, api, loader, dialogs, notifications, panel, fullscreen, unsaved, applying, sources, tagCatalog } = options;
+  const { store, api, loader, dialogs, notifications, panel, fullscreen, unsaved, applying, sources, tagCatalog, copyText } = options;
   const pickerOpen = signal(false);
   const dialog = signal<ProfileDialogTarget | null>(null);
   const saving = signal(false);
@@ -315,7 +317,10 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     rowGroups(profile) {
       return [
         [
-          { label: "Edit…", icon: "edit_note", onPick: () => profilesApi.openEdit(profile.id) },
+          { label: "Edit…", icon: "edit_note", onPick: () => profilesApi.openEdit(profile.id) }
+        ],
+        [copyNameItem(copyText, profile.name)],
+        [
           {
             label: "Delete…",
             icon: "delete",

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { checkedText, LOG_LINES_READ, LOG_WINDOWS, logChips, logTimeText, type LogEntry, type LogWindow } from "../admin/logViewer";
 import { useApp } from "./appContext";
-import type { CopyWords } from "./copyText";
+import { copyItem } from "./copyText";
 import { Icon } from "./Icon";
 import { useLightDismiss } from "./LightDismiss";
 
@@ -12,7 +12,6 @@ const LIVE_SLACK_PX = 24;
 /** How near its end the list renders more rows. */
 const MORE_SLACK_PX = 40;
 const NEWEST_SHOWN_REASON = "Already showing the newest lines.";
-const LINE_COPY: CopyWords = { copied: "Line copied.", failed: "Couldn't copy the line.", key: "copy" };
 
 /**
  * The Log Viewer, on admin's Activity tab: Filters, which opens its filters over it under its toolbar, the four chips
@@ -52,19 +51,18 @@ export function LogViewer({ shown }: { shown: boolean }) {
     else if (sourceList.current) sourceList.current.open = false;
   }, [open]);
 
-  // One surface for every row, which can number thousands, finding the row under the press, as Auto Tag's results do:
-  // Copy line copies the whole line.
+  // One surface for every row, which can number thousands, finding the row under the press, or its expanded line, as Auto
+  // Tag's results do: Copy line copies the whole line.
   useLayoutEffect(
     () =>
       contextMenu.addSurface({
         element: rows.current!,
         menuAt(target) {
-          const row = target.closest<HTMLElement>(".log-line");
+          const row = target.closest<HTMLElement>(".log-line, .log-raw");
           const entry = row ? log.entries.peek()?.find((held) => String(held.id) === row.dataset.id) : undefined;
           return row && entry ? { row, line: entry.line } : null;
         },
-        open: ({ row, line }, point) =>
-          contextMenu.open({ point, target: row, groups: [[{ label: "Copy line", icon: "content_copy", onPick: (element) => void copyText(line, LINE_COPY, element) }]] }),
+        open: ({ row, line }, point) => contextMenu.open({ point, target: row, groups: [[copyItem(copyText, "line", line)]] }),
         pressOn: ".log-line"
       }),
     []
@@ -190,8 +188,8 @@ export function LogViewer({ shown }: { shown: boolean }) {
 }
 
 /**
- * A line's row: its time, level, source, and message, which a press expands to the whole line under it, and a right-click
- * or a long press opens its menu on.
+ * A line's row: its time, level, source, and message, which a press expands to the whole line under it. A right-click or
+ * a long press on either opens its menu.
  */
 function LogRow({ entry, nowMs, expanded, onToggle }: { entry: LogEntry; nowMs: number; expanded: boolean; onToggle: () => void }) {
   const parts = entry.parts;
@@ -209,7 +207,7 @@ function LogRow({ entry, nowMs, expanded, onToggle }: { entry: LogEntry; nowMs: 
           <span class="log-message">{entry.line}</span>
         )}
       </button>
-      {expanded ? <pre class="log-raw">{entry.line}</pre> : null}
+      {expanded ? <pre class="log-raw menu-surface" data-id={entry.id}>{entry.line}</pre> : null}
     </div>
   );
 }

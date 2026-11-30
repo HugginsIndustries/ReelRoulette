@@ -60,10 +60,10 @@ export function inContextMenu(target: Node | null): boolean {
  * The context menu that shows, at its point, below and to the right of it, or on its other side where it would cross
  * the window's edge, kept inside the window. It closes on a press outside it, which still does what it does, on
  * Escape, on a pick, before the item's action, and on a scroll outside it, a resize, and the browser tab hiding, so it
- * never stays where its element no longer is. Escape comes to it before anything else, such as the bell's list it
- * opened over, except a dialog it doesn't show in. The element it acts on is tinted while it is open. It renders in the
- * fullscreen stage, so it shows in fullscreen and nothing it opens over clips it, or in the open dialog its element is
- * in, such as Auto Tag, since the page outside a modal dialog takes no presses.
+ * never stays where its element no longer is. Escape comes to it before anything else, such as the bell's list or the
+ * dialog it opened over, except a dialog that opened over it. The element it acts on is tinted while it is open. It
+ * renders in the fullscreen stage, so it shows in fullscreen and nothing it opens over clips it, or in the open dialog
+ * its element is in, such as Auto Tag, since the page outside a modal dialog takes no presses.
  */
 export function ContextMenuHost() {
   const { contextMenu } = useApp();
@@ -81,10 +81,11 @@ export function ContextMenuHost() {
       if (outside(event.target)) dismiss();
     };
     // Heard from the window, before the page hears it, so a popover the menu opened over, such as the bell's list,
-    // stays open, and so does the dialog it shows in. A dialog it doesn't show in, which opened over it, takes Escape.
+    // stays open, and so does the dialog it shows in. A dialog that opened over it, the last in the page, takes Escape.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (Array.from(document.querySelectorAll("dialog[open]")).some((dialog) => !dialog.contains(host.current))) return;
+      const top = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
+      if (top && !top.contains(host.current)) return;
       event.preventDefault();
       event.stopPropagation();
       dismiss();

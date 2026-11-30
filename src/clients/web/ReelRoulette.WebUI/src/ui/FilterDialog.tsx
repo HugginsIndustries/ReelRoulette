@@ -413,8 +413,8 @@ function SourceRows({ view }: { view: FilterDialogView }) {
 }
 
 /**
- * A source's checkbox in its label, whose menu checks only that source. A source turned off on the server says so as
- * its tooltip.
+ * A source's checkbox in its label, whose menu checks only that source or copies its name or path. A source turned off
+ * on the server says so as its tooltip.
  */
 function SourceRow({
   index,

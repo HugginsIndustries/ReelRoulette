@@ -271,7 +271,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagCatalog
   });
   const randomization = createRandomizationTab({ store, api, connection, tagCatalog, dialogs, notifications, device });
-  const valuesTab = { values, saves, store, api, connection, panel, dialogs, notifications };
+  const valuesTab = { values, saves, store, api, connection, panel, dialogs, notifications, copyText };
   const valuesTabs = {
     settings: createValuesTab({
       ...valuesTab,
@@ -307,7 +307,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     unsaved: computed(() => anyUnsaved(unsaved.value)),
     applying: computed(() => [filterDialog, valuesTabs.settings, valuesTabs.randomization].some((tab) => tab.applying.value)),
     sources,
-    tagCatalog
+    tagCatalog,
+    copyText
   });
   const statsTab = createStatsTab({
     store,
@@ -329,8 +330,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     fileLocation,
     contextMenu
   });
-  const tagMenus = createTagMenus({ tagEditor, filterDialog, fileLocation });
-  const filterMenus = createFilterMenus({ filterDialog, store });
+  const tagMenus = createTagMenus({ tagEditor, filterDialog, fileLocation, copyText });
+  const filterMenus = createFilterMenus({ filterDialog, store, copyText });
   const notificationMenus = createNotificationMenus({ notifications, copyText });
   const settings = createSettings({ device, values });
   // The bell's list and H show what they ask for, which is in the Settings tab's own section.

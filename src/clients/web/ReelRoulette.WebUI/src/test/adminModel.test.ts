@@ -12,7 +12,6 @@ import {
   removeSourceMessage,
   runningForText,
   sharedTokenProblem,
-  sourceName,
   sourceNameProblem,
   sourceStatsLine,
   updateView,
@@ -179,11 +178,6 @@ describe("admin sources", () => {
     );
     // Half an hour and more rounds up; one video or photo is counted in the singular.
     expect(sourceStatsLine(source({ totalMedia: 2, totalVideos: 1, totalPhotos: 1, videosWithAudio: 1, totalDurationSeconds: 1800 }))).toBe("2 media: 1 video, 1 photo · 1 h · 1 with audio, 0 without");
-  });
-
-  it("names a source by its stored name, or its folder without one", () => {
-    expect(sourceName(source({}))).toBe("Videos");
-    expect(sourceName(source({ displayName: null }))).toBe("/media/videos");
   });
 
   it("flags an Edit Source name another source has, ignoring case, and leaves an empty name unflagged", () => {

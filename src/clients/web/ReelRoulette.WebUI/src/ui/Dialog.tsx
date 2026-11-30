@@ -4,6 +4,7 @@ import { CONTROL_TOKEN_MESSAGE, CONTROL_TOKEN_TITLE } from "../api/controlAccess
 import type { OpenDialog } from "../dialogs/dialogs";
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
+import { useCopyMenu } from "./CopyMenu";
 import { HeldButton, ValidatedField } from "./FieldValidation";
 
 // The WebUI's dialog: a themed modal in the browser's top layer, so each one opens above any dialog already open, and
@@ -208,6 +209,12 @@ export function NameDialog(props: NameDialogProps) {
   );
 }
 
+/** A confirmation's, a choice's, or a notice's message, with a menu that copies it. */
+function DialogMessage({ id, message }: { id: string; message: string }) {
+  const element = useCopyMenu<HTMLParagraphElement>("text", message);
+  return <p id={id} class="dialog-message menu-surface" ref={element}>{message}</p>;
+}
+
 /** Asks before an action. Cancel starts focused, so Enter never confirms by default. */
 function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: "confirm" }>; answer: (confirmed: boolean) => void }) {
   const messageId = useId();
@@ -215,7 +222,7 @@ function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind:
   return (
     <Dialog role="alertdialog" labelledBy={messageId} onCancel={() => answer(false)} initialFocus={cancel}>
       <div class="dialog-body">
-        <p id={messageId} class="dialog-message">{dialog.message}</p>
+        <DialogMessage id={messageId} message={dialog.message} />
         <div class="dialog-actions">
           <span class="dialog-spacer" />
           <button ref={cancel} type="button" class="btn" onClick={() => answer(false)}>
@@ -240,7 +247,7 @@ function ChoiceDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: 
   return (
     <Dialog role="alertdialog" labelledBy={messageId} onCancel={() => answer(false)} initialFocus={first}>
       <div class="dialog-body">
-        <p id={messageId} class="dialog-message">{dialog.message}</p>
+        <DialogMessage id={messageId} message={dialog.message} />
         <div class="dialog-actions">
           <span class="dialog-spacer" />
           {dialog.choices.map((choice, index) => (
@@ -261,7 +268,7 @@ function NoticeDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: 
   return (
     <Dialog role="alertdialog" labelledBy={messageId} onCancel={() => answer(false)} initialFocus={ok}>
       <div class="dialog-body">
-        <p id={messageId} class="dialog-message">{dialog.message}</p>
+        <DialogMessage id={messageId} message={dialog.message} />
         <div class="dialog-actions">
           <span class="dialog-spacer" />
           <button ref={ok} type="button" class="btn" onClick={() => answer(false)}>

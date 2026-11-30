@@ -1,4 +1,5 @@
 import { refreshOutcome, type RefreshProgress } from "../events/refreshStatusProjection";
+import { sourceName } from "../filter/filterDialogModel";
 import { noLibraryText } from "../state/lastingStates";
 import { countText } from "../text/countText";
 import { clockText, whenText } from "../time/timeText";
@@ -243,11 +244,6 @@ export function backupSettingsChanges(loaded: BackupSettingsSnapshot, values: Ba
 
 /** How long the path typed in Add a folder on the server rests before the server checks it. */
 export const SOURCE_PATH_CHECK_MS = 300;
-
-/** A source's name: the one stored, or, as the server sends when none is, its folder's. */
-export function sourceName(source: Pick<SourceStatsResponse, "displayName" | "rootPath">): string {
-  return source.displayName?.trim() || source.rootPath;
-}
 
 /**
  * A source row's statistics, as the desktop dialog showed them: its items, videos and photos, total duration in whole

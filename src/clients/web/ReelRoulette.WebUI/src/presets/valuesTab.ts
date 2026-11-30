@@ -8,6 +8,7 @@ import type { AppStore } from "../state/appStore";
 import type { ProfileSaves, ValuesSave } from "../state/profileSaves";
 import { changedParts, mergeValues, sameValues, type KeptValues, type KindValues, type ProfileValues } from "../state/profileValues";
 import type { ServerConnection } from "../state/serverConnection";
+import type { CopyText } from "../ui/copyText";
 import type { MenuGroups } from "../ui/menuModel";
 import type { FieldProblem } from "../validation/fieldValidation";
 import {
@@ -124,6 +125,7 @@ export interface ValuesTabOptions {
   panel: Pick<PanelHost, "closeIfOverlay">;
   dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
   notifications: Pick<Notifications, "notify">;
+  copyText: CopyText;
   words: ValuesTabWords;
   /** Discard changes or a loaded preset put values in the tab, within a press. */
   valuesPut?: () => void;
@@ -132,7 +134,7 @@ export interface ValuesTabOptions {
 }
 
 export function createValuesTab(options: ValuesTabOptions): ValuesTab {
-  const { values, kind, saves, store, api, connection, panel, dialogs, notifications, words } = options;
+  const { values, kind, saves, store, api, connection, panel, dialogs, notifications, copyText, words } = options;
   const { valuesPut = () => {}, onApplied = () => {} } = options;
   const isOpen = signal(false);
   const section = signal<ValuesSection>("values");
@@ -491,6 +493,8 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
       // Null for Default, and for saved values that would be on a starred preset.
       const inUse = anchorOf(kind.saved.peek(), shownPresets, null).baseId;
       return presetMenuGroups({
+        name: preset.name,
+        copyText,
         applying: applying.peek(),
         apply:
           inUse === id

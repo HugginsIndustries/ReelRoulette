@@ -51,6 +51,7 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
   const notices: string[] = [];
   const questions: string[] = [];
   const messages: NotifyRequest[] = [];
+  const copied: string[] = [];
   const steps: string[] = [];
   const listeners: Record<string, () => void> = {};
   const values = createProfileValues();
@@ -108,6 +109,7 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
     },
     dialogs: dialogs as never,
     notifications: { notify: (request) => void messages.push(request) },
+    copyText: async (text) => void copied.push(text),
     words: { tab: "Settings", holds: "settings", current: "Settings", applied: "Settings applied." },
     valuesPut: () => steps.push("values put"),
     onApplied: () => steps.push("applied")
@@ -132,6 +134,7 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
     notices,
     questions,
     messages,
+    copied,
     steps,
     held,
     refused,
@@ -575,9 +578,9 @@ describe("while Apply is running", () => {
     expect([page.saved(), page.held_(), page.view().unsaved]).toEqual([[true, 5], [false, 10], true]);
   });
 
-  it.each(["Apply", "a row's Apply"])("%s disables every item in a preset row's menu, saying so, until it ends", async (which) => {
+  it.each(["Apply", "a row's Apply"])("%s disables every item in a preset row's menu but Copy name, saying so, until it ends", async (which) => {
     const page = await setup();
-    const reasons = () => Object.values(page.menu("day")).map((item) => item.disabledReason ?? null);
+    const reasons = () => Object.values(page.menu("day")).filter((item) => item.label !== "Copy name").map((item) => item.disabledReason ?? null);
     page.held.add("/values");
     if (which === "Apply") {
       page.dark.set(true);
@@ -587,6 +590,7 @@ describe("while Apply is running", () => {
     }
     await page.settle();
     expect(reasons()).toEqual(Array(5).fill(APPLYING_REASON));
+    expect(page.menu("day")["Copy name"]!.disabledReason).toBeUndefined();
     await page.land();
     expect(reasons()).not.toContain(APPLYING_REASON);
   });
@@ -824,12 +828,14 @@ describe("a preset row's menu", () => {
   it("has Apply while the profile isn't on the preset without a star, and Load into and Update from while the tab hasn't its values", async () => {
     const page = await setup({ values: { dark: true, step: 5 }, presetId: "night", unchanged: true });
     const labels = (id: string) => new Set(Object.keys(page.menu(id)));
-    const every = new Set(["Apply", "Load into settings", "Update from settings", "Edit…", "Delete…"]);
-    expect([labels("night"), labels("day")]).toEqual([new Set(["Edit…", "Delete…"]), every]);
+    const every = new Set(["Apply", "Load into settings", "Update from settings", "Edit…", "Copy name", "Delete…"]);
+    expect([labels("night"), labels("day")]).toEqual([new Set(["Edit…", "Copy name", "Delete…"]), every]);
     expect(page.menu("day")["Update from settings"]!.disabledReason).toBe('Preset "Night" already has these settings.');
     // Another device's update leaves the profile on it.
     page.updateElsewhere("night", { dark: true, step: 20 });
-    expect(labels("night")).toEqual(new Set(["Load into settings", "Update from settings", "Edit…", "Delete…"]));
+    expect(labels("night")).toEqual(new Set(["Load into settings", "Update from settings", "Edit…", "Copy name", "Delete…"]));
+    page.pick("night", "Copy name");
+    expect(page.copied).toEqual(["Night"]);
 
     page.step.set(10);
     expect(page.menu("day").Apply!.disabledReason).toBe("Apply or discard the Settings tab's changes first");

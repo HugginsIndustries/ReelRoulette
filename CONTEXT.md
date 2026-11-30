@@ -438,7 +438,7 @@ ReelRoulette is a thin-client, API-first system:
   - A choice switches to that profile and closes it.
   - It closes on its Close, the button, Escape, a press outside it, the panel opening as the overlay, fullscreen, and a phone turning on its side, where the header hides.
   - A row's menu, from a right-click or a long press on the name, and the dialogs it opens keep it open, so its list shows their changes.
-  - A row's menu holds Edit…, which opens Edit Profile, and Delete…, which asks `Delete profile "{name}"?`, disabled on the default profile with "The default profile can't be deleted".
+  - A row's menu holds Edit…, which opens Edit Profile, Copy name, and Delete…, which asks `Delete profile "{name}"?`, disabled on the default profile with "The default profile can't be deleted".
 - Add Profile and Edit Profile are one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`); Tags and Presets are as Profile visibility below describes.
   - General holds the name, flagged with "Use a name no other profile has." when another profile has it, ignoring case, and the color button, the profile's circle with its hex value, which opens the color picker (`src/ui/ColorPicker.tsx`).
   - Sources holds "All sources", with "Sources added later show too.", or "Only these sources", whose checkboxes list every source, one turned off on the server too, and are flagged with "Check at least one source." while none is checked.
@@ -828,6 +828,7 @@ ReelRoulette is a thin-client, API-first system:
   - Refresh Status reads the status, the update status, and the library's totals again; Restart and Stop ask nothing and pop up "Restarting the server…" or "Stopping the server…".
   - Updates has one line, "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", or "Restarting on {version}…", with Check for Updates, Download Update, and Apply & Restart always shown, each disabled with its reason.
     - The line ends in an ellipsis where it doesn't fit, with the whole line as its tooltip.
+  - Version, Running for, Library, and the update line each have a menu whose Copy copies the text shown.
   - Download and Apply & Restart ask first; while this page's download runs, which the server answers only once it finishes or fails, every update button is disabled with "Wait for the download to finish.", and a download goes on if admin closes.
   - A refused update action shows in the notice as "{action} failed: {the server's message}".
   - A server that wasn't installed by Velopack says "Updates apply only to an installed server, not a dev run." with the three buttons disabled.
@@ -865,7 +866,7 @@ ReelRoulette is a thin-client, API-first system:
   - "Add a folder on the server" takes a path typed on the server machine, which the server checks 300 ms after typing stops, the field flagging the server's sentence; an answer for a path no longer typed is dropped, and an empty path isn't flagged.
   - Add Source, beside the path, has no icon and is disabled while the path is empty, flagged, or still being checked; adding clears the path.
   - Edit Source renames in the name dialog, flagging a name another source has, ignoring case, with "Use a name no other source has.", and its Remove asks `Remove the source "{name}"? Its items leave the library; its files stay on disk.` with a red Remove.
-  - A row's menu holds Enable or Disable, then Edit… and Remove…, as its switch, its Edit button, and Edit Source's Remove do.
+  - A row's menu holds Enable or Disable, Edit…, and Remove…, as its switch, its Edit button, and Edit Source's Remove do, with Copy name and Copy path before Remove….
   - Each change pops up "Source added. Refreshing the library…", "Source renamed.", "{name} enabled." or "{name} disabled.", or "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open."
   - The card reads the stats again after each change, and while admin shows when a refresh completes, on each source event, when items are removed, here or on another device, and on a resync, so its counts and the Server card's Library line drop deleted files.
 - A source route's or duplicate apply's 403 with `control_token_required`, as after the control token changed on another machine, asks for the token again, as a control route's 401 does.
@@ -881,7 +882,7 @@ ReelRoulette is a thin-client, API-first system:
   - The back arrow, Cancel, and Escape go back to admin, deleting nothing, and closing admin ends review.
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day, each with seconds while Show seconds is on), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
-  - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event.
+  - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event, each box with a menu whose Copy copies all of it.
 - The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads `last.log` lines in today's format, `[timestamp] [source] [level] message`, through `GET /control/logs/server`, the server filtering them before it takes the newest.
   - It reads the newest 5000 matching lines once each time Activity shows and each time a filter changes, typing in Message waiting 300 ms first, and lists them newest first.
   - It renders 100 rows, and 100 more from the lines already read each time the list nears its end, which then says "Loading older lines…", or "No older lines. The server returns up to the newest 5000." once every line read shows.
@@ -894,7 +895,7 @@ ReelRoulette is a thin-client, API-first system:
   - Each of those polls drops the lines held from before the time window's start, which the server gives as the lines write their time, so a long watch shows none older than the window.
   - Scrolled away from the newest lines, it shows Paused, with a grey dot, and asks nothing; Resume, always shown and disabled with "Already showing the newest lines." while live, scrolls back and asks at once.
   - A row shows its line's time of day with milliseconds, with MM-DD before it for a line from another day, its level, red for error and orange for warn, its source, and its message, and a press expands it to the whole line; a line not in today's format shows whole.
-  - A row's menu, by right-click or a long press, holds Copy line, as Context menus below describes.
+  - A row's menu and its expanded line's, by right-click or a long press, hold Copy line, as Context menus below describes.
   - Copy copies the lines it holds, whole, oldest first, as `last.log` reads, saying "Logs copied.".
   - A failed read shows "Reading the log failed: {reason}" in the notice, and a failed poll says nothing.
 
@@ -1050,13 +1051,14 @@ ReelRoulette is a thin-client, API-first system:
 - Panel has Auto-Pause, Responsive, Always, or Never, each choice named by its title, with its line under it.
 - Keyboard shortcuts, a section that opens and closes from its heading with a chevron and starts closed on each page load, lists each shortcut's keys and what they do, from the table the shortcuts are bound by, Esc's as "Close the top dialog, a menu, the notifications list, the rating stars, or the panel, clear selection, or leave fullscreen", with the hint "Shortcuts do nothing while you type in a text field."
 - Diagnostics shows:
-  - The client id, the session id, the client type, and the device name in full, the ids each with a menu whose Copy copies it.
+  - The client id, the session id, the client type, and the device name in full.
   - The server's version with its API version, as "0.15.0 (API 2)", from the last version check the server answered, a server that fails the compatibility check included, or "Unknown" before one answers.
   - The server's address, the runtime config's `apiBaseUrl`.
   - The app's version with the API version it speaks, labeled ReelRoulette, as "0.15.0 (API 2)".
   - The event stream's state, Connecting until it first opens or fails, Open, Reconnecting from an error until it opens again, also while the server refuses it for having no library or asking for pairing, or Stopped once the server fails the compatibility check, where a reconnect the page starts while it is open, as on focus, shows Open unless it fails.
   - The last event number, the revision the stream resumes from, or "None" before the first event arrives.
   - The resyncs the server asked for since the page loaded.
+  - Each value has a menu whose Copy copies it.
 - The server's version is its `assetsVersion`, the release version, or its `appVersion`, the 4-part assembly version, from a server that sends no `assetsVersion`.
 - The app's version is the repository's `.version` without its leading `v`, which the build reads, and the build output check fails unless the built scripts hold it.
 - Developer, the last section, is for testing, as in a profile of its own:
@@ -1215,7 +1217,7 @@ ReelRoulette is a thin-client, API-first system:
   - Discard changes (`undo`), which puts back the applied filter and the saved presets at once and leaves the tab open, in the overlay too.
   - Apply (`save`), orange with the unsaved-changes dot while the tab has changes.
   - Discard changes and Apply are disabled while it has none, and with "Saving changes…" while Apply is saving, in all three tabs.
-- While Apply is saving, or a Settings or Randomization preset row's, Load, Update, Add Preset, the drag handles, and every item in a preset row's menu are also disabled with "Saving changes…" in that tab, so its presets stay as they are being saved.
+- While Apply is saving, or a Settings or Randomization preset row's, Load, Update, Add Preset, the drag handles, and every item in a preset row's menu but Copy name are also disabled with "Saving changes…" in that tab, so its presets stay as they are being saved.
   - Choosing in Choose Preset, typing a new preset's name, and editing the tab's values or filter still work.
 - Leaving the tab keeps its changes until Apply or Discard changes, and it shows again on the section it was left on.
 - A tag renamed or deleted in the Tags tab, or by another client when a file has it, is renamed or removed in its changes, in a preset list Apply hasn't saved, and in the tab's default filter, as in each profile's default filter, so Default stays Default. The server renames or removes it in each profile's current filter.
@@ -1272,9 +1274,13 @@ ReelRoulette is a thin-client, API-first system:
 #### Context menus (`src/ui/menuOpener.ts`, started by the app's root)
 
 - The browser's own right-click menu is off across the page except in text fields, textareas and text, search, url, tel, email, password, and number inputs, which keep it for copy, paste, and spell check.
-- A part of the page with a menu registers as a surface with the context menu (`addSurface` in `src/ui/menuModel.ts`), and the elements its menu opens on carry the `menu-surface` class, which turns off the browser's long-press callout and, on a touch screen, text selection.
-  - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, Auto Tag's results, for its file rows, and the Log Viewer's list, for its rows, register themselves.
-  - A component gives the header's now-playing name, the Stats tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter, Settings, and Randomization tabs' preset rows, the Filter tab's sources, the bell's list rows, the popups, the profile picker's rows, and the Settings tab's client and session ids a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
+- Text can't be selected anywhere in the app but in its text fields, the hidden one a copy can go through included, so copying goes through the menus.
+  - One rule on the header and the fullscreen stage, which hold the whole app, turns selection off, and one on every `input` and `textarea` allows it, each with the `-webkit-` form Safari goes by, since Safari hands the rule down to fields and can then stop typing in one.
+  - The startup error and the recovery page have no app menus, so their text stays selectable and they keep the browser's menu.
+- A part of the page with a menu registers as a surface with the context menu (`addSurface` in `src/ui/menuModel.ts`), and the elements its menu opens on carry the `menu-surface` class, which turns off the browser's long-press callout.
+  - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, Auto Tag's results, for its file rows, and the Log Viewer's list, for its rows and their expanded lines, register themselves.
+  - A component gives the header's now-playing name, the Stats tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter, Settings, and Randomization tabs' preset rows, the Filter tab's sources, the bell's list rows, the popups, the profile picker's rows, and admin's source and backup rows and duplicate review's file cards a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
+  - Text whose menu only copies it, Diagnostics' values, the Server card's Version, Running for, Library, and update line, the API events' boxes, and the in-app dialogs' messages, gets its menu from `useCopyMenu` (`src/ui/CopyMenu.tsx`), and has none while it is empty.
   - The name's menu and those on the Stats tab's Current file name and path open through the menus on the playing item, so they close when another item plays, and Selected file's don't.
 - A mouse's right-click anywhere on a surface opens the innermost surface's menu at the pointer, and one where no menu exists opens nothing.
 - A long press with a finger or a pen (`src/ui/longPress.ts`: half a second, started only by the first finger down, so a pinch never starts one, and cancelled by moving 8 px, a second finger, a scroll the browser takes over, or lifting first) opens it where the press began, except on buttons, but those a surface counts as part of it (`pressOn`), as a tag category's header does its name and a profile picker row its profile's name, drag handles, the loop markers, the rating's stars, and the panel's resize handle.
@@ -1282,7 +1288,7 @@ ReelRoulette is a thin-client, API-first system:
   - The right-click Chrome on Android sends for a long press opens nothing more.
 - The menu closes on a scroll outside it, a resize, and the browser tab hiding, and tints the element it acts on while open, unless the surface marks it its own way, as a tile's ring does.
   - It renders in the fullscreen stage, or inside the open dialog the element it acts on is in, as Auto Tag's file rows are, since the page outside a modal dialog takes no presses.
-  - It hears Escape from the window before anything else, so the first Escape closes only the menu and leaves the bell's list it opened over or the dialog it shows in open, while a dialog it doesn't show in takes Escape.
+  - It hears Escape from the window before anything else, so the first Escape closes only the menu and leaves the bell's list it opened over or the dialogs under it open, while a dialog that opened over it takes Escape.
   - The tint's rule comes last in the stylesheet, so it shows over an element's own shadow, such as a green or orange tag's ring.
 - The menus on the playing item (`src/playback/playingItemMenus.ts`) close when another item plays.
   - The player's opens on its picture, not on its controls, its seek row, or the rating's stars, and with nothing playing none opens.
@@ -1301,19 +1307,20 @@ ReelRoulette is a thin-client, API-first system:
   - A Tags tab tag's holds:
     - Filter by this tag (`filter_alt`), shown while the Filter tab's filter, its working copy while it holds unsaved changes and otherwise the applied filter, doesn't include the tag, ignoring case, and disabled with "Save this tag first" on a tag Save hasn't created or renamed yet.
     - Then Edit… (`edit_note`), which opens Edit Tag.
+    - Copy name.
     - Delete… (`delete`), which asks as Edit Tag's Delete does and waits for Save.
-  - A category's holds New tag in this category (`new_label`), which chooses the category in the footer and moves to New tag name at once, so a phone opens its keyboard, then Edit… and Delete…, as Edit Category's, which Uncategorized's leaves out.
-  - A Stats tab tag's holds Filter by this tag, with no menu while the filter includes the tag.
+  - A category's holds New tag in this category (`new_label`), which chooses the category in the footer and moves to New tag name at once, so a phone opens its keyboard, then Edit…, Copy name, and Delete…, Edit… and Delete… as Edit Category's, which Uncategorized's leaves out.
+  - A Stats tab tag's, in Current file and Selected file, holds Filter by this tag, shown while the filter doesn't include the tag, then Copy name.
   - Filter by this tag shows the Filter tab on its Tags section, once the load it starts as it shows has landed, with the tag included in the working filter, and taken out of its excluded tags, until Apply, and the category that lists it expanded.
 - The menus on the Filter tab (`src/filter/filterMenus.ts`):
   - A preset row's opens anywhere on it but its drag handle and holds:
     - Apply (`filter_alt`), which applies the preset at once, as picking it in the Library tab's preset dropdown does, shown while the dropdown doesn't name the preset unstarred, and disabled with "Apply or discard the Filter tab's changes first" while the tab holds unsaved changes.
     - Then Load into filter (`sync`) and Update from filter (`save`), shown while the tab's filter, as its General fields read, isn't the preset's, which do what Load and Update do for the chosen preset, keeping Choose Preset's choice.
     - Update from filter is disabled with Update's reasons, a General field's that would hold it included, rather than moving to the field.
-    - Then Edit… (`edit_note`), which opens Edit Preset, and Delete… (`delete`), which asks as Edit Preset's Delete does and waits for Apply.
-  - A source's holds Only this source (`filter_alt`), which checks it and unchecks the other enabled sources until Apply, a source turned off on the server keeping its check.
-    - The only enabled source checked has no menu.
-    - On a source turned off on the server it is disabled with "This source is turned off on the server".
+    - Then Edit… (`edit_note`), which opens Edit Preset, Copy name, and Delete… (`delete`), which asks as Edit Preset's Delete does and waits for Apply.
+  - A source's holds Only this source (`filter_alt`), which checks it and unchecks the other enabled sources until Apply, a source turned off on the server keeping its check, then Copy name and Copy path.
+    - The only enabled source checked has no Only this source.
+    - On a source turned off on the server Only this source is disabled with "This source is turned off on the server".
 - The menus on notifications (`src/notifications/notificationMenus.ts`):
   - A message in the bell's list holds Copy text (`content_copy`) and Dismiss (`close`), which takes only it out of the list.
   - A lasting state under Now, the update notice's row included, holds only Copy text.
@@ -1321,10 +1328,13 @@ ReelRoulette is a thin-client, API-first system:
   - A long press that opens a popup's menu ends its swipe, so sliding on leaves the popup in place.
   - Copy text copies the message, with its second line on a line of its own, saying "Text copied." or "Couldn't copy the text.".
   - A menu opened from the list keeps it open while it is used.
-- A Log Viewer row's menu holds Copy line (`content_copy`), which copies the whole line, saying "Line copied." or "Couldn't copy the line.".
+- A Log Viewer row's menu and its expanded line's hold Copy line (`content_copy`), which copies the whole line, saying "Line copied." or "Couldn't copy the line.".
 - An Auto Tag file row's menu holds Copy path and Show in File Manager, the file items without Copy name, with the file's name, the last part of its path, as the popups' second line.
-- The Settings tab's client and session ids each have a menu with Copy (`content_copy`), saying "Client ID copied." or "Session ID copied.", or "Couldn't copy the client ID." or "Couldn't copy the session ID.".
-- Every copy goes through one helper (`src/ui/copyText.ts`), which copies with the Clipboard API where the browser has it, and otherwise, as over plain HTTP from another device, or when the Clipboard API refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in, or else in the fullscreen stage, and says so in a Your actions popup, or in the notice when it can't.
+- An in-app dialog's message, a confirmation's, a choice's, or a notice's, has a menu with Copy text, which shows in the dialog.
+- Diagnostics' values, the Server card's Version, Running for, Library, and update line, and each API events box, all of its events at once, have a menu with Copy (`content_copy`), which names what it copied, as in "Client ID copied." and "Couldn't copy the client ID.".
+- Copy name, on tags, categories, presets, profiles, and sources, and Copy path, on sources, say "Name copied." or "Path copied." with the name as the popup's second line, as the file items do.
+  - In those menus, the copies are a group of their own, after the other actions and before a red Delete or Remove.
+- Every copy item comes from `copyItem` (`src/ui/copyText.ts`), which words its label, popup, and failure notice from what it copies, and every copy goes through one helper there, which copies with the Clipboard API where the browser has it, and otherwise, as over plain HTTP from another device, or when the Clipboard API refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in, or else in the fullscreen stage, and says so in a Your actions popup, or in the notice when it can't.
 - The file items (`src/library/fileLocation.ts`) are:
   - Copy name (`content_copy`) and Copy path (`content_copy`), saying "Name copied." or "Path copied." with the file's name as the popup's second line, or "Couldn't copy the name." or "Couldn't copy the path." in the notice.
   - Show in File Manager (`folder_open`), shown while the last version check listed `api.showInFileManager`, which the server lists only for a browser on the server machine while it has a desktop, which asks the server to open its file manager at the file and says "Opened in the file manager.", and whose refusal shows "Show in File Manager failed: {the server's reason}", or "Show in File Manager failed." without one, in the notice.
@@ -1462,7 +1472,7 @@ ReelRoulette is a thin-client, API-first system:
     - Deselecting the last tile ends selection.
   - A selected tile's icon turns orange, its check mark black, or white in the light theme, and its thumbnail is inset 8 px with 4 px corners, the tile grey around it.
   - Hovering dims only the thumbnail, and only on a device that can hover.
-  - The grid's text can't be highlighted, and its thumbnails can't be dragged in any browser (`draggable="false"`, with `-webkit-user-drag: none` for Safari's own image drag).
+  - The grid's thumbnails can't be dragged in any browser (`draggable="false"`, with `-webkit-user-drag: none` for Safari's own image drag).
 - While selecting, a bar below the grid reads:
   - Select all (`select_all`).
   - Clear selection (`deselect`).

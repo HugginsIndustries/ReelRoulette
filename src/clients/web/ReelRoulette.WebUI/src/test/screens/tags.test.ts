@@ -10,6 +10,7 @@ import {
   closeNotices,
   COMPATIBLE_VERSION,
   contextMenuShown,
+  copiedBy,
   currentStyle,
   FakeServer,
   fingerPress,
@@ -1877,7 +1878,7 @@ describe("menus", () => {
   it("a tag's menu filters by it, edits it, or deletes it, on the tag tinted while it is open", async () => {
     await mountTags();
     await openEditor();
-    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Filter by this tag", "Edit…", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Filter by this tag", "Edit…", "Copy name", "Delete…"]));
     expect(menuItemIn(shownMenu(), "Filter by this tag").disabled).toBe(false);
     expect(chip("Beach").classList.contains("is-menu-target")).toBe(true);
 
@@ -1890,8 +1891,10 @@ describe("menus", () => {
     // A right-click on a tag's button opens the tag's menu, and presses nothing.
     rightClick(chipButton("Alice", "Add"));
     await settle();
-    expect(menuLabels(shownMenu())).toEqual(new Set(["Filter by this tag", "Edit…", "Delete…"]));
+    expect(menuLabels(shownMenu())).toEqual(new Set(["Filter by this tag", "Edit…", "Copy name", "Delete…"]));
     expect(chipState("Alice").pending).toBeNull();
+    expect(await copiedBy("Copy name")).toEqual(["Alice"]);
+    expect(popupsShown()).toEqual(["Name copied. | Alice"]);
   });
 
   it("Delete… in a tag's menu asks first, then deletes it with any change held for it, until Save", async () => {
@@ -1930,7 +1933,7 @@ describe("menus", () => {
 
     // A tag the filter includes has no Filter by this tag.
     await openEditor();
-    expect(menuLabels(await openTagMenu("Calm"))).toEqual(new Set(["Edit…", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Calm"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
   });
 
   it("Filter by this tag keeps the Filter tab's changes, taking the tag out of the excluded tags, and goes by them", async () => {
@@ -1947,7 +1950,7 @@ describe("menus", () => {
 
     await click(panelTab("Tags"));
     // The tab's unsaved filter includes Beach already.
-    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Edit…", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
     await openTagMenu("Bob");
     await pick("Filter by this tag");
     await waitFor(() => expect(filterTabOn()).toBe("tags"));
@@ -1989,11 +1992,13 @@ describe("menus", () => {
     expect(menuItemIn(await openTagMenu("Beach"), "Filter by this tag").disabled).toBe(false);
   });
 
-  it("a category's menu adds a new tag to it, edits it, or deletes it, and Uncategorized's only adds a new tag", async () => {
+  it("a category's menu adds a new tag to it, edits it, copies its name, or deletes it, and Uncategorized's adds a new tag or copies its name", async () => {
     await mountTags();
     await openEditor();
-    expect(menuLabels(await openCategoryMenu("Mood"))).toEqual(new Set(["New tag in this category", "Edit…", "Delete…"]));
+    expect(menuLabels(await openCategoryMenu("Mood"))).toEqual(new Set(["New tag in this category", "Edit…", "Copy name", "Delete…"]));
     expect(header("Mood").classList.contains("is-menu-target")).toBe(true);
+    expect(await copiedBy("Copy name")).toEqual(["Mood"]);
+    await openCategoryMenu("Mood");
 
     await pick("New tag in this category");
     expect(footerCategory().value).toBe("cat-mood");
@@ -2007,7 +2012,9 @@ describe("menus", () => {
     expect(nameField("Edit Category").value).toBe("Mood");
     await press(dialogButton(nameDialog("Edit Category"), "Cancel"));
 
-    expect(menuLabels(await openCategoryMenu("Uncategorized"))).toEqual(new Set(["New tag in this category"]));
+    expect(menuLabels(await openCategoryMenu("Uncategorized"))).toEqual(new Set(["New tag in this category", "Copy name"]));
+    expect(await copiedBy("Copy name")).toEqual(["Uncategorized"]);
+    await openCategoryMenu("Uncategorized");
     await pick("New tag in this category");
     expect([footerCategory().value, document.activeElement]).toEqual(["uncategorized", newTagField()]);
   });
@@ -2035,12 +2042,12 @@ describe("menus", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     await fingerPress(chip("Beach").querySelector(".tag-chip-label")!, 500);
-    expect(menuLabels(shownMenu())).toEqual(new Set(["Filter by this tag", "Edit…", "Delete…"]));
+    expect(menuLabels(shownMenu())).toEqual(new Set(["Filter by this tag", "Edit…", "Copy name", "Delete…"]));
 
     // The click a long press on the category's name or its header's padding ends with doesn't expand it.
     for (const target of [category("Mood").querySelector(".tag-category-name")!, header("Mood")]) {
       await fingerPress(target, 500);
-      expect(menuLabels(shownMenu())).toEqual(new Set(["New tag in this category", "Edit…", "Delete…"]));
+      expect(menuLabels(shownMenu())).toEqual(new Set(["New tag in this category", "Edit…", "Copy name", "Delete…"]));
       expect(categoryGrid("Mood").hidden).toBe(true);
     }
 

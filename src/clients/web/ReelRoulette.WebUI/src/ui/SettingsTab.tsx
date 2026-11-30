@@ -26,9 +26,8 @@ import { WEBUI_API_VERSION } from "../state/serverCompatibility";
 import type { EventStreamState } from "../state/serverConnection";
 import type { FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
-import type { CopyWords } from "./copyText";
+import { CopiedValue } from "./CopyMenu";
 import { SettingTextField, type SettingTextFieldProps } from "./FieldValidation";
-import { useMenuSurface } from "./Menu";
 import { ProfileContents } from "./ProfileContents";
 import { useSectionRequest } from "./sectionRequest";
 import { Checkbox, Choices, OptionList, Section, type Choice } from "./SettingControls";
@@ -808,52 +807,38 @@ const EVENT_STREAM_STATE_LABELS: Record<EventStreamState, string> = {
   stopped: "Stopped"
 };
 
-/** What Copy on a diagnostics ID says, by the ID's row. */
-const ID_COPIES: Readonly<Record<string, CopyWords>> = {
-  Client: { copied: "Client ID copied.", failed: "Couldn't copy the client ID.", key: "copy" },
-  Session: { copied: "Session ID copied.", failed: "Couldn't copy the session ID.", key: "copy" }
-};
-
 /**
  * What identifies this page in `last.log`, shown in full, the server's and the app's versions, the server's address,
- * and the event stream's state, last event number, and resyncs since the page loaded. The client and session IDs each
- * have a menu with Copy.
+ * and the event stream's state, last event number, and resyncs since the page loaded. Each value has a menu with Copy.
  */
 function Diagnostics() {
   const { store, config, connection } = useApp();
   const { identity } = store;
   const server = store.serverVersion.value;
   const lastEvent = connection.lastEventRevision.value;
-  const rows: [string, string][] = [
-    ["Client", identity.clientId],
-    ["Session", identity.sessionId],
-    ["Client type", identity.clientType],
-    ["Device name", identity.deviceName],
-    ["Server", server ? `${server.version || "Unknown"} (API ${server.apiVersion || "unknown"})` : "Unknown"],
-    ["Server address", config.apiBaseUrl],
-    ["ReelRoulette", `${APP_VERSION} (API ${WEBUI_API_VERSION})`],
-    ["Event stream", EVENT_STREAM_STATE_LABELS[connection.streamState.value]],
-    ["Last event", lastEvent === null ? "None" : String(lastEvent)],
-    ["Resyncs", String(connection.resyncs.value)]
+  // Each row's term, what its Copy names its value, and the value.
+  const rows: [string, string, string][] = [
+    ["Client", "client ID", identity.clientId],
+    ["Session", "session ID", identity.sessionId],
+    ["Client type", "client type", identity.clientType],
+    ["Device name", "device name", identity.deviceName],
+    ["Server", "server version", server ? `${server.version || "Unknown"} (API ${server.apiVersion || "unknown"})` : "Unknown"],
+    ["Server address", "server address", config.apiBaseUrl],
+    ["ReelRoulette", "ReelRoulette version", `${APP_VERSION} (API ${WEBUI_API_VERSION})`],
+    ["Event stream", "event stream state", EVENT_STREAM_STATE_LABELS[connection.streamState.value]],
+    ["Last event", "last event number", lastEvent === null ? "None" : String(lastEvent)],
+    ["Resyncs", "resync count", String(connection.resyncs.value)]
   ];
   return (
     <dl class="diag">
-      {rows.map(([term, value]) => (
+      {rows.map(([term, what, value]) => (
         <Fragment key={term}>
           <dt>{term}</dt>
-          {ID_COPIES[term] ? <CopiedValue value={value} words={ID_COPIES[term]} /> : <dd>{value}</dd>}
+          <CopiedValue what={what} value={value} />
         </Fragment>
       ))}
     </dl>
   );
-}
-
-/** A diagnostics value with a menu that copies it. */
-function CopiedValue({ value, words }: { value: string; words: CopyWords }) {
-  const { copyText } = useApp();
-  const element = useRef<HTMLElement>(null);
-  useMenuSurface(element, () => [[{ label: "Copy", icon: "content_copy", onPick: (item) => void copyText(value, words, item) }]]);
-  return <dd class="menu-surface" ref={element}>{value}</dd>;
 }
 
 /**

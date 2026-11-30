@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { renderStartupError } from "../../shell";
 import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
+import { takesText } from "../../ui/menuOpener";
 import { refreshStatus } from "../refreshStatus";
 import {
   COMPATIBLE_VERSION,
@@ -17,9 +18,12 @@ import {
   presetSelect,
   randomAnswer,
   resetPage,
+  selectable,
   settle,
   status,
-  unauthorizedLogLine
+  stylesheetText,
+  unauthorizedLogLine,
+  useStylesheet
 } from "./pageHarness";
 
 const FAVORITES_PRESET = {
@@ -771,11 +775,29 @@ describe("page structure", () => {
     expect(fireEvent.contextMenu(document.getElementById("now-playing")!)).toBe(false);
     expect(fireEvent.contextMenu(document.getElementById("library-search-input")!)).toBe(true);
   });
+
+  it("lets no text be selected but in its fields, the hidden one a copy can go through included", async () => {
+    useStylesheet();
+    const page = mountPage();
+    await pageReady(page.server);
+    await settle();
+    const stage = document.getElementById("fullscreen-stage")!;
+    const copyField = stage.appendChild(document.createElement("textarea"));
+    expect([document.getElementById("now-playing")!, stage.querySelector("h2")!].map(selectable)).toEqual([false, false]);
+    const fields = [...page.root.querySelectorAll("input"), copyField].filter(takesText);
+    expect(fields.filter((field) => !selectable(field))).toEqual([]);
+    copyField.remove();
+    // Safari goes by the prefixed property, which happy-dom drops.
+    expect(stylesheetText()).toMatch(/\.fullscreen-stage \{\s*user-select: none;\s*-webkit-user-select: none;/);
+    expect(stylesheetText()).toMatch(/input,\s*textarea \{\s*user-select: text;\s*-webkit-user-select: text;/);
+  });
 });
 
 describe("startup error", () => {
-  it("shows the error message as text", () => {
+  it("shows the error message as text, which can be selected and keeps the browser's menu", () => {
+    useStylesheet();
     const root = document.createElement("div");
+    root.id = "app";
     document.body.appendChild(root);
     renderStartupError(root, "Runtime config '<b>apiBaseUrl</b>' is required.");
 
@@ -784,5 +806,7 @@ describe("startup error", () => {
     expect(screen.getByText("Runtime config '<b>apiBaseUrl</b>' is required.")).toBeTruthy();
     expect(screen.getByText("Reload the page, or check that the ReelRoulette server is running.")).toBeTruthy();
     expect(root.querySelector("b")).toBeNull();
+    const message = screen.getByText("Runtime config '<b>apiBaseUrl</b>' is required.");
+    expect([selectable(message), fireEvent.contextMenu(message)]).toEqual([true, true]);
   });
 });

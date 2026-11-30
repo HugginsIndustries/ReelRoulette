@@ -8,6 +8,7 @@ import {
   closeNotices,
   COMPATIBLE_VERSION,
   contextMenuShown,
+  copiedBy,
   dialogWith,
   FakeServer,
   FakeWebAudio,
@@ -429,7 +430,7 @@ describe.each(TABS)("the $name tab", (tab) => {
     setViewport({ width: 600, height: 800 });
     const { server } = await mountTab(tab);
     const [night] = tab.presets;
-    const every = new Set(["Apply", `Load into ${tab.holds}`, `Update from ${tab.holds}`, "Edit…", "Delete…"]);
+    const every = new Set(["Apply", `Load into ${tab.holds}`, `Update from ${tab.holds}`, "Edit…", "Copy name", "Delete…"]);
     await showSection(tab, "Presets");
     expect(menuLabels(await openPresetMenu(tab, "Night"))).toEqual(every);
     server.on("POST", VALUES, () => json({ error: NOT_SAVED }, 500));
@@ -441,7 +442,8 @@ describe.each(TABS)("the $name tab", (tab) => {
     await pickInMenu(tab, "Night", "Apply");
     expect(valuesSent(server).at(-1)).toEqual({ kind: tab.prefix, values: night.values, replacesAll: true, presetId: night.id });
     expect([heading(tab), box(tab).checked, ...pending(tab), byId("panel").hidden, popupsShown()]).toEqual(["Preset: Night", true, false, false, false, []]);
-    expect(menuLabels(await openPresetMenu(tab, "Night"))).toEqual(new Set(["Edit…", "Delete…"]));
+    expect(menuLabels(await openPresetMenu(tab, "Night"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
+    expect(await copiedBy("Copy name")).toEqual(["Night"]);
 
     await pickInMenu(tab, "Day", `Load into ${tab.holds}`);
     expect([heading(tab), box(tab).checked]).toEqual(["Preset: Day", false]);
@@ -733,7 +735,9 @@ describe("Apply and a profile switch, which block each other", () => {
     expect(blocked()).toEqual(Array(4).fill("Saving changes…"));
     rightClick(row().querySelector(".preset-name")!);
     await flush();
-    const items = Array.from(contextMenuShown()!.querySelectorAll("button"));
+    const copy = menuItemIn(contextMenuShown()!, "Copy name");
+    expect(copy.disabled).toBe(false);
+    const items = Array.from(contextMenuShown()!.querySelectorAll("button")).filter((item) => item !== copy);
     expect(items.length).toBeGreaterThan(2);
     expect(items.map((item) => [item.disabled, item.title])).toEqual(Array(items.length).fill([true, "Saving changes…"]));
     // Choosing a preset and typing a name change nothing that is being saved.

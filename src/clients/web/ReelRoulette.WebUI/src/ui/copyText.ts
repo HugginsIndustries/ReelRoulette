@@ -1,5 +1,6 @@
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
+import type { MenuItem } from "./menuModel";
 
 /** What a copy says: its Your actions popup, and its notice when it fails. */
 export interface CopyWords {
@@ -50,6 +51,35 @@ export function createCopyText({ dialogs, notifications }: CopyTextOptions): Cop
       void dialogs.notice(words.failed);
     }
   };
+}
+
+export interface CopyItemOptions {
+  /** In place of "Copy" and what it copies, such as Copy alone in a value's own menu. */
+  label?: string;
+  /** The popup's second line, such as the name copied. */
+  detail?: string;
+  /** The popup's key, in place of the one these items share. */
+  key?: string;
+}
+
+/**
+ * A menu item that copies `text`. `what` names it in the item's label, its popup, and the notice when it fails, such as
+ * "name" in "Copy name", "Name copied.", and "Couldn't copy the name."
+ */
+export function copyItem(copyText: CopyText, what: string, text: string, options: CopyItemOptions = {}): MenuItem {
+  const { label = `Copy ${what}`, detail, key = "copy" } = options;
+  const words: CopyWords = { copied: `${what.charAt(0).toUpperCase()}${what.slice(1)} copied.`, failed: `Couldn't copy the ${what}.`, detail, key };
+  return { label, icon: "content_copy", onPick: (element) => void copyText(text, words, element) };
+}
+
+/** Copy name, whose popup's second line is the name. */
+export function copyNameItem(copyText: CopyText, name: string, key?: string): MenuItem {
+  return copyItem(copyText, "name", name, { detail: name, key });
+}
+
+/** Copy path, whose popup's second line is `name`, the name of what is at the path. */
+export function copyPathItem(copyText: CopyText, path: string, name: string, key?: string): MenuItem {
+  return copyItem(copyText, "path", path, { detail: name, key });
 }
 
 /**

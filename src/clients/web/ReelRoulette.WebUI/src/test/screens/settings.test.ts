@@ -9,6 +9,7 @@ import {
   API_BASE_URL,
   COMPATIBLE_VERSION,
   contextMenuShown,
+  copiedBy,
   currentStyle,
   DESKTOP_USER_AGENT,
   FakeServer,
@@ -1252,30 +1253,32 @@ describe("Diagnostics", () => {
     return found!.nextElementSibling as HTMLElement;
   }
 
-  it("gives the client and session ids a menu whose Copy copies the id and says so, and no other row a menu", async () => {
-    const writeText = stubClipboard();
-    const page = await mount();
+  it("gives every value a menu whose Copy copies it and says so", async () => {
+    await mount();
     await openSettings();
 
-    for (const [term, id, message] of [
-      ["Client", page.clientId(), "Client ID copied."],
-      ["Session", page.sessionId(), "Session ID copied."]
-    ] as const) {
-      expect(diagnosticValue(term).classList.contains("menu-surface")).toBe(true);
-      expect(rightClick(diagnosticValue(term))).toBe(false);
+    const named = {
+      Client: "Client ID",
+      Session: "Session ID",
+      "Client type": "Client type",
+      "Device name": "Device name",
+      Server: "Server version",
+      "Server address": "Server address",
+      ReelRoulette: "ReelRoulette version",
+      "Event stream": "Event stream state",
+      "Last event": "Last event number",
+      Resyncs: "Resync count"
+    };
+    expect(new Set([...settingsPage().querySelectorAll("dl.diag dt")].map((term) => term.textContent))).toEqual(new Set(Object.keys(named)));
+    for (const [term, what] of Object.entries(named)) {
+      const value = diagnosticValue(term);
+      expect(value.classList.contains("menu-surface")).toBe(true);
+      expect(rightClick(value)).toBe(false);
       await settle();
-      const menu = contextMenuShown()!;
-      expect(menuLabels(menu)).toEqual(new Set(["Copy"]));
-      expect(diagnosticValue(term).classList.contains("is-menu-target")).toBe(true);
-      fireEvent.click(menuItemIn(menu, "Copy"));
-      await waitFor(() => expect(popupsShown()).toEqual([message]));
-      expect(writeText.mock.calls.at(-1)).toEqual([id]);
-    }
-
-    for (const term of ["Client type", "Device name", "Server", "Server address", "ReelRoulette", "Event stream", "Last event", "Resyncs"]) {
-      rightClick(diagnosticValue(term));
-      await settle();
-      expect(contextMenuShown()).toBeNull();
+      expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Copy"]));
+      expect(value.classList.contains("is-menu-target")).toBe(true);
+      expect(await copiedBy("Copy")).toEqual([value.textContent]);
+      expect(popupsShown()).toEqual([`${what} copied.`]);
     }
   });
 

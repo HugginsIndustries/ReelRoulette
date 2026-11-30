@@ -3,7 +3,7 @@ import { requestWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import type { AppApi } from "../state/appApi";
-import type { CopyText } from "../ui/copyText";
+import { copyNameItem, copyPathItem, type CopyText } from "../ui/copyText";
 import type { MenuItem } from "../ui/menuModel";
 
 /** The capability the server lists only for a browser on the server machine, while it has a desktop to open it in. */
@@ -57,13 +57,8 @@ export function createFileLocation(options: FileLocationOptions): FileLocation {
 
   return {
     menuItems(file, { withName = true } = {}) {
-      const items: MenuItem[] = [];
-      if (withName) {
-        const nameWords = { copied: "Name copied.", failed: "Couldn't copy the name.", detail: file.name, key: FILE_POPUP_KEY };
-        items.push({ label: "Copy name", icon: "content_copy", onPick: (element) => void copyText(file.name, nameWords, element) });
-      }
-      const pathWords = { copied: "Path copied.", failed: "Couldn't copy the path.", detail: file.name, key: FILE_POPUP_KEY };
-      items.push({ label: "Copy path", icon: "content_copy", onPick: (element) => void copyText(file.path, pathWords, element) });
+      const items = withName ? [copyNameItem(copyText, file.name, FILE_POPUP_KEY)] : [];
+      items.push(copyPathItem(copyText, file.path, file.name, FILE_POPUP_KEY));
       if (capabilities.peek().includes(SHOW_IN_FILE_MANAGER_CAPABILITY)) {
         items.push({ label: "Show in File Manager", icon: "folder_open", onPick: () => void showInFileManager(file) });
       }

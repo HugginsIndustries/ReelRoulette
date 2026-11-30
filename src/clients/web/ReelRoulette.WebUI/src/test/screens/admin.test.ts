@@ -15,6 +15,7 @@ import {
   CONTROL_TOKEN,
   continueButton,
   contextMenuShown,
+  copiedBy,
   dialogWith,
   FakeServer,
   findDialog,
@@ -387,6 +388,38 @@ describe("admin section", () => {
     await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
     await flush();
     expect(server.requests("GET", "/control/status")).toHaveLength(resumed + 1);
+  });
+
+  it("copies each API events box whole from its menu, and an empty box has none", async () => {
+    const [first, second] = ["/api/library/stats", "/api/version"].map((path) => ({ timestampUtc: "2026-11-28T12:29:01Z", direction: "incoming", method: "GET", path }));
+    const server = serveAdmin(new FakeServer(), { "GET /control/status": () => json(controlStatus({ incomingApiEvents: [first, second], outgoingApiEvents: [] })) });
+    await mountAdmin(server);
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    rightClick(byId("admin-events-in"));
+    await flush();
+    expect(await copiedBy("Copy")).toEqual([expect.stringMatching(/GET \/api\/library\/stats\n.*GET \/api\/version$/)]);
+    expect(popupsShown()).toEqual(["Incoming events copied."]);
+    rightClick(byId("admin-events-out"));
+    await flush();
+    expect(contextMenuShown()).toBeNull();
+  });
+
+  it("copies the server's version, running time, library line, and update status line from each one's menu", async () => {
+    await mountAdmin();
+    await openAdmin();
+    for (const [id, what] of [
+      ["admin-version", "Server version"],
+      ["admin-running-for", "Running time"],
+      ["admin-library", "Library status"],
+      ["admin-update-line", "Update status"]
+    ] as const) {
+      rightClick(byId(id));
+      await flush();
+      expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Copy"]));
+      expect(await copiedBy("Copy")).toEqual([byId(id).textContent]);
+      expect(popupsShown()).toEqual([`${what} copied.`]);
+    }
   });
 
   it("shows the server's version, how long it has run, and the library's items in its enabled sources", async () => {
@@ -2268,7 +2301,7 @@ describe("admin Log Viewer", () => {
     expect(writeText.mock.calls[0]![0]).toBe(LINES.join("\n"));
   });
 
-  it("opens a row's menu by right-click or a long press, whose Copy line copies the whole line", async () => {
+  it("opens a row's menu, or its expanded line's, by right-click or a long press, whose Copy line copies the whole line", async () => {
     const writeText = stubClipboard();
     const server = serveLog(serveAdmin(new FakeServer()), () => LINES);
     await openActivity(server);
@@ -2288,6 +2321,12 @@ describe("admin Log Viewer", () => {
     expect(menuIcons(contextMenuShown()!)).toEqual(["content_copy Copy line"]);
     // The press that opened it doesn't expand the row.
     expect(byId("admin-log-rows").querySelector(".log-raw")).toBeNull();
+    vi.useRealTimers();
+
+    await click(row);
+    rightClick(byId("admin-log-rows").querySelector(".log-raw")!);
+    await flush();
+    expect(await copiedBy("Copy line")).toEqual([LINES[2]]);
   });
 
   it("says in the notice that reading the log failed, with the server's reason, while a failed poll says nothing", async () => {
@@ -2925,19 +2964,25 @@ describe("admin Manage Sources", () => {
     expect(findDialog("Edit Source")).toBeNull();
   });
 
-  it("offers Disable or Enable, Edit…, and Remove… in a source row's menu, each acting as the switch, Edit, and Remove do", async () => {
+  it("offers Disable or Enable, Edit…, and Remove… in a source row's menu, each acting as the switch, Edit, and Remove do, and copies its name or path", async () => {
     const server = await mountAdmin();
     await openAdmin();
 
     rightClick(sourceRow("Archive").querySelector(".list-row-name")!);
     await flush();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Enable", "Edit…", "Remove…"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Enable", "Edit…", "Copy name", "Copy path", "Remove…"]));
     await click(menuItemIn(contextMenuShown()!, "Enable"));
     expect(server.requests("POST", "/api/sources/s3/enabled").map((call) => call.body)).toEqual([{ isEnabled: true }]);
 
     rightClick(sourceRow("Videos").querySelector(".list-row-name")!);
     await flush();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Disable", "Edit…", "Remove…"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Disable", "Edit…", "Copy name", "Copy path", "Remove…"]));
+    expect(await copiedBy("Copy name")).toEqual(["Videos"]);
+    rightClick(sourceRow("Videos"));
+    await flush();
+    expect(await copiedBy("Copy path")).toEqual(["/media/videos"]);
+    rightClick(sourceRow("Videos"));
+    await flush();
     await click(menuItemIn(contextMenuShown()!, "Disable"));
     expect(server.requests("POST", "/api/sources/s1/enabled").map((call) => call.body)).toEqual([{ isEnabled: false }]);
 

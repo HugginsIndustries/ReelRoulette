@@ -223,7 +223,7 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
       if (drag || event.button !== 0 || !row || from < 0) {
         return;
       }
-      // Keeps the browser from selecting text or focusing the handle.
+      // Keeps the browser from focusing the handle.
       event.preventDefault();
       drag = {
         key,
