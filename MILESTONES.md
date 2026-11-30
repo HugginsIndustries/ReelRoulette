@@ -436,6 +436,7 @@ Last milestone completed: M12u
 - The new tests caught 28 deliberate breaks, one at a time, such as a save that replaces a whole group, a deleted profile that keeps its picks, a pick that publishes nothing, and a preset update that reaches a changed profile. Those for replacing every value and for `unchanged`, here and in the Contract slice, caught 7 more (measured).
 - `dotnet test ReelRoulette.sln` (1,029 tests) and the system checks pass.
 - `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, and `docs/dev-setup.md` describe what each profile keeps. `CHANGELOG.md` got only the shuffle cycle, and the rest came with the slices that show it.
+- The user's spot check on main after `50a3b7f5` passed. It covered the live library opening after its upgrade to schema 12, and the shuffle cycle carrying on after a server restart.
 
 #### Contract slice
 
@@ -583,6 +584,7 @@ Last milestone completed: M12u
 - The tests for the review's fixes and Clear all caught 41 more, 35 in the WebUI and 6 in the server, with the merge and the comparison broken in each language. One was caught only once its test was stronger, and one more broke a check that turned out to be redundant, so the check went (measured).
 - `npm run verify` (3,211 tests) and `dotnet test ReelRoulette.sln` (1,029 tests) pass.
 - `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, `docs/api.md`, and `CHANGELOG.md` describe what the profile keeps and how the page reads and saves it.
+- The user's spot check on main after `50a3b7f5` passed. It covered the look of both tabs on the desktop, iPad, and phone, with Show seconds at the end of Appearance, and settings previewing before Apply. It also covered a preset added in one profile, updated in another, and followed by the first without a star, and settings shared by the desktop and the iPad, with a number typed on the iPad saved by one Apply. On the iPad, the cycle's count followed picks made on the desktop.
 
 #### Profile filter slice
 
