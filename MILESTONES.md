@@ -9,7 +9,7 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12w, M12t.
+- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12w, M12t, M12x.
 - **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, and tidy the code, the release workflow, and the docs. P27a, P27b, P63, P64, P65, P66, P1.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
@@ -144,6 +144,92 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 ## Active Milestones
 
 Last milestone completed: M12t
+
+### M12x - Tag Multi-Select
+
+- **Status**: ⏳ Planned
+- **Goal**: Several tags can be selected in the Tags tab, then filtered by, edited, or deleted together from their context menu.
+- **Depends on**: WebUI Multi-Select and Bulk Actions, WebUI Context Menus, and Profile Tag and Preset Visibility
+
+#### Scope
+
+- Tags are selected in the Tags tab as files are in the Library tab, but with no selection bar, since the context menu is enough:
+  - Select (`check_circle`), first in the menu of a tag that isn't selected, or a Ctrl, Cmd, or Shift+click on a tag, starts a selection with that tag.
+  - While selecting, a click or a tap anywhere on a tag selects or deselects it, and Select in a tag's menu adds it.
+  - Shift+click selects every tag from the last one chosen to the one clicked, leaving out tags in collapsed categories, or only the one clicked when the last one chosen doesn't show.
+  - Select all tags (`select_all`), in a category's menu while the category has a tag that isn't selected, selects all its tags, starting a selection if there is none, and expands the category, so they show.
+- While selecting, every tag shows a check icon (`check_circle`) in place of its Add to item and Remove from item buttons, so a press can't change an item's tags by accident.
+  - The icon is white, since a tag can already be orange, and faded on a tag that isn't selected.
+  - It is not a button, so a press on it selects the tag and a long press on it opens the tag's menu, as elsewhere on the tag.
+  - Adds and removes already held for Save stay held.
+- The selection ends when any of these happens:
+  - The last selected tag is deselected.
+  - Clear selection (`deselect`), in a selected tag's menu, is chosen.
+  - Escape is pressed while the Tags tab shows, which then doesn't close the panel.
+  - The profile is switched.
+  - The menu's filter item is used, its Edit… is saved, or its Delete… is confirmed, with one tag selected or several, since there is no bar to end the selection from. Canceling Edit… or Delete… keeps it.
+- Otherwise the selection stays, through another tab, the panel closing, a category collapsing, and the Tags tab's Save.
+  - A tag that is deleted, renamed, or hidden, here or on another device, leaves it.
+- A selected tag's menu acts on every selected tag, and any other tag's menu acts on that tag alone and leaves the selection as it is.
+  - With one tag selected, its menu is a tag's usual one, whose Edit… opens Edit Tag with its name field, with Clear selection.
+  - With several, it holds Clear selection and the three items below, and no Copy name.
+- Filter by these tags (`filter_alt`) shows the Filter tab on its Tags section with every selected tag included until Apply, taken out of its excluded tags, and the categories that list them expanded.
+  - It shows while the Filter tab's filter, as Filter by this tag reads it, doesn't include every selected tag.
+  - It is disabled with "Save these tags first" while Save hasn't created or renamed one of them yet.
+  - It leaves the match modes as they are.
+- Edit… (`edit_note`) opens a dialog titled "Edit {n} Tags", with Category, Show in once a second profile exists, and Delete, Cancel, and Save, but no name.
+  - Category starts on the tags' category when they share one. When they don't, it has "Keep current" first, which it starts on and which leaves each tag in its own category.
+  - A Show in checkbox, Profiles added later included, shows a dash when only some of the tags have it checked. Left alone, it keeps each tag's own choice. A press checks it, and each later press unchecks or checks it, for every selected tag.
+  - Its Save holds the changes for the Tags tab's Save, as Edit Tag's does, and Discard changes drops them.
+- Delete… (`delete`), and Delete in the dialog, ask once, "Delete {n} tags?", with a red Delete, and hold the deletes for the Tags tab's Save, as one tag's Delete does.
+- In place of one change, `POST /api/profiles/visibility` takes a list of them, each with its own `kind`, `id`, `showsInNewProfiles`, and `profileIds`, and one `clientId` for them all.
+  - It makes them in one write and publishes one `profilesChanged`.
+  - It skips a tag, category, or preset the catalog doesn't have, and refuses the request only when the catalog has none of them.
+  - The Tags tab's Save sends every Show in choice it holds, tags' and categories' alike, in one request. A preset tab's Apply still sends one choice in each request.
+- The Tags tab's Save sends a tag's move to another category without a rename as `POST /api/tag-editor/upsert-tag`, which changes only the tag's own row, for one tag's edit too. A rename, with a move or without one, stays `rename-tag`.
+- The code the Library's selection and the tags' selection have in common, which is picking, ranges, adding several, and clearing, is in one module, which `src/library/librarySelection.ts` and the Tags tab both use.
+- The tags' selection and the edit of several tags are in modules of their own under `src/tags/`, not in `tagEditor.ts`.
+- `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change.
+
+#### Traps
+
+- Each `POST /api/profiles/visibility` publishes a `profilesChanged` that carries every profile. Each one that changes what the active profile shows emits `profileViewChanged` (`src/state/appStore.ts`), which starts the library over, loads the Info tab and the shuffle cycle again, and clears Auto Tag's scan, so a request for each tag would do all that once per tag.
+- The presets' Apply (`src/presets/presetDrafts.ts`) and the tests' `fakePresetServer.ts` use the same route and request.
+- Tags whose Show in differs still differ after an edit that changes only one profile's checkbox, so each change in the request needs its own `showsInNewProfiles` and `profileIds`.
+- `ShowInChoice` (`src/profiles/profileVisibility.ts`) holds only checked and unchecked, and Edit Tag, Edit Category, and Edit Preset share the `ShowIn` component.
+- Auto Tag already shows a dash in a native checkbox with its `indeterminate` property (`src/ui/AutoTag.tsx`).
+- A move without a rename is sent today as a `rename-tag` to the same name, which rewrites every `item_tags` row that holds the tag (`RenameTag` in `LibraryCatalogSession.cs`).
+- `UpsertTag` (`LibraryCatalogSession.cs`) creates a tag the catalog doesn't have, and changes nothing for a tag already in the category named, which the route refuses with "A tag named "{name}" already exists."
+- `retargetTag` in `tagEditor.ts` leaves out a rename to the same name, which is how a move is sent today, so it won't need to once moves are sent as `upsert-tag` (inferred).
+- The filter matches tags with AND across categories and, in a category with no mode of its own, within it, so Filter by these tags finds only items that have every tag until the user changes a match mode.
+- A click on a tag outside its buttons does nothing today, and a long press that starts on a button opens no menu (`LONG_PRESS_SKIPS` in `src/ui/menuOpener.ts`).
+- Escape ends the Library's selection in `src/ui/Stage.tsx`, only while the Library tab shows, before it closes the panel.
+- `addAll` in the Library's selection does nothing while nothing is selected, and Select all tags can start a selection. Its `menuOpen`, `openMenu`, and `closeMenu` are for Selection actions, which the tags don't have.
+- `NameDialog` (`src/ui/Dialog.tsx`) always has a name field, whose problem disables its Save.
+
+#### Acceptance
+
+- Select in a tag's menu and a Ctrl, Cmd, or Shift+click start a selection, and a click, Shift+click, and Select all tags change it as Scope says, in WebUI tests of the Tags tab.
+- While selecting, no tag has an Add to item or Remove from item button, a selected tag shows as selected, and what was already held for Save is still held, in WebUI tests of the Tags tab.
+- The selection ends in each way Scope lists and stays otherwise, and a tag deleted, renamed, or hidden leaves it, in WebUI tests of the Tags tab.
+- A selected tag's menu and any other tag's menu hold the items Scope lists, with one tag selected and with several, and act on the tags it says, in WebUI tests of the menus on tags.
+- Filter by these tags includes every selected tag in the Filter tab's filter, takes them out of its excluded tags, and leaves the match modes as they are, and it is hidden or disabled when Scope says, in WebUI tests of the menus on tags and the Filter tab.
+- Edit {n} Tags starts on the tags' shared category or on Keep current, shows a dash for a mixed checkbox, and changes only what the user changed, with each tag's other choices kept, in WebUI tests of the dialog and its save requests.
+- Delete… asks once and holds every delete for Save, and Discard changes drops them, in WebUI tests of the Tags tab.
+- One Save of several tags' Show in sends one `POST /api/profiles/visibility`, in WebUI tests of its requests. The route makes every change in one write, publishes one `profilesChanged`, skips what the catalog doesn't have, and refuses a request when it has none of it, in server tests of the route.
+- A move without a rename sends `upsert-tag`, and a rename with a move sends `rename-tag`, in WebUI tests of the save requests.
+- The Library's selection tests and the preset tabs' Show in tests pass, changed only for the shared module and the new request, in `npm run verify`.
+- The checks on the tags and the dialog look right, in the user's spot check on the desktop and the iPad or the Android phone.
+- `pwsh ./tools/scripts/check-milestones.ps1`, `dotnet test ReelRoulette.sln`, and `npm run verify` pass.
+
+#### Not included
+
+- A selection bar, a Select all for every tag in the tab, and Copy name for several tags.
+- Selecting tags in the Info and Filter tabs, or selecting categories.
+- Adding several tags to items or removing them at once, since each takes one press already.
+- Deleting several tags in one request. Save sends one for each tag, as it does now.
+- Deleting a tag without listing every item that has it in the event, which is Tag Rename and Delete Events.
+- Moving the rest of `tagEditor.ts` into modules of its own, which is WebUI Module Split.
 
 ## Planned Milestones
 
