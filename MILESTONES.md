@@ -9,7 +9,7 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12t.
+- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12w, M12t.
 - **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, and tidy the code, the release workflow, and the docs. P27a, P27b, P63, P64, P65, P66, P1.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
@@ -623,6 +623,94 @@ Last milestone completed: M12u
 #### Not included
 
 - Settings and randomization presets for each account, which is Per-Account Library Data.
+
+### M12w - Moves Between Sources
+
+- **Status**: ⏳ Planned
+- **Goal**: A file moved from one source to another keeps its tags, flags, rating, play history, and everything else kept with it, so a folder can be split into its own source without losing anything.
+
+#### Decisions
+
+- A file that moves to another source keeps its item. Its tags, favorite or blacklist mark, rating, play count, last played time, date added, duration, loudness, thumbnail, and place in each profile's shuffle cycle all stay. Only its source, path, and name change.
+- A refresh lists every source it covers, then matches missing files with new ones, and only then adds new files and removes missing items. So the order the sources were added in doesn't matter, and a refresh that stops while it matches adds and removes nothing.
+- It matches within each source first, as it does now, and then between sources.
+- A match between sources takes the same proof as one within a source: the same media type, size, and fingerprint of the whole file, for an item whose fingerprint is ready. Only new files whose type and size fit such an item are read, each at most once.
+- Only an item the refresh would otherwise remove can match. Items in a disabled source, in one whose folder is missing, or in one whose folder lists no media files stay as they are, as they do now, and never match, since the drive may be offline and the new files may be copies.
+- A copy isn't a move: while an item's own file is still there, a copy in another source is added as a new item.
+- A file moved between sources counts as moved in the refresh's summary.
+- Profiles and filters need no change of their own: a moved file shows wherever its new source does.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Report | ⏳ Planned | A report on how the refresh will match files between sources, what a refresh during a move can still lose, and what protecting against that would cost, written before the Matching slice. |
+| Matching | ⏳ Planned | A refresh that lists every source, matches moved files within and between sources, and only then adds and removes. |
+
+#### Report slice
+
+**Scope**
+
+- How `RunSourceRefreshAsync` in `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs` changes to list, match, add, and remove in that order, with one matching rule for both kinds of move.
+- What the stage's percent, its source and new file counts, and its "unmatched" count mean once matching covers every source, and whether the API contract, its descriptions, or what the WebUI shows changes.
+- What happens to a move whose new source is removed during the refresh, and to a new file that can't be read in full or changes while it's read.
+- Which file each missing item takes when several have the same content, so an item moved along with its folder takes the file of the same name where there is one.
+- What a refresh that runs during a move can still lose, including a move between drives, whose files are copied before they're removed and can be found half copied. It recommends whether to protect against that, such as by listing the sources again before anything is removed, and what that costs.
+- Measured on a copy of the live catalog: how many items share a type and size with another, and how long matching takes for about 50,000 items with nothing moved and with a large folder moved. The time to list each source comes from the copied logs where they show it.
+
+**Traps**
+
+- The stage finishes each source before it starts the next, in the order they were added, and matches only within that source. So a file moved to another source is removed with everything kept with it, and added as new with a new id.
+- When the old source comes first, the item is removed before the new source is listed. When the new source comes first, the file is added before the old source finds it missing.
+- Fingerprints are the SHA-256 of the whole file. This stage reads its candidates one at a time, not with the fingerprint stage's parallelism, so a large move over a network share is read in full, one file after another.
+- Listing the largest source on a CIFS mount normally takes 8.5–15 s, and it took 17 min 48 s while the share answered slowly (measured).
+- Adding or removing a source cancels a running refresh and starts a new one once it stops. Adding one also starts a refresh when none is running.
+
+**Acceptance**
+
+- The report answers each point in Scope with its measurements, and is written before the Matching slice starts.
+
+#### Matching slice
+
+**Scope**
+
+- `RunSourceRefreshAsync` works as the Decisions say, in the way the report settles.
+- A move into another source is saved only while that source is still in the catalog, checked in the same statement, as `InsertDiscoveredItem` checks it for a new item.
+- The comments and docs that say a refresh compares a file only with its own source's files change, such as the one on `CheckPath` in `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`. A source still can't be inside another one, since a file in both would still get two items.
+- `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, and the changelog say that a file keeps its data when it moves between sources.
+
+**Traps**
+
+- `PersistMovedItem` and `UpdateItemIdentity` already save the new source's id, but they don't check that the source is still in the catalog.
+- A missing item with a candidate that can't be read in full, or that changes while it's read, is kept, and that new file is left for the next refresh. Both are worked out within one source today, so a candidate in another source needs the same care, or the item would be removed.
+- `rootListsNoMedia` protects items whose drive may not be mounted, so those items must stay out of matching between sources.
+- Before an item is removed, `File.Exists` checks its path again, which keeps an item whose file is still there. Items it would keep must not match.
+- `InsertDiscoveredItem` adds each new item to the list the stage works from, so nothing is added before all the matching is done.
+- The only test of a move covers one source: `SourceRefresh_ShouldReconcileMovedFile_ByFingerprintWithoutAddRemove` in `RefreshPipelineServiceTests`.
+
+**Acceptance**
+
+- A file moved to another source keeps its id and everything the Decisions list, and counts as moved with nothing added or removed, in refresh pipeline tests where the old source was added first and where the new one was.
+- A folder moved into a source that was added empty and refreshed first keeps its items too, in a refresh pipeline test.
+- A match within a source is used before one between sources, in a refresh pipeline test where a missing item could take either.
+- A copy in another source is added as a new item and the first item stays as it was, in a refresh pipeline test.
+- The items of a disabled source, of one whose folder is missing, and of one that lists no media files stay and don't match, in a refresh pipeline test of each.
+- Two missing items with the same content take two different new files, as the report settles, in a refresh pipeline test.
+- A candidate in another source that can't be read in full keeps its item, and the next refresh matches them, in a refresh pipeline test.
+- A move never leaves an item in a source removed during the refresh, in a refresh pipeline test.
+- A refresh stopped while it matches adds and removes nothing, and the next one matches the moved files, in a refresh pipeline test.
+- With nothing moved, matching adds no noticeable time to a refresh, in a measurement on a copy of the live catalog before and after the change.
+- The existing refresh pipeline tests pass, apart from what the report changes.
+- `dotnet test ReelRoulette.sln`, the system checks, and `npm run verify` pass.
+
+#### Release checks
+
+- Manual: On the desktop, with automatic refresh off, move a folder of tagged, rated, and played files from one source into another, refresh, and check that they count as moved and keep their tags, ratings, and play counts.
+
+#### Not included
+
+- Moving every file out of a source, since its folder then lists no media files and its drive may only be offline. Importing an exported library can point a whole source at a new folder instead.
+- Skipping hidden and recycled files, and keeping the items in folders the server can't read, which is Server Robustness Findings.
 
 ## Planned Milestones
 
