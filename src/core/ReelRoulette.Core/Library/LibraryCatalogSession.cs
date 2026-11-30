@@ -401,7 +401,8 @@ public sealed class LibraryCatalogSession
     /// and a video otherwise. The global totals count only enabled sources, as lists and random picks do, and of those
     /// only the profile's (<paramref name="profile"/>, null for every source); each source's own figures count
     /// all its items. The baseline loudness covers every enabled source, whatever the profile, since it is loudness
-    /// normalization's target rather than a count.
+    /// normalization's target rather than a count. The sources are ordered by name
+    /// (<see cref="LibrarySourcePath.OrderByName"/>).
     /// </summary>
     public CatalogLibraryStats ReadLibraryStats(LibraryProfileView? profile = null)
     {
@@ -3746,8 +3747,7 @@ public sealed class LibraryCatalogSession
         command.CommandText = """
             SELECT id, root_path, display_name, is_enabled
             FROM sources
-            WHERE TRIM(id) != ''
-            ORDER BY position;
+            WHERE TRIM(id) != '';
             """;
         using var reader = command.ExecuteReader();
         var sources = new List<CatalogSourceStats>();
@@ -3779,7 +3779,7 @@ public sealed class LibraryCatalogSession
             });
         }
 
-        return sources;
+        return [.. LibrarySourcePath.OrderByName(sources, source => source.DisplayName, source => source.RootPath)];
     }
 
     private static double? AverageDurationSeconds(long sumWholeSeconds, long count)

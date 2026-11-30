@@ -70,9 +70,10 @@ public sealed class LibraryImportTests : IDisposable
 
         Assert.Equal(StatusCodes.Status200OK, uploaded.StatusCode);
         // Each source by its name, the stored one or its folder's, with its folder, ordered by name ignoring case: not by
-        // folder, which would put cats first, nor by case, which would put Beach first.
+        // folder, which would put cats first, nor by case, which would put Beach first. The two named cats are ordered by
+        // folder, not as they were added.
         Assert.Equal(
-            [("archive", "/old/videos"), ("Beach", "/old/phone"), ("cats", "/old/cats")],
+            [("archive", "/old/videos"), ("Beach", "/old/phone"), ("cats", "/backup/cats"), ("cats", "/old/cats")],
             uploaded.Upload!.Sources.Select(source => (source.Name, source.RootPath)).ToList());
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(uploaded.Upload), "LibraryImportUploadResponse");
         Assert.True(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
@@ -84,7 +85,7 @@ public sealed class LibraryImportTests : IDisposable
         Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
         var session = server.Host.Session;
         Assert.Equal(
-            [("src-cats", "/old/cats"), ("src-phone", "/old/phone"), ("src-videos", _videos)],
+            [("src-cats", "/old/cats"), ("src-cats-backup", "/backup/cats"), ("src-phone", "/old/phone"), ("src-videos", _videos)],
             session.ReadSources().Select(source => (source.Id, source.RootPath)).OrderBy(source => source.Id).ToList());
         var item = session.ReadListedItem("y1")!;
         Assert.Equal(Path.Combine(_videos, "clip.mp4"), item.FullPath);
@@ -569,8 +570,9 @@ public sealed class LibraryImportTests : IDisposable
     }
 
     /// <summary>
-    /// Another machine's library, exported: three sources, two of them named, an item y1 with its thumbnail revision and
-    /// size, the preset New, and the profile Kids, which has a dark theme, shuffle off, a filter, and a pick of y1.
+    /// Another machine's library, exported: four sources, two of them named and the other two in folders of the same name,
+    /// an item y1 with its thumbnail revision and size, the preset New, and the profile Kids, which has a dark theme,
+    /// shuffle off, a filter, and a pick of y1.
     /// </summary>
     private string ExportOtherLibrary()
     {
@@ -578,7 +580,13 @@ public sealed class LibraryImportTests : IDisposable
         Directory.CreateDirectory(directory);
         CatalogSeed.Write(
             directory,
-            sources: [new SeedSource("src-videos", "/old/videos", "archive"), new SeedSource("src-phone", "/old/phone", "Beach"), new SeedSource("src-cats", "/old/cats")],
+            sources:
+            [
+                new SeedSource("src-videos", "/old/videos", "archive"),
+                new SeedSource("src-phone", "/old/phone", "Beach"),
+                new SeedSource("src-cats", "/old/cats"),
+                new SeedSource("src-cats-backup", "/backup/cats")
+            ],
             items: [new SeedItem("y1", "/old/videos/clip.mp4") { SourceId = "src-videos", RelativePath = "clip.mp4", ThumbnailRevision = "r1", ThumbnailWidth = 320, ThumbnailHeight = 180 }],
             presets: [new SeedPreset("New", """{"blacklistedMode":"only"}""")]);
         var session = CatalogOpen.Open(directory).Session!;

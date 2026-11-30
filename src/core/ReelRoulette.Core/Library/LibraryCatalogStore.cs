@@ -1456,7 +1456,7 @@ public static class LibraryCatalogStore
     {
         public UploadInspection Inspection { get; init; }
 
-        /// <summary>A library's sources, one per folder, ordered by name ignoring case, as the sources list orders them.</summary>
+        /// <summary>A library's sources, one per folder, ordered by name, as the sources list is.</summary>
         public IReadOnlyList<UploadSource> Sources { get; init; } = [];
     }
 
@@ -1488,8 +1488,9 @@ public static class LibraryCatalogStore
     }
 
     /// <summary>
-    /// An uploaded library's sources: each folder once, named by its stored name or, without one, its folder's name, so
-    /// each has a name, and ordered by name ignoring case, then by folder.
+    /// An uploaded library's sources, each folder once, with the name it shows
+    /// (<see cref="LibrarySourcePath.ResolveDisplayName"/>), ordered by name
+    /// (<see cref="LibrarySourcePath.OrderByName"/>).
     /// </summary>
     private static IReadOnlyList<UploadSource> ReadUploadSources(string databasePath)
     {
@@ -1508,12 +1509,11 @@ public static class LibraryCatalogStore
                     continue;
                 }
 
-                var name = LibrarySourcePath.ResolveDisplayName(reader.IsDBNull(1) ? null : reader.GetString(1), root);
-                sources.Add(new UploadSource(name.Length > 0 ? name : root, root));
+                sources.Add(new UploadSource(LibrarySourcePath.ResolveDisplayName(reader.IsDBNull(1) ? null : reader.GetString(1), root), root));
             }
         }
 
-        return [.. sources.OrderBy(source => source.Name, StringComparer.OrdinalIgnoreCase).ThenBy(source => source.RootPath, StringComparer.Ordinal)];
+        return [.. LibrarySourcePath.OrderByName(sources, source => source.Name, source => source.RootPath)];
     }
 
     /// <summary>Whether this build may change the catalog files, and if not, why.</summary>

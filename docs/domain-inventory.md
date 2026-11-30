@@ -60,6 +60,7 @@ Core/server domain services own business rules and persisted state semantics.
   - Favorite, blacklist, rating, record-playback, and clear-stats update those rows.
   - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by clear-stats' own rule, in chunks of ids.
   - Library stats are one SQL pass grouped by source id and media type and include the loudness baseline and the count of rated items.
+  - The sources list, library stats, and an uploaded library's sources share one order, by the name each shows ignoring case, then by folder (`LibrarySourcePath.OrderByName`).
   - A single-item read returns one row by its catalog id.
   - Auto-tag scan and duplicate scan read catalog rows.
   - Duplicate apply deletes the non-kept rows.

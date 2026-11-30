@@ -123,10 +123,13 @@ public sealed class LibrarySourcePathTests
     }
 
     [Fact]
-    public void ResolveDisplayName_PrefersExplicitName_ThenFolderSegment()
+    public void ResolveDisplayName_PrefersExplicitName_ThenFolderSegment_ThenARootsWholePath()
     {
         Assert.Equal("Custom", LibrarySourcePath.ResolveDisplayName("Custom", "/mnt/nas/multimedia/YouTube/"));
         Assert.Equal("YouTube", LibrarySourcePath.ResolveDisplayName("  ", "/mnt/nas/multimedia/YouTube/"));
         Assert.Equal("YouTube", LibrarySourcePath.ResolveDisplayName(null, "/mnt/nas/multimedia/YouTube/"));
+        Assert.Equal("Custom", LibrarySourcePath.ResolveDisplayName("Custom", @"D:\"));
+        Assert.Equal(@"D:\", LibrarySourcePath.ResolveDisplayName(null, @"D:\"));
+        Assert.Equal("/", LibrarySourcePath.ResolveDisplayName("  ", "/"));
     }
 }

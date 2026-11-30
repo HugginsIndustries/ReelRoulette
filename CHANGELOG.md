@@ -73,6 +73,7 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 - **No browser menu in the WebUI:** Right-clicking in the WebUI, or long-pressing on Android, no longer opens the browser's own menu, such as the one on the video, except in text fields, which keep it for copy, paste, and spell check.
 - **WebUI scrub bar shows the time under the pointer:** The WebUI's scrub bar has a slimmer look of its own, orange up to the position with a small orange knob, that grows under the mouse or a finger, with a small label above showing the time at that point. The mouse ahead of the position previews the stretch up to it in light gray, and the bar now shows the pointing hand.
 - **WebUI header:** The playing file's name now follows the logo and shows as much of it as fits, ending in "…" only where the header runs out of room, in place of being cut to 45 characters with three dots, and the profile button sits at the header's right.
+- **Source order in the Filter tab:** In the WebUI's Filter tab, sources with the same name are now listed by folder, and a whole drive without a name of its own, such as `D:\`, is listed by its path instead of first.
 
 ### Deprecated
 

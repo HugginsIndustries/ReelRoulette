@@ -2079,11 +2079,11 @@ export interface components {
             forImport?: boolean;
         };
         LibraryImportUploadResponse: {
-            /** @description The uploaded library's sources, one per folder, ordered by name ignoring case. */
+            /** @description The uploaded library's sources, one per folder, ordered as `GET /api/sources` orders them. */
             sources: components["schemas"]["LibraryImportSource"][];
         };
         LibraryImportSource: {
-            /** @description The source's name, its stored name or, without one, its folder's name. */
+            /** @description The source's name, its stored name or, without one, its folder's name, or the whole path for a root such as `D:\`. */
             name: string;
             /** @description Its folder on the machine the library came from, which a remap's `from` names. */
             rootPath: string;
@@ -3075,6 +3075,7 @@ export interface components {
         };
         LibraryStatsResponse: {
             global: components["schemas"]["LibraryGlobalStatsResponse"];
+            /** @description Every source's own figures, in the order `GET /api/sources` lists the sources. */
             sources: components["schemas"]["SourceStatsResponse"][];
         };
         LibraryGlobalStatsResponse: {
@@ -5150,7 +5151,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Source list */
+            /** @description Every source, ordered by the name it shows ignoring case, then by folder. */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -253,7 +253,8 @@ Reconnect/resync behavior:
   - The refresh inserts a file it found only while its source still exists, checked in the same statement, so a file it was inserting as the source went gets no item.
   - A filter or preset naming the removed source keeps the id, so one naming only removed sources finds nothing.
 - Rename, enable, and remove answer **404** with "That source is no longer in the library." for an id no source has, matched ignoring case; each change that succeeds writes a `last.log` line.
-- `GET /api/sources` and `GET /api/library/stats` return the folder name when the stored `displayName` is empty; they do not write it into the catalog.
+- `GET /api/sources` and `GET /api/library/stats` return the folder name when the stored `displayName` is empty, or the whole path for a root such as `D:\`, which has no folder name; they do not write it into the catalog.
+  - Both list the sources in the same order: by that name ignoring case, then by folder.
 
 #### Library import
 
@@ -261,9 +262,9 @@ Reconnect/resync behavior:
 - `POST /api/library/import/upload` takes the file as its body (`application/octet-stream`) and streams it to `library.db.upload` beside the catalog, not into memory. One upload is saved at a time, and one sent while another is saved, or while an import or a restore replaces the library, answers **409** "The library is being replaced.".
   - It has its own body limit, 1 GiB, in place of Kestrel's default of about 30 MB, and a larger file answers **413** "The file is larger than the 1 GB an import takes.".
   - A library, current or from an older version, answers its sources as `{ sources: [{ name, rootPath }] }` and waits for its import.
-    - `name` is the source's stored name or, without one, its folder's name, so each source has one.
+    - `name` is the source's stored name or, without one, its folder's name, or the whole path for a root, so each source has one.
     - `rootPath` is its folder on the machine the library came from, which a remap's `from` names; each folder comes once.
-    - They are ordered by name ignoring case, as the sources list orders them.
+    - They are ordered by name ignoring case, then by folder, as the sources list is.
   - A file that isn't a ReelRoulette library answers **422** with `not_a_library`, and one a newer version saved **422** with `library_newer`; either is deleted.
   - A file the server can't save or read answers **500** "The server couldn't save the file.".
   - The upload stays until an import takes it, whether that import succeeds or fails, until it is canceled or replaced by the next upload, or until the server restarts, which deletes it.
@@ -544,6 +545,7 @@ Reconnect/resync behavior:
 - `GET /api/library/stats` — global totals and per-source totals from one SQL pass grouped by source id and media type, plus `baselineLoudnessLufs`.
   - The global totals count only enabled sources, as lists and random picks do, and with `?profileId=` only that profile's, and include `rated`, the items with a rating.
   - Each source's own totals count all its items, a disabled source's included.
+  - The sources come in the order `GET /api/sources` lists them.
   - An item counts toward the source whose id it holds, ignoring case, and is a photo when its media type is photo and a video otherwise.
   - Durations are summed in whole seconds.
   - The baseline is the 75th percentile of integrated loudness for videos that have audio in enabled sources, whatever the profile, and is −18 LUFS when none qualify.

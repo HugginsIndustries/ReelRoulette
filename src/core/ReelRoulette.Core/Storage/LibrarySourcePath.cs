@@ -1,7 +1,7 @@
 namespace ReelRoulette.Core.Storage;
 
 /// <summary>
-/// Normalizes library source root paths and derives folder display names.
+/// Normalizes library source root paths, derives the names sources show, and orders sources by them.
 /// <see cref="Path.GetFileName(string?)"/> returns empty for paths that end in a directory separator.
 /// </summary>
 public static class LibrarySourcePath
@@ -67,6 +67,10 @@ public static class LibrarySourcePath
         return string.Empty;
     }
 
+    /// <summary>
+    /// The name a source shows: the stored one or, without one, its folder's, or the whole path for a root such as
+    /// <c>D:\</c>, which has no folder name.
+    /// </summary>
     public static string ResolveDisplayName(string? displayName, string? rootPath)
     {
         if (!string.IsNullOrWhiteSpace(displayName))
@@ -74,7 +78,19 @@ public static class LibrarySourcePath
             return displayName.Trim();
         }
 
-        return GetFolderDisplayName(rootPath);
+        var folderName = GetFolderDisplayName(rootPath);
+        return folderName.Length > 0 ? folderName : NormalizeRootPath(rootPath);
+    }
+
+    /// <summary>
+    /// Sources in the order every list shows them: by the name each shows (<see cref="ResolveDisplayName"/>), ignoring
+    /// case, then, for the same name, by folder.
+    /// </summary>
+    public static IEnumerable<T> OrderByName<T>(IEnumerable<T> sources, Func<T, string?> displayName, Func<T, string> rootPath)
+    {
+        return sources
+            .OrderBy(source => ResolveDisplayName(displayName(source), rootPath(source)), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(rootPath, StringComparer.Ordinal);
     }
 
     /// <summary>

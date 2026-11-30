@@ -1259,7 +1259,7 @@ paths:
       operationId: getSources
       responses:
         "200":
-          description: Source list
+          description: Every source, ordered by the name it shows ignoring case, then by folder.
           content:
             application/json:
               schema:
@@ -3930,7 +3930,7 @@ components:
       properties:
         sources:
           type: array
-          description: The uploaded library's sources, one per folder, ordered by name ignoring case.
+          description: The uploaded library's sources, one per folder, ordered as `GET /api/sources` orders them.
           items:
             $ref: "#/components/schemas/LibraryImportSource"
 
@@ -3942,7 +3942,9 @@ components:
       properties:
         name:
           type: string
-          description: The source's name, its stored name or, without one, its folder's name.
+          description: >-
+            The source's name, its stored name or, without one, its folder's name, or the whole path for a root such
+            as `D:\`.
         rootPath:
           type: string
           description: Its folder on the machine the library came from, which a remap's `from` names.
@@ -5782,6 +5784,7 @@ components:
           $ref: "#/components/schemas/LibraryGlobalStatsResponse"
         sources:
           type: array
+          description: Every source's own figures, in the order `GET /api/sources` lists the sources.
           items:
             $ref: "#/components/schemas/SourceStatsResponse"
 

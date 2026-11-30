@@ -72,6 +72,34 @@ public sealed class SourceRouteTests : IDisposable
     }
 
     [Fact]
+    public void TheSourceListAndTheLibraryStats_OrderTheSourcesAlike_ByTheNameShownIgnoringCase_ThenByFolder()
+    {
+        // The order added, and the orders by id, by folder, by stored name, and by case all differ from the one expected.
+        CatalogSeed.Write(
+            _dataDir,
+            sources:
+            [
+                new SeedSource("zoo", Folder("1"), "Zoo"),
+                new SeedSource("clips-high", Folder("9"), "Clips"),
+                new SeedSource("media", Folder("2"), "media"),
+                new SeedSource("drive", @"D:\"),
+                new SeedSource("clips-low", Folder("4"), "Clips"),
+                new SeedSource("unnamed", Folder("Beach") + Path.DirectorySeparatorChar),
+                new SeedSource("archive", Folder("8"), "archive")
+            ]);
+        var (sources, _, _, host) = Create();
+
+        var listed = sources.GetSources();
+        var stats = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir).GetLibraryStats().Sources;
+
+        Assert.Equal(["archive", "unnamed", "clips-low", "clips-high", "drive", "media", "zoo"], listed.Select(source => source.Id));
+        Assert.Equal(["archive", "Beach", "Clips", "Clips", @"D:\", "media", "Zoo"], listed.Select(source => source.DisplayName));
+        Assert.Equal(
+            listed.Select(source => (source.Id, source.DisplayName)),
+            stats.Select(source => (source.SourceId, source.DisplayName)));
+    }
+
+    [Fact]
     public void CheckPath_FlagsEachFolderThatCantBeAdded_AndPassesOneThatCan()
     {
         var videos = Folder("Videos", create: true);

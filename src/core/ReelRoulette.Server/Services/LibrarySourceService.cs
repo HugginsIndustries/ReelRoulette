@@ -34,12 +34,11 @@ public sealed class LibrarySourceService
         _serverLog = serverLog;
     }
 
-    /// <summary>Every source, ordered by name.</summary>
+    /// <summary>Every source, ordered by name (<see cref="LibrarySourcePath.OrderByName"/>).</summary>
     public IReadOnlyList<SourceResponse> GetSources()
     {
-        return _catalog.Session.ReadSources()
+        return LibrarySourcePath.OrderByName(_catalog.Session.ReadSources(), source => source.DisplayName, source => source.RootPath)
             .Select(Map)
-            .OrderBy(source => source.DisplayName ?? source.RootPath, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
