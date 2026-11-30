@@ -28,6 +28,12 @@ The advisor session follows these on top of the advisor skill, which stays gener
     - bugs noticed, for the user to record or drop
     - a proposal for the next round
   - Then bring the held decisions one at a time.
+- Get messages to workers right away. The app holds a message to a busy worker until its turn ends, so the worker's next report is written without it, and your reply to that report is late in the same way. Never leave a message held like that:
+  - Workers keep going after they send a plan or question, so answer it at once. Do the same with anything else that changes or adds to a worker's work, such as the user's decision or a review's findings. Put everything ready for that worker in one message, and send a review's findings once all its reviewers are done.
+  - Before you send it, check the worker's newest message and commit, so the message fits what it has now, and name the commit or message you're answering. Say what changes, and that the worker then carries on with the rest of its work.
+  - Send it with SendMessage. If the result says `queued`, stop the worker's turn with stop_session, so it starts on the message next, and check that it did. A worker that has sent its final report is ending its turn on its own, so wait until get_session shows it idle, then send, with no stop.
+  - Keep what needn't change its current work, such as a plain approval or that main has moved, for your reply to its next report.
+  - If you can't stop its turn, or a report was written before the worker read your message, don't answer that report. Send nothing more until the worker sends one written after it read the message.
 - Workers run in their own worktrees on `claude/` branches, as `AGENTS.md`'s Worktrees section says, and act on this session's messages. Start each one with start_session, `use_worktree: true` and `source_branch: "main"`, once the user approves the round. Review a finished branch yourself with `reviewer` subagents in parallel, one per review-branch lens, given the worktree's path and the branch diff, not your own conclusions; confirm each finding against the diff before reporting. The worker that built the branch applies the chosen fixes.
 - When main has moved since a branch left it, tell the worker to update from main; the worker resolves the conflicts.
 - Small docs or rule edits the user asks for, this session makes directly in the main checkout and commits there, as `AGENTS.md`'s Worktrees section allows, instead of starting a worktree session.
