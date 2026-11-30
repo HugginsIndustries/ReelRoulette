@@ -9,7 +9,7 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12t.
+- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12t.
 - **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, and tidy the code, the release workflow, and the docs. P27a, P27b, P63, P64, P65, P66, P1.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
@@ -248,6 +248,169 @@ Last milestone completed: M12s
 #### Not included
 
 - The skills in the user's own Claude settings, outside the repo (mockup-create, mockup-iterate, and advisor), which stay as they are and hold nothing specific to this repo: other projects use the mockup format in their early stages.
+
+### M12v - Profile Settings and Presets
+
+- **Status**: ⏳ Planned
+- **Goal**: Each profile keeps its settings, randomization options, current filter, and shuffle cycle in the library, with library-wide settings and randomization presets, so switching devices or restarting the server keeps them.
+- **Depends on**: Library Profiles, whose profiles hold the settings, and Profile Tag and Preset Visibility, whose visibility the new presets use.
+
+#### Decisions
+
+- Everything in the Settings and Randomization tabs is kept in the active profile in the catalog, in place of on each device.
+- These stay on each device: the panel's width, the Library grid's row height, the admin section's card layout, which cards and groups are open, mute and the volume, the player's Loop and Autoplay toggles, and the active profile.
+- The Settings tab's Developer section moves with the rest, so a profile kept for testing holds its settings, such as not recording plays.
+- The panel's Side setting goes, and the panel always sits on the right of the player, as most media sites place it.
+- The current filter and the preset it came from are kept in the profile, in place of each device's `filter.appliedByProfile`.
+- Settings presets and randomization presets join filter presets: each kind is library-wide, and each profile shows the ones its visibility allows, as filter presets do.
+- Applying a preset copies its values into the profile, which remembers the preset they came from, as applying a filter preset does today.
+- The settings and randomization presets each have a built-in Default, first in their dropdown, holding the app's default values: applying it puts them back, and it can't be updated, renamed, or deleted.
+- The filter presets' None is called Default, and keeps what it does: it is the profile's default filter.
+- A page reads its profile's settings, randomization options, and current filter when it loads and when it switches profile, and each change is saved at once, so the last change wins.
+- A page doesn't follow another page's change to the profile's settings, options, or current filter until it reloads or switches profile, so two pages on one profile can differ until then.
+- Switching profile reads the new profile's saved values and leaves what stays on the device as it is.
+- What updates live today still does, such as the preset lists and their Other devices popups, and the profile list on `profilesChanged`.
+- Each profile has one shuffle cycle, kept in the catalog, so a server restart keeps it, every device on the profile shares it, and a pick on one device updates the cycle on the others at once.
+- Nothing carries over from the devices: each profile starts with the default settings and options, since the user is the only known user.
+- The catalog moves to the next schema version once, with one upgrade step from the version before for everything this milestone keeps, so export, import, backups, and restore carry it with the library.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Report | ⏳ Planned | A report on what moves, how the catalog keeps profile state, the three kinds of presets, and the shuffle cycle, and how the WebUI shows the new presets, written before the Storage slice. |
+| Storage | ⏳ Planned | The catalog's upgrade step and the server services that keep each profile's settings, options, current filter, and shuffle cycle, and the settings and randomization presets. |
+| Contract | ⏳ Planned | The routes and events for profile state, the new presets, and the shuffle cycle in OpenAPI, the generated WebUI types, and `docs/api.md`. |
+| Profile settings | ⏳ Planned | The Settings and Randomization tabs read and write the profile, with their preset pickers, the new presets on Edit Profile's Presets page, the panel always on the right, and the live shuffle cycle. |
+| Profile filter | ⏳ Planned | The current filter and its preset kept in the profile, in place of on each device. |
+
+#### Report slice
+
+**Scope**
+
+- List every setting in the Settings and Randomization tabs and every per-device key the WebUI keeps, each marked as moving to the profile or staying on the device by this milestone's Decisions.
+- Design the catalog's tables for each profile's settings, randomization options, current filter and its preset, and shuffle cycle, and for the settings and randomization presets with their visibility, and the upgrade step that adds them.
+- Measure the cost of saving the shuffle cycle on each pick, and the size of one profile's cycle, on a copy of the user's catalog.
+- Decide how the random pick, cycle, and reset routes name the profile whose cycle they use, and what a request that names none uses.
+- Decide the event a pick publishes so the other devices on the profile update their cycle, and how writes of a profile's settings, options, and current filter avoid making other pages apply them.
+- Describe how the Settings and Randomization tabs pick, update, add, and delete their presets, following the Filter and Library tabs' preset dropdown, and how Edit Profile's Presets page shows the new kinds.
+
+**Traps**
+
+- The WebUI keeps about 40 per-device keys, such as `playback.autoplayMode`, `randomization.options`, `panel.side`, and `filter.appliedByProfile` (measured).
+- Every random pick and cycle read sends the Randomization tab's options as `options`.
+
+**Acceptance**
+
+- The report is written before the Storage slice starts. It lists every setting and per-device key with where it goes, the catalog's tables and upgrade step, the measured cost of saving a pick and the size of a cycle, how the routes name the profile, the cycle event, how profile writes stay off other pages until they reload, and how the tabs and Edit Profile show the new presets.
+
+#### Storage slice
+
+**Scope**
+
+- The catalog's upgrade step adds the tables the report designed.
+- Each profile's settings, randomization options, current filter and its preset, and shuffle cycle are read and written through the catalog session.
+- Settings presets and randomization presets are added, updated, renamed, reordered, and deleted as filter presets are, with the same visibility.
+- Deleting a profile deletes its state and its cycle.
+- A random pick, a cycle read, and a reset use the profile's cycle, kept in the catalog, and each pick publishes the cycle event the report decided.
+- A catalog import or a backup restore brings the new library's profile state and cycles, in place of forgetting the pick memories.
+
+**Traps**
+
+- `LibraryPlaybackService` keeps each device's pick memory in memory, keyed by `clientId` (`_deviceRandomPickMemories`), and drops a device's memory once its last pick passes its window.
+- `RandomPickMemory` holds each picked file's id and when it was picked, the last pick, the last 16 picks Spread looks at, the last pick's time and window, and a cache of the eligible set that is worked out again per set.
+- A replace calls `LibraryPlaybackService.ForgetPicks()` after the new library opens.
+- `profiles` keeps a profile's id, position, name, color, whether it follows every source, and its default filter, and `presets` keeps each filter preset by position with its name, filter, id, and whether new profiles show it.
+- Each play already writes to the catalog through `POST /api/record-playback`, so a write per pick adds no new kind of write.
+- A write through the catalog session schedules a catalog backup, after the backup gap.
+
+**Acceptance**
+
+- The upgrade step adds the tables to a catalog from the version before, keeping its items, presets, and profiles, in catalog migration tests.
+- A profile's settings, options, current filter, and preset are kept across a server restart, in server tests for profile state.
+- Settings and randomization presets are added, updated, renamed, reordered, deleted, and shown by visibility as filter presets are, in server tests for each kind.
+- A profile's shuffle cycle is kept across a server restart, and two devices on one profile share it, in server tests for random picks.
+- A pick publishes the cycle event for its profile, in server tests for random picks.
+- Deleting a profile deletes its state and cycle, in server tests for profile deletion.
+- An import or a restore brings the new library's profile state and cycles, in server tests for running-server import.
+- `dotnet test ReelRoulette.sln` passes.
+
+#### Contract slice
+
+**Scope**
+
+- The routes for reading and writing a profile's settings, randomization options, and current filter, and for the settings and randomization presets, with the shapes the report decided.
+- The random pick, cycle, and reset requests name the profile whose cycle they use, in place of keying it by `clientId`.
+- The cycle event and its payload.
+- `shared/api/openapi.yaml`, the generated WebUI types through `npm run generate:contracts`, and `docs/api.md` change together.
+
+**Traps**
+
+- `RandomResetRequest` has only `clientId`, "The device whose Shuffle memory to clear.".
+- The random pick and cycle requests already take an optional `profileId` for the profile's sources.
+
+**Acceptance**
+
+- The contract matches the server's routes and events, in server tests that call each new route.
+- `npm run generate:contracts` leaves the generated types matching the contract, checked by `npm run verify`.
+
+#### Profile settings slice
+
+**Scope**
+
+- The Settings and Randomization tabs read the active profile's settings and options when the page loads and when it switches profile, and save each change to the profile at once.
+- Each tab gets a preset dropdown that applies, updates, adds, renames, and deletes its kind of preset, as the report described, with its built-in Default first.
+- Developer's Reset this device's settings goes, since the Default settings preset puts the settings back.
+- Edit Profile's Presets page shows the settings and randomization presets beside the filter presets, with the same visibility.
+- The panel's Side setting goes, and the panel always sits on the right; `panel.side` and the code for a left panel go.
+- The Shuffle cycle card drops "On this device. A server restart starts a new cycle." and "Shuffle is off, so files can repeat.", and updates on the cycle event for its profile.
+- The tabs' text that says settings and options are kept on the device says they are kept in the profile.
+- The Developer settings' text that names the device, such as "Don't record plays on this device", names the profile.
+- What stays on the device by this milestone's Decisions keeps its per-device key.
+
+**Traps**
+
+- The Randomization tab ends "Options apply at once and are kept on this device.", and the Settings tab's sections describe settings "kept per device".
+- Developer's Reset this device's settings clears every per-device setting except the Developer ones, and reloads.
+- Settings and options read during startup, such as the theme and the player controls' timeout, apply before the profile's values can load (inferred).
+
+**Acceptance**
+
+- A change in the Settings or Randomization tab is saved to the profile, and another page on the profile shows it after a reload or a profile switch, not before, in WebUI tests for profile settings.
+- Switching profile shows the new profile's settings and options and keeps the device's volume, mute, panel width, and row height, in WebUI tests for profile switching.
+- Each tab's preset dropdown applies, updates, adds, renames, and deletes its presets, in WebUI tests for each tab's presets.
+- Applying the Default settings or randomization preset puts the default values back, and Default can't be updated, renamed, or deleted, in WebUI tests for each tab's presets and server tests for each kind.
+- Edit Profile's Presets page sets each new preset's visibility, in WebUI tests for profile visibility.
+- The panel sits on the right with no Side setting, in WebUI tests for the panel.
+- The Shuffle cycle card updates when another device on the profile picks, in WebUI tests for the cycle card.
+- `npm run verify` passes.
+
+#### Profile filter slice
+
+**Scope**
+
+- The Filter and Library tabs read the profile's current filter and its preset when the page loads and when it switches profile, and save each applied change to the profile, in place of `filter.appliedByProfile`.
+- A switch's "Discard changes?" question keeps working as it does.
+- The Filter and Library tabs' preset dropdowns call the profile's default filter Default in place of None, as do Load and Update on it, their tooltips and popups, and the code's names for it.
+
+**Traps**
+
+- Each device keeps each profile's applied filter and preset as `filter.appliedByProfile`, and a profile on None with its default filter keeps no record, which reads as its default filter as it is then.
+- A switch applies the new profile's remembered filter and preset, its preset again as the server has it now, or its default filter.
+
+**Acceptance**
+
+- An applied filter and preset are kept in the profile, and another device on the profile shows them after a reload or a switch, in WebUI tests for the profile filter.
+- Default, Load on Default, and Clear all load the profile's default filter, and the dropdowns name it Default, in WebUI tests for the Filter and Library tabs.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Release checks
+
+- Manual: On the desktop and the phone, set different settings, randomization options, and filters in two profiles, and check that switching profiles and reloading on the other device show each profile's own, and that the shuffle cycle carries on after a server restart.
+
+#### Not included
+
+- Settings and randomization presets for each account, which is Per-Account Library Data.
 
 ## Planned Milestones
 
@@ -1364,13 +1527,14 @@ Last milestone completed: M12s
 
 - **Status**: ⏳ Planned
 - **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, and profiles, and the library's data from before accounts belongs to the first account.
-- **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, Admin First-Run Setup, whose first admin account takes the existing data, Library Profiles, and Profile Tag and Preset Visibility.
+- **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, Admin First-Run Setup, whose first admin account takes the existing data, Library Profiles, Profile Tag and Preset Visibility, and Profile Settings and Presets, whose profile state and presets move to accounts.
 
 #### Scope
 
 - A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, item tags, tags, categories, presets, and profiles, with their sources and visibility, to the first account.
 - Favorites, the blacklist, ratings, play counts, and last played move out of `items` into rows per account and item.
 - No global tags or presets remain: each account has its own.
+- Settings and randomization presets become each account's own, as filter presets do, and each profile keeps its settings, randomization options, current filter, and shuffle cycle as it moves to its account.
 - The catalog refers to accounts by id, and account records and PIN hashes stay in the account store, as Account Store keeps them.
 - The step gives the existing data a reserved first-account id, since a catalog upgrades when the server starts, before setup has created any account, and the first admin account that setup creates takes that id.
 - The first account is always an admin, and a direct localhost connection, which PIN Login API and Sessions trusts as admin, uses it.
