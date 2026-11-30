@@ -46,7 +46,6 @@ public sealed class ControlStatusTests : IDisposable
             new ServerSessionStore(),
             new ApiTelemetryService(),
             new ConnectedClientTracker(),
-            new OperatorTestingService(),
             CatalogOpen.Host(_dataDirectory));
 
         var status = Assert.IsType<Ok<ControlStatusResponse>>(result).Value!;

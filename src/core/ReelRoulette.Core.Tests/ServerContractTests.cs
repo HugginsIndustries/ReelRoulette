@@ -66,9 +66,6 @@ public sealed class ServerContractTests
         Assert.Contains("/control/settings:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/pair:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/logs/server:", yaml, StringComparison.Ordinal);
-        Assert.Contains("/control/testing:", yaml, StringComparison.Ordinal);
-        Assert.Contains("/control/testing/update:", yaml, StringComparison.Ordinal);
-        Assert.Contains("/control/testing/reset:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/update/status:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/update/check:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/update/download:", yaml, StringComparison.Ordinal);
@@ -99,7 +96,6 @@ public sealed class ServerContractTests
         Assert.Contains("control.status", version.Capabilities);
         Assert.Contains("control.settings", version.Capabilities);
         Assert.Contains("control.logs.server", version.Capabilities);
-        Assert.Contains("control.testing.suite", version.Capabilities);
     }
 
     [Fact]

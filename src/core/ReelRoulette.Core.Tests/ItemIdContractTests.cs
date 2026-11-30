@@ -39,7 +39,7 @@ public sealed class ItemIdContractTests : IDisposable
             out var random,
             out _,
             out _));
-        Assert.True(playback.TryPlayItem("item-1", forceMediaMissing: false, out var played, out _, out _, out _));
+        Assert.True(playback.TryPlayItem("item-1", out var played, out _, out _, out _));
 
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(random), "RandomPickResponse");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(random!.Cycle), "RandomPickCycleResponse");
@@ -113,7 +113,7 @@ public sealed class ItemIdContractTests : IDisposable
         var host = CatalogOpen.Host(_tempDir);
         var state = new ServerStateService();
 
-        var result = ServerHostComposition.PlayItem("item-1", null, CreatePlayback(host), CreateOperations(host), state, new OperatorTestingService());
+        var result = ServerHostComposition.PlayItem("item-1", null, CreatePlayback(host), CreateOperations(host), state);
 
         Assert.Equal("item-1", Assert.IsType<PlaybackItemResponse>(Value(result)).ItemId);
         var payload = Assert.IsType<PlaybackRecordedPayload>(SingleEvent(state, "playbackRecorded").Payload);
@@ -264,7 +264,7 @@ public sealed class ItemIdContractTests : IDisposable
             ServerHostComposition.SetFavorite(new FavoriteRequest { ItemId = "missing", IsFavorite = true }, state, operations),
             ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = "missing", IsBlacklisted = true }, state, operations),
             ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations),
-            ServerHostComposition.PlayItem("missing", null, CreatePlayback(host), operations, state, new OperatorTestingService())
+            ServerHostComposition.PlayItem("missing", null, CreatePlayback(host), operations, state)
         };
 
         Assert.All(results, result => Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode));

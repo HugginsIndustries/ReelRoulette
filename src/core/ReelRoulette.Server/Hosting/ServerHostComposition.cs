@@ -62,7 +62,6 @@ public static class ServerHostComposition
         services.AddSingleton<ServerSessionStore>();
         services.AddSingleton<ApiTelemetryService>();
         services.AddSingleton<ConnectedClientTracker>();
-        services.AddSingleton<OperatorTestingService>();
         services.AddSingleton(_ => new ServerLogService());
         services.AddHostedService(sp => sp.GetRequiredService<RefreshPipelineService>());
     }
@@ -145,35 +144,6 @@ public static class ServerHostComposition
             await next();
         });
 
-        app.Use(async (context, next) =>
-        {
-            var path = context.Request.Path.Value ?? string.Empty;
-            var isApiRequest = path.StartsWith("/api", StringComparison.OrdinalIgnoreCase);
-            if (!isApiRequest)
-            {
-                await next();
-                return;
-            }
-
-            if (path.StartsWith("/api/version", StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith("/api/capabilities", StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith("/api/pair", StringComparison.OrdinalIgnoreCase))
-            {
-                await next();
-                return;
-            }
-
-            var testing = context.RequestServices.GetRequiredService<OperatorTestingService>().GetSnapshot();
-            if (testing.TestingModeEnabled && testing.ForceApiUnavailable)
-            {
-                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                await context.Response.WriteAsJsonAsync(new { error = "Testing mode: API unavailable simulation active." });
-                return;
-            }
-
-            await next();
-        });
-
         // Installed whether or not API pairing is required: the control plane always needs it.
         app.Use((context, next) =>
         {
@@ -244,15 +214,6 @@ public static class ServerHostComposition
         });
 
         app.MapGet("/control/logs/server", GetServerLogs);
-
-        app.MapGet("/control/testing", (OperatorTestingService testingService) =>
-        {
-            return Results.Ok(testingService.GetSnapshot());
-        });
-
-        app.MapPost("/control/testing/update", UpdateTesting);
-
-        app.MapPost("/control/testing/reset", ResetTesting);
 
         app.MapGet("/api/presets", GetPresets);
 
@@ -326,8 +287,8 @@ public static class ServerHostComposition
 
         app.MapPost("/api/show-in-file-manager/{itemId}", ShowInFileManager);
 
-        app.MapGet("/api/media/{token}", (HttpContext context, string token, LibraryPlaybackService playback, OperatorTestingService testingService, IHostApplicationLifetime lifetime) =>
-            ServeMedia(context, token, playback, testingService, lifetime.ApplicationStopping));
+        app.MapGet("/api/media/{token}", (HttpContext context, string token, LibraryPlaybackService playback, IHostApplicationLifetime lifetime) =>
+            ServeMedia(context, token, playback, lifetime.ApplicationStopping));
 
         app.MapPost("/api/favorite", SetFavorite);
 
@@ -426,13 +387,13 @@ public static class ServerHostComposition
         app.MapGet("/api/thumbnail/{itemId}", (HttpContext context, string itemId, RefreshPipelineService refresh) =>
             ServeThumbnail(context, itemId, refresh));
 
-        app.MapGet("/api/events", (HttpContext context, ServerStateService state, ConnectedClientTracker clients, OperatorTestingService testingService, IHostApplicationLifetime lifetime) =>
-            StreamEventsAsync(context, state, clients, testingService, lifetime.ApplicationStopping));
+        app.MapGet("/api/events", (HttpContext context, ServerStateService state, ConnectedClientTracker clients, IHostApplicationLifetime lifetime) =>
+            StreamEventsAsync(context, state, clients, lifetime.ApplicationStopping));
     }
 
     /// <summary>
-    /// The server's status for admin and the recovery page: its clients, its API events, its testing state, its library
-    /// state, and when it started.
+    /// The server's status for admin and the recovery page: its clients, its API events, its library state, and when it
+    /// started.
     /// </summary>
     internal static IResult GetControlStatus(
         ServerRuntimeOptions runtime,
@@ -440,7 +401,6 @@ public static class ServerHostComposition
         ServerSessionStore sessions,
         ApiTelemetryService telemetry,
         ConnectedClientTracker clients,
-        OperatorTestingService testingService,
         LibraryCatalogHost catalog)
     {
         var webSettings = settings.GetWebRuntimeSettings();
@@ -468,7 +428,6 @@ public static class ServerHostComposition
             ConnectedClients = connected,
             IncomingApiEvents = telemetry.GetIncoming(100),
             OutgoingApiEvents = telemetry.GetOutgoing(100),
-            Testing = testingService.GetSnapshot(),
             LibraryState = catalog.StateName,
             LibraryMessage = catalog.UnavailableMessage
         });
@@ -506,16 +465,13 @@ public static class ServerHostComposition
         PlayItemRequest? body,
         LibraryPlaybackService playback,
         LibraryOperationsService operations,
-        ServerStateService state,
-        OperatorTestingService testingService)
+        ServerStateService state)
     {
-        var testing = testingService.GetSnapshot();
-        var forceMediaMissing = testing.TestingModeEnabled && testing.ForceMediaMissing;
         body ??= new PlayItemRequest();
         body.ClientId = NormalizeOptionalIdentity(body.ClientId);
         body.SessionId = NormalizeOptionalIdentity(body.SessionId);
 
-        if (!playback.TryPlayItem(itemId, forceMediaMissing, out var playResponse, out var statusCode, out var error, out var errorCode))
+        if (!playback.TryPlayItem(itemId, out var playResponse, out var statusCode, out var error, out var errorCode))
         {
             return Results.Json(new { error, code = errorCode }, statusCode: statusCode);
         }
@@ -764,7 +720,6 @@ public static class ServerHostComposition
     internal static IResult GetVersion(
         HttpContext context,
         ServerStateService state,
-        OperatorTestingService testingService,
         LibraryCatalogHost catalog,
         CoreSettingsService settings)
     {
@@ -773,36 +728,14 @@ public static class ServerHostComposition
         version.LibraryState = catalog.StateName;
         version.LibraryMessage = catalog.UnavailableMessage;
         version.SettingsMessage = settings.UnreadableMessage;
-        var testing = testingService.GetSnapshot();
-        if (testing.TestingModeEnabled && testing.ForceApiVersionMismatch)
-        {
-            version.ApiVersion = "99";
-            version.SupportedApiVersions = ["99"];
-        }
-
-        if (testing.TestingModeEnabled && testing.ForceCapabilityMismatch)
-        {
-            version.Capabilities = version.Capabilities
-                .Where(capability => !string.Equals(capability, "identity.sessionId", StringComparison.Ordinal))
-                .ToList();
-        }
-
         return Results.Ok(version);
     }
 
     /// <summary>The same capabilities as <see cref="GetVersion"/>, including the ones that depend on the caller.</summary>
-    internal static IResult GetCapabilities(HttpContext context, ServerStateService state, OperatorTestingService testingService)
+    internal static IResult GetCapabilities(HttpContext context, ServerStateService state)
     {
         var capabilities = state.GetVersion().Capabilities;
         AddCallerCapabilities(context, capabilities);
-        var testing = testingService.GetSnapshot();
-        if (testing.TestingModeEnabled && testing.ForceCapabilityMismatch)
-        {
-            capabilities = capabilities
-                .Where(capability => !string.Equals(capability, "identity.sessionId", StringComparison.Ordinal))
-                .ToList();
-        }
-
         return Results.Ok(new
         {
             capabilities
@@ -1860,15 +1793,8 @@ public static class ServerHostComposition
         HttpContext context,
         string token,
         LibraryPlaybackService playback,
-        OperatorTestingService testingService,
         CancellationToken serverStopping)
     {
-        var testing = testingService.GetSnapshot();
-        if (testing.TestingModeEnabled && testing.ForceMediaMissing)
-        {
-            return Results.NotFound(new { error = "Media not found" });
-        }
-
         if (!playback.TryResolveMediaPath(token, out var fullPath))
         {
             return Results.NotFound(new { error = "Media not found" });
@@ -1902,17 +1828,8 @@ public static class ServerHostComposition
         HttpContext context,
         ServerStateService state,
         ConnectedClientTracker clients,
-        OperatorTestingService testingService,
         CancellationToken serverStopping)
     {
-        var testing = testingService.GetSnapshot();
-        if (testing.TestingModeEnabled && testing.ForceSseDisconnect)
-        {
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            await context.Response.WriteAsJsonAsync(new { error = "Testing mode: SSE disconnect simulation active." }, context.RequestAborted);
-            return;
-        }
-
         context.Response.Headers.Append("Content-Type", "text/event-stream");
         context.Response.Headers.Append("Cache-Control", "no-cache");
         context.Response.Headers.Append("Connection", "keep-alive");
@@ -2142,41 +2059,6 @@ public static class ServerHostComposition
         {
             settings = appliedSettings,
             result = applyResult
-        });
-    }
-
-    internal static IResult UpdateTesting(OperatorTestingUpdateRequest request, OperatorTestingService testingService)
-    {
-        var current = testingService.GetSnapshot();
-        var mutatesFaultFlags =
-            request.ForceApiVersionMismatch.HasValue ||
-            request.ForceCapabilityMismatch.HasValue ||
-            request.ForceApiUnavailable.HasValue ||
-            request.ForceMediaMissing.HasValue ||
-            request.ForceSseDisconnect.HasValue;
-        var enablingTestingMode = request.TestingModeEnabled == true;
-        if (mutatesFaultFlags && !current.TestingModeEnabled && !enablingTestingMode)
-        {
-            return Results.Json(new { error = "Testing mode is required before enabling scenario/fault flags." }, statusCode: StatusCodes.Status409Conflict);
-        }
-
-        var updated = testingService.Apply(request);
-        return Results.Ok(new OperatorTestingActionResponse
-        {
-            Accepted = true,
-            Message = "Testing state updated.",
-            State = updated
-        });
-    }
-
-    internal static IResult ResetTesting(OperatorTestingService testingService)
-    {
-        var updated = testingService.Reset();
-        return Results.Ok(new OperatorTestingActionResponse
-        {
-            Accepted = true,
-            Message = "Testing scenario flags reset.",
-            State = updated
         });
     }
 

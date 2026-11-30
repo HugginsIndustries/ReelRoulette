@@ -838,7 +838,6 @@ public sealed class ControlStatusResponse
     public ConnectedClientsSnapshot ConnectedClients { get; set; } = new();
     public List<ApiEventTelemetryEntry> IncomingApiEvents { get; set; } = [];
     public List<ApiEventTelemetryEntry> OutgoingApiEvents { get; set; } = [];
-    public OperatorTestingStateSnapshot Testing { get; set; } = new();
     public string LibraryState { get; set; } = "ready";
     public string? LibraryMessage { get; set; }
 }
@@ -874,34 +873,6 @@ public sealed class ServerLogResponse
     /// the lines it already holds from before it; null when no window was asked for.
     /// </summary>
     public string? FromTimestamp { get; set; }
-}
-
-public sealed class OperatorTestingStateSnapshot
-{
-    public bool TestingModeEnabled { get; set; }
-    public bool ForceApiVersionMismatch { get; set; }
-    public bool ForceCapabilityMismatch { get; set; }
-    public bool ForceApiUnavailable { get; set; }
-    public bool ForceMediaMissing { get; set; }
-    public bool ForceSseDisconnect { get; set; }
-    public DateTimeOffset LastUpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
-}
-
-public sealed class OperatorTestingUpdateRequest
-{
-    public bool? TestingModeEnabled { get; set; }
-    public bool? ForceApiVersionMismatch { get; set; }
-    public bool? ForceCapabilityMismatch { get; set; }
-    public bool? ForceApiUnavailable { get; set; }
-    public bool? ForceMediaMissing { get; set; }
-    public bool? ForceSseDisconnect { get; set; }
-}
-
-public sealed class OperatorTestingActionResponse
-{
-    public bool Accepted { get; set; } = true;
-    public string Message { get; set; } = "Applied";
-    public OperatorTestingStateSnapshot State { get; set; } = new();
 }
 
 public sealed class RefreshStatusSnapshot

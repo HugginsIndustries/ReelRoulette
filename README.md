@@ -11,7 +11,7 @@ ReelRoulette is a server-first media randomizer, used in the browser on any devi
   - media streaming (`/api/media/{token}`)
   - WebUI static assets
   - the recovery page (`/recovery`), built into the server, for restarting, stopping, checking the logs, and updating when the WebUI's files are missing or broken
-- Control-plane/admin operations are exposed under `/control/*` (status, settings, pair, restart, stop, testing, logs).
+- Control-plane/admin operations are exposed under `/control/*` (status, settings, pair, restart, stop, logs).
 - The WebUI's admin section, opened with the header's Admin button, and the recovery page open directly on the server machine, and the WebUI's Delete files… needs no control token there.
   - From another machine, each first asks for the control token, which is shown under Control in the admin section on the server machine.
   - On a server with no browser, the token is `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder (see [docs/dev-setup.md](docs/dev-setup.md#user-data-locations)).

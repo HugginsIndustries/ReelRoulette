@@ -9,7 +9,7 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
-import { CLEAR_ALL_STATS_MESSAGE, removeSourceMessage, sourceName, updateView, type TestingFlag } from "./adminModel";
+import { CLEAR_ALL_STATS_MESSAGE, removeSourceMessage, sourceName, updateView } from "./adminModel";
 import { createDuplicateReview, type DuplicateReview } from "./duplicateReview";
 import { createLibraryTransfer, type LibraryTransfer } from "./libraryTransfer";
 import { createLogViewer, type LogViewer } from "./logViewer";
@@ -23,8 +23,6 @@ type ControlRuntimeSettingsSnapshot = Schemas["ControlRuntimeSettingsSnapshot"];
 type ControlSettingsApplyResponse = Schemas["ControlSettingsApplyResponse"];
 type StartupLaunchStatus = Schemas["StartupLaunchStatus"];
 type StartupLaunchResult = Schemas["StartupLaunchResult"];
-type OperatorTestingStateSnapshot = Schemas["OperatorTestingStateSnapshot"];
-type OperatorTestingActionResponse = Schemas["OperatorTestingActionResponse"];
 type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
 type RestartResponse = Schemas["RestartResponse"];
 type SourceStatsResponse = Schemas["SourceStatsResponse"];
@@ -46,7 +44,6 @@ export interface AdminData {
   web: WebRuntimeSettingsSnapshot | null;
   control: ControlRuntimeSettingsSnapshot | null;
   startup: StartupLaunchStatus | null;
-  testing: OperatorTestingStateSnapshot | null;
   /** The library's totals, which name no profile, so they cover every source; null without a library. */
   library: LibraryStatsResponse | null;
   /**
@@ -73,8 +70,6 @@ export interface ControlValues {
   launchOnStartup: boolean;
 }
 
-export type TestingValues = { testingModeEnabled: boolean } & Record<TestingFlag, boolean>;
-
 /** How adding a source went: added, refused with the sentence for the path field, or failed, as the notice said. */
 export type AddSourceResult = { added: true } | { added: false; problem: string | null };
 
@@ -95,7 +90,6 @@ export interface Admin {
    */
   readonly webRevision: ReadonlySignal<number>;
   readonly controlRevision: ReadonlySignal<number>;
-  readonly testingRevision: ReadonlySignal<number>;
   /** The Admin tab's layout on this device, which Edit Layout changes. */
   readonly layout: AdminLayout;
   /** The Activity tab's Log Viewer, which reads the log while that tab shows. */
@@ -124,8 +118,6 @@ export interface Admin {
   applyUpdate(): Promise<void>;
   saveWebAccess(values: WebAccessValues): Promise<boolean>;
   saveControl(values: ControlValues): Promise<boolean>;
-  applyTesting(values: TestingValues): Promise<void>;
-  resetTesting(): Promise<void>;
   /**
    * Asks the server whether the folder at `rootPath` can be added, and answers why not, as the sentence for the path
    * field, or null when it can. A check that fails answers null, so Add Source, which the server checks again, decides.
@@ -181,7 +173,7 @@ const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
 ];
 /** What enabling, disabling, and removing a source pop up after their acknowledgment. */
 const EVERYWHERE = "ReelRoulette updates the library everywhere it's open.";
-const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, testing: null, library: null, refresh: null, refreshSettings: null, backup: null };
+const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, library: null, refresh: null, refreshSettings: null, backup: null };
 
 export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection }: AdminOptions): Admin {
   const control = createControlRequests(api);
@@ -192,7 +184,6 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   const downloading = signal(false);
   const webRevision = signal(0);
   const controlRevision = signal(0);
-  const testingRevision = signal(0);
   let timers: ReturnType<typeof setInterval>[] = [];
   let regaining = false;
   const logViewer = createLogViewer({ control, failed });
@@ -358,18 +349,6 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     }
   }
 
-  async function loadTesting(): Promise<void> {
-    try {
-      const testing = await control.get<OperatorTestingStateSnapshot>("/control/testing");
-      batch(() => {
-        set({ testing });
-        testingRevision.value++;
-      });
-    } catch (error) {
-      failed(OPEN_FAILED, error);
-    }
-  }
-
   async function loadAll(): Promise<void> {
     await Promise.all([
       loadStatus(false),
@@ -377,8 +356,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       loadSettings(),
       loadRefreshSettings(false),
       loadBackupSettings(),
-      transfer.loadBackups(false),
-      loadTesting()
+      transfer.loadBackups(false)
     ]);
   }
 
@@ -448,7 +426,6 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     downloading,
     webRevision,
     controlRevision,
-    testingRevision,
     layout,
     logViewer,
     duplicates,
@@ -581,34 +558,6 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       controlRevision.value++;
       if (saved) done("Control settings saved.");
       return saved;
-    },
-
-    async applyTesting(values) {
-      // The server refuses any scenario while testing mode is off, so turning it off sends only that, which clears them.
-      const body = values.testingModeEnabled ? values : { testingModeEnabled: false };
-      try {
-        const answer = await control.post<OperatorTestingActionResponse>("/control/testing/update", body);
-        batch(() => {
-          set({ testing: answer.state });
-          testingRevision.value++;
-        });
-        done("Testing state applied.");
-      } catch (error) {
-        failed("Applying the testing state failed", error);
-      }
-    },
-
-    async resetTesting() {
-      try {
-        const answer = await control.post<OperatorTestingActionResponse>("/control/testing/reset");
-        batch(() => {
-          set({ testing: answer.state });
-          testingRevision.value++;
-        });
-        done("Scenario flags reset.");
-      } catch (error) {
-        failed("Resetting the scenario flags failed", error);
-      }
     },
 
     async checkSourcePath(rootPath, options) {

@@ -147,7 +147,7 @@ Last milestone completed: M12w
 
 ### M12t - Testing Suite Removal
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: Admin's Testing suite and everything behind it are gone, since automated tests cover the kinds of failure it simulated.
 
 #### Scope
@@ -174,6 +174,27 @@ Last milestone completed: M12w
 - The server's tests for plays, media, the event stream, and `/api/version` pass, changed only where they set up the testing suite or tested its faults.
 - Nothing in `src/`, `shared/`, or the current-state docs names the testing suite, its routes, or its service, checked by searching.
 - `dotnet test ReelRoulette.sln`, the system checks, and `npm run verify` pass, and a quick spot check shows admin without the card.
+
+#### Evidence
+
+- 329 fewer lines of app code and 132 fewer of test code than before, counted without comments and blank lines, and without OpenAPI, the generated types, and scripts.
+- The admin layout code needed no change for saved layouts: `mergeSavedColumns` drops the cards it doesn't know and the columns that leaves empty, and `readHeights` reads only the known cards' heights.
+- The new admin layout test loads a saved layout that names the Testing suite, beside other cards and alone in its column. Both cases failed with the check for unknown cards taken out of `mergeSavedColumns`.
+- Also removed: `/control/status`'s `testing` field and the `control.testing.suite` capability, which nothing else read, and `verify-web-deploy.ps1`'s request to `/control/testing/reset`. The script's other control requests send no token either, a POST to `/control/settings` among them, so they still show that localhost needs none.
+- No style went, since other parts of the WebUI use all of the card's styles.
+- Tests removed: `OperatorTestingServiceTests`, the play test with missing media forced, admin's testing suite test, the layout test that Sources comes before the Testing suite, the testing route cases of the body-less POST and log route tests, and the contract checks of the removed routes and capability.
+- What still covers each kind of failure:
+  - The API unavailable: `LibraryUnavailableServerTests` checks which routes the server refuses without a library, and the WebUI's `serverConnection.test.ts` and `screens/foundation.test.ts` check Reconnecting… while the server can't be reached.
+  - Missing media: `LibraryPlaybackServiceTests` (plays) and `MediaResponseTests` (the media route) use files that aren't there, and the WebUI's `player.test.ts` and `screens/player.test.ts` check what the player does with the answer.
+  - Event stream disconnects: `EventStreamTests` checks streams that end as the server stops, replay, and revision gaps, and the WebUI's `serverConnection.test.ts` and `screens/foundation.test.ts` check a lost stream and its reconnect.
+  - An incompatible server: the WebUI's `serverCompatibility.test.ts`, `serverConnection.test.ts`, and `screens/foundation.test.ts` check its API version and capabilities, and `ServerContractTests` checks those the server reports.
+- Tests that used the suite only as an example keep their checks:
+  - The test that localhost needs no control token, over IPv4 and IPv6 with API pairing on, now asks for `/control/settings`. It failed with the control gate's localhost trust turned off.
+  - The Edit Layout tests use Backups, Sources, and Duplicates. The resize test failed with a list card's least height rounded down instead of up.
+- The WebUI's tests for Reconnecting…, missing files, and an incompatible server weren't changed.
+- A search of `src/`, `shared/`, and the current-state docs finds the suite only in the new admin layout test, which needs the saved card's name.
+- Beyond the Scope, `README.md` no longer lists testing among the control routes, Auth Cutover for API and Admin's Scope and Acceptance no longer name testing routes, and the changelog's Operator page bullet no longer says admin does all the page did.
+- `dotnet build ReelRoulette.sln` (no warnings), `dotnet test ReelRoulette.sln` (1,020 core and 35 server app tests), the system checks, `npm run verify` (3,211 tests), `verify-web-deploy.ps1`, and `check-milestones.ps1` pass.
 
 ## Planned Milestones
 
@@ -1048,8 +1069,7 @@ Last milestone completed: M12w
 - Remove the control token, its setting, and its prompt, including the `adminAuthMode` field on `/control/settings` and in `core-settings.json`.
 - No session or token is accepted as a query parameter.
 - `GET` and `POST /api/web-runtime/settings` become admin-only.
-- Admin-only operations (control plane, source and item management, catalog transfer, account administration, testing routes) reject user-level accounts.
-- Testing routes use the same check as the rest of the control plane.
+- Admin-only operations (control plane, source and item management, catalog transfer, account administration) reject user-level accounts.
 - Settings reads no longer return secrets.
 - Remove pairing and control-token flows from clients, docs, and contracts. The pairing and control-token problems listed in Traps go with them.
 - The `reelroulette-dev-token` default leaves `appsettings.json` and the `-PairingToken` parameter of `run-server.ps1`.
@@ -1068,11 +1088,10 @@ Last milestone completed: M12w
 - v0.14.0 stopped accepting the control token in a query and made `/control/pair` POST-only, but left `/api` for this cutover.
 - `/api/web-runtime/settings` is on the API plane, so any LAN caller with the API pairing token, which `/runtime-config.json` gives to every device pairing already accepts, can turn WebUI auth off, change the port or remote connections, and read the shared token.
 - `/api/web-runtime/settings` stayed on the API plane because the desktop called it from other machines, and Desktop Client Removal removed the desktop.
-- `OperatorTestingService` mutations are protected only by middleware policy.
 - `/runtime-config.json` builds `apiBaseUrl` and `sseUrl` from the scheme and host the caller used, which are always the page's own origin, directly or through a proxy, and adds `pairToken` only for a caller that pairing already accepts.
 - Auth and secret fields in settings DTOs encourage credential leakage; `GET /control/settings` returns the admin token.
 - `LocalRequest.IsLocal` (`Hosting/LocalRequest.cs`) trusts any direct loopback connection with no check of `Origin`, `Sec-Fetch-Site`, or `Host`, `AllowedHosts` isn't set, and no CORS, CSP, or `X-Frame-Options` header is sent (measured).
-- So a hostile page open in the server PC's browser can send body-less `no-cors` POSTs to `/control/stop`, `/control/restart`, `/control/update/*`, `/control/testing/reset`, and `/api/show-in-file-manager/{id}`, while routes that need a JSON body answer it 415 (inferred).
+- So a hostile page open in the server PC's browser can send body-less `no-cors` POSTs to `/control/stop`, `/control/restart`, `/control/update/*`, and `/api/show-in-file-manager/{id}`, while routes that need a JSON body answer it 415 (inferred).
 - Through DNS rebinding, such a page could read `/control/settings`, token included, and post to `/api/library/delete-files`, and it could frame the admin section (inferred).
 - `MapSessionSnapshot` (`ServerHostComposition.cs`) copies each API and control session's `SessionId`, which is its `rr_paired` or `rr_admin` cookie value (`ServerSessionStore.cs`), into `/control/status` (measured), and those cookies stay valid for 720 hours.
 - Pairing and control-token problems that go with those flows:
@@ -1084,7 +1103,7 @@ Last milestone completed: M12w
 
 #### Acceptance
 
-- LAN and remote requests without a valid session get a deterministic auth error on every API and control route and on the event stream, in authorization tests across library, playback, source, event stream, admin, and testing routes for localhost, admin, user, and no session.
+- LAN and remote requests without a valid session get a deterministic auth error on every API and control route and on the event stream, in authorization tests across library, playback, source, event stream, and admin routes for localhost, admin, user, and no session.
 - The admin section and the recovery page use account sessions, and no control token is accepted anywhere, in the authorization tests for admin routes.
 - User-level accounts are refused on admin-only operations, in the authorization tests for user sessions.
 - LAN and remote requests to web runtime settings without an admin session are refused, in the authorization tests.
@@ -2350,20 +2369,17 @@ Last milestone completed: M12w
 - The `playbackRecorded` payload is built once, for `PlayItem` and `RecordPlayback` (`ServerHostComposition.cs`).
 - Pair and control session creation share one helper taking the scope and the cookie name.
 - `SetFavorite` and `SetBlacklist` share one handler.
-- The testing mode's exemption list uses `LibraryRouteGate`'s routes with `StartsWithSegments`, so `/api/versionX` no longer matches it.
 - Catalog backups read their settings through `CoreSettingsService`, instead of parsing `core-settings.json` again with their own defaults and limits (`LibraryCatalogBackup.ReadSettings`).
 - The tray and Show in File Manager share one desktop check, so a headless run under a user bus no longer writes "Tray UI ended…" on every start.
 - Each event stream subscriber cleans up on cancel through `token.Register`, in place of a `Task.Run` waiting on `Task.Delay(Infinite, token)` (`ServerStateService.cs`).
 
 **Traps**
 
-- The testing mode's exemption list repeats `LibraryRouteGate`'s routes with string `StartsWith`, while the rest of the pipeline matches with `StartsWithSegments`.
 - The backup settings' defaults of 360 minutes and 8 backups and their limits of 1–10,080 and 1–100 appear in `LibraryCatalogBackup`, `CoreSettingsService`, `ServerRuntimeOptions`, and `ApiContracts`.
 - `SupportsTrayHostUi` (`Program.cs`) counts a session bus alone as a desktop, while `DesktopFileManagerLauncher.IsAvailable` doesn't, since an SSH login has one too.
 
 **Acceptance**
 
-- The testing mode's exemption doesn't match `/api/versionX`, in a server test of the exemption.
 - Backups follow the settings `CoreSettingsService` reads, in backup tests.
 - A headless run under a user bus writes no tray warning, in a ServerApp test of the desktop check.
 - `dotnet test ReelRoulette.sln` passes, with the other helpers changing no behavior.

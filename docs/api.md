@@ -72,7 +72,7 @@ Session/cookie behavior:
 
 Control-plane auth (`/control/*`):
 
-- Localhost requests are trusted on every control route, including the testing routes. A request to the server's own LAN address from the server machine counts as localhost. A request through a reverse proxy does not, even when the proxy runs on the server machine.
+- Localhost requests are trusted on every control route. A request to the server's own LAN address from the server machine counts as localhost. A request through a reverse proxy does not, even when the proxy runs on the server machine.
 - A non-localhost request returns `403` while remote connections are off. Otherwise it needs a control session cookie (`rr_admin`) from `POST /control/pair`, or the control token as a `Bearer` header when legacy token auth is allowed, and returns `401` without one. A `token` query parameter is never accepted on control routes, so the control token stays out of URLs and request logs. There is no setting that turns this off.
 - The server generates a control token on start when none is set and saves it as `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder. The WebUI's admin section shows it under Control.
 - `POST /control/pair` with the token in its JSON body returns `200` and sets the admin cookie; there is no `GET` form. A wrong or missing token returns `401` with the reason "The control token is wrong." and logs a warning with the remote address to `last.log`, never the token.
@@ -166,7 +166,7 @@ Reconnect/resync behavior:
 - `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to. The WebUI matches tiles and its own saves by them.
 - The WebUI matches every item event to loaded tiles and the playing item by item id only, so two files whose paths differ only in case stay apart. It names items by id in favorite, blacklist, rating, record-playback, and tag-editor requests.
 
-## Error and Simulation Semantics
+## Error Semantics
 
 - Deterministic missing-media behavior returns:
   - `404 { "error": "Media not found" }` on `GET /api/media/{token}`.
@@ -174,8 +174,6 @@ Reconnect/resync behavior:
   - Both routes open the file to decide, so a `404` for a known token or id means the file is missing, and each writes a warning line to `last.log` naming the error's type, without the path.
   - A stalled share can hold the answer for as long as the open waits.
 - A `GET /api/media/{token}` response still being sent when the server starts stopping is cut off, so a player that has stopped reading does not hold up shutdown.
-- API/version/capability/disconnect simulation controls are exposed via control-plane testing endpoints.
-- Simulation behavior is intended to exercise real client error-handling paths.
 
 ### Running without a library
 
@@ -758,9 +756,6 @@ Reconnect/resync behavior:
   - With `from`, the answer's `fromTimestamp` gives it as the lines write their time, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client drops the lines it already holds from before it by comparing their text; it is null without `from`.
   - `contains` keeps lines whose message contains its text, ignoring case.
   - A line not in today's format is kept only when no `level`, `source`, or `from` is given, with `contains` searched in its whole text.
-- `GET /control/testing`
-- `POST /control/testing/update`
-- `POST /control/testing/reset`
 
 ## Maintenance Rules
 

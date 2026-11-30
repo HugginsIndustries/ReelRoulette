@@ -52,7 +52,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         var operations = new LibraryOperationsService(catalog, NullLogger<LibraryOperationsService>.Instance, _appData);
         var state = new ServerStateService();
 
-        Assert.True(playback.TryPlayItem("orch-item", false, out var playResponse, out _, out _, out _));
+        Assert.True(playback.TryPlayItem("orch-item", out var playResponse, out _, out _, out _));
         Assert.NotNull(playResponse);
 
         var recorded = operations.RecordPlayback(playResponse!.ItemId);
@@ -84,7 +84,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         var request = Request("""{"clientId":"client-a"}""");
         Assert.True(request.RecordPlayback);
 
-        var result = ServerHostComposition.PlayItem("orch-item", request, playback, operations, state, new OperatorTestingService());
+        var result = ServerHostComposition.PlayItem("orch-item", request, playback, operations, state);
 
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.False(string.IsNullOrEmpty(Assert.IsType<PlaybackItemResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value).MediaUrl));
@@ -101,7 +101,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         var request = Request("""{"clientId":"client-a","recordPlayback":false}""");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "PlayItemRequest");
 
-        var result = ServerHostComposition.PlayItem("orch-item", request, playback, operations, state, new OperatorTestingService());
+        var result = ServerHostComposition.PlayItem("orch-item", request, playback, operations, state);
 
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         var response = Assert.IsType<PlaybackItemResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
@@ -122,7 +122,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         CatalogSeed.Write(afterRefresh);
         var operations = new LibraryOperationsService(CatalogOpen.Host(afterRefresh), NullLogger<LibraryOperationsService>.Instance, afterRefresh);
 
-        var result = ServerHostComposition.PlayItem("orch-item", Request("""{"clientId":"client-a"}"""), playback, operations, state, new OperatorTestingService());
+        var result = ServerHostComposition.PlayItem("orch-item", Request("""{"clientId":"client-a"}"""), playback, operations, state);
 
         Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.Equal(ServerHostComposition.ItemNotInLibrary, OpenApiSpec.ErrorReason(result));

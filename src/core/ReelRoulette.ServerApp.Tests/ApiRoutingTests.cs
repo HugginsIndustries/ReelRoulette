@@ -30,7 +30,6 @@ public sealed class ApiRoutingTests : IDisposable
     // Admin sends these with no body and no Content-Type, as a browser's fetch does for a POST without a body.
     [Theory]
     [InlineData("/api/refresh/start", "/api/refresh/start")]
-    [InlineData("/control/testing/reset", "/control/testing/reset")]
     [InlineData("/api/sources/s1/remove", "/api/sources/{sourceId}/remove")]
     public async Task ABodylessPost_ReachesItsRoute_NotTheFallback(string path, string route)
     {

@@ -29,8 +29,7 @@ public sealed class ServerStateService
         "control.lifecycle.stopRestart",
         "control.telemetry.events",
         "control.clients.connected",
-        "control.logs.server",
-        "control.testing.suite"
+        "control.logs.server"
     ];
 
     /// <summary>

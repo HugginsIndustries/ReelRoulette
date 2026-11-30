@@ -124,34 +124,23 @@ public sealed class ControlTokenTests : IDisposable
     [Theory]
     [InlineData("127.0.0.1")]
     [InlineData("::1")]
-    public async Task LocalhostTestingRoutes_WorkWithoutTheToken(string address)
+    public async Task LocalhostControlRequest_PassesWithoutTheToken(string address)
     {
         var settings = CreateSettings(SavedOffSettings);
         var options = new ServerRuntimeOptions { RequireAuth = true, PairingToken = "api-token" };
-        var testing = new OperatorTestingService();
-        var local = IPAddress.Parse(address);
 
-        var (updatePassed, _) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/testing/update", local);
-        var (resetPassed, _) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/testing/reset", local);
-        var update = ServerHostComposition.UpdateTesting(new OperatorTestingUpdateRequest { TestingModeEnabled = true }, testing);
-        var reset = ServerHostComposition.ResetTesting(testing);
+        var (nextCalled, _) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/settings", IPAddress.Parse(address));
 
-        Assert.True(updatePassed);
-        Assert.True(resetPassed);
-        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(update).StatusCode);
-        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(reset).StatusCode);
-        Assert.True(testing.GetSnapshot().TestingModeEnabled);
+        Assert.True(nextCalled);
     }
 
-    [Theory]
-    [InlineData("/control/testing/reset")]
-    [InlineData("/control/logs/server")]
-    public async Task NonLocalTestingAndLogRoutes_WithoutTheToken_AreUnauthorized(string path)
+    [Fact]
+    public async Task NonLocalLogRoute_WithoutTheToken_IsUnauthorized()
     {
         var settings = CreateSettings(SavedOffSettings);
         var options = new ServerRuntimeOptions { RequireAuth = false };
 
-        var (nextCalled, context) = await InvokeMiddleware(options, new ServerSessionStore(), settings, path, LanClient);
+        var (nextCalled, context) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/logs/server", LanClient);
 
         Assert.False(nextCalled);
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);

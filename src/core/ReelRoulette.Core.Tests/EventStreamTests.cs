@@ -101,7 +101,7 @@ public sealed class EventStreamTests
         using var stopping = new CancellationTokenSource();
         var context = NewStreamContext(body, aborted.Token);
 
-        var stream = ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, new OperatorTestingService(), stopping.Token);
+        var stream = ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, stopping.Token);
         await body.WaitForFramesAsync(1).WaitAsync(Wait);
         Assert.Single(clients.GetActiveSseClients());
 
@@ -123,7 +123,7 @@ public sealed class EventStreamTests
         stopping.Cancel();
         var context = NewStreamContext(body, aborted.Token);
 
-        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, new OperatorTestingService(), stopping.Token)
+        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, stopping.Token)
             .WaitAsync(Wait);
 
         Assert.Empty(clients.GetActiveSseClients());
@@ -137,7 +137,7 @@ public sealed class EventStreamTests
         stopping.Cancel();
         var context = NewStreamContext(new FrameCapture(), aborted.Token);
 
-        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), new ConnectedClientTracker(), new OperatorTestingService(), stopping.Token)
+        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), new ConnectedClientTracker(), stopping.Token)
             .WaitAsync(Wait);
 
         Assert.Equal("no", context.Response.Headers["X-Accel-Buffering"].ToString());
@@ -157,7 +157,7 @@ public sealed class EventStreamTests
         context.Response.Body = new FailingBody(writesBeforeFailure: 1);
 
         await Assert.ThrowsAsync<IOException>(() =>
-            ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), new OperatorTestingService(), CancellationToken.None)
+            ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), CancellationToken.None)
                 .WaitAsync(Wait));
 
         var deadline = DateTime.UtcNow + Wait;
@@ -196,7 +196,7 @@ public sealed class EventStreamTests
             context.Request.QueryString = new QueryString($"?lastEventId={lastEventId.Value}");
         }
 
-        var stream = ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), new OperatorTestingService(), CancellationToken.None);
+        var stream = ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), CancellationToken.None);
         await body.WaitForFramesAsync(frames).WaitAsync(Wait);
         aborted.Cancel();
         try

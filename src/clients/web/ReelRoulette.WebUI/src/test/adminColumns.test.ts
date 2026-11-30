@@ -22,16 +22,16 @@ describe("admin columns", () => {
   });
 
   it("puts each card, in order, into the shortest column so far, the leftmost of equals", () => {
-    const heights: Record<string, number> = { server: 300, web: 500, control: 280, testing: 340, extra: 100 };
-    // After the first three, the third column is the shortest, so Testing goes there, and then the first.
-    expect(defaultColumns(["server", "web", "control", "testing", "extra"], 3, (key) => heights[key]!)).toEqual([
+    const heights: Record<string, number> = { server: 300, web: 500, control: 280, refresh: 340, extra: 100 };
+    // After the first three, the third column is the shortest, so Library refresh goes there, and then the first.
+    expect(defaultColumns(["server", "web", "control", "refresh", "extra"], 3, (key) => heights[key]!)).toEqual([
       ["server", "extra"],
       ["web"],
-      ["control", "testing"]
+      ["control", "refresh"]
     ]);
-    expect(defaultColumns(["server", "web", "control", "testing"], 2, (key) => heights[key]!)).toEqual([
+    expect(defaultColumns(["server", "web", "control", "refresh"], 2, (key) => heights[key]!)).toEqual([
       ["server", "control"],
-      ["web", "testing"]
+      ["web", "refresh"]
     ]);
     // Equal columns take the leftmost.
     expect(defaultColumns(["a", "b", "c"], 2, () => 100)).toEqual([["a", "c"], ["b"]]);
@@ -72,15 +72,15 @@ describe("admin columns", () => {
 });
 
 describe("admin saved columns", () => {
-  const ORDER = ["server", "web", "control", "testing"];
+  const ORDER = ["server", "web", "control", "refresh"];
 
   it("keeps the user's columns, dropping cards it doesn't have, repeats, and columns left empty", () => {
-    expect(mergeSavedColumns([["web", "server"], ["gone"], ["control", "web"], ["testing"]], ORDER)).toEqual([["web", "server"], ["control"], ["testing"]]);
+    expect(mergeSavedColumns([["web", "server"], ["gone"], ["control", "web"], ["refresh"]], ORDER)).toEqual([["web", "server"], ["control"], ["refresh"]]);
   });
 
   it("puts a card the saved columns don't name right after the card before it in the default order, or at the top of the first column", () => {
-    expect(mergeSavedColumns([["control"], ["server"]], ORDER)).toEqual([["control", "testing"], ["server", "web"]]);
-    expect(mergeSavedColumns([["web"], ["testing"]], ORDER)).toEqual([["server", "web", "control"], ["testing"]]);
+    expect(mergeSavedColumns([["control"], ["server"]], ORDER)).toEqual([["control", "refresh"], ["server", "web"]]);
+    expect(mergeSavedColumns([["web"], ["refresh"]], ORDER)).toEqual([["server", "web", "control"], ["refresh"]]);
   });
 
   it("reads nothing usable as no saved layout", () => {

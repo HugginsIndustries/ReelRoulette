@@ -16,7 +16,7 @@ ReelRoulette is a thin-client, API-first system:
 ### Server host (`src/core/ReelRoulette.ServerApp`)
 
 - Default single-process runtime serving API, SSE, media, WebUI assets, and the recovery page.
-- Control-plane surfaces under `/control/*` for runtime status/settings/pairing/lifecycle/testing/logs.
+- Control-plane surfaces under `/control/*` for runtime status/settings/pairing/lifecycle/logs.
   - `/control/status` reports `startedUtc`, when the server process started, which admin shows as Running for; a restart, including one that applies an update, starts a new process.
 - Localhost means a direct connection from the server machine, decided by one check: from loopback, or to the server's own address from that address.
   - A request through a reverse proxy is never localhost, even when the proxy runs on the server machine, and neither is one with no remote address.
@@ -30,7 +30,7 @@ ReelRoulette is a thin-client, API-first system:
   - `/api/version` and `/api/capabilities` list `api.showInFileManager` only for a caller it would accept.
   - Each request writes one `last.log` line with the item id and the outcome, without the path.
 - API pairing covers `/api` routes only. The WebUI's files, `/runtime-config.json`, and `/recovery` load for every caller, and the runtime config includes the pairing token only for a caller that pairing already accepts, so an unpaired device reaches the pairing prompt.
-- Localhost control requests are trusted, testing routes included.
+- Localhost control requests are trusted.
 - Every non-localhost control request needs the control token, through a `POST /control/pair` admin cookie or the token as a bearer header, never a query parameter, and there is no setting that turns this off.
   - The server generates and saves a control token on start when none is set.
   - Changing the token ends every control session and gives a non-localhost caller that changed it a fresh one.
@@ -46,7 +46,6 @@ ReelRoulette is a thin-client, API-first system:
   - Updates shows admin's update line with Check for Updates, and Download Update and Apply & Restart only while they apply, each asking first in the app's dialog.
   - Log Viewer shows the newest 200 lines of `last.log`, newest first, as text, with Refresh.
   - It writes every text as text, never as markup, and a failure shows under it as "{what} failed: {the server's reason}".
-- Testing mode supports deterministic fault simulation (version/capability mismatch, API unavailable, media missing, SSE disconnect).
 - The server always serves the WebUI, since the admin section lives there; an `enabled` stored in `core-settings.json`'s web runtime settings by an earlier version is ignored.
 - mDNS LAN hostname advertisement for the WebUI while Allow remote connections and mDNS are on.
 - `REELROULETTE_DATA_DIR` moves the server's settings, catalog, backups, `last.log`, and thumbnails (`<folder>/thumbnails`) to one folder on every OS; unset, the server uses `ApplicationData/ReelRoulette` and `LocalApplicationData/ReelRoulette/thumbnails`. Server-starting verification scripts and the core test run set it to a temporary folder.
@@ -810,12 +809,12 @@ ReelRoulette is a thin-client, API-first system:
   - Close, Escape, and Android's back gesture close it.
   - It asks no profile, so it covers the whole library.
 - Its bar has the text tabs Admin and Activity, then the Admin tab's Edit Layout, and at its right end an X with the tooltip "Close", as Auto Tag's has.
-- It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, refresh, backup, and testing settings as it opens; each save takes the server's answer to it.
+- It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, refresh, and backup settings as it opens; each save takes the server's answer to it.
 - Its cards always show the same lines and controls: a state changes their text, or disables a control with its reason as the tooltip.
   - Its acknowledgments pop up as Your actions popups, and it has no status line.
 - The Admin tab has its cards in columns (`src/admin/adminColumns.ts`):
   - As many columns of at least 360 px as fit, stretched equally to fill the width with a 12 px gap, and one on a phone.
-  - Each card fills its column's width and takes its content's height, and a card whose list grows, such as the Testing suite, has a height of its own in 20 px steps, at least its other contents with 72 px of its list, its list scrolling inside it.
+  - Each card fills its column's width and takes its content's height, and a card whose list grows, such as Sources, has a height of its own in 20 px steps, at least its other contents with 72 px of its list, its list scrolling inside it.
   - Until the user arranges them, the cards go in their default order, each into the shortest column, the leftmost of equals.
   - Once arranged, the user's columns are kept: in a window too narrow for them, whole columns wrap to a new row under the tallest column above, and a card the saved layout doesn't have takes its default place, right after the card before it in the default order.
 - Edit Layout (`src/admin/adminLayout.ts`), the Admin tab's icon button before Close, `edit` with "Edit layout" and `check` with "Done" while editing, shows a strip under admin's bar that says how to move and resize, with Reset Layout, and ends on Activity and on closing admin.
@@ -880,7 +879,6 @@ ReelRoulette is a thin-client, API-first system:
   - The footer says "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
   - Delete asks "This permanently deletes the duplicate files you didn't keep from disk." with the groups to process and the files to delete, with a red Delete {n} Files, sends `POST /api/duplicates/apply` with the groups that keep a file, goes back to admin, and pops up "Deleted {n} duplicate files."; files it didn't delete show in the notice by name with the server's reasons.
   - The back arrow, Cancel, and Escape go back to admin, deleting nothing, and closing admin ends review.
-- The Testing suite's scenarios are disabled with "Turn on Testing mode first." until testing mode is on, and Apply sends them only with it, since the server refuses them without.
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day, each with seconds while Show seconds is on), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
   - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event.

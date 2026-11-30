@@ -85,22 +85,11 @@ function controlStatus(overrides: Record<string, unknown> = {}) {
     connectedClients: { apiPairedSessions: 3, controlPairedSessions: 1, sseSubscribers: 2, apiSessions: [], controlSessions: [], activeSseClients: CLIENTS },
     incomingApiEvents: [{ timestampUtc: "2026-11-28T12:29:01Z", direction: "incoming", method: "GET", path: "/api/library/stats" }],
     outgoingApiEvents: [{ timestampUtc: "2026-11-28T12:29:03Z", direction: "outgoing", method: "SSE", path: "/api/events", eventType: "itemStateChanged" }],
-    testing: TESTING_OFF,
     libraryState: "ready",
     libraryMessage: null,
     ...overrides
   };
 }
-
-const TESTING_OFF = {
-  testingModeEnabled: false,
-  forceApiVersionMismatch: false,
-  forceCapabilityMismatch: false,
-  forceApiUnavailable: false,
-  forceMediaMissing: false,
-  forceSseDisconnect: false,
-  lastUpdatedUtc: "2026-11-28T08:00:00Z"
-};
 
 const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
@@ -151,9 +140,6 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "POST /control/settings": (call) => json({ settings: call.body, result: { accepted: true, restartRequired: false, message: "Applied. No restart required.", errors: [] } }),
     "GET /control/startup": () => json({ supported: true, launchServerOnStartup: true, message: "Launch Server on Startup is enabled." }),
     "POST /control/startup": (call) => json({ accepted: true, supported: true, launchServerOnStartup: call.body.launchServerOnStartup, message: "Saved." }),
-    "GET /control/testing": () => json(TESTING_OFF),
-    "POST /control/testing/update": (call) => json({ accepted: true, message: "Testing state updated.", state: { ...TESTING_OFF, ...call.body } }),
-    "POST /control/testing/reset": () => json({ accepted: true, message: "Testing scenario flags reset.", state: TESTING_OFF }),
     "POST /control/update/check": () => json({ ...updateStatus("updateAvailable", "0.15.1"), accepted: true, message: "Update available: 0.15.1." }),
     "POST /control/restart": () => json({ accepted: true, message: "Restart scheduled." }),
     "POST /control/stop": () => json({ accepted: true, message: "Stop scheduled." }),
@@ -417,7 +403,6 @@ describe("admin section", () => {
       ["GET", "/api/web-runtime/settings"],
       ["GET", "/control/settings"],
       ["GET", "/control/startup"],
-      ["GET", "/control/testing"],
       ["GET", "/api/library/stats"]
     ] as const) {
       expect([path, server.requests(method, path).length > 0]).toEqual([path, true]);
@@ -1809,33 +1794,6 @@ describe("admin settings", () => {
   });
 });
 
-describe("admin testing suite", () => {
-  it("disables the scenarios until testing mode is on, and applies them with it", async () => {
-    const server = await mountAdmin();
-    await openAdmin();
-
-    const scenario = document.querySelector<HTMLInputElement>('#admin-testing-scenarios input[data-flag="forceSseDisconnect"]')!;
-    expect([scenario.disabled, scenario.closest("label")?.title]).toEqual([true, "Turn on Testing mode first."]);
-    await click(byId("admin-testing-mode"));
-    expect(scenario.disabled).toBe(false);
-    await click(scenario);
-    await click(byId("admin-testing-apply"));
-    expect(server.requests("POST", "/control/testing/update").map((call) => call.body)).toEqual([
-      { testingModeEnabled: true, forceApiVersionMismatch: false, forceCapabilityMismatch: false, forceApiUnavailable: false, forceMediaMissing: false, forceSseDisconnect: true }
-    ]);
-    await waitFor(() => expect(popupsShown()).toContain("Testing state applied."));
-
-    // Testing mode off sends only that, which the server takes as clearing the scenarios.
-    await click(byId("admin-testing-mode"));
-    await click(byId("admin-testing-apply"));
-    expect(server.requests("POST", "/control/testing/update")[1]!.body).toEqual({ testingModeEnabled: false });
-
-    await click(byId("admin-testing-reset"));
-    expect(server.requests("POST", "/control/testing/reset")).toHaveLength(1);
-    await waitFor(() => expect(popupsShown()).toContain("Scenario flags reset."));
-  });
-});
-
 describe("admin activity", () => {
   it.each([
     [false, "\\d\\d:\\d\\d"],
@@ -2443,12 +2401,12 @@ describe("admin and Auto-Pause", () => {
 describe("admin Edit Layout", () => {
   const LAYOUT_KEY = "rr_device.admin.layout";
   /**
-   * Each card's height as measured, each list card's with its list at its least: the Testing suite's 190 px, which rounds
-   * up to 10 steps, 200 px, and Sources' 220 px, 11 steps.
+   * Each card's height as measured, each list card's with its list at its least: Sources' 210 px, which rounds up to 11
+   * steps, 220 px, and Backups' 420 px, 21 steps.
    */
-  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, sources: 220, duplicates: 240, testing: 190 };
+  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, sources: 210, duplicates: 240 };
   /** The cards in their default order. */
-  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "sources", "duplicates", "testing"];
+  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "sources", "duplicates"];
   // One column of 380 px for each card, with 12 px gaps, so the default layout gives each card a column of its own.
   const WIDTH = DEFAULT_ORDER.length * 380 + (DEFAULT_ORDER.length - 1) * 12;
   const LEFTS = DEFAULT_ORDER.map((_, i) => i * 392);
@@ -2523,7 +2481,7 @@ describe("admin Edit Layout", () => {
     await edit();
     expect([byId("admin-edit-layout").textContent, byId("admin-edit-layout").title]).toEqual(["check", "Done"]);
     expect(document.getElementById("admin-edit-strip")).not.toBeNull();
-    expect(card("testing").querySelector(".resize-handle")).not.toBeNull();
+    expect(card("backups").querySelector(".resize-handle")).not.toBeNull();
     expect(card("sources").querySelector(".resize-handle")).not.toBeNull();
     // Only list cards resize.
     expect(card("server").querySelector(".resize-handle")).toBeNull();
@@ -2545,9 +2503,9 @@ describe("admin Edit Layout", () => {
     await edit();
 
     expect(DEFAULT_ORDER.map(spotOf)).toEqual(LEFTS.map((left) => [left, 0]));
-    // Each list card's default height, more than its least: Sources' 25 steps and the Testing suite's 17.
+    // Each list card's default height, more than its least: Backups' 31 steps and Sources' 25.
+    expect(card("backups").style.height).toBe("620px");
     expect(card("sources").style.height).toBe("500px");
-    expect(card("testing").style.height).toBe("340px");
     expect(saved()).toBeNull();
   });
 
@@ -2566,7 +2524,7 @@ describe("admin Edit Layout", () => {
     await release(500, 401);
 
     // The emptied column goes on the drop.
-    expect(saved()).toEqual({ columns: [["web", "server"], ...DEFAULT_COLUMNS.slice(2)], heights: { backups: 31, sources: 25, testing: 17 } });
+    expect(saved()).toEqual({ columns: [["web", "server"], ...DEFAULT_COLUMNS.slice(2)], heights: { backups: 31, sources: 25 } });
     expect(spotOf("web")).toEqual([LEFTS[0], 0]);
     expect(spotOf("server")).toEqual([LEFTS[0], 532]);
     expect(spotOf("control")).toEqual([LEFTS[1], 0]);
@@ -2575,28 +2533,28 @@ describe("admin Edit Layout", () => {
 
   it("makes a new column where a card is dropped between two columns, or past the last", async () => {
     // Four columns, so the fifth slot is free.
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "duplicates"], ["testing"]], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server"], ["web"], ["control", "refresh", "transfer", "backups", "sources"], ["duplicates"]], heights: { sources: 25 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
 
     // Near Server's right side, inside its column, is between the first two columns.
-    await press(card("testing"), 1200, 100);
+    await press(card("duplicates"), 1200, 100);
     await moveTo(360, 100);
     await moveTo(360, 101);
     expect(document.querySelector(".drop-spot")!.classList.contains("is-bar")).toBe(true);
     await release(360, 101);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["testing"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "duplicates"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources"]]);
 
     await press(card("server"), 100, 100);
     await moveTo(1700, 50);
     await moveTo(1700, 51);
     await release(1700, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["testing"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "duplicates"], ["server"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources"], ["server"]]);
   });
 
   it("closes up the dragged card's own column behind it while it is dragged", async () => {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
@@ -2610,7 +2568,7 @@ describe("admin Edit Layout", () => {
   });
 
   it("moves a card within its column", async () => {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25, testing: 17 } }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ columns: [["server", "web"], ...DEFAULT_COLUMNS.slice(2)], heights: { sources: 25 } }));
     await mountAdmin();
     await openForLayout();
     await edit();
@@ -2661,18 +2619,18 @@ describe("admin Edit Layout", () => {
     await edit();
 
     // 107 px is five steps and a bit, which rounds to five.
-    const handle = card("testing").querySelector(".resize-handle")!;
-    await press(handle, 1300, 335);
-    await moveTo(1300, 442);
-    await release(1300, 442);
-    expect(card("testing").style.height).toBe("440px");
-    expect(saved()).toEqual({ columns: DEFAULT_COLUMNS, heights: { backups: 31, sources: 25, testing: 22 } });
+    const handle = card("sources").querySelector(".resize-handle")!;
+    await press(handle, 2400, 495);
+    await moveTo(2400, 602);
+    await release(2400, 602);
+    expect(card("sources").style.height).toBe("600px");
+    expect(saved()).toEqual({ columns: DEFAULT_COLUMNS, heights: { backups: 31, sources: 30 } });
 
-    await press(card("testing").querySelector(".resize-handle")!, 1300, 435);
-    await moveTo(1300, -200);
-    await release(1300, -200);
-    expect(card("testing").style.height).toBe("200px");
-    expect((saved() as { heights: Record<string, number> }).heights).toEqual({ backups: 31, sources: 25, testing: 10 });
+    await press(card("sources").querySelector(".resize-handle")!, 2400, 595);
+    await moveTo(2400, -200);
+    await release(2400, -200);
+    expect(card("sources").style.height).toBe("220px");
+    expect((saved() as { heights: Record<string, number> }).heights).toEqual({ backups: 31, sources: 11 });
   });
 
   it("asks before Reset Layout, which is disabled while the layout is the default, and goes back to the default", async () => {

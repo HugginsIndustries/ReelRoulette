@@ -252,57 +252,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/control/testing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get current operator testing mode and fault flags */
-        get: operations["getControlTestingState"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/control/testing/update": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Update testing mode and operator fault simulation flags */
-        post: operations["postControlTestingUpdate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/control/testing/reset": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reset all testing scenario flags while preserving testing mode state */
-        post: operations["postControlTestingReset"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/control/pair": {
         parameters: {
             query?: never;
@@ -1876,7 +1825,6 @@ export interface components {
             connectedClients: components["schemas"]["ConnectedClientsSnapshot"];
             incomingApiEvents?: components["schemas"]["ApiEventTelemetryEntry"][];
             outgoingApiEvents?: components["schemas"]["ApiEventTelemetryEntry"][];
-            testing?: components["schemas"]["OperatorTestingStateSnapshot"];
             /**
              * @description Whether the server has a library. `newer`: a newer version of ReelRoulette saved the catalog, and it was left unchanged. `damaged`: the catalog is not a database, is corrupt, or has another schema, and was moved aside, or a catalog moved aside earlier is still there. `missing`: there is no catalog, but catalog backups exist. `unreadable`: a catalog file could not be opened or read at the moment, for example because another program has it locked, and it was left unchanged. Without a library, library routes answer 503. `isHealthy` does not change with it.
              * @enum {string}
@@ -1912,29 +1860,6 @@ export interface components {
             lines: string[];
             /** @description The `from` filter written as the lines' timestamps are, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client can drop the lines it already holds from before it by comparing their text; null without `from`. */
             fromTimestamp?: string | null;
-        };
-        OperatorTestingStateSnapshot: {
-            testingModeEnabled: boolean;
-            forceApiVersionMismatch: boolean;
-            forceCapabilityMismatch: boolean;
-            forceApiUnavailable: boolean;
-            forceMediaMissing: boolean;
-            forceSseDisconnect: boolean;
-            /** Format: date-time */
-            lastUpdatedUtc: string;
-        };
-        OperatorTestingUpdateRequest: {
-            testingModeEnabled?: boolean | null;
-            forceApiVersionMismatch?: boolean | null;
-            forceCapabilityMismatch?: boolean | null;
-            forceApiUnavailable?: boolean | null;
-            forceMediaMissing?: boolean | null;
-            forceSseDisconnect?: boolean | null;
-        };
-        OperatorTestingActionResponse: {
-            accepted: boolean;
-            message: string;
-            state: components["schemas"]["OperatorTestingStateSnapshot"];
         };
         /**
          * @description A library filter, as clients send it and presets store it. Browse, its counts, and random picks apply
@@ -4142,133 +4067,6 @@ export interface operations {
             };
         };
     };
-    getControlTestingState: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Operator testing state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperatorTestingStateSnapshot"];
-                };
-            };
-            /** @description Unauthorized when a non-local request has no control session or control token */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden when the request is from another device and remote connections are off */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    postControlTestingUpdate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OperatorTestingUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Testing state update result */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperatorTestingActionResponse"];
-                };
-            };
-            /** @description Unauthorized when a non-local request has no control session or control token */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden when the request is from another device and remote connections are off */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Testing mode is required before enabling fault simulation flags */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    postControlTestingReset: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Testing reset result */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperatorTestingActionResponse"];
-                };
-            };
-            /** @description Unauthorized when a non-local request has no control session or control token */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden when the request is from another device and remote connections are off */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     postControlPair: {
         parameters: {
             query?: never;
@@ -6066,7 +5864,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Unknown item id (code play_item_not_found), including an item a refresh removed before its play was counted, or media missing on disk / testing simulation (code play_media_missing). */
+            /** @description Unknown item id (code play_item_not_found), including an item a refresh removed before its play was counted, or media missing on disk (code play_media_missing). */
             404: {
                 headers: {
                     [name: string]: unknown;

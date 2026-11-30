@@ -155,10 +155,9 @@ Control-plane endpoints under `/control/*` provide:
 
 - runtime status and settings operations,
 - pairing and lifecycle operations,
-- testing mode and fault simulation controls,
 - server log retrieval for diagnostics.
 
-- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, settings, and testing, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, the source routes and `POST /api/refresh/start` for its Sources card, the refresh status and settings and `POST /api/playback/clear-stats` for Library refresh, the backup settings for Backups, and the duplicate scan and apply for Duplicates, and also owns no domain logic.
+- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, and settings, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, the source routes and `POST /api/refresh/start` for its Sources card, the refresh status and settings and `POST /api/playback/clear-stats` for Library refresh, the backup settings for Backups, and the duplicate scan and apply for Duplicates, and also owns no domain logic.
   - It opens behind `GET /control/access`, asking for the control token from another machine, and reads the server's status while it shows.
 - The server's built-in recovery page, `/recovery`, restarts and stops the server, shows the newest lines of `last.log`, and applies updates through the same control routes when the WebUI's files are missing or broken, and also owns no domain logic.
   - It loads none of the WebUI's files: the server builds the WebUI's stylesheet and the logo into it.
@@ -190,7 +189,7 @@ Control-plane endpoints under `/control/*` provide:
 
 - Server runtime logging is centralized for operational diagnostics.
 - Clients can relay structured logs to server ingestion endpoints.
-- Connected-client/session diagnostics and testing controls are exposed through control-plane APIs.
+- Connected-client/session diagnostics are exposed through control-plane APIs.
 
 ## Packaging and Delivery
 

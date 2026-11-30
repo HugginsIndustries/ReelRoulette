@@ -58,7 +58,6 @@ Runtime notes:
   - `/control/restart`
   - `/control/stop`
   - `/control/logs/server`
-  - `/control/testing`
 
 ## Verification Workflow
 

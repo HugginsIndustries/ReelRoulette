@@ -349,7 +349,6 @@ public sealed class LibraryPlaybackService
 
     public bool TryPlayItem(
         string itemId,
-        bool forceMediaMissing,
         out PlaybackItemResponse? response,
         out int statusCode,
         out string? error,
@@ -386,8 +385,7 @@ public sealed class LibraryPlaybackService
             return false;
         }
 
-        Exception? readError = null;
-        var fileState = forceMediaMissing ? MediaFileState.Missing : MediaFileProbe.Probe(match.FullPath, out readError);
+        var fileState = MediaFileProbe.Probe(match.FullPath, out var readError);
         if (fileState == MediaFileState.Missing)
         {
             statusCode = StatusCodes.Status404NotFound;

@@ -359,19 +359,3 @@ export function sharedTokenProblem(value: string, tokenRequired: boolean): Field
 export function controlTokenProblem(value: string): FieldProblem | null {
   return value.trim() ? null : EMPTY_FIELD;
 }
-
-// ---- Testing suite ----
-
-export type TestingFlag = "forceApiVersionMismatch" | "forceCapabilityMismatch" | "forceApiUnavailable" | "forceMediaMissing" | "forceSseDisconnect";
-
-/** The fault scenarios, in the order the card lists them. */
-export const TESTING_SCENARIOS: ReadonlyArray<{ flag: TestingFlag; label: string }> = [
-  { flag: "forceApiVersionMismatch", label: "API version mismatch" },
-  { flag: "forceCapabilityMismatch", label: "Capability mismatch" },
-  { flag: "forceApiUnavailable", label: "API unavailable" },
-  { flag: "forceMediaMissing", label: "Missing media" },
-  { flag: "forceSseDisconnect", label: "SSE disconnect" }
-];
-
-/** A scenario's reason it can't be set while testing mode is off, which the server needs first. */
-export const TESTING_MODE_FIRST = "Turn on Testing mode first.";

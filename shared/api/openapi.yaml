@@ -463,90 +463,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /control/testing:
-    get:
-      summary: Get current operator testing mode and fault flags
-      operationId: getControlTestingState
-      responses:
-        "200":
-          description: Operator testing state
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OperatorTestingStateSnapshot"
-        "401":
-          description: Unauthorized when a non-local request has no control session or control token
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Forbidden when the request is from another device and remote connections are off
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /control/testing/update:
-    post:
-      summary: Update testing mode and operator fault simulation flags
-      operationId: postControlTestingUpdate
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/OperatorTestingUpdateRequest"
-      responses:
-        "200":
-          description: Testing state update result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OperatorTestingActionResponse"
-        "401":
-          description: Unauthorized when a non-local request has no control session or control token
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Forbidden when the request is from another device and remote connections are off
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "409":
-          description: Testing mode is required before enabling fault simulation flags
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
-  /control/testing/reset:
-    post:
-      summary: Reset all testing scenario flags while preserving testing mode state
-      operationId: postControlTestingReset
-      responses:
-        "200":
-          description: Testing reset result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OperatorTestingActionResponse"
-        "401":
-          description: Unauthorized when a non-local request has no control session or control token
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Forbidden when the request is from another device and remote connections are off
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
   /control/pair:
     post:
       summary: Pair control-plane session and issue admin cookie
@@ -2077,7 +1993,7 @@ paths:
         "404":
           description: >
             Unknown item id (code play_item_not_found), including an item a refresh removed before its play
-            was counted, or media missing on disk / testing simulation (code play_media_missing).
+            was counted, or media missing on disk (code play_media_missing).
           content:
             application/json:
               schema:
@@ -3534,8 +3450,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiEventTelemetryEntry"
-        testing:
-          $ref: "#/components/schemas/OperatorTestingStateSnapshot"
         libraryState:
           type: string
           enum:
@@ -3628,69 +3542,6 @@ components:
           description: >-
             The `from` filter written as the lines' timestamps are, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time,
             so a client can drop the lines it already holds from before it by comparing their text; null without `from`.
-
-    OperatorTestingStateSnapshot:
-      type: object
-      required:
-        - testingModeEnabled
-        - forceApiVersionMismatch
-        - forceCapabilityMismatch
-        - forceApiUnavailable
-        - forceMediaMissing
-        - forceSseDisconnect
-        - lastUpdatedUtc
-      properties:
-        testingModeEnabled:
-          type: boolean
-        forceApiVersionMismatch:
-          type: boolean
-        forceCapabilityMismatch:
-          type: boolean
-        forceApiUnavailable:
-          type: boolean
-        forceMediaMissing:
-          type: boolean
-        forceSseDisconnect:
-          type: boolean
-        lastUpdatedUtc:
-          type: string
-          format: date-time
-
-    OperatorTestingUpdateRequest:
-      type: object
-      properties:
-        testingModeEnabled:
-          type: boolean
-          nullable: true
-        forceApiVersionMismatch:
-          type: boolean
-          nullable: true
-        forceCapabilityMismatch:
-          type: boolean
-          nullable: true
-        forceApiUnavailable:
-          type: boolean
-          nullable: true
-        forceMediaMissing:
-          type: boolean
-          nullable: true
-        forceSseDisconnect:
-          type: boolean
-          nullable: true
-
-    OperatorTestingActionResponse:
-      type: object
-      required:
-        - accepted
-        - message
-        - state
-      properties:
-        accepted:
-          type: boolean
-        message:
-          type: string
-        state:
-          $ref: "#/components/schemas/OperatorTestingStateSnapshot"
 
     FilterState:
       type: object

@@ -251,6 +251,7 @@ try {
         throw "Expected /api/capabilities to return 200."
     }
 
+    # Localhost is trusted for every control route, so none of these requests sends the control token.
     $controlStatusResponse = Invoke-WebRequest -Uri "$listenUrl/control/status" -UseBasicParsing -TimeoutSec 5
     if ($controlStatusResponse.StatusCode -ne 200) {
         throw "Expected /control/status to return 200."
@@ -273,12 +274,6 @@ try {
     }
     if (-not ($controlSettingsPost.Content | ConvertFrom-Json).result.accepted) {
         throw "Expected /control/settings POST with the current control token to be accepted."
-    }
-
-    # Localhost is trusted for every control route, including the testing routes.
-    $testingReset = Invoke-WebRequest -Uri "$listenUrl/control/testing/reset" -UseBasicParsing -TimeoutSec 5 -Method Post
-    if ($testingReset.StatusCode -ne 200) {
-        throw "Expected localhost /control/testing/reset to return 200 without the control token."
     }
 
     if ($serverProcess.HasExited) {

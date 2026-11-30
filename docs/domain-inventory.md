@@ -130,7 +130,7 @@ Boundary:
 `ReelRoulette.Server` remains a thin transport/composition layer.
 
 - `src/core/ReelRoulette.Server/Hosting/ServerHostComposition.cs`
-  - endpoint wiring for API/SSE/media/control/testing/log surfaces (including `POST /api/play/{itemId}` with `record-playback`-equivalent persistence and SSE).
+  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/play/{itemId}` with `record-playback`-equivalent persistence and SSE).
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
@@ -200,17 +200,15 @@ Boundary:
   - Show in File Manager's launcher: Explorer with `/select,"<path>"` on Windows; on Linux the `org.freedesktop.FileManager1` `ShowItems` D-Bus call over a session bus connection of its own, with the file's URI escaped segment by segment, falling back to `xdg-open` on its folder; nothing through a shell. A desktop is Windows, or on Linux a set `DISPLAY` or `WAYLAND_DISPLAY`.
 - `src/core/ReelRoulette.Server/Services/ConnectedClientTracker.cs`
   - connected client/session/SSE diagnostics backing admin's Connected clients.
-- `src/core/ReelRoulette.Server/Services/OperatorTestingService.cs`
-  - testing mode and fault simulation state transitions.
 - `src/core/ReelRoulette.Server/Services/ServerLogService.cs`
   - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer and the recovery page.
 
 Includes:
 
-- control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, testing/log endpoints),
+- control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, log endpoints),
 - control-plane auth in `src/core/ReelRoulette.Server/Auth/ServerPairingAuthMiddleware.cs` (localhost trusted, as `LocalRequest` decides; every other address needs the control token), whose one check `POST /api/library/delete-files` and `POST /api/duplicates/apply` use too, and control token generation in `CoreSettingsService`,
 - startup-launch control surface (`/control/startup`),
-- admin diagnostics and manual testing controls.
+- admin diagnostics.
 
 ---
 
@@ -526,7 +524,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag, which starts after a few pixels with a mouse and after a hold with a finger, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
   - the Activity tab's Log Viewer beside Connected clients above API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
-  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, the Testing suite, Connected clients, and API events.
+  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, Connected clients, and API events.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
   - admin's library cards: Library refresh (its line, Refresh Now, the refresh settings, and Clear All Playback Stats…), Library transfer (its hint, Export Library, Import Library…, and the import line), Backups (the backup settings and the restore list, each backup's row with its label and Restore…, which its menu holds too), and Duplicates (the scan's scope, Scan, where each group starts, and its line).
@@ -1021,7 +1019,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/api/controlRequest.ts`
   - admin's JSON requests to the control routes, and the `/api` routes admin uses, web runtime, refresh, and backup settings, the refresh status and start, library stats, the sources, clearing playback stats, and the duplicate scan and apply, around the pairing prompt: a 401 throws `ControlSessionEnded`, and a refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
-  - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, refresh, backup, and testing settings, the library's totals, and the last refresh's status), reading the status every 3 seconds and the update status every 15 while it shows, reading the totals again on source changes, finished refreshes, removed items, and resyncs, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, starting a refresh, clearing every item's playback stats, and the saves, the Web access and Control cards' fields reset by their own revisions and the refresh and backup saves sending only the fields that changed.
+  - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, refresh, and backup settings, the library's totals, and the last refresh's status), reading the status every 3 seconds and the update status every 15 while it shows, reading the totals again on source changes, finished refreshes, removed items, and resyncs, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, starting a refresh, clearing every item's playback stats, and the saves, the Web access and Control cards' fields reset by their own revisions and the refresh and backup saves sending only the fields that changed.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
   - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
@@ -1029,7 +1027,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
   - the Log Viewer's service: splitting a line in today's format, held with the server's parser to `shared/fixtures/log-lines.json`, its filters and the levels and sources offered, reading the newest matching lines once for its filters, polling for newer ones while it is live and Activity shows, the lines after the newest held, dropping those held from before the time window's start, its chips, and a row's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
-  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, the values each settings field accepts through one whole-number check, and the testing scenarios.
+  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`
   - the Admin tab's columns: how many fit and where, the default columns, each card into the shortest, a saved layout merged with the cards there are, placing the columns with room for a dragged card and wrapping whole columns to new rows, where a dragged card lands, and the columns after the drop.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`

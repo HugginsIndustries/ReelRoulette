@@ -1,6 +1,5 @@
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { TestingValues } from "../admin/admin";
 import {
   clientRows,
   clientsText,
@@ -16,8 +15,6 @@ import {
   sourceName,
   sourceNameProblem,
   sourceStatsLine,
-  TESTING_MODE_FIRST,
-  TESTING_SCENARIOS,
   updateView
 } from "../admin/adminModel";
 import { noLibraryText } from "../state/lastingStates";
@@ -507,75 +504,6 @@ function EditSourceDialog(props: {
       deleteLabel="Remove"
       onDelete={() => void admin.removeSource(source).then((removed) => removed && onClose())}
     />
-  );
-}
-
-// ---- Testing suite ----
-
-const NO_SCENARIOS = Object.fromEntries(TESTING_SCENARIOS.map(({ flag }) => [flag, false])) as Omit<TestingValues, "testingModeEnabled">;
-
-/**
- * Testing mode and the fault scenarios it allows, which the server needs testing mode on for. Its list grows, so the
- * card has a height of its own, which its bottom edge resizes in Edit Layout, `resizable`.
- */
-export function TestingCard({ cardRef, resizable = false }: { cardRef: CardRef; resizable?: boolean }) {
-  const { admin } = useApp();
-  const testing = admin.data.value.testing;
-  const revision = admin.testingRevision.value;
-  const [values, setValues] = useState<TestingValues>({ testingModeEnabled: false, ...NO_SCENARIOS });
-
-  useEffect(() => {
-    if (!testing) return;
-    setValues({
-      testingModeEnabled: testing.testingModeEnabled,
-      forceApiVersionMismatch: testing.forceApiVersionMismatch,
-      forceCapabilityMismatch: testing.forceCapabilityMismatch,
-      forceApiUnavailable: testing.forceApiUnavailable,
-      forceMediaMissing: testing.forceMediaMissing,
-      forceSseDisconnect: testing.forceSseDisconnect
-    });
-  }, [revision, testing !== null]);
-
-  const scenarioReason = values.testingModeEnabled ? null : TESTING_MODE_FIRST;
-  return (
-    <section class="card is-sized" id="admin-card-testing" ref={cardRef}>
-      <h3>
-        <Icon name="bug_report" />
-        Testing suite
-      </h3>
-      <div class="choice-row">
-        <label>
-          <input
-            type="checkbox"
-            id="admin-testing-mode"
-            checked={values.testingModeEnabled}
-            onChange={(event) => {
-              const on = event.currentTarget.checked;
-              // Turning testing mode off clears the scenarios, as the server does.
-              setValues(on ? { ...values, testingModeEnabled: true } : { testingModeEnabled: false, ...NO_SCENARIOS });
-            }}
-          />
-          Testing mode
-        </label>
-      </div>
-      <div class="card-fill choice-stack themed-scrollbar" id="admin-testing-scenarios">
-        {TESTING_SCENARIOS.map(({ flag, label }) => (
-          <label key={flag} title={scenarioReason ?? undefined}>
-            <input type="checkbox" data-flag={flag} checked={values[flag]} disabled={scenarioReason !== null} onChange={(event) => setValues({ ...values, [flag]: event.currentTarget.checked })} />
-            {label}
-          </label>
-        ))}
-      </div>
-      <div class="card-row">
-        <button id="admin-testing-apply" type="button" class="btn" disabled={!testing} onClick={() => void admin.applyTesting(values)}>
-          Apply
-        </button>
-        <button id="admin-testing-reset" type="button" class="btn" disabled={!testing} onClick={() => void admin.resetTesting()}>
-          Reset
-        </button>
-      </div>
-      {resizable ? <div class="resize-handle" title="Drag to resize"></div> : null}
-    </section>
   );
 }
 

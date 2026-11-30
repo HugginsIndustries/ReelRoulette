@@ -458,7 +458,6 @@ public sealed class ReverseProxyAccessTests : IDisposable
             .AddSingleton(settings)
             .AddSingleton(new ServerSessionStore())
             .AddSingleton<ApiTelemetryService>()
-            .AddSingleton<OperatorTestingService>()
             .BuildServiceProvider();
         var app = new ApplicationBuilder(services);
         ServerHostComposition.UseRequestPipeline(app, new ServerRuntimeOptions());

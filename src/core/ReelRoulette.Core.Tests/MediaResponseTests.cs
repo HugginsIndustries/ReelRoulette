@@ -37,7 +37,7 @@ public sealed class MediaResponseTests : IDisposable
         context.Response.Body = player;
         using var stopping = new CancellationTokenSource();
 
-        var result = ServerHostComposition.ServeMedia(context, token, playback, new OperatorTestingService(), stopping.Token);
+        var result = ServerHostComposition.ServeMedia(context, token, playback, stopping.Token);
         var sending = result.ExecuteAsync(context);
         await player.WriteStarted.WaitAsync(Wait);
         Assert.False(sending.IsCompleted);
@@ -60,7 +60,7 @@ public sealed class MediaResponseTests : IDisposable
             sources: [new SeedSource("s1", _appData)],
             items: [new SeedItem("item-1", mediaPath) { SourceId = "s1", FileName = "clip.mp4" }]);
         var playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, CatalogOpen.Host(_appData));
-        Assert.True(playback.TryPlayItem("item-1", forceMediaMissing: false, out var played, out _, out _, out _));
+        Assert.True(playback.TryPlayItem("item-1", out var played, out _, out _, out _));
         var token = played!.MediaUrl["/api/media/".Length..];
 
         var (tokenStatus, tokenBody) = await Serve(token);
@@ -77,7 +77,7 @@ public sealed class MediaResponseTests : IDisposable
             };
             using var body = new MemoryStream();
             context.Response.Body = body;
-            var result = ServerHostComposition.ServeMedia(context, requested, playback, new OperatorTestingService(), CancellationToken.None);
+            var result = ServerHostComposition.ServeMedia(context, requested, playback, CancellationToken.None);
             await result.ExecuteAsync(context);
             return (context.Response.StatusCode, body.ToArray());
         }
@@ -142,7 +142,7 @@ public sealed class MediaResponseTests : IDisposable
 
             using var body = new MemoryStream();
             context.Response.Body = body;
-            var result = ServerHostComposition.ServeMedia(context, requested, playback, new OperatorTestingService(), CancellationToken.None);
+            var result = ServerHostComposition.ServeMedia(context, requested, playback, CancellationToken.None);
             await result.ExecuteAsync(context);
             return (context.Response.StatusCode, body.ToArray());
         }

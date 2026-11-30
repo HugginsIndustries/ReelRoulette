@@ -219,7 +219,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
     private VersionResponse ReadVersion(LibraryCatalogHost catalog, CoreSettingsService? settings = null)
     {
         settings ??= new CoreSettingsService(new ServerRuntimeOptions(), Path.Combine(_root, "settings"));
-        var result = ServerHostComposition.GetVersion(new DefaultHttpContext(), new ServerStateService(), new OperatorTestingService(), catalog, settings);
+        var result = ServerHostComposition.GetVersion(new DefaultHttpContext(), new ServerStateService(), catalog, settings);
         return Assert.IsType<Ok<VersionResponse>>(result).Value!;
     }
 
