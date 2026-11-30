@@ -143,7 +143,7 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 
 ## Active Milestones
 
-Last milestone completed: M12s
+Last milestone completed: M12u
 
 ### M12t - Testing Suite Overhaul
 
@@ -205,87 +205,6 @@ Last milestone completed: M12s
 #### Release checks
 
 - Manual: Every testing suite scenario shows its expected WebUI message, and resetting it leaves the WebUI connected.
-
-### M12u - Mockup Retirement
-
-- **Status**: ✅ Complete
-- **Goal**: The design mockup is gone, and new designs are described in each milestone's plan, built straight into the app, and reviewed on the user's devices, so no second copy of the app has to be kept matching it.
-
-#### Scope
-
-- Delete `docs/mockups/reelroulette/`: its pages, its README, and `build/` with `build_pages.py`, `build_font.py`, `check.mjs`, `common.css`, `common.js`, `icons.json`, and the `*.src.html` sources.
-- `AGENTS.md` replaces its mockup rules with the new way, in the bullets on the mockup's smoke check and review, on what WebUI tests leave to the mockup, on the mockup kept matching what ships, on resolving the mockup's built pages, on the port-8000 review command, and the two allowed mockup commands:
-  - A new or changed look or behavior is described in the milestone's or task's plan, built in the app, and reviewed in the user's spot check on main.
-  - In milestone work, the look and behavior choices the plan settles are recorded in the entry's Scope or Decisions, and any later difference from them, with its reason, in its Evidence.
-  - For a big new screen in a milestone, a session may make a throwaway sketch under its worktree's `artifacts/scratch/`, served on port 8000 for one review on the user's devices, never committed, and deleted once approved.
-  - The sketch has its own folder, and only that folder is served, since `artifacts/scratch/` can hold copies of the user's data.
-  - What an approved sketch settled is recorded in the milestone's entry before the sketch is deleted, so a big new screen asked for outside a milestone becomes a milestone first.
-  - Only the user opens a sketch in a browser. It holds only made-up data, and none of the user's data is put or linked in its folder, since the review server listens on the whole network and follows symlinks.
-  - The bullet that keeps manual checks to the main path names a sketch review in place of a mockup handover.
-- `CLAUDE.md`'s stop for a mockup review becomes a stop for a sketch review, and "the approved mockup" leaves the list of what settles a decision.
-- `.claude/advisor.md` drops its rule that every UI change updates the mockup, and its round planning speaks of sketch reviews, not mockup reviews.
-- In place of what the approved mockup doesn't show, `.claude/advisor.md` holds for the user anything they would see that the round's plan and the milestone's entry, with what an approved sketch settled, don't describe. That includes a new layout, a new kind of control, or a change to how something looks that a worker's plan is the first to propose, but not something that follows a pattern the app already has.
-- `.claude/skills/pre-release/SKILL.md` drops the mockup gap audit, `.claude/agents/implementer.md` drops "design-mockup decision lists", and `.claude/hooks/setup-worktree.sh`'s comment drops the mockup's smoke check.
-- `MILESTONES.md`'s Entry Format and template keep the Design bullet for a design doc only.
-- Every active and planned entry that leans on the mockup is reworded to the new way: its Design line, its "the mockup matches what shipped" Acceptance item with `check.mjs`, and any "mockup first" step. These are Testing Suite Overhaul, Admin Log Viewer, Auth Cutover for API and Admin, Account and Profile Picker, Desktop App Shell, WebUI Volume Boost, WebUI Tooltips, Animations, Animation Settings and More Surfaces, Extended Metadata, Player Zoom and Pan, WebUI Ratings on Tiles, and WebUI Grid Scrollbar Seek.
-- Extended Metadata's Mockup slice becomes a design step in its WebUI slice's plan.
-- `docs/checklists/testing-checklist.md`'s Release Specific mockup checks go: the mockup gap audit, the side-by-side check, and the Filter and Tags tabs looking as the mockup shows them, which is reworded to the app's own look.
-- Every note in the mockup, from main, is compared with the app's code and the current docs before the mockup goes. What still holds and is recorded nowhere current goes into the doc that owns it, except figures the code sets, and anything that disagrees with the app goes to the advisor.
-- The `CONTEXT.md` and `docs/domain-inventory.md` bullets that describe a look "as the mockup shows it" say it in words or drop the phrase.
-- `ISSUES.md`'s two notes that mention the mockup's checks and its `ValidatedField` drop those mentions.
-- Code comments and one test title that cite the mockup say what they mean without it: `statsModel.ts`, `styles.css`, `filterDialogModel.test.ts`, `pageHarness.ts`, `RandomizationTab.tsx`, `SettingsTab.tsx`, and `StatsTab.tsx`.
-
-#### Traps
-
-- Nothing in `src/`, `shared/`, `tools/`, `.github/`, or `npm run verify` reads or runs the mockup, so deleting it breaks no build, test, or CI step (measured before promotion).
-- The WebUI's icon font doesn't come from `build_font.py`, which reads the WebUI's font and writes only the mockup's `icons.json` (measured before promotion).
-- happy-dom stays: it is a WebUI devDependency that many WebUI tests use, not only the mockup's smoke check (measured before promotion).
-- The milestone checker's fixtures under `tools/scripts/tests/fixtures/milestones/` use a made-up `docs/mockups/widget/` Design line, and `check-milestones.ps1` doesn't check that a Design path exists (measured before promotion).
-- `tools/scripts/tests/test-scripts.ps1` edits those fixtures' mockup lines by their exact text, so it names them too and stays as it is.
-- Recovery Page and Operator Retirement, Admin Refresh, Backup, and Duplicate Review, Admin Source Management, and Admin Library Catalog Transfer have their only layout reference in the mockup, which is why this milestone follows them in the Planned Releases outline (measured before promotion).
-- The mockup-create, mockup-iterate, and advisor skills live in the user's own Claude settings, outside the repo (measured before promotion).
-
-#### Acceptance
-
-- `docs/mockups/` is gone, checked by listing `docs/`.
-- Every rule, number, and reason in the mockup's notes that still holds is in a current doc or the code, checked by comparing each note with them.
-- `git grep -i mockup` finds nothing outside `MILESTONES-COMPLETED.md`, `CHANGELOG.md`'s released sections, the milestone checker's fixtures and the `test-scripts.ps1` cases that edit them, and this entry, checked by that search.
-- `pwsh ./tools/scripts/check-milestones.ps1`, `npm run verify`, and `dotnet test ReelRoulette.sln` pass.
-
-#### Evidence
-
-- `docs/mockups/` and its 16 files are gone, and listing `docs/` shows only the docs that stay.
-- `git grep -il mockup` finds only `MILESTONES-COMPLETED.md`, `MILESTONES.md`, the milestone checker's two fixtures, and `test-scripts.ps1`, whose three cases edit those fixtures. In `MILESTONES.md` only this entry mentions it.
-- `pwsh ./tools/scripts/check-milestones.ps1 -BaseRef $(git merge-base main HEAD)` passed.
-- `npm run verify` passed 3007 tests in 112 files, and `dotnet test ReelRoulette.sln` passed 987 tests. No test's assertions changed.
-- `bash -n` passed on `setup-worktree.sh`, whose diff changes only comment lines.
-- Before the deletion, a search for the mockup's path and build scripts found nothing in `src/`, `shared/`, `tools/`, or `.github/` that reads or runs it, apart from the fixtures and the `test-scripts.ps1` cases that edit them.
-- Going by the mockup's own notes and searches for the unbuilt milestones' features, it showed two designs not built yet, and both entries cover them: the testing suite's "Expected message:" line, in Testing Suite Overhaul, and the Library's placeholder tiles, in WebUI Grid Scrollbar Seek, which now keeps their look. A text note named Admin Log Viewer's later category and component filters and raw JSON rows, which its entry covers.
-- Every note in the mockup was read from main: the README, `index.src.html` with its numbers table, and the explanatory notes on the main, admin, recovery, and validation pages. Three investigators compared the 177 numbered notes, claim by claim, with the app's code and the current docs, without using `MILESTONES-COMPLETED.md`. The findings that led to a change, and the main differences, were confirmed in the code or docs.
-- `CONTEXT.md` gained 11 rules and reasons the notes gave that still hold and were recorded nowhere current. One replaces its rule on when the player's controls hide, which left out the volume slider:
-  - the 425 px minimum width
-  - why the overlay starts below 800 px
-  - a page load playing nothing
-  - when a player control may hide
-  - why the volume slider doesn't show the volume indicator
-  - the rating shortcuts leaving the rating's popover open
-  - what a startup error ends with
-  - the Updates line's tooltip, which holds the whole line
-  - a setting's choice having no saved check
-  - where a held action moves when controls share an icon
-  - the Library's selection working as in Google Photos
-- Rules and reasons already stated in code comments, and figures the code sets, were not added. Other differences between the notes or the current docs and the app were left unchanged and sent to the advisor.
-- Each reworded entry was compared with its old text.
-- The four entries whose mockup review named devices now name them in their spot checks: Account and Profile Picker, WebUI Tooltips, Player Zoom and Pan, and WebUI Ratings on Tiles.
-- Extended Metadata's WebUI slice and Animations, whose mockup reviews named no devices, now name the desktop, the iPad, and an Android phone, and WebUI Grid Scrollbar Seek's rail adds the iPad and an Android phone if it shows on touch screens.
-- A spot check of the look replaces the removed mockup criterion for Admin Log Viewer's filters and raw JSON rows, the account and profile picker, the tooltip, Animation Settings and More Surfaces' Settings section, Extended Metadata's editing and titles, the rating on tiles, and WebUI Grid Scrollbar Seek's placeholder tiles and rail.
-- Animations is two slices, since the user chooses a resize on main after the first one merges, and removing the other is a second branch.
-- Profile Settings and Presets was read in full and doesn't rely on the mockup, so its entry is unchanged.
-- There is no changelog entry and no spot check, since nothing the app shows or does changed.
-
-#### Not included
-
-- The skills in the user's own Claude settings, outside the repo (mockup-create, mockup-iterate, and advisor), which stay as they are and hold nothing specific to this repo: other projects use the mockup format in their early stages.
 
 ### M12v - Profile Settings and Presets
 
