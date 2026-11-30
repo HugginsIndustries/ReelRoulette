@@ -11,7 +11,7 @@ import type { components } from "../types/openapi.generated";
 
 export type LibraryStats = components["schemas"]["LibraryStatsResponse"];
 
-/** One line of the current file's stats: its label and its value. */
+/** One line of a file's stats: its label and its value. */
 export interface StatsRow {
   label: string;
   value: string;
@@ -23,7 +23,7 @@ export interface StatsCard {
   value: string;
 }
 
-/** What the Stats tab shows of the playing file. */
+/** What the Stats tab shows of a file, the playing one or the selected one. */
 export interface StatsFileView {
   itemId: string;
   name: string;
@@ -43,6 +43,8 @@ export type StatsLibraryView = { kind: "cards"; cards: StatsCard[] } | { kind: "
 export interface StatsView {
   /** The playing file, or null while nothing plays. */
   file: StatsFileView | null;
+  /** The file Show stats in the library's menus last showed, or null for none. */
+  selected: StatsFileView | null;
   library: StatsLibraryView;
 }
 
@@ -116,16 +118,15 @@ export function adjustmentText(adjustment: NormalizationAdjustment, enhanced: bo
 }
 
 /**
- * The current file's rows: plays, the time before this play, when the file was added and created, favorite, and
- * blacklisted, then for a video its duration and audio, with the adjustment normalization applies to it. The three
- * times say how long ago, or with `exactTimes` the time itself. The rating comes before them and the tags after, in the
- * tab.
+ * A file's rows: plays, when it was last played, added, and created, favorite, and blacklisted, then for a video its
+ * duration and audio, with the adjustment normalization applies to it, left out while null. The three times say how
+ * long ago, or with `exactTimes` the time itself. The rating comes before them and the tags after, in the tab.
  */
 export function fileRows(
   item: LibraryProjectionItem,
   lastPlayedUtcMs: number | null,
   nowMs: number,
-  adjustment: string,
+  adjustment: string | null,
   exactTimes: boolean
 ): StatsRow[] {
   const time = (utcMs: number | null, none: string) => {
@@ -147,7 +148,7 @@ export function fileRows(
       { label: "Duration", value: item.durationSeconds === null ? "Unknown" : formatPlaybackTime(item.durationSeconds) },
       { label: "Has audio", value: hasAudioText(item.hasAudio) },
       { label: "Loudness", value: loudnessText(item) },
-      { label: "Adjustment", value: adjustment },
+      ...(adjustment === null ? [] : [{ label: "Adjustment", value: adjustment }]),
       { label: "True peak", value: truePeakText(item) }
     );
   }

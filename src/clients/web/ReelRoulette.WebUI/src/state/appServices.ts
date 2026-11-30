@@ -116,7 +116,7 @@ export interface AppServices {
   copyText: CopyText;
   /** A file's Copy name, Copy path, and Show in File Manager menu items, as the library's menus and duplicate review use them. */
   fileLocation: FileLocation;
-  /** The menus on the playing item: the player's picture's, the header's now-playing name's, and the Stats tab's. */
+  /** The menus on the playing item, such as the player's picture's, which close when another item plays. */
   playingMenus: PlayingItemMenus;
   /** The menus on tags: the Tags tab's tags' and categories', and the Stats tab's tags'. */
   tagMenus: TagMenus;
@@ -254,8 +254,9 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     device,
     tagCatalog,
     contextMenu,
-    // The tag editor, created after the library, which it reads, takes Edit tags… from the library's menus.
-    editTags: (target) => tagEditor.editTags(target)
+    // The tag editor and the Stats tab, created after the library, take Edit tags… and Show stats from its menus.
+    editTags: (target) => tagEditor.editTags(target),
+    showStats: (item) => statsTab.select(item)
   });
   const filterDialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs, notifications, tagCatalog, sources });
   const tagEditor = createTagEditor({

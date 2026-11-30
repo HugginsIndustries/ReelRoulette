@@ -13,27 +13,41 @@ import type { ServerConnection } from "../state/serverConnection";
 import type { TagCatalog } from "../tags/tagCatalog";
 import { createCoalescedRefresh } from "./coalescedRefresh";
 import { createLastPlayedBeforePlay } from "./lastPlayed";
-import { adjustmentText, fileRows, libraryCards, orderTags, type LibraryStats, type StatsLibraryView, type StatsView } from "./statsModel";
+import {
+  adjustmentText,
+  fileRows,
+  libraryCards,
+  orderTags,
+  type LibraryStats,
+  type StatsFileView,
+  type StatsLibraryView,
+  type StatsView
+} from "./statsModel";
 
 /**
- * The panel's Stats tab: the playing file's stats and the library's. It loads only while it shows: showing it loads
- * once, and while it shows, a new playing item and the server's events load again, a burst of them once. A failed load
- * keeps what the tab showed; with nothing loaded yet, the Library section says why. Nothing loads while the server
- * fails the compatibility check, runs without a library, or asks for pairing, nor once the connection stops, as when
- * the page closes, not even a load that was waiting. Under the file's name and path, its rating shows and is set once
- * its stats load. Show exact times, which this device remembers, shows the file's times themselves in place of how long
- * ago they were.
+ * The panel's Stats tab: the playing file's stats, those of the selected file, which Show stats in the library's menus
+ * chose, and the library's. It loads only while it shows: showing it loads once, and while it shows, a new playing
+ * item, a new selected file, and the server's events load again, a burst of them once. A failed load keeps what the tab
+ * showed; with nothing loaded yet, the Library section says why. Nothing loads while the server fails the compatibility
+ * check, runs without a library, or asks for pairing, nor once the connection stops, as when the page closes, not even
+ * a load that was waiting. Under a file's name and path, its rating shows and is set once its stats load. The selected
+ * file stays until another is selected, the profile is switched, or a load finds it has left the library. Show exact
+ * times, which this device remembers, shows both files' times themselves in place of how long ago they were.
  */
 export interface StatsTab {
   readonly view: ReadonlySignal<StatsView>;
   /** Show exact times is on, off until this device turns it on. */
   readonly exactTimes: ReadonlySignal<boolean>;
+  /** Counts the requests to scroll to the selected file: each one new, so selecting it again scrolls to it again. */
+  readonly selectedRequest: ReadonlySignal<number>;
   /** The tab shows: it loads. */
   open(): void;
   /** The tab hides: nothing loads until it shows again. */
   close(): void;
-  /** Sets the rating of the file the tab shows, or clears it with null. */
-  setRating(rating: number | null): void;
+  /** Makes `item` the selected file and scrolls to it, once the tab shows. */
+  select(item: LibraryProjectionItem): void;
+  /** Sets the rating of a file the tab shows, or clears it with null. */
+  setRating(file: StatsFileView, rating: number | null): void;
   /** Turns Show exact times on or off, which this device remembers. */
   toggleExactTimes(): void;
 }
@@ -71,6 +85,9 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
   const isOpen = signal(false);
   const stats = signal<LibraryStats | null>(null);
   const loadedItem = signal<LoadedItem | null>(null);
+  /** The selected file as Show stats gave it, then as each load reads it, or null for none. */
+  const selected = signal<LibraryProjectionItem | null>(null);
+  const selectedRequest = signal(0);
   /** Why the last load failed, while the library has never loaded. */
   const failure = signal<string | null>(null);
   const exactTimes = signal(device.read(EXACT_TIMES_KEY, false, isBoolean));
@@ -79,6 +96,23 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
   const lastPlayedChanged = signal(0);
   /** The connection has stopped, as when the page closes, so nothing loads. */
   let stopped = false;
+
+  /** A file's stats as its section shows them, from `item`, or none of them while it is null. */
+  function fileStats(
+    item: LibraryProjectionItem | null,
+    lastPlayedFor: (itemLastPlayedUtcMs: number | null) => number | null,
+    adjustment: string | null
+  ): Pick<StatsFileView, "rows" | "rating" | "tags"> {
+    if (!item) {
+      return { rows: null, rating: null, tags: [] };
+    }
+    return {
+      rows: fileRows(item, lastPlayedFor(item.lastPlayedUtcMs), Date.now(), adjustment, exactTimes.value),
+      rating: ratings.shown(item.id, item.rating),
+      // The item's read isn't scoped to the profile, so the tags it hides are left out here.
+      tags: orderTags(item.tags, tagCatalog.catalog.value, store.profileHidden.value)
+    };
+  }
 
   const view = computed<StatsView>(() => {
     const playing = store.current.value;
@@ -94,20 +128,17 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
         itemId: playing.itemId,
         name: playingFileName(playing),
         path: playing.id,
-        rows: item
-          ? fileRows(
-              item,
-              lastPlayed.shownFor(item.lastPlayedUtcMs),
-              Date.now(),
-              adjustmentText(normalization.adjustment.value, enhanced.value),
-              exactTimes.value
-            )
-          : null,
-        rating: item ? ratings.shown(playing.itemId, item.rating) : null,
-        // The item's read isn't scoped to the profile, so the tags it hides are left out here.
-        tags: item ? orderTags(item.tags, tagCatalog.catalog.value, store.profileHidden.value) : []
+        ...fileStats(item, lastPlayed.shownFor, adjustmentText(normalization.adjustment.value, enhanced.value))
       };
     }
+    const chosen = selected.value;
+    const selectedFile = chosen && {
+      itemId: chosen.id,
+      name: chosen.fileName,
+      path: chosen.fullPath ?? "",
+      // Its own latest play, and no adjustment, which is the playing file's.
+      ...fileStats(unavailable ? null : chosen, (utcMs) => utcMs, null)
+    };
     let library: StatsLibraryView = { kind: "none" };
     const loadedStats = stats.value;
     if (store.pairingRequired.value) {
@@ -119,16 +150,17 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     } else if (failure.value !== null) {
       library = { kind: "message", text: failure.value };
     }
-    return { file, library };
+    return { file, selected: selectedFile, library };
   });
 
   /**
-   * The playing item's read, or null once the item has left the catalog, as a refresh drops a file gone from disk and
-   * a duplicate's delete its file, so the file shows only its name and path and the library still loads.
+   * An item's read, or null once the item has left the catalog, as a refresh drops a file gone from disk and a
+   * duplicate's delete its file, so the library still loads: the playing file shows only its name and path, and the
+   * selected file none.
    */
-  async function readItem(itemId: string): Promise<unknown> {
+  async function readItem(itemId: string): Promise<LibraryProjectionItem | null> {
     try {
-      return await api.postJson("/api/library/item", { id: itemId });
+      return parseLibraryItem(await api.postJson("/api/library/item", { id: itemId }));
     } catch (error) {
       if (error instanceof HttpStatusError && error.status === 404) {
         return null;
@@ -142,16 +174,22 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
       return;
     }
     const itemId = store.current.peek()?.itemId || null;
+    const chosen = selected.peek();
     try {
-      const [loadedStats, rawItem] = await Promise.all([
+      const [loadedStats, item, chosenItem] = await Promise.all([
         api.getJson(statsPath(store.activeProfileId.peek())) as Promise<LibraryStats>,
-        itemId ? readItem(itemId) : Promise.resolve(null),
+        itemId ? readItem(itemId) : null,
+        chosen ? readItem(chosen.id) : null,
         // The tags show by name without the catalog, so a catalog that fails to load doesn't fail the tab.
         tagCatalog.ensureLoaded().catch(() => {})
       ]);
       batch(() => {
         stats.value = loadedStats;
-        loadedItem.value = itemId ? { itemId, item: parseLibraryItem(rawItem) } : null;
+        loadedItem.value = itemId ? { itemId, item } : null;
+        // A file selected, or a profile switched, since the load started keeps its own.
+        if (selected.peek() === chosen) {
+          selected.value = chosenItem;
+        }
         failure.value = null;
       });
     } catch (error) {
@@ -182,9 +220,13 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     lastPlayedChanged.value += 1;
     request();
   });
-  // An item in a source the active profile hides changes neither its totals nor, unless it plays, the current file.
+  // An item in a source the active profile hides changes neither its totals nor, unless it plays or is selected, a file
+  // the tab shows.
   const affects = (item: { itemId?: string | null; sourceId?: string | null } | null | undefined) =>
-    !!item && (showsSource(store.profileSourceIds.peek(), item.sourceId) || item.itemId === store.current.peek()?.itemId);
+    !!item &&
+    (showsSource(store.profileSourceIds.peek(), item.sourceId) ||
+      item.itemId === store.current.peek()?.itemId ||
+      item.itemId === selected.peek()?.id);
   const requestFor = (payload: { itemId?: string | null; sourceId?: string | null } | null | undefined) => {
     if (affects(payload)) request();
   };
@@ -197,9 +239,12 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
   connection.on("bulkItemRatingChanged", requestForAny);
   connection.on("itemsRemoved", request);
   // The library totals count only enabled sources, and of those only the active profile's, so a change to what the
-  // profile shows loads them again; the file's tags follow what it hides without a load.
+  // profile shows loads them again; the files' tags follow what it hides without a load.
   connection.on("sourceStateChanged", request);
-  store.on("profileSwitched", request);
+  store.on("profileSwitched", () => {
+    selected.value = null;
+    request();
+  });
   store.on("profileViewChanged", request);
   connection.on("itemTagsChanged", request);
   connection.on("tagCatalogChanged", request);
@@ -219,6 +264,7 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
   return {
     view,
     exactTimes,
+    selectedRequest,
     open() {
       isOpen.value = true;
       request();
@@ -226,11 +272,15 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     close() {
       isOpen.value = false;
     },
-    setRating(rating) {
-      const file = view.peek().file;
-      if (file?.rows) {
-        ratings.set({ itemId: file.itemId, fileName: file.name, shown: file.rating }, rating, { byKey: false });
-      }
+    async select(item) {
+      selected.value = item;
+      selectedRequest.value += 1;
+      // The load can add the current file's stats above it, so the tab scrolls to it again once it lands.
+      await refresh.request();
+      selectedRequest.value += 1;
+    },
+    setRating(file, rating) {
+      ratings.set({ itemId: file.itemId, fileName: file.name, shown: file.rating }, rating, { byKey: false });
     },
     toggleExactTimes() {
       exactTimes.value = !exactTimes.peek();

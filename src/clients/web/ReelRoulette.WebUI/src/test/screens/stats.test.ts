@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { refreshStatus } from "../refreshStatus";
 import {
   CLEAR_EDGE_X,
   COMPATIBLE_VERSION,
@@ -29,6 +30,7 @@ import {
   resetPage,
   stubClipboard,
   stubExecCommand,
+  stubLayoutSize,
   rightClick,
   settle,
   STARS_LEFT,
@@ -76,6 +78,14 @@ const OTHER_VIDEO = {
   itemId: "item-other",
   displayName: "beach day.mp4",
   mediaUrl: "/api/media/item-other?token=t"
+};
+
+const THIRD_VIDEO = {
+  ...VIDEO,
+  id: "C:\\media\\forest.mp4",
+  itemId: "item-third",
+  displayName: "forest.mp4",
+  mediaUrl: "/api/media/item-third?token=t"
 };
 
 const STATS = {
@@ -159,6 +169,7 @@ async function mountStats(
     const row = items.get(String(call.body?.id));
     return row ? json(row) : status(404);
   });
+  server.on("POST", "/api/library/query", () => json({ items: [...items.values()], totalCount: items.size, searchBaselineCount: items.size }));
   server.on("POST", "/api/tag-editor/model", () => json(CATALOG));
   server.on("GET", "/api/sources", () => json([]));
   options.setup?.(server);
@@ -191,12 +202,12 @@ function statsBody(): HTMLElement {
   return document.getElementById("stats-body")!;
 }
 
-function section(heading: "Current file" | "Library"): HTMLElement {
+function section(heading: "Current file" | "Selected file" | "Library"): HTMLElement {
   return [...statsBody().querySelectorAll<HTMLElement>(".stats-section")].find((part) => part.querySelector("h3")?.textContent === heading)!;
 }
 
-function rows(): Record<string, string> {
-  return Object.fromEntries([...statsBody().querySelectorAll("dt")].map((dt) => [dt.textContent ?? "", dt.nextElementSibling?.textContent ?? ""]));
+function rows(part = statsBody()): Record<string, string> {
+  return Object.fromEntries([...part.querySelectorAll("dt")].map((dt) => [dt.textContent ?? "", dt.nextElementSibling?.textContent ?? ""]));
 }
 
 function cards(): Array<[string, string]> {
@@ -206,8 +217,15 @@ function cards(): Array<[string, string]> {
   ]);
 }
 
-function tagChips(): string[] {
-  return [...statsBody().querySelectorAll(".stats-tag")].map((chip) => chip.textContent ?? "");
+function tagChips(part = statsBody()): string[] {
+  return [...part.querySelectorAll(".stats-tag")].map((chip) => chip.textContent ?? "");
+}
+
+/** Switches to the profile with `name` in the header's picker. */
+async function chooseProfile(name: string): Promise<void> {
+  fireEvent.click(document.getElementById("profile-btn")!);
+  await settle();
+  fireEvent.click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
 }
 
 function emit(page: MountedPage, eventType: string, payload: unknown): void {
@@ -496,9 +514,7 @@ describe("Stats tab", () => {
     await openStatsTab();
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
 
-    fireEvent.click(document.getElementById("profile-btn")!);
-    await settle();
-    fireEvent.click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Travel"))!);
+    await chooseProfile("Travel");
     await waitFor(() => expect(tagChips()).toEqual(["Bob", "Loose"]));
 
     emit(page, "profilesChanged", { ...profileList([MAIN_PROFILE, { ...travel, hiddenCategoryIds: [] }]), clientId: "another-client" });
@@ -738,14 +754,14 @@ async function openOnFile(options: { fileManager: boolean; setup?: (server: Fake
   return page;
 }
 
-/** The Current file section's file name, which has a menu. */
-function fileName(): HTMLElement {
-  return statsBody().querySelector<HTMLElement>(".stats-file-name")!;
+/** The file name in `part`, the Current file section's unless given, which has a menu. */
+function fileName(part = statsBody()): HTMLElement {
+  return part.querySelector<HTMLElement>(".stats-file-name")!;
 }
 
-/** The Current file section's path, which has a menu. */
-function filePath(): HTMLElement {
-  return statsBody().querySelector<HTMLElement>(".stats-path")!;
+/** The path in `part`, the Current file section's unless given, which has a menu. */
+function filePath(part = statsBody()): HTMLElement {
+  return part.querySelector<HTMLElement>(".stats-path")!;
 }
 
 /** Right-clicks `element` and answers the menu that opens on it. */
@@ -942,9 +958,9 @@ describe("Stats tab's file menus", () => {
   });
 });
 
-/** The Current file section's stars, or null while they don't show. */
-function ratingStars(): HTMLElement | null {
-  return statsBody().querySelector<HTMLElement>(".rating");
+/** The stars in `part`, the Current file section's unless given, or null while they don't show. */
+function ratingStars(part = statsBody()): HTMLElement | null {
+  return part.querySelector<HTMLElement>(".rating");
 }
 
 /**
@@ -1310,5 +1326,207 @@ describe("Stats tab's rating", () => {
 
     expect(currentStyle(ratingStars()!).touchAction).toBe("none");
     expect(currentStyle(ratingStars()!.closest(".stats-rating")!).touchAction).not.toBe("none");
+  });
+});
+
+describe("Stats tab's selected file", () => {
+  beforeEach(() => {
+    resetPage();
+    stubLayoutSize();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const NOTHING_SELECTED = "Selected fileNothing is selected.";
+  const current = () => section("Current file");
+  const selected = () => section("Selected file");
+  const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`)!;
+
+  async function openLibraryTab(): Promise<void> {
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    await waitFor(() => expect(tile(VIDEO)).not.toBeNull());
+  }
+
+  /** Picks Show stats in the menu of the file's tile. */
+  async function showStats(file: typeof VIDEO): Promise<void> {
+    await openLibraryTab();
+    await pickOn(tile(file), "Show stats");
+  }
+
+  /** Plays the video, rated 2 stars, and shows the stats of the other video, played 7 times and in another source. */
+  async function mountSelected(setup?: (server: FakeServer) => void): Promise<StatsPage> {
+    const stats = await mountStats({
+      items: [itemRow(VIDEO, { rating: 2 }), itemRow(OTHER_VIDEO, { playCount: 7, sourceId: "s2" }), itemRow(THIRD_VIDEO)],
+      picks: [{ ...VIDEO, rating: 2 }, THIRD_VIDEO],
+      setup
+    });
+    await showStats(OTHER_VIDEO);
+    await waitFor(() => expect([rows(current()).Plays, rows(selected()).Plays]).toEqual(["1", "7"]));
+    return stats;
+  }
+
+  it("shows a tile's file from Show stats at once and scrolls to it, again once Current file's stats load above it", async () => {
+    const scrolls = vi.spyOn(Element.prototype, "scrollIntoView");
+    const scrolled = () => scrolls.mock.contexts.filter((element) => element === selected()).length;
+    try {
+      await mountStats({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })] });
+      expect(selected().textContent).toBe(NOTHING_SELECTED);
+
+      await showStats(OTHER_VIDEO);
+      expect(document.getElementById("panel-page-stats")!.hidden).toBe(false);
+      expect([fileName(selected()).textContent, filePath(selected()).textContent]).toEqual(["beach day.mp4", "C:\\media\\beach day.mp4"]);
+      expect([rows(selected()).Plays, tagChips(selected()), rows(current())]).toEqual(["7", ["Beach"], {}]);
+      expect(scrolled()).toBe(1);
+
+      await waitFor(() => expect(rows(current()).Plays).toBe("1"));
+      await waitFor(() => expect(scrolled()).toBe(2));
+      // Only the playing file has an adjustment.
+      expect(Object.keys(rows(current())).filter((label) => !(label in rows(selected())))).toEqual(["Adjustment"]);
+
+      // The same file again scrolls to it again.
+      await showStats(OTHER_VIDEO);
+      expect(scrolled()).toBe(3);
+    } finally {
+      scrolls.mockRestore();
+    }
+  });
+
+  it("stays while tiles are selected and another file plays, until Show stats on another tile or a page reload", async () => {
+    const { page } = await mountSelected();
+    await openLibraryTab();
+    await pickOn(tile(THIRD_VIDEO), "Select");
+    await playNext(THIRD_VIDEO);
+    expect([fileName(current()).textContent, fileName(selected()).textContent]).toEqual(["forest.mp4", "beach day.mp4"]);
+
+    await showStats(VIDEO);
+    expect(fileName(selected()).textContent).toBe("holiday clip.mp4");
+
+    page.unmount();
+    await mountStats();
+    expect(selected().textContent).toBe(NOTHING_SELECTED);
+  });
+
+  it("follows the events about it, though the profile now hides its source, and a refresh that moves and renames it", async () => {
+    localStorage.setItem("rr_device.profiles.active", JSON.stringify({ id: TRAVEL_PROFILE.id, name: TRAVEL_PROFILE.name }));
+    const { page, items } = await mountSelected((server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE]))));
+    const onlyFirst = { ...TRAVEL_PROFILE, followsAllSources: false, sourceIds: ["s1"] };
+    emit(page, "profilesChanged", { ...profileList([MAIN_PROFILE, onlyFirst]), clientId: "another-client" });
+    const item = { itemId: "item-other", path: OTHER_VIDEO.id, sourceId: "s2" };
+    const change = (fields: Record<string, unknown>) => items.set("item-other", { ...items.get("item-other")!, ...fields });
+
+    change({ isFavorite: true });
+    emit(page, "itemStateChanged", { ...item, isFavorite: true, isBlacklisted: false, clientId: "another-client" });
+    await waitFor(() => expect(rows(selected()).Favorite).toBe("Yes"));
+
+    change({ isBlacklisted: true });
+    emit(page, "bulkItemStateChanged", { flag: "blacklist", value: true, count: 1, items: [{ ...item, isFavorite: true, isBlacklisted: true }] });
+    await waitFor(() => expect(rows(selected()).Blacklisted).toBe("Yes"));
+
+    change({ rating: 4 });
+    emit(page, "itemRatingChanged", { ...item, rating: 4, previousRating: null, clientId: "another-client" });
+    await waitFor(() => expect(starsShown(ratingStars(selected())!)).toBe(4));
+
+    change({ playCount: 8, lastPlayedUtc: new Date(Date.now() - 2 * MINUTE).toISOString() });
+    emit(page, "playbackRecorded", { itemId: "item-other", playCount: 8, previousLastPlayedUtc: new Date(Date.now() - DAY).toISOString() });
+    await waitFor(() => expect([rows(selected()).Plays, rows(selected())["Last played"]]).toEqual(["8", "2 minutes ago"]));
+
+    change({ tags: ["Calm"] });
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: ["Calm"], removedTags: [] });
+    await waitFor(() => expect(tagChips(selected())).toEqual(["Calm"]));
+
+    change({ fileName: "renamed.mp4", fullPath: "D:\\moved\\renamed.mp4" });
+    emit(page, "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: "2026-10-07T00:00:00Z" }) });
+    await waitFor(() => expect([fileName(selected()).textContent, filePath(selected()).textContent]).toEqual(["renamed.mp4", "D:\\moved\\renamed.mp4"]));
+
+    // Clearing playback stats sends a resync.
+    change({ playCount: 0, lastPlayedUtc: undefined });
+    emit(page, "resyncRequired", { reason: "playback-stats-cleared" });
+    await waitFor(() => expect([rows(selected()).Plays, rows(selected())["Last played"]]).toEqual(["0", "Never"]));
+    expect([rows(current()).Plays, starsShown(ratingStars(current())!), tagChips(current())]).toEqual(["1", 2, []]);
+  });
+
+  it.each([
+    ["its file is deleted", "itemsRemoved", { itemIds: ["item-other"] }],
+    ["a refresh finds it gone", "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: "2026-10-07T00:00:00Z" }) }]
+  ])("goes back to its placeholder once %s", async (_, eventType, payload) => {
+    const { page, items } = await mountSelected();
+
+    items.delete("item-other");
+    emit(page, eventType, payload);
+    await waitFor(() => expect(selected().textContent).toBe(NOTHING_SELECTED));
+    expect(rows(current()).Plays).toBe("1");
+  });
+
+  it("goes back to its placeholder on a profile switch, and a load under way undoes neither that nor a newer choice", async () => {
+    const { page, server, items } = await mountSelected((fake) => fake.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE]))));
+    const held: Array<() => void> = [];
+    server.on("POST", "/api/library/item", (call) => new Promise<Response>((resolve) => held.push(() => resolve(json(items.get(call.body.id))))));
+    const release = async () => {
+      held.splice(0).forEach((answer) => answer());
+      await settle();
+    };
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: [], removedTags: [] });
+    await waitFor(() => expect(held).toHaveLength(2));
+
+    await showStats(THIRD_VIDEO);
+    await release();
+    expect(fileName(selected()).textContent).toBe("forest.mp4");
+
+    await waitFor(() => expect(held).toHaveLength(2));
+    await chooseProfile("Travel");
+    await waitFor(() => expect(selected().textContent).toBe(NOTHING_SELECTED));
+    await release();
+    expect(selected().textContent).toBe(NOTHING_SELECTED);
+  });
+
+  it("shows the playing file's latest play, while Current file shows the time before this play, both exact with Show exact times", async () => {
+    const { page } = await mountStats();
+    emit(page, "playbackRecorded", { itemId: "item-video", playCount: 1, previousLastPlayedUtc: new Date(2026, 9, 12, 7, 8, 9).toISOString() });
+    await showStats(VIDEO);
+    await waitFor(() => expect(rows(current()).Plays).toBe("1"));
+    expect(rows(selected())["Last played"]).toBe("Just now");
+    expect(rows(current())["Last played"]).not.toBe("Just now");
+
+    fireEvent.click(document.getElementById("stats-exact-times-btn")!);
+    await settle();
+    expect(rows(current())["Last played"]).toBe("2026-10-12 07:08:09");
+    expect(rows(selected())["Last played"]).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+  });
+
+  it("is rated with its own stars, and a rating the keys set on the playing file goes to that file first", async () => {
+    stubStarLayout();
+    const { page, server } = await mountSelected((fake) => fake.on("POST", "/api/rating", ratingAnswer));
+
+    await pressShortcut("=");
+    await tapStars(ratingStars(selected())!, xFor(4));
+    expect([starsShown(ratingStars(current())!), starsShown(ratingStars(selected())!)]).toEqual([2.5, 4]);
+    expect(ratingRequests(server)).toEqual([
+      { itemId: "item-video", rating: 2.5, clientId: page.clientId() },
+      { itemId: "item-other", rating: 4, clientId: page.clientId() }
+    ]);
+    await waitFor(() => expect(popupsShown()).toEqual(["Rated 4 stars | beach day.mp4"]));
+  });
+
+  it("has a menu on its name and path that acts on it and stays open while another file starts to play", async () => {
+    const writeText = stubClipboard(() => Promise.resolve());
+    await mountSelected();
+    expect(menuLabels(await openMenuOn(fileName(selected())))).toEqual(new Set(["Copy name", "Copy path"]));
+    const menu = await openMenuOn(filePath(selected()));
+
+    await playNext(THIRD_VIDEO);
+    expect(contextMenuShown()).toBe(menu);
+    fireEvent.click(menuItemIn(menu, "Copy path"));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([[OTHER_VIDEO.id]]));
+  });
+
+  it("shows only its name and path while the server asks for pairing", async () => {
+    const { page, server } = await mountSelected();
+    server.on("GET", "/api/library/stats", () => status(401));
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: [], removedTags: [] });
+
+    await waitFor(() => expect(rows(selected())).toEqual({}));
+    expect([fileName(selected()).textContent, ratingStars(selected())]).toEqual(["beach day.mp4", null]);
   });
 });

@@ -1,4 +1,4 @@
-import { BULK_FLAG_ACTIONS, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
+import { BULK_FLAG_ACTIONS, SHOW_STATS, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
 import type { FileLocation } from "../library/fileLocation";
 import type { Library } from "../library/library";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
@@ -12,9 +12,9 @@ import type { Player } from "./player";
 import type { PlayerControls } from "./playerControls";
 
 /**
- * The menus on the playing item: the player's picture's and its scrub bar's, the header's now-playing name's, and the
- * Stats tab's file name's and path's. Each works as the controls it repeats do, and closes when another item plays, as
- * the rating's stars do, so none acts on an item that has gone.
+ * The menus on the playing item: the player's picture's and its scrub bar's, the header's now-playing name's, and
+ * those on the file's name and path in the Stats tab's Current file. Each works as the controls it repeats do, and
+ * closes when another item plays, as the rating's stars do, so none acts on an item that has gone.
  */
 export interface PlayingItemMenus {
   /**
@@ -36,9 +36,10 @@ export interface PlayingItemMenus {
    * while nothing plays.
    */
   nameGroups(): MenuGroups | null;
-  /** The Stats tab's file name's and path's menu: Copy name, Copy path, and Show in File Manager, or null while nothing plays. */
-  fileGroups(): MenuGroups | null;
-  /** Opens a menu on the playing item, which closes when another item plays. */
+  /**
+   * Opens a menu on the playing item, as the Stats tab's Current file does its name's and path's, which closes when
+   * another item plays.
+   */
   show(view: ContextMenuView): void;
 }
 
@@ -86,7 +87,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     playerControls.hold("menu", true);
   }
 
-  const showStats: MenuItem = { label: "Show stats", icon: "bar_chart", onPick: () => void panel.showTab("stats") };
+  const showStats: MenuItem = { ...SHOW_STATS, onPick: () => void panel.showTab("stats") };
 
   function fileItems(item: PlayingItem): MenuItem[] {
     return fileLocation.menuItems({ itemId: item.itemId, path: item.id, name: playingFileName(item) });
@@ -160,11 +161,6 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     nameGroups() {
       const item = store.current.peek();
       return item ? [[showStats], fileItems(item)] : null;
-    },
-
-    fileGroups() {
-      const item = store.current.peek();
-      return item ? [fileItems(item)] : null;
     },
 
     show

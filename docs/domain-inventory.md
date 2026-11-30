@@ -375,8 +375,11 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/SettingControls.tsx`
   - the settings-style tabs' controls, which the Settings and Randomization tabs share: a section under its heading, a labeled list of radio buttons or checkboxes, or one named by its section's heading, each choice named by its title, with its line under it, radio buttons for one setting with a hint, and a checkbox with its hint and its own fields under it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/StatsTab.tsx`
-  - the Stats tab: Current file, with "Nothing is playing yet." or the playing file's name and full path, each a menu surface opening the playing item's menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, and its tag chips in a row of their own below them, each with its menu, none for a file without tags, then Library, with its cards or a message in their place.
-  - It renders from the stats tab service.
+  - the Stats tab: Current file, with "Nothing is playing yet." or the playing file, then Selected file, with "Nothing is selected." or the file Show stats chose, then Library, with its cards or a message in their place.
+  - Both files show through one component: the file's name and full path, each with a menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, and its tag chips in a row of their own below them, each with its menu, none for a file without tags. Current file's name and path open their menus through the menus on the playing item.
+  - It renders from the stats tab service, and scrolls to Selected file when it asks.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/sectionRequest.ts`
+  - scrolls a tab to a section for each request to show it, after opening what the request shows: the Settings tab's Popup settings and Keyboard shortcuts, and the Stats tab's Selected file.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/StatCards.tsx`
   - the cards of numbers the Stats tab's Library and the Randomization tab's cycle card show, each a value over its label, and the message shown in their place.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/RandomizationTab.tsx`
@@ -393,7 +396,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a rating's rules: how it reads, such as "3.5 stars" or "Not rated", the value under a pointer, with the first star's left 8 px clearing it and a star's left half half a star less than its right half, a step of half a star, how each star fills, and the API's half-star steps from 0.5 to 5.
 - `src/clients/web/ReelRoulette.WebUI/src/rating/itemRatings.ts`
   - the ratings this device sets and shows:
-    - a new rating shows at once, a pointer's is sent to `POST /api/rating` at once and a key's once the keys pause for 500 ms or another item plays, each to the item it was set on, and none for a change that ends where it started or once the connection stops.
+    - a new rating shows at once, a pointer's is sent to `POST /api/rating` at once and a key's once the keys pause for 500 ms or another item plays or is rated, each to the item it was set on, and none for a change that ends where it started or once the connection stops.
     - its answer pops up as Your actions, and a request that fails puts the rating back with a notice.
     - `itemRatingChanged` gives the rating the stars show, unless this device's own change waits or is on its way, and another device's pops up as Other devices under its own key, unless the active profile hides the item's source.
     - `bulkItemRatingChanged` keeps each changed item's rating the same way, and another device's batch pops up one Other devices message under `sync-bulk-rating`, counting the items it changed that the active profile shows, and none when it shows none of them.
@@ -405,13 +408,14 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a set or a half-star step on the playing item, a key's sent once the keys pause, and nothing while nothing plays or while the server asks for pairing.
 - `src/clients/web/ReelRoulette.WebUI/src/stats/statsTab.ts`
   - the Stats tab's service:
-    - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing file, `POST /api/library/item` for the playing item, and the shared tag catalog when none has loaded, only while the tab shows and not while the server holds back or asks for pairing, nor once the connection stops, as when the page closes, not even a load that was waiting.
-    - loads again on a new playing item and the server's events, through `coalescedRefresh.ts` (a 250 ms gather, one load at a time, one more for requests during it).
+    - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server holds back or asks for pairing, nor once the connection stops, as when the page closes, not even a load that was waiting.
+    - loads again on a new playing item, a new selected file, and the server's events, through `coalescedRefresh.ts` (a 250 ms gather, one load at a time, one more for requests during it).
     - keeps what it showed when a later load fails.
-    - shows the playing file's tags the active profile shows, leaving out those it hides.
+    - keeps the selected file, the one Show stats in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
+    - shows both files' tags the active profile shows, leaving out those it hides.
     - takes a 404 for the playing item, which has left the catalog, as no item, so the library still loads.
-    - builds the tab's view, with the rating the ratings service shows for the item, with `statsModel.ts` (each row's and card's wording, the Rated card among them, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's from what loudness normalization applies and Enhanced audio, and the tags' catalog order) and `lastPlayed.ts` (the time before this play, from the playback events).
-    - the stars' changes, for the file it shows, through the ratings service.
+    - builds the tab's view, with the rating the ratings service shows for the item, with `statsModel.ts` (each row's and card's wording, the Rated card among them, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags' catalog order) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
+    - the stars' changes, for either file, through the ratings service.
     - Show exact times, kept per device.
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomizationTab.ts`
   - the Randomization tab's service:
@@ -784,7 +788,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a menu over the player (`showOverPlayer`), which holds the controls while it is open and shows them as it closes only when the user closed it, for the scrub bar's menu and the picture's.
     - the player's picture's, once the library's read of the item says whether it has playback stats, with favorites and the blacklist through the player's toggles, Rate…, which opens the player's rating popover, Show stats, Edit tags…, Clear playback stats…, and Delete file… from the library menus' item builders, and the file items, holding the player's controls while it is open and showing them as it closes only when the user closed it.
     - the header's now-playing name's, with Show stats and the file items.
-    - the Stats tab's file name's and path's, with the file items.
+    - those on the file's name and path in the Stats tab's Current file, whose items the tab gives.
 - `src/clients/web/ReelRoulette.WebUI/src/text/countText.ts`
   - a count with its noun, grouped as the device writes numbers, such as "1 item" or "1,234 items", for the Filters line, the kept-source notice, and the popups for another device's batch.
   - how far through a count, both numbers grouped the same way, such as "1,234 of 49,455 files", for a refresh's progress line.
@@ -952,7 +956,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Edit tags…, which hands what the menu acts on to the tag editor and shows the Tags tab unless its Discard changes? was cancelled.
     - Clear playback stats… after its confirmation (`POST /api/playback/clear-stats`).
     - Delete files…, after the control access check and its confirmation, which ends selection when it acts on the selection, so its answer never ends a later one (`POST /api/library/delete-files`), shows a notice for files that couldn't be deleted, and moves the player on, as Next does, when it deleted the playing item.
-    - on one item, Copy path and Show in File Manager through `fileLocation.ts`.
+    - on one item, Show stats, whose label and icon the menus on the playing item share, which shows the Stats tab with the item as its selected file, and Copy path and Show in File Manager through `fileLocation.ts`.
   - Each says what it did in a Your actions popup with the count the server answered, under one key, and a failure shows in the notice.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/copyText.ts`
   - every menu's copy: with the Clipboard API where the browser has it and otherwise, as over plain HTTP from another device, or when it refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in or else in the fullscreen stage, saying so in a Your actions popup or, when it can't, in the notice.

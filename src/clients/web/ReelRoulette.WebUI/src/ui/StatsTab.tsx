@@ -2,18 +2,22 @@ import { Fragment } from "preact";
 import { useRef } from "preact/hooks";
 import type { StatsFileView, StatsLibraryView } from "../stats/statsModel";
 import { useApp } from "./appContext";
-import { useMenuSurface } from "./Menu";
+import { useMenuSurface, type MenuSurfaceOptions } from "./Menu";
 import { RatingStars } from "./RatingStars";
+import { useSectionRequest } from "./sectionRequest";
 import { StatCards, StatCardsMessage } from "./StatCards";
 
 /**
  * The panel's Stats tab: Show exact times in its header, orange while on, then the playing file first, since the
- * header's file name opens the tab, then the library's cards.
+ * header's file name opens the tab, then the selected file, which Show stats in the library's menus scrolls to, then
+ * the library's cards.
  */
 export function StatsTab() {
-  const { statsTab } = useApp();
+  const { statsTab, playingMenus } = useApp();
   const view = statsTab.view.value;
   const exactTimes = statsTab.exactTimes.value;
+  const selectedHeading = useRef<HTMLHeadingElement>(null);
+  useSectionRequest(statsTab.selectedRequest.value, selectedHeading);
   return (
     <div id="stats-tab" class="stats-tab">
       <div class="stats-tab-header">
@@ -32,7 +36,11 @@ export function StatsTab() {
       <div id="stats-body" class="stats-body themed-scrollbar">
         <section class="stats-section">
           <h3>Current file</h3>
-          {view.file ? <FileStats file={view.file} /> : <p class="filter-hint">Nothing is playing yet.</p>}
+          {view.file ? <FileStats file={view.file} openMenu={playingMenus.show} /> : <p class="filter-hint">Nothing is playing yet.</p>}
+        </section>
+        <section class="stats-section">
+          <h3 ref={selectedHeading}>Selected file</h3>
+          {view.selected ? <FileStats file={view.selected} /> : <p class="filter-hint">Nothing is selected.</p>}
         </section>
         <section class="stats-section">
           <h3>Library</h3>
@@ -44,16 +52,17 @@ export function StatsTab() {
 }
 
 /**
- * The file's name and full path, each with a menu that copies them or shows the file in the file manager, then once
- * they load its rating, its stats, and its tags in a row of their own, which a file without tags doesn't show, each
- * with a menu that filters by it.
+ * A file's name and full path, each with a menu that copies them or shows the file in the file manager, then once they
+ * load its rating, its stats, and its tags in a row of their own, which a file without tags doesn't show, each with a
+ * menu that filters by it. `openMenu` opens the name's and the path's menus in place of the context menu's own open.
  */
-function FileStats({ file }: { file: StatsFileView }) {
-  const { statsTab, playingMenus } = useApp();
+function FileStats({ file, openMenu }: { file: StatsFileView; openMenu?: MenuSurfaceOptions["open"] }) {
+  const { statsTab, fileLocation } = useApp();
   const name = useRef<HTMLParagraphElement>(null);
   const path = useRef<HTMLDivElement>(null);
-  useMenuSurface(name, playingMenus.fileGroups, { open: playingMenus.show });
-  useMenuSurface(path, playingMenus.fileGroups, { open: playingMenus.show });
+  const fileGroups = () => [fileLocation.menuItems(file)];
+  useMenuSurface(name, fileGroups, { open: openMenu });
+  useMenuSurface(path, fileGroups, { open: openMenu });
 
   return (
     <>
@@ -65,7 +74,7 @@ function FileStats({ file }: { file: StatsFileView }) {
         <>
           <div class="stats-rating">
             <span class="stats-rating-label">Rating</span>
-            <RatingStars rating={file.rating} onSet={statsTab.setRating} />
+            <RatingStars rating={file.rating} onSet={(rating) => statsTab.setRating(file, rating)} />
           </div>
           <dl class="stats-table">
             {file.rows.map((row) => (

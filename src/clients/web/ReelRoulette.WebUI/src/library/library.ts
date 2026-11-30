@@ -254,6 +254,8 @@ export interface LibraryOptions {
    * says whether it did, so the Tags tab shows.
    */
   editTags: (target: BulkTarget) => Promise<boolean>;
+  /** Show stats in the menus, once the Stats tab shows: makes the item its selected file. */
+  showStats: (item: LibraryProjectionItem) => void;
   /** Defaults to the grid controller. */
   createGrid?: CreateLibraryGrid;
   /** Defaults to `requestAnimationFrame`. */
@@ -306,6 +308,10 @@ export function createLibrary(options: LibraryOptions): Library {
       if (await options.editTags(target)) {
         await panel.showTab("tags");
       }
+    },
+    async showStats(item) {
+      await panel.showTab("stats");
+      options.showStats(item);
     }
   });
   /** Select all's request under way, which a selection ending aborts. */

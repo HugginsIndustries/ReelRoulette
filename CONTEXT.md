@@ -474,12 +474,12 @@ ReelRoulette is a thin-client, API-first system:
   - While the Filter, Settings, or Randomization tab's Apply is saving, the picker's profiles are disabled with "Saving changes…". While a switch is loading, those tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
   - When they can't be read, it stays, and the notice says "Switching profile failed: {why}".
   - What each device keeps, such as the volume, Mute, and the panel's width, stays as it is.
-  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Stats tab and the Shuffle cycle again, and ends a selection, leaving the playing item and the history as they are.
+  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Stats tab and the Shuffle cycle again, clears the Stats tab's selected file, and ends a selection, leaving the playing item and the history as they are.
   - It does all of this for a profile chosen before any values have been read too.
   - It pops up nothing and relays `profile=switched`.
 - The library query and its ids-only query, random picks and the cycle, the Stats tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
 - A change to the active profile's sources, here or on another device, starts the library over, loads the Stats tab and the cycle again, and clears Auto Tag's scan, keeping the tabs' unsaved changes.
-- The Library and Stats tabs leave out another device's favorite, blacklist, and rating changes to items in sources the profile hides, one item's or a batch's, so they reload for none of them; the Stats tab still loads again for a change to the playing file, which a switch can leave playing from such a source.
+- The Library and Stats tabs leave out another device's favorite, blacklist, and rating changes to items in sources the profile hides, one item's or a batch's, so they reload for none of them; the Stats tab still loads again for a change to the playing file, which a switch can leave playing from such a source, and to its selected file, which stays when the profile's sources change.
 - Each profile's default filter, the built-in one until it has its own, is what **Default**, Load on Default, and Clear all load, and the Filter tab's Update writes into while Choose Preset is on Default, which Apply saves after the preset writes with `POST /api/profiles/{id}/update`, saying "Saving the default filter failed: {the server's reason}" and applying nothing on a refusal.
   - Another device's change to it becomes the Filter tab's saved copy, and the tab's own while the tab hasn't changed it, and a device on Default follows it, starting the library over.
 - A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, shows the default profile at once, reads its values, and then drops the tabs' unsaved changes without asking. An Apply still saving sends nothing more, and its answer changes and says nothing. Until they are read, what plays goes on, and no play starts or counts. It pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and relays `profile=fallback-deleted`.
@@ -900,12 +900,17 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Stats tab (the panel's, same shell as the Settings tab)
 
-- Current file, then Library, with Show exact times (`calendar_clock`) at the right of its header, as Auto Tag sits in the Tags tab's: off by default, orange while on, and kept per device as `stats.exactTimes`.
+- Current file, then Selected file, then Library, with Show exact times (`calendar_clock`) at the right of its header, as Auto Tag sits in the Tags tab's: off by default, orange while on, and kept per device as `stats.exactTimes`.
 - The header's file name opens the panel on it with a click, and its tooltip is the full name, then "Show stats".
 - The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
 - With nothing playing, Current file says "Nothing is playing yet."
   - Otherwise it shows the playing file's name and full path, each with a menu of the file items, as Context menus below describes.
   - Then, from `POST /api/library/item`, the Rating line, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, and the file's tags as chips in a row of their own below them, right-aligned and wrapping, with no label, and nothing there for a file without tags.
+- Selected file shows the file that Show stats in the library's menus chose, the same way as Current file but without Adjustment, and its rating can be changed there too. With no file chosen, it says "Nothing is selected."
+  - Show stats opens the tab and scrolls to the section, with the stats the menu already had. It scrolls there again once the tab's load finishes, since Current file's stats can load above it and push it down.
+  - The file stays until Show stats is used on another file, the profile is switched, the page reloads, or its read answers 404 because it left the library.
+    - Selecting tiles never changes it, and neither does another item starting to play.
+  - Each of the tab's loads reads it with `POST /api/library/item`, so a refresh that moves or renames the file updates its name and path.
 - The Rating line holds the label Rating and five stars (`src/ui/RatingStars.tsx`), each 36 px wide and 30 px tall, an empty star the outline in the panel's text color, a full star the filled star in orange, and a half star the filled star cut off at its middle over the outline.
   - The first star's left 8 px clears the rating.
   - A star's left half sets half a star less than its right half.
@@ -914,14 +919,14 @@ ReelRoulette is a thin-client, API-first system:
   - A press the browser cancels sets nothing.
   - A mouse over the stars previews the value under it, the clear edge none, and the set rating shows again when it leaves.
   - A new rating shows at once.
-  - A click, a tap, or a drag sends it to `POST /api/rating` at once, and a rating shortcut's once the keys pause for 500 ms or another item plays, each to the item it was set on, so stepping through several values sends one request.
+  - A click, a tap, or a drag sends it to `POST /api/rating` at once, and a rating shortcut's once the keys pause for 500 ms or another item plays or is rated, each to the item it was set on, so stepping through several values sends one request.
   - A change that ends on the rating it started from sends nothing, and one still waiting when the page closes is dropped.
   - A request that fails puts the rating back and shows "Rating update failed: {why}", or "Rating update failed." when the server refuses it without a reason, in the notice.
   - The stars show this device's change while it waits or is on its way, otherwise the rating the server last answered or `itemRatingChanged` last brought, which a resync forgets, otherwise the item's read (`src/rating/itemRatings.ts`).
   - The player's star, its popover, and the rating keys share the one change waiting to be sent, so a change in one shows at once in the others.
 - Adjustment is what loudness normalization applies to the playing video, signed, such as "+6.0 dB" or "-4.5 dB", with "(limited by peak)" when its headroom held a boost back, "Off" while normalization or Enhanced audio is off, and "N/A" for a file without loudness data or while Automatic waits for the library's baseline.
   - It follows the settings as they change.
-- Last played is the time before this play, which comes with the play's `playbackRecorded` event as `previousLastPlayedUtc`.
+- Current file's Last played is the time before this play, which comes with the play's `playbackRecorded` event as `previousLastPlayedUtc`, and Selected file's is its latest play.
   - An event that comes before its item plays, as a library play's does, is held until it starts.
   - Until an event says, the item's own time stands in.
 - Added and Created are the item's `dateAddedUtc` and `dateCreatedUtc`, its modified time, or "Unknown" without one, for photos too.
@@ -936,7 +941,7 @@ ReelRoulette is a thin-client, API-first system:
 - Library shows `GET /api/library/stats` as cards: Videos, Photos, Total media, Favorites, Blacklisted, Rated, Total plays, Unique played, Never played, Videos with audio, Videos without audio, and Baseline loudness.
 - The tab loads only while it shows:
   - Showing it loads once.
-  - While it shows, a new playing item and the playback, favorite and blacklist, rating, tag, tag catalog, refresh, resync, and server-ready events load it again, as do the bulk favorite, blacklist, and rating events, the removal of items, and a source turned on or off, coalesced:
+  - While it shows, a new playing item, a new selected file, and the playback, favorite and blacklist, rating, tag, tag catalog, refresh, resync, and server-ready events load it again, as do the bulk favorite, blacklist, and rating events, the removal of items, and a source turned on or off, coalesced:
     - A 250 ms wait gathers a burst.
     - One load goes at a time, and requests during it get one more.
 - A failed first load says "Stats load failed: {why}", or "Stats load failed." when the server gives no reason, in place of the cards and relays it with its status, and the current file shows only its name and path.
@@ -1270,7 +1275,7 @@ ReelRoulette is a thin-client, API-first system:
 - A part of the page with a menu registers as a surface with the context menu (`addSurface` in `src/ui/menuModel.ts`), and the elements its menu opens on carry the `menu-surface` class, which turns off the browser's long-press callout and, on a touch screen, text selection.
   - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, Auto Tag's results, for its file rows, and the Log Viewer's list, for its rows, register themselves.
   - A component gives the header's now-playing name, the Stats tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter, Settings, and Randomization tabs' preset rows, the Filter tab's sources, the bell's list rows, the popups, the profile picker's rows, and the Settings tab's client and session ids a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
-  - The name's menu and the Stats tab's file name's and path's open through the menus on the playing item, so they close when another item plays.
+  - The name's menu and those on the Stats tab's Current file name and path open through the menus on the playing item, so they close when another item plays, and Selected file's don't.
 - A mouse's right-click anywhere on a surface opens the innermost surface's menu at the pointer, and one where no menu exists opens nothing.
 - A long press with a finger or a pen (`src/ui/longPress.ts`: half a second, started only by the first finger down, so a pinch never starts one, and cancelled by moving 8 px, a second finger, a scroll the browser takes over, or lifting first) opens it where the press began, except on buttons, but those a surface counts as part of it (`pressOn`), as a tag category's header does its name and a profile picker row its profile's name, drag handles, the loop markers, the rating's stars, and the panel's resize handle.
   - The click it ends with is stopped before anything hears it.
@@ -1291,7 +1296,7 @@ ReelRoulette is a thin-client, API-first system:
   - The touch that opened it with a long press is neither a tap nor a swipe.
   - The controls' Hide after countdown holds while it is open and starts again as it closes, showing them only when the user closed it with a pick, Escape, or a press outside, though opening it, or its closing on its own, as when another item plays, doesn't show hidden controls.
   - The header's now-playing name's menu holds Show stats, then the file items.
-  - The Stats tab's file name's and path's hold the file items.
+  - The Stats tab's file name's and path's, in Current file and Selected file, hold the file items.
 - The menus on tags (`src/tags/tagMenus.ts`) don't close when another item plays:
   - A Tags tab tag's holds:
     - Filter by this tag (`filter_alt`), shown while the Filter tab's filter, its working copy while it holds unsaved changes and otherwise the applied filter, doesn't include the tag, ignoring case, and disabled with "Save this tag first" on a tag Save hasn't created or renamed yet.
@@ -1467,6 +1472,7 @@ ReelRoulette is a thin-client, API-first system:
   - Add to favorites (`heart_plus`), Remove from favorites (`heart_minus`), Add to blacklist (`thumb_down`), and Remove from blacklist (`thumb_up`), each shown only while it would change some of the items the menu acts on, and each one `POST /api/bulk/item-state` for every selected id with the device's `clientId`.
   - Rate… (`star`), a dialog titled "Rate {n} items" whose stars only choose, starting at the item's rating when it rates one and empty for several, with Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen, each one `POST /api/bulk/rating`.
   - Edit tags… (`tag`), which opens the Tags tab on the items the menu acts on.
+  - Show stats (`bar_chart`), only while it acts on one item, which opens the Stats tab on it as the selected file.
   - Clear playback stats… (`delete_history`), disabled with "No playback stats to clear" while none of the items has any, which asks "Clear playback stats for {n} items?" with a red Clear and sends the ids to `POST /api/playback/clear-stats`.
   - Copy path and Show in File Manager, the file items without Copy name, only while it acts on one item.
   - A red Delete files… (`delete_forever`), which reads Delete file… for one item, and after which the player moves on, as Next does, when the playing item was one of the files deleted.

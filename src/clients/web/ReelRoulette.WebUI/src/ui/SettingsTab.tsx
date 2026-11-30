@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { APP_VERSION } from "../config/appVersion";
 import { SHORTCUT_LINES } from "../keyboard/shortcuts";
 import { POPUP_POSITIONS, type NotificationKind, type PopupPosition } from "../notifications/notifications";
@@ -30,6 +30,7 @@ import type { CopyWords } from "./copyText";
 import { SettingTextField, type SettingTextFieldProps } from "./FieldValidation";
 import { useMenuSurface } from "./Menu";
 import { ProfileContents } from "./ProfileContents";
+import { useSectionRequest } from "./sectionRequest";
 import { Checkbox, Choices, OptionList, Section, type Choice } from "./SettingControls";
 import { revealInValues, ValuesTabPanel } from "./ValuesTab";
 
@@ -685,25 +686,14 @@ function NotificationSettings() {
   const { notifications, settings } = useApp();
   const current = notifications.settings.value;
   const more = useRef<HTMLDetailsElement>(null);
-  const showPopups = useRef<HTMLInputElement>(null);
-  // A request made before this rendered was for an earlier page.
-  const request = settings.popupSettingsRequest.value;
-  const handled = useRef(request);
-  useEffect(() => {
-    if (request === handled.current) {
-      return;
-    }
-    handled.current = request;
-    more.current!.open = true;
-    showPopups.current!.closest("section")?.scrollIntoView?.({ block: "start" });
-  }, [request]);
+  useSectionRequest(settings.popupSettingsRequest.value, more, () => (more.current!.open = true));
 
   const off = !current.popups;
   return (
     <div class="setting">
       <div class="choice-row">
         <label>
-          <input type="checkbox" id="settings-popups" ref={showPopups} checked={current.popups} onChange={(event) => notifications.updateSettings({ popups: event.currentTarget.checked })} />
+          <input type="checkbox" id="settings-popups" checked={current.popups} onChange={(event) => notifications.updateSettings({ popups: event.currentTarget.checked })} />
           Show popups
         </label>
       </div>
@@ -781,17 +771,7 @@ function PanelSettings() {
 function KeyboardShortcuts() {
   const { settings } = useApp();
   const more = useRef<HTMLDetailsElement>(null);
-  // A request made before this rendered was for an earlier page.
-  const request = settings.shortcutsRequest.value;
-  const handled = useRef(request);
-  useEffect(() => {
-    if (request === handled.current) {
-      return;
-    }
-    handled.current = request;
-    more.current!.open = true;
-    more.current!.closest("section")?.scrollIntoView?.({ block: "start" });
-  }, [request]);
+  useSectionRequest(settings.shortcutsRequest.value, more, () => (more.current!.open = true));
 
   return (
     <section class="settings-section">

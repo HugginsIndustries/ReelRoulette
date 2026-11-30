@@ -20,9 +20,9 @@ export interface RatedItem {
 
 /**
  * Item ratings as this device sets and shows them. A new rating shows at once. A pointer's is sent at once, and a
- * key's once the keys pause or another item plays, each to the item it was set on, so stepping through several values
- * sends one request, and one still waiting when the page closes is dropped. A change that ends on the rating it started
- * from sends nothing.
+ * key's once the keys pause or another item plays or is rated, each to the item it was set on, so stepping through
+ * several values sends one request, and one still waiting when the page closes is dropped. A change that ends on the
+ * rating it started from sends nothing.
  * The server's answer pops up as Your actions, and a request that fails puts the rating back with a notice. Another
  * device's change, from `itemRatingChanged` or `bulkItemRatingChanged`, pops up as Other devices.
  */
@@ -197,8 +197,11 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
       return confirmed.has(itemId) ? confirmed.get(itemId)! : read;
     },
     set(item, rating, { byKey }) {
-      // Ratings are set only on the playing item, and a waiting change is sent as another plays, so one still waiting
-      // is this item's.
+      // A change waiting for the keys goes to the item it was set on before another is rated, as the Stats tab's
+      // selected file can be.
+      if (waiting && waiting.itemId !== item.itemId) {
+        send();
+      }
       waiting ??= { itemId: item.itemId, fileName: item.fileName, before: item.shown, rating };
       waiting.rating = rating;
       changed();

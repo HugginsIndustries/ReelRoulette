@@ -95,10 +95,10 @@ flowchart LR
   - Edit tags… points the Tags tab's tag editor at the selection or the one tile's item, and the editor reads its items' tags as counts (`POST /api/tag-editor/model`), for one item too, and saves the adds and removes for every item in one `POST /api/tag-editor/apply-item-tags`.
   - The menus show only the add and remove actions that apply, from the loaded tiles, or, as they open, for one item not loaded from `POST /api/library/item`, and for several that reach items not loaded from `POST /api/library/item-summary`.
   - The app has one context menu at a time (`src/ui/menuModel.ts`), drawn in the fullscreen stage so the panel never clips it.
-- WebUI Stats tab reads library stats from `GET /api/library/stats`, the playing item from `POST /api/library/item`, and the time before this play from the `playbackRecorded` event's `previousLastPlayedUtc`.
+- WebUI Stats tab reads library stats from `GET /api/library/stats`, the playing item and the selected file, the one Show stats in the library's menus chose, from `POST /api/library/item`, and the time before this play from the `playbackRecorded` event's `previousLastPlayedUtc`.
   - It loads only while it shows, coalescing a burst of events into one load.
-  - The file's name and path have menus whose Show in File Manager sends `POST /api/show-in-file-manager/{itemId}` while the server lists `api.showInFileManager`, and whose Copy name and Copy path copy on the device everywhere.
-  - Its stars set the file's rating with `POST /api/rating`, a key's change once the keys pause, and show another device's change from `itemRatingChanged`, which also loads the tab again.
+  - Each file's name and path have menus whose Show in File Manager sends `POST /api/show-in-file-manager/{itemId}` while the server lists `api.showInFileManager`, and whose Copy name and Copy path copy on the device everywhere.
+  - Each file's stars set its rating with `POST /api/rating`, a key's change to the playing file's once the keys pause or another file is rated, and show another device's change from `itemRatingChanged`, which also loads the tab again.
   - The player's star, the stars it opens, and the rating keys set the playing file's rating the same way, sharing the Stats tab's one change waiting to be sent.
 - The WebUI must not add local authoritative mutation fallbacks for server-owned domains.
 - `GET /api/library/catalog-checkpoint` writes a standalone copy of the live `library.db`, which admin's Export Library downloads.
