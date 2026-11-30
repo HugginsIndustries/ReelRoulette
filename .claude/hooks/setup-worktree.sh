@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SessionStart hook: in a new git worktree, copy the WebUI's node_modules from the main checkout, so npm run
-# verify and the mockup's smoke check work there without a network install. The session's folder comes from
-# the hook input's cwd, since $CLAUDE_PROJECT_DIR may name the main checkout in a worktree session.
+# verify works there without a network install. The session's folder comes from the hook input's cwd, since
+# $CLAUDE_PROJECT_DIR may name the main checkout in a worktree session.
 input=$(cat)
 
 webui=src/clients/web/ReelRoulette.WebUI

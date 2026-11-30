@@ -78,7 +78,7 @@ Do not use this file for detailed architecture explanation or current capability
 
 Every active and planned entry uses this shape. `check-milestones.ps1` enforces its structure in every active and planned entry: the header bullets, the sections and their order, the Slices table and how it matches the slice sections, each slice's parts, and how the statuses agree. The rules it can't check, such as one fact per bullet, each acceptance criterion naming its tests, and the Traps marks, need a read-through. Entries in `MILESTONES-COMPLETED.md` keep the format they were completed in.
 
-- **Header bullets**, one line each, in this order: Status and Goal, then Depends on when the entry depends on other milestones, and Design when it is built to a mockup or design doc. Which release an entry ships in, and in what order, is the Planned Releases outline's job; entries don't repeat it.
+- **Header bullets**, one line each, in this order: Status and Goal, then Depends on when the entry depends on other milestones, and Design when it is built to a design doc. Which release an entry ships in, and in what order, is the Planned Releases outline's job; entries don't repeat it.
   - Depends on names those milestones by their exact titles, joined by commas or "and", each optionally followed by an explanation after ", which", ", whose", or ", so". A condition on starting may close it as a clause after ", and" that starts with a lowercase word, such as ", and it starts only once the new UI has been in daily use". After an explanation, a clause there that starts with a capital letter is read as a milestone title, so it must be one.
 - **Decisions**: settled choices that shape more than one slice, each with its reason when it isn't obvious. Write them as settled, without saying where or when they were decided. A choice that shapes only one slice is stated in that slice's Scope.
 - **Slices**: a table of each slice, its status, and one line on what it delivers, in the order they land. Each row has a `#### {Slice} slice` section, in the same order, with these parts:
@@ -100,7 +100,7 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 - **Status**: ⏳ Planned | 🚧 In Progress | ✅ Complete
 - **Goal**: {one outcome, in a sentence}
 - **Depends on**: {exact milestone titles}, then any condition on starting. Leave out when it depends on none.
-- **Design**: {the mockup or design doc it is built to}. Leave out when there is none.
+- **Design**: {the design doc it is built to}. Leave out when there is none.
 
 #### Decisions
 
@@ -150,7 +150,6 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: The testing suite produces clear results that match the WebUI's connection and status handling.
 - **Depends on**: WebUI Notifications, Server Shutdown Fixes, and WebUI Admin Section.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Slices
 
@@ -184,7 +183,7 @@ Last milestone completed: M12s
 
 - Redesign the scenarios against current WebUI behavior, define the expected WebUI message for each, and verify the WebUI's behavior as part of the suite.
 - The suite runs from the admin section.
-- Each scenario shows its expected message under it, labeled "Expected message:": the lasting state the player's indicator shows, or the popup the WebUI sends. The mockup leaves the messages to this milestone, which takes them from WebUI Notifications' per-event messages.
+- Each scenario shows its expected message under it, labeled "Expected message:": the lasting state the player's indicator shows, or the popup the WebUI sends. The messages come from WebUI Notifications' per-event messages.
 - If the redesign changes the scenarios the testing routes under `/control` take, that is a contract change that doesn't only add, and OpenAPI and the admin section change together.
 - The API version mismatch and capability mismatch scenarios go, with their flags in the testing contract and the server's handling of them in `ServerHostComposition.cs` and `OperatorTestingService.cs`, since Server and WebUI Cleanup removes the WebUI's compatibility check they exercise. The suite keeps API unavailable, missing media, and SSE disconnect.
 - The testing suite's names that still say Operator become plain testing names, since the Operator page is gone: `OperatorTestingService`, the `OperatorTesting*` contract types and OpenAPI schemas, the OpenAPI descriptions of the testing routes that say "operator", the generated WebUI types, and their tests. That is a contract change too, made with the routes' other changes.
@@ -201,7 +200,6 @@ Last milestone completed: M12s
 - Running and resetting each scenario leaves the WebUI connected and working, in automated tests that each scenario sets and resets the server state it describes.
 - The testing routes take only the three remaining scenarios, in contract tests of their new shape.
 - No testing suite type, schema, or service is named after the Operator, checked by searching `src/` and `shared/` for "OperatorTesting".
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass, and one quick spot check of one scenario.
 
 #### Release checks
@@ -210,22 +208,29 @@ Last milestone completed: M12s
 
 ### M12u - Mockup Retirement
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: The design mockup is gone, and new designs are described in each milestone's plan, built straight into the app, and reviewed on the user's devices, so no second copy of the app has to be kept matching it.
 
 #### Scope
 
 - Delete `docs/mockups/reelroulette/`: its pages, its README, and `build/` with `build_pages.py`, `build_font.py`, `check.mjs`, `common.css`, `common.js`, `icons.json`, and the `*.src.html` sources.
 - `AGENTS.md` replaces its mockup rules with the new way, in the bullets on the mockup's smoke check and review, on what WebUI tests leave to the mockup, on the mockup kept matching what ships, on resolving the mockup's built pages, on the port-8000 review command, and the two allowed mockup commands:
-  - A new or changed look or behavior is described in the milestone's plan, built in the app, and reviewed in the user's spot check on main.
-  - For a big new screen, a session may make a throwaway sketch under its worktree's `artifacts/scratch/`, served on port 8000 for one review on the user's devices, never committed, and deleted once approved.
+  - A new or changed look or behavior is described in the milestone's or task's plan, built in the app, and reviewed in the user's spot check on main.
+  - In milestone work, the look and behavior choices the plan settles are recorded in the entry's Scope or Decisions, and any later difference from them, with its reason, in its Evidence.
+  - For a big new screen in a milestone, a session may make a throwaway sketch under its worktree's `artifacts/scratch/`, served on port 8000 for one review on the user's devices, never committed, and deleted once approved.
+  - The sketch has its own folder, and only that folder is served, since `artifacts/scratch/` can hold copies of the user's data.
+  - What an approved sketch settled is recorded in the milestone's entry before the sketch is deleted, so a big new screen asked for outside a milestone becomes a milestone first.
+  - Only the user opens a sketch in a browser. It holds only made-up data, and none of the user's data is put or linked in its folder, since the review server listens on the whole network and follows symlinks.
+  - The bullet that keeps manual checks to the main path names a sketch review in place of a mockup handover.
 - `CLAUDE.md`'s stop for a mockup review becomes a stop for a sketch review, and "the approved mockup" leaves the list of what settles a decision.
-- `.claude/advisor.md` drops its rule that every UI change updates the mockup, and its round planning and held decisions speak of sketch reviews and the plan, not mockup reviews and the approved mockup.
+- `.claude/advisor.md` drops its rule that every UI change updates the mockup, and its round planning speaks of sketch reviews, not mockup reviews.
+- In place of what the approved mockup doesn't show, `.claude/advisor.md` holds for the user anything they would see that the round's plan and the milestone's entry, with what an approved sketch settled, don't describe. That includes a new layout, a new kind of control, or a change to how something looks that a worker's plan is the first to propose, but not something that follows a pattern the app already has.
 - `.claude/skills/pre-release/SKILL.md` drops the mockup gap audit, `.claude/agents/implementer.md` drops "design-mockup decision lists", and `.claude/hooks/setup-worktree.sh`'s comment drops the mockup's smoke check.
 - `MILESTONES.md`'s Entry Format and template keep the Design bullet for a design doc only.
 - Every active and planned entry that leans on the mockup is reworded to the new way: its Design line, its "the mockup matches what shipped" Acceptance item with `check.mjs`, and any "mockup first" step. These are Testing Suite Overhaul, Admin Log Viewer, Auth Cutover for API and Admin, Account and Profile Picker, Desktop App Shell, WebUI Volume Boost, WebUI Tooltips, Animations, Animation Settings and More Surfaces, Extended Metadata, Player Zoom and Pan, WebUI Ratings on Tiles, and WebUI Grid Scrollbar Seek.
 - Extended Metadata's Mockup slice becomes a design step in its WebUI slice's plan.
 - `docs/checklists/testing-checklist.md`'s Release Specific mockup checks go: the mockup gap audit, the side-by-side check, and the Filter and Tags tabs looking as the mockup shows them, which is reworded to the app's own look.
+- Every note in the mockup, from main, is compared with the app's code and the current docs before the mockup goes. What still holds and is recorded nowhere current goes into the doc that owns it, except figures the code sets, and anything that disagrees with the app goes to the advisor.
 - The `CONTEXT.md` and `docs/domain-inventory.md` bullets that describe a look "as the mockup shows it" say it in words or drop the phrase.
 - `ISSUES.md`'s two notes that mention the mockup's checks and its `ValidatedField` drop those mentions.
 - Code comments and one test title that cite the mockup say what they mean without it: `statsModel.ts`, `styles.css`, `filterDialogModel.test.ts`, `pageHarness.ts`, `RandomizationTab.tsx`, `SettingsTab.tsx`, and `StatsTab.tsx`.
@@ -236,14 +241,47 @@ Last milestone completed: M12s
 - The WebUI's icon font doesn't come from `build_font.py`, which reads the WebUI's font and writes only the mockup's `icons.json` (measured before promotion).
 - happy-dom stays: it is a WebUI devDependency that many WebUI tests use, not only the mockup's smoke check (measured before promotion).
 - The milestone checker's fixtures under `tools/scripts/tests/fixtures/milestones/` use a made-up `docs/mockups/widget/` Design line, and `check-milestones.ps1` doesn't check that a Design path exists (measured before promotion).
+- `tools/scripts/tests/test-scripts.ps1` edits those fixtures' mockup lines by their exact text, so it names them too and stays as it is.
 - Recovery Page and Operator Retirement, Admin Refresh, Backup, and Duplicate Review, Admin Source Management, and Admin Library Catalog Transfer have their only layout reference in the mockup, which is why this milestone follows them in the Planned Releases outline (measured before promotion).
 - The mockup-create, mockup-iterate, and advisor skills live in the user's own Claude settings, outside the repo (measured before promotion).
 
 #### Acceptance
 
 - `docs/mockups/` is gone, checked by listing `docs/`.
-- `git grep -i mockup` finds nothing outside `MILESTONES-COMPLETED.md`, `CHANGELOG.md`'s released sections, the milestone checker's fixtures, and this entry, checked by that search.
+- Every rule, number, and reason in the mockup's notes that still holds is in a current doc or the code, checked by comparing each note with them.
+- `git grep -i mockup` finds nothing outside `MILESTONES-COMPLETED.md`, `CHANGELOG.md`'s released sections, the milestone checker's fixtures and the `test-scripts.ps1` cases that edit them, and this entry, checked by that search.
 - `pwsh ./tools/scripts/check-milestones.ps1`, `npm run verify`, and `dotnet test ReelRoulette.sln` pass.
+
+#### Evidence
+
+- `docs/mockups/` and its 16 files are gone, and listing `docs/` shows only the docs that stay.
+- `git grep -il mockup` finds only `MILESTONES-COMPLETED.md`, `MILESTONES.md`, the milestone checker's two fixtures, and `test-scripts.ps1`, whose three cases edit those fixtures. In `MILESTONES.md` only this entry mentions it.
+- `pwsh ./tools/scripts/check-milestones.ps1 -BaseRef $(git merge-base main HEAD)` passed.
+- `npm run verify` passed 3007 tests in 112 files, and `dotnet test ReelRoulette.sln` passed 987 tests. No test's assertions changed.
+- `bash -n` passed on `setup-worktree.sh`, whose diff changes only comment lines.
+- Before the deletion, a search for the mockup's path and build scripts found nothing in `src/`, `shared/`, `tools/`, or `.github/` that reads or runs it, apart from the fixtures and the `test-scripts.ps1` cases that edit them.
+- Going by the mockup's own notes and searches for the unbuilt milestones' features, it showed two designs not built yet, and both entries cover them: the testing suite's "Expected message:" line, in Testing Suite Overhaul, and the Library's placeholder tiles, in WebUI Grid Scrollbar Seek, which now keeps their look. A text note named Admin Log Viewer's later category and component filters and raw JSON rows, which its entry covers.
+- Every note in the mockup was read from main: the README, `index.src.html` with its numbers table, and the explanatory notes on the main, admin, recovery, and validation pages. Three investigators compared the 177 numbered notes, claim by claim, with the app's code and the current docs, without using `MILESTONES-COMPLETED.md`. The findings that led to a change, and the main differences, were confirmed in the code or docs.
+- `CONTEXT.md` gained 11 rules and reasons the notes gave that still hold and were recorded nowhere current. One replaces its rule on when the player's controls hide, which left out the volume slider:
+  - the 425 px minimum width
+  - why the overlay starts below 800 px
+  - a page load playing nothing
+  - when a player control may hide
+  - why the volume slider doesn't show the volume indicator
+  - the rating shortcuts leaving the rating's popover open
+  - what a startup error ends with
+  - the Updates line's tooltip, which holds the whole line
+  - a setting's choice having no saved check
+  - where a held action moves when controls share an icon
+  - the Library's selection working as in Google Photos
+- Rules and reasons already stated in code comments, and figures the code sets, were not added. Other differences between the notes or the current docs and the app were left unchanged and sent to the advisor.
+- Each reworded entry was compared with its old text.
+- The four entries whose mockup review named devices now name them in their spot checks: Account and Profile Picker, WebUI Tooltips, Player Zoom and Pan, and WebUI Ratings on Tiles.
+- Extended Metadata's WebUI slice and Animations, whose mockup reviews named no devices, now name the desktop, the iPad, and an Android phone, and WebUI Grid Scrollbar Seek's rail adds the iPad and an Android phone if it shows on touch screens.
+- A spot check of the look replaces the removed mockup criterion for Admin Log Viewer's filters and raw JSON rows, the account and profile picker, the tooltip, Animation Settings and More Surfaces' Settings section, Extended Metadata's editing and titles, the rating on tiles, and WebUI Grid Scrollbar Seek's placeholder tiles and rail.
+- Animations is two slices, since the user chooses a resize on main after the first one merges, and removing the other is a second branch.
+- Profile Settings and Presets was read in full and doesn't rely on the mockup, so its entry is unchanged.
+- There is no changelog entry and no spot check, since nothing the app shows or does changed.
 
 #### Not included
 
@@ -1105,7 +1143,6 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: The admin section can filter and page structured logs by field, text, and time without shell access.
 - **Depends on**: Structured Log Schema, Writer, and Ingestion, and Log Viewer Redesign.
-- **Design**: `docs/mockups/reelroulette/`, whose admin Activity page has the Log Viewer as Log Viewer Redesign builds it on today's line format: filters for level, source, message, and time that open over it, its filter chips, a live indicator with Resume, and rows that expand to the full line. The category, component, and other field filters, and rows that expand to raw JSON, aren't mocked yet.
 
 #### Scope
 
@@ -1124,10 +1161,11 @@ Last milestone completed: M12s
 - The route reads from the end of the file and across rotated archives instead of walking every line on each request.
 - The admin section view keeps the design Log Viewer Redesign gives it: filters that open over it with chips that show them, and auto-refresh that pauses while scrolled away from the newest rows, with a resume control.
 - Its rows expand to raw JSON.
+- This milestone's plan describes how the category, component, and other field filters and the raw JSON rows look.
 
 #### Traps
 
-- Log Viewer Redesign already gives the Log Viewer this view's design on today's line format, with level checkboxes, a source multi-select, a text filter, and a time window.
+- Log Viewer Redesign already gives the Log Viewer this view's design on today's line format, with level checkboxes, a source multi-select, a text filter, a time window, a live indicator with Resume, and rows that expand to the full line.
 - `ServerLogService.Read` walks the entire log on every request.
 
 #### Acceptance
@@ -1139,7 +1177,7 @@ Last milestone completed: M12s
 - The same filters and cursor return the same rows, and paging never repeats or skips a row, in replay tests for identical filters and paging tests across page and archive boundaries.
 - A request reads only as much of the log as its page needs, in a read-cost test on a large log.
 - Filters open over the view and its chips show them; rows expand to raw JSON; auto-refresh pauses and resumes as described, in admin section UI tests for the view.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- The new filters and the raw JSON rows look as this milestone's plan describes, checked in a spot check in a desktop browser.
 - `npm run verify` passes.
 
 ### P27g - Client Log Relay Reliability
@@ -1288,7 +1326,7 @@ Last milestone completed: M12s
 - Remove pairing and control-token flows from clients, docs, and contracts. The pairing and control-token problems listed in Traps go with them.
 - The `reelroulette-dev-token` default leaves `appsettings.json` and the `-PairingToken` parameter of `run-server.ps1`.
 - Session secrets that replace the pairing token must not be passed to a restarted server as an environment variable.
-- Remove `/runtime-config.json`, which without `pairToken` returns only the page's own address: the WebUI calls the API and the event stream on its own origin. The server's endpoint and `WebRuntimeConfig`, the WebUI's `src/config/runtimeConfig.ts`, the startup error screen that reports a config that didn't load, and their tests, docs, mockup screen, the WebUI `README.md`'s example, and `verify-web-deploy.ps1`'s check of the route go with it.
+- Remove `/runtime-config.json`, which without `pairToken` returns only the page's own address: the WebUI calls the API and the event stream on its own origin. The server's endpoint and `WebRuntimeConfig`, the WebUI's `src/config/runtimeConfig.ts`, the startup error screen that reports a config that didn't load, and their tests, docs, the WebUI `README.md`'s example, and `verify-web-deploy.ps1`'s check of the route go with it.
 - The login flow that replaces the WebUI's pairing request returns a typed result on every failure.
 - Localhost trust holds only for a request whose `Host` is `localhost`, a loopback or literal IP address, the mDNS name, or the machine's name. The check applies only to that trust, so a Tailscale or proxy name still reaches the server as another device.
 - A request that changes state is refused when its `Origin` names another site.
@@ -1575,7 +1613,6 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: The header's profile picker also switches accounts, opening another account with its PIN.
 - **Depends on**: Library Profiles, whose picker it extends, Per-Account Library Data, and WebUI Login Gate, whose PIN prompt it opens.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
@@ -1584,7 +1621,7 @@ Last milestone completed: M12s
 - Sign out sits under the active account.
 - The default profile's name and color are the account's, and its Edit Profile's General tab changes them.
 - Each device remembers each account's last-used profile.
-- Before the app is built, the design is settled in the mockup and approved on a desktop browser, the iPad, and an Android phone.
+- This milestone's plan describes how the picker looks.
 
 #### Traps
 
@@ -1593,11 +1630,11 @@ Last milestone completed: M12s
 
 #### Acceptance
 
-- The picker shows the active account with its profiles, then the other accounts alphabetically, as the approved mockup shows, in Header screen tests.
+- The picker shows the active account with its profiles, then the other accounts alphabetically, in Header screen tests.
 - Choosing another account asks for its PIN and opens it at its last-used profile on that device, and a wrong PIN or a lockout shows as WebUI Login Gate's do, in WebUI tests of switching accounts.
 - Sign out ends the session and shows the login gate, in WebUI tests of signing out.
 - The default profile's General tab changes the account's name and color, in profile dialog tests and server tests of the account's name and color.
-- The mockup shows the picker as approved and matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- The picker looks as this milestone's plan describes, checked in a spot check on a desktop browser, the iPad, and an Android phone.
 - `npm run verify` passes.
 
 #### Release checks
@@ -1727,7 +1764,6 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: An optional desktop app wraps the WebUI as-is and adds the native features a browser can't offer: browsing for a source folder and saving the library export with Save as.
 - **Depends on**: Admin Source Management, whose add-folder field gets Browse, and Admin Library Catalog Transfer, whose export gets Save as, and it starts only once the new UI has been in daily use.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
@@ -1770,12 +1806,11 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: With Enhanced audio on, the volume slider goes above 100%, so a quiet video can play louder than the device's own volume allows.
 - **Depends on**: WebUI Loudness Normalization, whose limiter keeps a boost from clipping, and it starts only once the user has used loudness normalization and Enhanced audio for a while and decides a boost is still needed.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
 - With Enhanced audio on, the volume slider goes above 100%, through WebUI Volume and Enhanced Audio's gain stage.
-- How far it goes is settled in the mockup and approved before the app is built.
+- How far it goes is settled in this milestone's plan.
 - While the volume is above 100%, WebUI Loudness Normalization's limiter is in the chain, so a boost doesn't clip.
 - With Enhanced audio off, the slider stops at 100%.
 - The volume steps, the scroll wheel, a two-finger drag, and the [ and ] keys go as far as the slider does.
@@ -1790,9 +1825,8 @@ Last milestone completed: M12s
 
 #### Acceptance
 
-- With Enhanced audio on, the slider sets a volume above 100% through the gain stage, up to the approved maximum, and with it off the slider stops at 100%, in WebUI tests of the volume above 100%.
+- With Enhanced audio on, the slider sets a volume above 100% through the gain stage, up to the planned maximum, and with it off the slider stops at 100%, in WebUI tests of the volume above 100%.
 - While the volume is above 100%, the limiter is in the chain, in WebUI tests of the audio chain.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes, and a spot check on the user's own devices.
 
 #### Release checks
@@ -1803,7 +1837,6 @@ Last milestone completed: M12s
 
 - **Status**: ⏳ Planned
 - **Goal**: The app draws every tooltip itself, in the app's theme, so desktop hover tooltips follow the theme instead of the browser's, and a long press on a touch screen shows the same tip, so icon names and disabled buttons' reasons can be read without a mouse, and the Settings tab's explanations move into tooltips, so the tab shows less text. Low priority, after Animations.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
@@ -1814,7 +1847,7 @@ Last milestone completed: M12s
 - A long press never also presses the button.
 - Elements that already use holding or a long press keep their behavior: dragging presets and tag categories, the player's taps, and opening context menus.
 - The blocked Apply keeps its press-to-show notice.
-- The mockup comes first, and the user reviews it in Firefox on the desktop, on the iPad, and on an Android phone before the app is built.
+- This milestone's plan describes how the tip looks.
 
 #### Traps
 
@@ -1840,8 +1873,8 @@ Last milestone completed: M12s
 - Dragging presets and tag categories, the player's taps, opening context menus, and the blocked Apply's notice work as before, in their existing tests and WebUI tests of a long press on each.
 - A mouse shows no tip on a long press, in WebUI tests with a mouse pointer.
 - On a desktop, hovering an element with a tooltip shows the app's tip in the app's theme, and the browser shows none of its own, in WebUI tests of hover tips.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
-- `npm run verify` passes, and a spot check on the iPad and an Android phone.
+- The tip looks as this milestone's plan describes, checked in the spot check.
+- `npm run verify` passes, and a spot check in Firefox on the desktop, on the iPad, and on an Android phone.
 
 #### Release checks
 
@@ -1851,32 +1884,53 @@ Last milestone completed: M12s
 
 - **Status**: ⏳ Planned
 - **Goal**: The side panel, dialogs, the phone's full-screen overlays, and the bell's list open and close with short animations in one style across devices.
-- **Design**: `docs/mockups/reelroulette/`.
 
-#### Scope
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Animations | ⏳ Planned | The animations, with a smooth player resize and a snap behind a temporary switch for the user to choose between. |
+| Resize choice | ⏳ Planned | Only the player resize the user chose, with the switch gone. |
+
+#### Animations slice
+
+**Scope**
 
 - Animations for the side panel opening and closing, dialogs, the phone's full-screen overlays, and the bell's list.
 - One style across devices, each animation about 150 to 250 ms.
-- The mockup tries both a smooth player resize and a snap beside the panel, for the user to choose.
-- The system's reduced-motion setting turns them off.
+- The app has both a smooth player resize and a snap beside the panel, behind a temporary Developer switch, for the user to choose between in the spot check.
+- The switch is kept on the device, not in the profile, so it adds no profile setting and doesn't change the API contract.
+- The system's reduced-motion setting turns the animations off.
 - Closing has a timeout, so nothing stays open in a background tab.
-- The mockup comes first, and the user approves it before the app is built.
+- The slice's plan describes each animation.
 
-#### Traps
+**Traps**
 
 - The side panel, dialogs, the phone's full-screen overlays, and the bell's list have no transition or animation in `src/styles.css`, so they open and close at once.
 - Popups fade and slide in over 160 ms and field marks fade over 250 ms, and `prefers-reduced-motion` turns both off (`src/styles.css`).
 - `useFadeOut` keeps a fading element rendered for `FADE_MS`, 250 ms, on a timer rather than waiting for the animation to end, and removes it at once with reduced motion (`src/ui/FieldValidation.tsx`).
 - Browsers hold back animations, and the events that end them, in a background tab, so a close that waits for one can leave the element open (inferred).
 - A smooth player resize changes the video's size on every frame, which may stutter on a phone or tablet (inferred).
+- A phone shows the panel as a full-screen overlay, so it can't compare the two resizes.
 
-#### Acceptance
+**Acceptance**
 
 - The side panel, dialogs, the phone's full-screen overlays, and the bell's list open and close animated, and at once with reduced motion, in WebUI tests of each with and without reduced motion.
-- The animations look as the approved mockup shows, checked in the spot check.
+- The animations look as the slice's plan describes, checked in the spot check.
+- The user compares the two resizes on the desktop, in Firefox, and on the iPad, and chooses one, in the spot check.
 - A close finishes at its timeout when its animation never ends, in WebUI tests of a close whose animation doesn't end.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
-- `npm run verify` passes, and a spot check on the user's phone and iPad.
+- `npm run verify` passes, and a spot check in Firefox on the desktop, on the iPad, and on an Android phone.
+
+#### Resize choice slice
+
+**Scope**
+
+- The resize the user didn't choose and the Developer switch go, with the code and tests only they use.
+
+**Acceptance**
+
+- Only the chosen resize remains and the switch is gone, checked by searching the WebUI's `src/`, not by a test.
+- `npm run verify` passes.
 
 #### Not included
 
@@ -1888,13 +1942,13 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them on each device.
 - **Depends on**: Animations, whose style these animations follow.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
 - Animations for most other surfaces, such as collapsing sections and tab switches.
 - A Settings section, saved per device, turns animations on or off and adjusts them, possibly with a style per device.
 - Decides whether the system's reduce-motion setting overrides the user's choice.
+- This milestone's plan describes how the Settings section looks.
 
 #### Traps
 
@@ -1905,9 +1959,9 @@ Last milestone completed: M12s
 
 - The surfaces it covers animate, and with animations off they change at once, in WebUI tests of each.
 - The surfaces animate in the style Animations sets, checked in a spot check on the user's phone and iPad.
+- The new Settings section looks as this milestone's plan describes, checked in a spot check on the user's phone and iPad.
 - The Settings section's choices are kept on the device across a page refresh, in Settings tab tests.
 - The system's reduce-motion setting and the user's choice combine as this milestone decides, in WebUI tests of each combination.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
 - `npm run verify` passes.
 
 ### P54 - Extended Metadata
@@ -1915,7 +1969,6 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: Each item can have a title, year, genre, creator or artist, album or series, and comment, stored in the catalog and edited in the app, for one item or several at once. Soon after v0.15.0 ships.
 - **Depends on**: WebUI Multi-Select and Bulk Actions, whose selection edits several items at once.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Decisions
 
@@ -1930,26 +1983,9 @@ Last milestone completed: M12s
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Mockup | ⏳ Planned | Editing the metadata of one item or several through multi-select, and where titles show, approved by the user. |
 | Server | ⏳ Planned | The metadata in a new catalog schema step, the title-or-name sort key and its index, the title in search, the year range filter, the year sort with its indexes, and writes for one item or several. |
 | Contract | ⏳ Planned | The metadata on item reads, its writes and their events, the year range in the FilterState schema, and the year sort, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
-| WebUI | ⏳ Planned | Editing the metadata of one item or a selection, titles where the mockup shows them, the year range in the Filter tab, and the year sort. |
-
-#### Mockup slice
-
-**Scope**
-
-- Editing the metadata of one item, and of several at once through multi-select, in `docs/mockups/reelroulette/`.
-- Where titles show in place of file names.
-- The user approves the design before the app is built.
-
-**Traps**
-
-- WebUI Multi-Select and Bulk Actions acts on a selection through its Selection actions menu, and its Select all selects every item that matches the search and filters, loaded or not.
-
-**Acceptance**
-
-- The mockup shows editing one item and several, and where titles show, as the user approved them in their review on their devices, and the mockup's smoke check, `node docs/mockups/reelroulette/build/check.mjs`, passes.
+| WebUI | ⏳ Planned | Editing the metadata of one item or a selection, titles where the slice's plan says, the year range in the Filter tab, and the year sort. |
 
 #### Server slice
 
@@ -2006,8 +2042,9 @@ Last milestone completed: M12s
 
 **Scope**
 
-- Editing the metadata of one item, and of several at once through a multi-select selection, as the approved mockup shows.
-- Titles show where the mockup shows them, with the file's name for an item without one.
+- The slice's plan describes editing the metadata of one item and of several, and where titles show in place of file names.
+- Editing the metadata of one item, and of several at once through a multi-select selection, as the slice's plan describes.
+- Titles show where the slice's plan says, with the file's name for an item without one.
 - Every open WebUI follows a metadata change from its event.
 - The year range in the Filter tab, saved in presets and compared in preset matching, with its cases in `preset-filter-equality.json`.
 - The year sort in the Library tab.
@@ -2015,17 +2052,18 @@ Last milestone completed: M12s
 **Traps**
 
 - Preset equality is locked to `shared/fixtures/preset-filter-equality.json`, which Core's filter comparison and the WebUI's both read, so a case for the year range needs both to compare it.
+- WebUI Multi-Select and Bulk Actions acts on a selection through its Selection actions menu.
 - Select all selects every item that matches the search and filters, loaded or not, so an edit to it reaches items no tile shows.
 
 **Acceptance**
 
 - Editing one item and a selection stores the fields, and clearing a title shows the file's name again, in WebUI tests of metadata editing.
-- Titles show in each place the mockup shows them, in screen tests of each place.
+- Titles show in each place the slice's plan names, in screen tests of each place.
 - Another device's metadata change shows without a reload, in WebUI tests of the metadata event.
 - The year range is saved in presets and compared in preset matching, in WebUI tests for the year range and the shared fixture's cases.
 - The year sort orders the Library tab, in Library screen tests.
-- The mockup matches what this slice shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
-- `npm run verify` passes, and a spot check on the user's phone.
+- Editing the metadata of one item and of a selection, and the titles, look as the slice's plan describes, checked in the spot check.
+- `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
 
 #### Not included
 
@@ -2035,13 +2073,12 @@ Last milestone completed: M12s
 
 - **Status**: ⏳ Planned
 - **Goal**: The playing photo or video can be zoomed into and the zoomed view panned, by Ctrl+scroll or a trackpad pinch on a desktop and a pinch on touch screens.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
 - Ctrl+scroll or a trackpad pinch on a desktop, and a two-finger pinch on touch screens, zoom into the playing photo or video.
 - The zoomed view can be panned.
-- The mockup comes first, and the user reviews it on a desktop browser, the iPad, and an Android phone before the app is built.
+- This milestone's plan describes how zooming and panning behave, and settles when the zoom resets.
 
 #### Traps
 
@@ -2058,9 +2095,8 @@ Last milestone completed: M12s
 - Ctrl+scroll, a trackpad pinch, and a touch pinch zoom into the playing photo and video, in WebUI tests of player zoom.
 - Panning moves the zoomed view, in WebUI tests of player zoom.
 - A pinch is told apart from a two-finger volume drag, and panning from a swipe and a double-tap, in gesture tests.
-- The zoom resets as the approved mockup shows, in WebUI tests of player zoom.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
-- `npm run verify` passes, and a spot check in a desktop browser and on the iPad.
+- The zoom resets when this milestone's plan says, in WebUI tests of player zoom.
+- `npm run verify` passes, and a spot check in a desktop browser, on the iPad, and on an Android phone.
 
 #### Release checks
 
@@ -2071,12 +2107,11 @@ Last milestone completed: M12s
 - **Status**: ⏳ Planned
 - **Goal**: Library tiles show each item's rating. Low priority, since the rating filters and sorts already find files by their rating, and rating badges would clutter the tiles.
 - **Depends on**: Item Ratings, WebUI Grid Row Reuse and Zoom, which updates a tile in place, and Rating Filter and Sort, whose rating change kind in the tile effect rule decides whether a rating change patches a tile or reloads the window.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Scope
 
 - Each tile shows its item's rating, and an unrated item's tile shows none.
-- Before the app is built, how a tile shows its rating is settled in the mockup and approved on a desktop browser, the iPad, and an Android phone, such as a badge beside the favorite and blacklist badges or the rating in the file-name bar.
+- How a tile shows its rating is settled in this milestone's plan, such as a badge beside the favorite and blacklist badges or the rating in the file-name bar.
 - A rating change updates the tile in place when the tile effect rule says patch.
 
 #### Traps
@@ -2089,15 +2124,14 @@ Last milestone completed: M12s
 
 - Tiles show their item's rating, and an unrated item's tile shows none, in Library screen tests.
 - A rating change updates only that tile when the rule says patch, in WebUI tests for tile patching.
-- The mockup shows the tile rating as approved and matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
-- `npm run verify` passes, and a spot check on the user's phone.
+- The tile rating looks as this milestone's plan describes, checked in the spot check.
+- `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
 
 ### P57 - WebUI Grid Scrollbar Seek
 
 - **Status**: ⏳ Planned
 - **Goal**: Dragging the library grid's scrollbar, or an optional timeline rail of the results' dates, letters, or ratings, reaches any part of the results without loading every page before it. Low priority, since filters, sorts, and search already find files without scrolling far down the grid.
 - **Depends on**: WebUI Grid Row Reuse and Zoom, and WebUI Multi-Select and Bulk Actions, whose Library look slice puts the grid's scrollbar in the Library tab's right margin, where the timeline rail goes.
-- **Design**: `docs/mockups/reelroulette/`.
 
 #### Slices
 
@@ -2129,6 +2163,7 @@ Last milestone completed: M12s
 **Scope**
 
 - Size the grid to the full result count with placeholder tiles, and load the page at the scroll position, so dragging the scrollbar far down works without scrolling through every page.
+- The slice's plan describes how the placeholder tiles look, starting from the look approved earlier: plain tiles with nothing on them, gently pulsing.
 - A reload, a patch-or-reload decision, and a resync request work with scattered loaded pages as the design note sets out.
 - No contract change: the library query already takes an offset.
 - Apart from placeholder tiles and loading the page at the scroll position, grid layout, scrolling, and tile behavior stay as they are.
@@ -2144,7 +2179,7 @@ Last milestone completed: M12s
 - Dragging the scrollbar far down loads the page at that position without loading the pages before it, in WebUI tests for loading the page at a scrollbar position.
 - A reload, a patch-or-reload decision, and a resync request work with scattered loaded pages as the design note sets out, in WebUI tests for each with scattered pages.
 - When a page's real thumbnail ratios replace the fallback ratios, the tile in view stays in view, in WebUI tests for keeping the tile in view when a page arrives.
-- The mockup matches what this milestone shipped, including deviations found during implementation, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- The placeholder tiles look as the slice's plan describes, checked in the spot check.
 - `npm run verify` passes, and one quick spot check.
 
 #### Timeline rail slice
@@ -2155,9 +2190,9 @@ Last milestone completed: M12s
 - The rail shows major labels, such as years, and minor dots, such as months, each placed by where its first item falls in the whole filtered set, loaded or not.
 - A server read answers where each group starts in the whole filtered set for the current search, filter, and sort, as a new library route or an addition to one, in OpenAPI and the generated WebUI types.
 - With the pointer over the rail, a floating label with a line at the pointer names the point, such as "Apr 2026", and a click or drag there jumps the grid to it, loading the page at that position.
-- The rail's groups follow the current sort: years and months for Date added, Date created, and Last played, letters for Name, star levels for Rating, and fitting groups for Play count and Duration, which the mockup review settles.
+- The rail's groups follow the current sort: years and months for Date added, Date created, and Last played, letters for Name, star levels for Rating, and fitting groups for Play count and Duration, which the slice's plan settles.
 - With the rail off, the grid's scrollbar is a custom-drawn thumb centered in the right margin, about 3 px wide while the pointer is over the grid and 6 px with the pointer over the scrollbar itself, which seeks as the Scrollbar seek slice's scrollbar does.
-- Where the option lives, and the rail's look, are settled in the mockup review, which comes first.
+- Where the option lives, and the rail's look, are settled in the slice's plan.
 
 **Traps**
 
@@ -2172,8 +2207,8 @@ Last milestone completed: M12s
 - The rail places each group's label or dot where its first item falls in the filtered set, for each sort, in WebUI tests of the timeline rail.
 - The pointer's floating label names the point under it, and a click or drag jumps the grid there, loading the page at that position, in WebUI tests of the timeline rail.
 - With the rail off, dragging the custom thumb seeks, and it is wider with the pointer over the scrollbar than over the grid, in WebUI tests of the custom thumb.
-- The custom thumb's place in the right margin and its widths match the mockup, checked in a spot check in a desktop browser.
-- The mockup matches what this slice shipped, and `node docs/mockups/reelroulette/build/check.mjs` passes.
+- The rail looks as the slice's plan describes, checked in a spot check in a desktop browser and, if it shows on touch screens, on the iPad and an Android phone.
+- The custom thumb sits centered in the right margin, about 3 px wide, and 6 px with the pointer over the scrollbar, checked in a spot check in a desktop browser.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass.
 
 #### Release checks

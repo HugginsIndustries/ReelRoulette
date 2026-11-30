@@ -58,8 +58,6 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [ ] Mockup gap audit: every screen in `docs/mockups/reelroulette/` matches the release's WebUI, admin section, and recovery page, and each difference found is fixed in the mockup or recorded as a backlog item in `MILESTONES.md`.
-
 - [ ] On Linux and Windows, the release publishes only the server, and the Windows package carries FFmpeg's license text, checked in a dev-channel release run of `release.yml`.
 
 - [ ] The Linux and Windows publish steps of a dev-channel release run of `release.yml` succeed without `ErrorOnDuplicatePublishOutputFiles=false`.
@@ -71,8 +69,6 @@ An agent verifies these from the repo, its docs, or the release workflow's runs 
 ### Manual checks
 
 These need a person, real devices, or the Windows VM.
-
-- [ ] Mockup side by side: with `docs/mockups/reelroulette/` and the release's app open side by side on a desktop browser and on a phone, each screen looks as the mockup shows it, and each difference found is fixed in the mockup or recorded as a backlog item in `MILESTONES.md`.
 
 - [ ] Behind `tailscale serve` and one other HTTPS proxy, the WebUI and its admin section connect, pair, browse, and play, and the server treats them as remote.
 - [ ] On Android Chrome over HTTPS through each proxy, with the default auth mode, choosing Install (not Create shortcut) adds the WebUI to Settings → Apps and opens it standalone with its icon; iOS Add to Home Screen and desktop browser install still open standalone.
@@ -88,7 +84,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] As an installed app on the iPad and an Android phone, the header (upright) and the panel and the player's controls (upright, on its side, and on Android in fullscreen) stay clear of the notch, the status bar, and the home indicator; with the phone on its side, stopping the server shows the reconnecting indicator on the player.
 - [ ] As an installed app on an iPad, launched in landscape and in portrait, the page and pseudo-fullscreen reach the bottom of the screen, and still do after turning it.
 - [ ] In the WebUI's Library tab on a phone, a tablet, and a desktop browser, the preset dropdown and search share a row in a panel about 546 px wide or wider and stack in a narrower one, the preset and search take the first row and sort the second on a phone on its side, and the tiles' favorite, blacklist, and playing icons show solid, with no gap between outline and fill.
-- [ ] On a phone and a desktop browser, in both themes, the WebUI's Filter and Tags tabs look as the mockup shows them, Auto Tag covers the whole page, in fullscreen too, its count columns line up under their headers, and tapping a tag category's header toggles it.
+- [ ] On a phone and a desktop browser, in both themes, the WebUI's Filter and Tags tabs match the look of its other tabs, Auto Tag covers the whole page, in fullscreen too, its count columns line up under their headers, and tapping a tag category's header toggles it.
 - [ ] On a phone and a desktop browser, with Auto-Pause on Responsive, playback keeps going on every tab beside the player, and the overlay and Auto Tag pause it and resume it on close.
 - [ ] In both themes on a phone and a desktop browser, the scrub bar and checkboxes are orange, the player's time is white, and the scrub bar moves smoothly on a video and fills smoothly on a photo with Autoplay on.
 - [ ] With the WebUI files removed, opening ReelRoulette lands on the recovery page, which restarts, stops, shows logs, and applies an update, on Linux and Windows.

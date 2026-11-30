@@ -21,8 +21,8 @@ function windowValue(days: RememberPlaysFor): string {
 }
 
 /**
- * The panel's Randomization tab, as the mockup lays it out: the Shuffle cycle card, then Shuffle with Remember plays
- * for and Reset now, Spread, and Favor. Each option applies at once and is kept on this device.
+ * The panel's Randomization tab: the Shuffle cycle card, then Shuffle with Remember plays for and Reset now, Spread,
+ * and Favor. Each option applies at once and is kept on this device.
  */
 export function RandomizationTab() {
   const { store, randomization } = useApp();

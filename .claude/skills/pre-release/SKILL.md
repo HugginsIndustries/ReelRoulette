@@ -45,7 +45,7 @@ Run each item in the Automated Checks section, in order. Tick a box only for a c
 - If a check is marked as skipped (for example pending a backlog item), leave it unticked and add `Skipped:` with the reason.
 - For docs-review items, do the review. Tick only if you found no problems; otherwise list each problem as a sub-bullet. For `MILESTONES.md`, start from the milestones checker item's result and review the rest by reading. `MILESTONES-COMPLETED.md` is history: the checker guards it, so don't review it for current behavior.
 
-Run the automated checks through `verifier` subagents, and give any audit that spans many files, such as the mockup gap audit, to an `investigator`. Review their reports yourself before writing Part 1's results; everything else in Part 1 stays in this session.
+Run the automated checks through `verifier` subagents, and give any audit that spans many files to an `investigator`. Review their reports yourself before writing Part 1's results; everything else in Part 1 stays in this session.
 
 ## 5. Release-specific coverage
 

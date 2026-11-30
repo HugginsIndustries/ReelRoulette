@@ -154,7 +154,7 @@ export function fileRows(
   return rows;
 }
 
-/** The library's cards, in the mockup's order. */
+/** The library's cards, in the order they show. */
 export function libraryCards(stats: LibraryStats): StatsCard[] {
   const global = stats.global;
   const count = (value: number | null | undefined) => Number(value ?? 0).toLocaleString();

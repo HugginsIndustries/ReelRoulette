@@ -838,7 +838,7 @@ export function menuParts(menu: Element): string[] {
   return Array.from(menu.children).map((part) => (part.tagName === "HR" ? "—" : menuItemLabel(part)));
 }
 
-/** A menu's item labels, as a set: which items a menu offers is behavior, but their order and its rules are the mockup's. */
+/** A menu's item labels, as a set: which items a menu offers is behavior, but their order and its rules aren't. */
 export function menuLabels(menu: Element): Set<string> {
   return new Set(Array.from(menu.querySelectorAll("button")).map(menuItemLabel));
 }

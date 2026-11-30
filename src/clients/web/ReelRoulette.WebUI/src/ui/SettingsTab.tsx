@@ -172,8 +172,8 @@ const AUTO_PAUSE_CHOICES: readonly Choice<AutoPauseMode>[] = [
 ];
 
 /**
- * The panel's Settings tab: the settings kept on this device, in the mockup's sections, Diagnostics, and the Developer
- * section, for testing on a device. Each setting applies as it changes, so there is no Save.
+ * The panel's Settings tab: the settings kept on this device, in sections, Diagnostics, and the Developer section, for
+ * testing on a device. Each setting applies as it changes, so there is no Save.
  */
 export function SettingsTab() {
   return (

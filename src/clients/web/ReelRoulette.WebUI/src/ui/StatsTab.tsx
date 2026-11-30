@@ -7,8 +7,8 @@ import { RatingStars } from "./RatingStars";
 import { StatCards, StatCardsMessage } from "./StatCards";
 
 /**
- * The panel's Stats tab, as the mockup lays it out: Show exact times in its header, orange while on, then the playing
- * file first, since the header's file name opens the tab, then the library's cards.
+ * The panel's Stats tab: Show exact times in its header, orange while on, then the playing file first, since the
+ * header's file name opens the tab, then the library's cards.
  */
 export function StatsTab() {
   const { statsTab } = useApp();

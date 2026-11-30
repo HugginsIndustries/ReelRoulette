@@ -306,7 +306,7 @@ describe("generalDraftAfterApply", () => {
 });
 
 describe("DATE_RANGE_CHOICES", () => {
-  it("offers Any time, the presets, and Custom range, in the mockup's order", () => {
+  it("offers Any time, the presets, and Custom range, in that order", () => {
     expect(DATE_RANGE_CHOICES).toEqual([
       { value: null, label: "Any time" },
       { value: "last7Days", label: "Last 7 days" },

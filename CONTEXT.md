@@ -261,6 +261,7 @@ ReelRoulette is a thin-client, API-first system:
   - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Stats, Filter, Randomization, and Settings tabs (the library, the tag editor, the stats, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
   - A screen that fails to render stops showing, relays `ui-error screen=<name> error=<type>` to `last.log`, and leaves the others working.
   - A startup error shows its message as text.
+    - It ends with what to try: reload the page, or check that the ReelRoulette server is running.
 - Session-aware identity propagation (`clientId`/`sessionId`) through API + SSE paths.
 - Core playback/control/tag workflows aligned with server-authoritative behavior. A favorite or blacklist answer shows on the player's buttons only while the item it was for still plays, and each play answer's favorite, blacklist, and rating decide its item's, so an item played again shows the server's; on `resyncRequired` the player reads the playing item again (`POST /api/library/item`), taking its favorite, blacklist, and rating.
 - One random pick at a time: a press while one is waiting sends nothing.
@@ -471,6 +472,7 @@ ReelRoulette is a thin-client, API-first system:
 - Below 800 px of viewport width, or on a touch screen (`pointer: coarse`) below 500 px of viewport height, the panel is a full-screen overlay.
   - Otherwise it sits beside the player, on the right or the left, as the Settings tab's Side says, and a change moves an open panel at once.
   - The breakpoints go by the viewport and pointer, never the user agent, and an open panel moves between the two as the window changes, keeping its tab and its changes.
+  - 800 px is about the least that fits the panel and the player at their narrowest, the handle, and the page's padding side by side.
 - Beside the player, a handle between the player and the panel sets its width by dragging, from 360 px to whatever leaves the player 400 px, starting at 420 px.
   - A remembered width the window can't fit shows narrower and comes back in a wider window, and a click on the handle that doesn't drag leaves it.
 - Choosing a tile, and the Filter tab's Apply, leave the panel open beside the player and close it as the overlay.
@@ -490,10 +492,12 @@ ReelRoulette is a thin-client, API-first system:
   - Play, a tap, or Next at the end of history shows the in-app notice "Cannot play: server compatibility check failed.".
 - While the last check found the server running without a library, the same holds back, with "Running without a library. {the server's message}" in the Library tab and the notice "Cannot play: the server is running without a library.".
   - The Filter tab's Apply, the Tags tab's Save, and Auto Tag do nothing, and neither tab loads for a server event.
+- A page load plays nothing until the user starts something.
 - Before anything plays, the player says "Tap to play, or open the panel to choose a preset or filter.".
 
 #### Phone layouts
 
+- Nothing narrower than about 425 px is supported; below that, the player's transport row wraps.
 - On a touch screen below 500 px of viewport height, a phone on its side, the body has the `short-screen` class, and the header (except while the server asks for pairing) hides, so the player fills the screen without the browser's fullscreen mode.
   - The panel opens as the overlay, its tab row and the tabs' headings are lower, with the tab row's tabs and Close 40 px high.
   - The in-app dialogs may come closer to the screen's edges.
@@ -537,7 +541,8 @@ ReelRoulette is a thin-client, API-first system:
   - It fades in over 120 ms as its chevron slides out to the edge over 300 ms, and out over 250 ms, at once and without the slide with reduced motion.
   - The scrub bar and a frame step don't show it.
 - The wheel, a two-finger drag, the [ and ] keys, and M show the volume indicator, the percentage, or Muted while muted, with Mute's icon, in white with a drop shadow and no background, centered over the player outside the controls, fading in over 120 ms and out over 250 ms, 800 ms after the last change, at once with reduced motion, which the slider and the Mute button don't show.
-- The player's controls don't move on their own and hide only as Hide player controls says.
+  - The slider doesn't show it because the slider's own label is its readout.
+- The player's controls don't appear, hide, or move on their own: they show and hide together as Hide player controls says, and a single control may hide only because of a user setting, as the volume slider can while Enhanced audio is off.
 - The slider hides only while Enhanced audio is off where a probe finds a media element's volume read-only, as Apple documents for iOS, though the iPad's, in iPadOS 26.6, can be set.
 - Mute, the volume, Loop, and Autoplay are each remembered per device (`player.muted`, `player.volume`, `player.loop`, `player.autoplay`) and have no Settings tab entry that turns them on or off.
 - Corner/transport controls use drop-shadow chrome only (media area not dimmed).
@@ -579,6 +584,7 @@ ReelRoulette is a thin-client, API-first system:
 - Otherwise it opens the rating's popover, the Stats tab's five stars (`src/ui/RatingStars.tsx`), named Rating, at the player's center, where the volume indicator shows, with no background: empty stars white and set stars orange, each glyph with the corner buttons' drop shadow as a text shadow.
   - The stars work as the Stats tab's do, built anew each time the popover opens.
   - A click, tap, or drag that sets a rating closes the popover, and a touch on the stars sends no click to the video under it.
+  - The rating shortcuts change the rating without closing it.
   - Escape closes it, a press on the star closes it, and a press elsewhere closes it and still does what it does.
   - It also closes when another item plays, when the volume indicator shows, for the scroll wheel, a two-finger drag, [ and ], or M, and when the panel opens.
   - Opening it hides the volume indicator, so the two never show at once.
@@ -764,6 +770,7 @@ ReelRoulette is a thin-client, API-first system:
 - Server shows Version (`runningVersion`), Running for (from `startedUtc` to the server's time, in its two largest units, such as "3 days, 4 hours"), and Library, the library's items in its enabled sources from `/api/library/stats`, or "None ({reason})" while the server runs without one, with the server's message as its tooltip.
   - Refresh Status reads the status, the update status, and the library's totals again; Restart and Stop ask nothing and pop up "Restarting the server…" or "Stopping the server…".
   - Updates has one line, "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", or "Restarting on {version}…", with Check for Updates, Download Update, and Apply & Restart always shown, each disabled with its reason.
+    - The line ends in an ellipsis where it doesn't fit, with the whole line as its tooltip.
   - Download and Apply & Restart ask first; while this page's download runs, which the server answers only once it finishes or fails, every update button is disabled with "Wait for the download to finish.", and a download goes on if admin closes.
   - A refused update action shows in the notice as "{action} failed: {the server's message}".
   - A server that wasn't installed by Velopack says "Updates apply only to an installed server, not a dev run." with the three buttons disabled.
@@ -998,7 +1005,7 @@ ReelRoulette is a thin-client, API-first system:
   - They start collapsed, new ones included, and each tab remembers per device which are expanded (`tags.expandedCategories` and `filter.expandedTagCategories` in the per-device store).
   - A category expands when a tag is added to it or moved into it, and Uncategorized when a deleted category's tags move into it.
   - A category's header, expanded or collapsed, shows how many of its tags the item has, or the Filter tab's filter uses, while any do, and the orange unsaved-changes dot while it holds changes, and its toggle's accessible name says both while they show: a held add or remove on one of its tags, or a name or tags unlike the saved ones, or in the Filter tab a tag included or excluded differently from the applied filter.
-- The Filter and Tags tabs and Auto Tag look as the design mockup shows them, with shared `.btn`, `.ctl`, and `.icon-btn` controls, and the Tags tab's footer in two rows.
+- The Filter and Tags tabs and Auto Tag use the shared `.btn`, `.ctl`, and `.icon-btn` controls, and the Tags tab's footer has two rows.
 
 #### Tags tab's tag editor
 
@@ -1135,6 +1142,7 @@ ReelRoulette is a thin-client, API-first system:
   - Once it loses focus, or the Settings tab hides or the panel closes, it shows the value saved again, unflagged.
   - A save that changes the value shows a green check in the red icon's place for about two seconds.
   - The same value, a value that is not valid going back to the one saved, and typing again show none.
+  - A choice, such as a radio button or a checkbox, shows its change at once, so it has no check.
 - An action whose fields sit right next to it, a field beside its button or the fields of the dialog it is in, is disabled while one of them has a problem, with no icon on it.
 - An action that uses a field elsewhere is held:
   - Its label, or an icon button's icon, dims.
@@ -1147,6 +1155,7 @@ ReelRoulette is a thin-client, API-first system:
   - No source checked, among those the server has on, is flagged with "Check at least one source.", with one icon after the first source that is on.
     - It holds Apply with "Check at least one source to apply.", and Add Preset and Update with "Check at least one source first."
     - Meanwhile the working filter keeps its sources, and the tab counts it as a change.
+  - A held action moves to the control the shared icon sits after: the Blacklisted dropdown, the Only unrated checkbox, or the first source that is on.
   - A maximum duration below the minimum is flagged on Max with "Use a maximum at or above the minimum."; the same length in both is allowed.
   - Each pair holds Apply, Add Preset, and Update, which the durations hold too.
 - Its new preset name, flagged when a saved preset has it, ignoring case, disables Add Preset while it is empty or taken.
@@ -1349,6 +1358,7 @@ ReelRoulette is a thin-client, API-first system:
 - Escape ends selection while the tab shows, and otherwise closes the panel.
 - Tile active state signed off in light/dark themes.
 - Selection: every tile has a check icon at its top left, a filled `check_circle` with the tooltip "Select" or "Deselect", beside the thumbnail rather than on it.
+  - It works as in Google Photos.
   - It shows faded while a mouse is over the tile, on a device that can hover, bright with the pointer on it, and on every tile while selecting.
   - Clicking it, a Shift, Ctrl, or Cmd+click on a tile, or Select in a tile's menu starts selection with that tile.
   - While selecting:

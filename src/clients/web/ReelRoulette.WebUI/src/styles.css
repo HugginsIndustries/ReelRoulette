@@ -1389,9 +1389,9 @@ html.theme-light .ambient canvas {
    indicator. */
 .fullscreen-stage:not(.covers-player) .media-container.controls-visible ~ .toasts[data-pos^="bottom"] { bottom: 112px; }
 .player-col.is-narrow .toasts[data-pos^="top"] { top: 104px; }
-/* The Library, Filter, Tags, Stats, and Settings tabs, as the mockup lays them out: a head with the heading and a body
-   that scrolls, with icon buttons in the head and a footer in the Filter and Tags tabs. The Randomization tab is laid
-   out as the Settings tab is. */
+/* The Library, Filter, Tags, Stats, and Settings tabs: a head with the heading and a body that scrolls, with icon
+   buttons in the head and a footer in the Filter and Tags tabs. The Randomization tab is laid out as the Settings tab
+   is. */
 .library-overlay,
 .filter-dialog,
 .tag-editor,
@@ -2556,7 +2556,7 @@ body.short-screen .fullscreen-stage:not(.covers-player):not(.fullscreen-pseudo):
   bottom: calc(112px + var(--safe-area-bottom));
 }
 /* The panel, as the overlay, and the dialogs fit a short screen: the tab row, the tabs' headings, and their text
-   buttons, fields, and selects are lower, as the mockup's are. Icon buttons keep their size. */
+   buttons, fields, and selects are lower. Icon buttons keep their size. */
 body.short-screen .panel-tabs {
   padding: 2px 6px;
 }

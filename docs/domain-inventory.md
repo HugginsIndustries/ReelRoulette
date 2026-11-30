@@ -304,7 +304,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the Rate dialog, "Rate {n} items", with the Stats tab's stars, which only choose, the rating chosen in words or "Choose a rating", and Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen.
   - Its `show-tile-names` class, while the Settings tab's Show file names on tiles is on, has the stylesheet show each tile's file name bar, and its `is-selecting` class every tile's check icon.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/FilterDialog.tsx`
-  - the Filter tab, laid out and styled as the mockup shows it with the shared `.btn`, `.ctl`, and `.icon-btn` controls:
+  - the Filter tab, with the shared `.btn`, `.ctl`, and `.icon-btn` controls:
     - header with the preset heading.
     - the General, Tags, and Presets sections, text tabs from `TextTabs.tsx`, each marked while a field in it is flagged.
     - sources labeled by name and folder, each a menu surface, a source turned off on the server saying so as its tooltip.
@@ -318,7 +318,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Edit Preset renders after the dialog, not inside it, so the dialog's own styles apply, with Show in under its name.
   - It renders from the filter dialog service, and its panels stay empty until it first loads.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/TagEditor.tsx`
-  - the Tags tab's tag editor, laid out and styled as the mockup shows it:
+  - the Tags tab's tag editor:
     - header with Auto Tag.
     - the "Editing tags for" line naming the item it edits while that isn't the one playing, or how many items for a selection.
     - "No tags yet." while no tag shows, then its categories, those the active profile shows, each with the shared category header holding its drag handle (Uncategorized's is disabled), whose menu opens on the header, its name included, and tag chips, green for a tag every item being edited has and orange for one only some have, each with its menu and only the Add to item and Remove from item that would change something, or "items" for a selection, a held one staying.
@@ -356,12 +356,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/SettingControls.tsx`
   - the settings-style tabs' controls, which the Settings and Randomization tabs share: a section under its heading, a labeled list of radio buttons or checkboxes, or one named by its section's heading, each choice named by its title, with its line under it, radio buttons for one setting with a hint, and a checkbox with its hint and its own fields under it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/StatsTab.tsx`
-  - the Stats tab, laid out as the mockup shows it: Current file, with "Nothing is playing yet." or the playing file's name and full path, each a menu surface opening the playing item's menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, and its tag chips in a row of their own below them, each with its menu, none for a file without tags, then Library, with its cards or a message in their place.
+  - the Stats tab: Current file, with "Nothing is playing yet." or the playing file's name and full path, each a menu surface opening the playing item's menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, and its tag chips in a row of their own below them, each with its menu, none for a file without tags, then Library, with its cards or a message in their place.
   - It renders from the stats tab service.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/StatCards.tsx`
   - the cards of numbers the Stats tab's Library and the Randomization tab's cycle card show, each a value over its label, and the message shown in their place.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/RandomizationTab.tsx`
-  - the Randomization tab, laid out as the mockup shows it:
+  - the Randomization tab:
     - the Shuffle cycle card, a `details` group open as the tab service keeps it, with its cards, what they count, and while Shuffle is off that files can repeat, or a message in their place.
     - Shuffle, with the Shuffle checkbox, Remember plays for, and Reset now, disabled with its tooltip while it can't reset.
     - Spread, with Spread by folder and Spread by tags, whose All tags and By category are disabled while it is off, By category with the field validation pattern's icon while no category is chosen and its list of categories, shown only while it is chosen.

@@ -6,15 +6,14 @@ The advisor session follows these on top of the advisor skill, which stays gener
 - Check SystemChecks for anything renamed or removed. It is outside the solution, so the build won't catch it.
 - These are risky by default and get a report first: the OpenAPI contract, Core filtering and randomization, library scanning, fingerprints and path remapping, SSE event flow, auth, logging privacy, audio, and packaging and CI. Changes that cross the server and the WebUI count as wide-reaching.
 - For each change, note whether it needs a Windows VM check at release, and if so, that it is in the testing checklist's Manual checks.
-- Every UI change updates the mockup in `docs/mockups/reelroulette/` in the same milestone.
 - `MILESTONES.md` uses its Entry Format. Shared planning files have a single writer, the session doing the work. This session edits them only for small docs edits the user asks for and for completing a milestone after its spot check.
 - User-facing text says "ReelRoulette", not "WebUI".
 - `pwsh ./tools/scripts/check-milestones.ps1 -BaseRef $(git merge-base main HEAD)` only reads, so it is safe to run at any time; run it in a worker's worktree to check that branch.
-- Work runs in rounds. With the user, settle a round's plan: its slices and briefs, which run in parallel, the questions foreseeable now, any approvals `AGENTS.md` requires that the round will need (such as `npm ci` or a headless browser run), and which slices need a mockup review, scheduled for when the user is around. Once the user approves it, run the round without asking again. Inside a round, the go-aheads in the Role and "When a worker sends something" sections don't apply, and you answer workers directly:
+- Work runs in rounds. With the user, settle a round's plan: its slices and briefs, which run in parallel, the questions foreseeable now, any approvals `AGENTS.md` requires that the round will need (such as `npm ci` or a headless browser run), and which slices need a sketch review, scheduled for when the user is around. Once the user approves it, run the round without asking again. Inside a round, the go-aheads in the Role and "When a worker sends something" sections don't apply, and you answer workers directly:
   - Start its sessions, answer workers, approve their plans, choose review fixes, and merge finished branches to main.
   - Decide what is within the round: technical choices, names, where code lives, how a test checks something, which review findings to fix, and wording that follows existing wording.
   - Hold for the user what isn't. That means:
-    - anything the user would see that the plan or the approved mockup doesn't show
+    - anything the user would see that the round's plan and the milestone's entry, with what an approved sketch settled, don't describe. That includes a new layout, a new kind of control, or a change to how something looks that a worker's plan is the first to propose, but not something that follows a pattern the app already has
     - scope added or dropped
     - an unplanned change to the API contract or the catalog's schema
     - new milestones, backlog items, or `ISSUES.md` entries
