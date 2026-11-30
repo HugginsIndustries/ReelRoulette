@@ -355,6 +355,7 @@ Last milestone completed: M12v
 - One difference from the plan: while files are fingerprinted, the progress is published when it starts, at most every half second, and when it ends, as in the other stages, in place of every 25 files.
 - `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln`, the system checks, `npm run verify`, and `check-milestones.ps1` pass.
 - Updated `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/domain-inventory.md`, the API's descriptions and the types generated from them, `CHANGELOG.md`, and the testing checklist. Catalog Write Speed no longer lists a moved item's writes.
+- The user's spot check on main after `5f1a163c` passed. It covered a few small folders moved between sources, whose files all counted as moved and kept their data, and the note under Refresh sources automatically.
 
 #### Release checks
 
