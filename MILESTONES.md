@@ -16,7 +16,7 @@ The WebUI is the only client on every device from v0.15.0, which removes the des
 - **v0.18.0 — Structured log migration**: Move every server and WebUI log to the structured API, and filter structured entries in the Log Viewer. P27d, P27e, P27f, P27g.
 - **v0.19.0 — Library robustness and speed**: Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share. P10, P33, P35, P58, P59, P60, P62.
 - **v0.20.0 — Accounts**: Require an account PIN from other devices, with per-user source access and each account's own library data. P28b, P28c, P28d, P28e, P28f, P28m, P28g, P28h, P28j, P28n, P28k, P28l, P36.
-- **v0.21.0 — Interface polish**: Themed tooltips, animations, custom shortcuts, player zoom, and smaller touches across the WebUI. P52, P53a, P53b, P5, P55, P51, P56, P57.
+- **v0.21.0 — Interface polish**: A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and smaller touches across the WebUI. P52, P53a, P53b, P5, P55, P51, P56, P57.
 - **v0.22.0 — Face detection**: Detect faces in photos, then in videos. P9a, P9b.
 - **v0.23.0 — Desktop app**: Wrap the WebUI in an optional desktop app for native folder browsing and Save as. P50.
 
@@ -1530,19 +1530,30 @@ Last milestone completed: M12t
 
 - Manual: With Enhanced audio on, a quiet video played above 100% is louder without distortion, in Chrome, Firefox, and Safari on a desktop and on Android and iOS.
 
-### P52 - WebUI Tooltips
+### P52 - WebUI Cleanup and Tooltips
 
 - **Status**: ⏳ Planned
-- **Goal**: The app draws every tooltip itself, in the app's theme, so desktop hover tooltips follow the theme instead of the browser's, and a long press on a touch screen shows the same tip, so icon names and disabled buttons' reasons can be read without a mouse, and the Settings tab's explanations move into tooltips, so the tab shows less text. Low priority, after Animations.
+- **Goal**: The app's screens are tidier and show less text, with explanations moved into tooltips that the app draws in its own theme and also shows on a long press, so icon names, explanations, and disabled buttons' reasons can be read without a mouse.
 
 #### Scope
 
+- The general UI cleanup the user wants, whose list, with its acceptance criteria, is settled with the user and added here before this milestone starts.
 - The app draws every tooltip itself, in the app's theme, so desktop hover tooltips follow the theme instead of the browser's, and a long press on a touch screen shows the same tip.
-- On a touch screen, long-pressing any element with a tooltip shows it as a tip beside the element, icon names and disabled buttons' reasons alike.
-- The Settings tab's explanations, each setting's hint and each choice's description, move into the tooltip of the setting or choice they explain, so the tab shows only labels and controls.
+- On a touch screen, long-pressing any element with a tooltip shows it as a tip beside the element, icon names, explanations, and disabled buttons' reasons alike.
+- Explanations across the app, such as each setting's hint and each choice's description, move into the tooltip of the control or choice they explain: in the Settings, Filter, and Randomization tabs, profiles, Auto Tag, and admin.
+- Warnings, such as admin's "Turn this off while moving files around.", instructions, such as Edit Layout's, empty messages, and errors stay visible.
+- This milestone's plan lists which explanations move and which stay, and where one that belongs to no one control goes, such as "Shortcuts do nothing while you type in a text field."
+- No explanation moves onto an element whose long press opens a context menu, so every one can be read on a touch screen.
 - The tip shows while the press is held and for about 1.5 seconds after release.
-- A long press never also presses the button.
-- Elements that already use holding or a long press keep their behavior: dragging presets and tag categories, the player's taps, and opening context menus.
+- A long press that shows a tip never also presses, checks, or chooses what it's on.
+- Elements that already use holding, a long press, or a drag keep their behavior:
+  - Dragging presets and tag categories.
+  - Moving and resizing cards in admin's Edit Layout.
+  - Resizing the panel.
+  - The rating stars, the sliders, the loop markers, and the color picker.
+  - Swiping a popup away.
+  - The player's taps and swipes.
+  - Opening context menus.
 - The blocked Apply keeps its press-to-show notice.
 - This milestone's plan describes how the tip looks.
 
@@ -1550,26 +1561,36 @@ Last milestone completed: M12t
 
 - Tooltips are `title` attributes, which a phone or tablet doesn't show, so the blocked Apply shows its reason in a notice when pressed instead (`blockedReason` on `HeldButton` in `src/ui/FieldValidation.tsx`).
 - `HeldButton` gives a disabled or held action's reason as its `title`.
-- The app's tooltips are 71 `title` attributes in 16 components under `src/ui/`, and two the library grid sets itself: a tile's file name and its check icon's "Select" or "Deselect" (`libraryGridTile.ts`) (measured).
+- The app's tooltips are `title` attributes in most of the components under `src/ui/`, and two the library grid sets itself: a tile's file name and its check icon's "Select" or "Deselect" (`libraryGridTile.ts`).
+- `title` is also a heading's text on `Section` and `NameDialog`, and a choice's name on `Choice` (`SettingControls.tsx`), so a search for `title` finds more than tooltips.
 - A `title` is also an element's accessible name when it has no other, and AGENTS.md keeps controls' accessible names, so an element named only by its `title` needs its name kept another way.
-- Tests read tooltips through `title`, with Testing Library's `getByTitle`, `getAttribute("title")`, and `.title`, 71 times in 10 test files, most in `screens/filter.test.ts` (28) and `screens/tags.test.ts` (12), and the filter, foundation, library, and tags screen snapshots hold `title` attributes (measured).
-- The Settings tab shows a setting's `hint` as text under it and a choice's `description` as text under its label (`src/ui/SettingControls.tsx`, used throughout `src/ui/SettingsTab.tsx`).
+- Tests read tooltips through `title` in many files under `src/test/`, most in `screens/`, with Testing Library's `getByTitle` and its variants, `getAttribute("title")`, `.title`, and `[title='…']` selectors.
+- The Settings and Randomization tabs share the controls that show a setting's `hint` as text under it and a choice's `description` as text under its label (`src/ui/SettingControls.tsx`).
+- Most other explanations are `setting-hint` and `filter-hint` paragraphs of their own, but both classes also show text that stays: `setting-hint` shows warnings, and `filter-hint` empty messages and errors.
+- While Enhanced audio is off, Compression's and Loudness normalization's hints give the reason their checkboxes are disabled, "Needs Enhanced audio.", instead of their explanations (`src/ui/SettingsTab.tsx`).
 - The loudness target's choices describe their LUFS values, and Automatic its measured baseline, rather than explaining the choice (`src/ui/SettingsTab.tsx`).
 - A disabled button gets no pointer or click events in some browsers, so its long press has to be caught around it (inferred).
-- Safari on iOS and Chrome on Android show their own callout, menu, or text selection on a long press (inferred).
+- Outside text fields, the app already stops the browser's own menu (`src/ui/menuOpener.ts`) and text selection (`styles.css`) on a long press.
+- Safari's callout on a long press is turned off only on context menus' surfaces, drag handles, and the cards in admin's Edit Layout (`-webkit-touch-callout` in `styles.css`), so it may show on other elements (inferred).
 - Reordering presets and tag categories starts a drag on pointer down on a row's handle (`src/ui/Reorder.tsx`).
+- The drag handles, the loop markers, the color picker's square and hue bar, and admin's resize handles have both a tooltip and a drag.
 - The player's taps and swipes are handled in `src/playback/mediaGestures.ts`, which ignores the click the browser sends after a swipe or a handled tap.
-- WebUI Context Menus opens a surface's menu on a long press wherever it has one but on buttons, a tag category's name excepted, so some elements with a tooltip, such as a library tile, the header's now-playing name, Auto Tag's file rows, and a tag category's name, open a menu instead.
+- A long press on a context menu's surface opens its menu, except on buttons, drag handles, the rating stars, the panel's resize handle, and the loop markers (`LONG_PRESS_SKIPS` in `src/ui/menuOpener.ts`).
+- A surface can count a button as part of itself (`pressOn`), so a long press on a tag category's name, a profile's name in the profile picker, or a Log Viewer line opens its menu, even when the button has a tooltip.
+- Some elements with a tooltip are on a menu's surface, so a long press opens their menu instead, such as a library tile, the header's now-playing name, Auto Tag's file rows, the update status in admin, and a turned-off source in the Filter tab.
+- A turned-off source's reason is also the tooltip of its menu's disabled Only this source, so it can be read on a touch screen there.
 - The click a long press ends with is stopped by the context menus' opener, in the document's capture phase (`src/ui/menuOpener.ts`), while the long-press helper only reports it (`takeClick` in `src/ui/longPress.ts`), so a second long press would have to copy that stop; it should move into `listenForLongPress` when this milestone adds its own long press.
 
 #### Acceptance
 
-- On a touch screen, a long press on an element with a tooltip shows its tip beside it while held and for about 1.5 seconds after release, without pressing it, in WebUI tests of long-press tips with touch pointers.
+- On a touch screen, a long press on an element with a tooltip shows its tip beside it while held and for about 1.5 seconds after release, without pressing, checking, or choosing it, in WebUI tests of long-press tips with touch pointers.
 - A long press on a disabled button shows its reason, in WebUI tests of long-press tips on disabled buttons.
-- The Settings tab's explanations show as their setting's or choice's tooltip instead of text under it, in Settings screen tests.
-- Dragging presets and tag categories, the player's taps, opening context menus, and the blocked Apply's notice work as before, in their existing tests and WebUI tests of a long press on each.
+- Each explanation the plan moves shows as the tooltip of what it explains, in its screen's tests.
+- Each explanation, warning, and instruction the plan keeps visible shows as text, in its screen's tests.
+- What Scope lists as keeping its behavior, and the blocked Apply's notice, work as before, in their existing tests and WebUI tests of a long press where one shares an element with a tooltip.
 - A mouse shows no tip on a long press, in WebUI tests with a mouse pointer.
 - On a desktop, hovering an element with a tooltip shows the app's tip in the app's theme, and the browser shows none of its own, in WebUI tests of hover tips.
+- The cleanup meets the criteria added with its list, in the tests or the spot check each one names.
 - The tip looks as this milestone's plan describes, checked in the spot check.
 - `npm run verify` passes, and a spot check in Firefox on the desktop, on the iPad, and on an Android phone.
 
