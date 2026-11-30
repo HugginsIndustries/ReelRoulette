@@ -11,8 +11,8 @@ import type { components } from "../types/openapi.generated";
 
 export type LibraryStats = components["schemas"]["LibraryStatsResponse"];
 
-/** One line of a file's stats: its label and its value. */
-export interface StatsRow {
+/** One line of a file's info: its label and its value. */
+export interface InfoRow {
   label: string;
   value: string;
 }
@@ -23,29 +23,29 @@ export interface StatsCard {
   value: string;
 }
 
-/** What the Stats tab shows of a file, the playing one or the selected one. */
-export interface StatsFileView {
+/** What the Info tab shows of a file, the playing one or the selected one. */
+export interface InfoFileView {
   itemId: string;
   name: string;
   /** The file's full path. */
   path: string;
-  /** Its stats, or null until they load for it, and while the server holds back or asks for pairing. */
-  rows: StatsRow[] | null;
+  /** Its info, or null until it loads, and while the server holds back or asks for pairing. */
+  rows: InfoRow[] | null;
   /** Its rating in stars, or null for none, which shows with the rows. */
   rating: number | null;
   /** Its tags in the tag catalog's order, in a row of their own below the rows. */
   tags: string[];
 }
 
-/** What the Stats tab shows of the library: its cards, a message in their place, or nothing yet. */
-export type StatsLibraryView = { kind: "cards"; cards: StatsCard[] } | { kind: "message"; text: string } | { kind: "none" };
+/** What the Info tab shows of the library: its cards, a message in their place, or nothing yet. */
+export type InfoLibraryView = { kind: "cards"; cards: StatsCard[] } | { kind: "message"; text: string } | { kind: "none" };
 
-export interface StatsView {
+export interface InfoView {
   /** The playing file, or null while nothing plays. */
-  file: StatsFileView | null;
-  /** The file Show stats in the library's menus last showed, or null for none. */
-  selected: StatsFileView | null;
-  library: StatsLibraryView;
+  file: InfoFileView | null;
+  /** The file Show info in the library's menus last showed, or null for none. */
+  selected: InfoFileView | null;
+  library: InfoLibraryView;
 }
 
 const yesNo = (value: boolean): string => (value ? "Yes" : "No");
@@ -128,14 +128,14 @@ export function fileRows(
   nowMs: number,
   adjustment: string | null,
   exactTimes: boolean
-): StatsRow[] {
+): InfoRow[] {
   const time = (utcMs: number | null, none: string) => {
     if (utcMs === null) {
       return none;
     }
     return exactTimes ? exactTimeText(utcMs) : timeAgo(utcMs, nowMs);
   };
-  const rows: StatsRow[] = [
+  const rows: InfoRow[] = [
     { label: "Plays", value: String(item.playCount) },
     { label: "Last played", value: time(lastPlayedUtcMs, "Never") },
     { label: "Added", value: time(item.dateAddedUtcMs, "Unknown") },

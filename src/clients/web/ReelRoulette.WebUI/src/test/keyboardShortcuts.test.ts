@@ -89,7 +89,7 @@ const BOUND: readonly [KeyPress, ShortcutAction][] = [
   [press("]"), "volumeUp"],
   [press("1"), "library"],
   [press("2"), "tags"],
-  [press("3"), "stats"],
+  [press("3"), "info"],
   [press("4"), "filter"],
   [press("5"), "randomization"],
   [press("6"), "settings"],

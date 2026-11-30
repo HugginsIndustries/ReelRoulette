@@ -130,8 +130,8 @@ describe("the now-playing name's menu", () => {
     return document.getElementById("now-playing-name") as HTMLElement;
   }
 
-  function statsTabShown(): boolean {
-    return !(document.getElementById("panel") as HTMLElement).hidden && !(document.getElementById("panel-page-stats") as HTMLElement).hidden;
+  function infoTabShown(): boolean {
+    return !(document.getElementById("panel") as HTMLElement).hidden && !(document.getElementById("panel-page-info") as HTMLElement).hidden;
   }
 
   async function pick(label: string): Promise<void> {
@@ -139,17 +139,17 @@ describe("the now-playing name's menu", () => {
     await flush();
   }
 
-  it("opens at a right-click on the name with Show stats, Copy name, and Copy path, tinting the name while it's open", async () => {
+  it("opens at a right-click on the name with Show info, Copy name, and Copy path, tinting the name while it's open", async () => {
     await mountPlaying();
     // The name shows whole, past 45 characters too, for the stylesheet's ellipsis to cut where it doesn't fit.
     expect(name().textContent).toBe(LONG_NAME);
-    expect(name().title).toBe(`${LONG_NAME}\nShow stats`);
+    expect(name().title).toBe(`${LONG_NAME}\nShow info`);
 
     expect(rightClick(name())).toBe(false);
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show stats", "Copy name", "Copy path"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy name", "Copy path"]));
     expect(name().classList.contains("is-menu-target")).toBe(true);
-    expect(statsTabShown()).toBe(false);
+    expect(infoTabShown()).toBe(false);
 
     fireEvent.keyDown(document.body, { key: "Escape" });
     await settle();
@@ -176,27 +176,27 @@ describe("the now-playing name's menu", () => {
 
     rightClick(name());
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show stats", "Copy name", "Copy path", "Show in File Manager"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy name", "Copy path", "Show in File Manager"]));
     await pick("Show in File Manager");
     expect(server.requests("POST", "/api/show-in-file-manager/item-video")).toHaveLength(1);
     await waitFor(() => expect(popupsShown()).toEqual([`Opened in the file manager. | ${LONG_NAME}`]));
   });
 
-  it("opens at a long press on the name, whose click doesn't open the Stats tab, though Show stats does", async () => {
+  it("opens at a long press on the name, whose click doesn't open the Info tab, though Show info does", async () => {
     await mountPlaying();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     fireEvent.pointerDown(name(), { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, clientX: 40, clientY: 20 });
     await vi.advanceTimersByTimeAsync(500);
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show stats", "Copy name", "Copy path"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy name", "Copy path"]));
     expect(name().classList.contains("is-menu-target")).toBe(true);
     fireEvent.pointerUp(name(), { pointerType: "touch", pointerId: 1, button: 0, clientX: 40, clientY: 20 });
     fireEvent.click(name());
     await flush();
-    expect([contextMenuShown() !== null, statsTabShown()]).toEqual([true, false]);
+    expect([contextMenuShown() !== null, infoTabShown()]).toEqual([true, false]);
 
-    await pick("Show stats");
-    expect([contextMenuShown(), statsTabShown()]).toEqual([null, true]);
+    await pick("Show info");
+    expect([contextMenuShown(), infoTabShown()]).toEqual([null, true]);
   });
 
   it("Copy name copies the full name, and Copy path the path, each saying so with the name on its second line", async () => {

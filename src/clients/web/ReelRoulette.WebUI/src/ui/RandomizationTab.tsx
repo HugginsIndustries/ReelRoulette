@@ -44,7 +44,7 @@ function RandomizationOptions() {
   const set = (change: Partial<RandomOptions>) => randomization.setOptions(change);
   return (
     <>
-      <section class="stats-section">
+      <section class="settings-section">
         <details
           class="setting-more shortcuts-more"
           id="randomization-cycle"

@@ -11,12 +11,12 @@ import type { NotifyRequest } from "../notifications/notifications";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
+import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createDeviceStore, type DeviceStorage } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { NO_LIBRARY_PLAY_NOTICE, noLibraryText } from "../state/lastingStates";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import { createSourceList } from "../state/sourceList";
-import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createCopyText } from "../ui/copyText";
 import { createContextMenu } from "../ui/menuModel";
@@ -211,8 +211,8 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   };
   /** The tag editor's Edit tags…, which says whether it pointed the tab, as after Discard, or not, as after Cancel. */
   const editTags = vi.fn(async (_target: BulkTarget) => true);
-  /** The Stats tab's Show stats, which makes the item its selected file. */
-  const showStats = vi.fn((_item: LibraryProjectionItem) => {});
+  /** The Info tab's Show info, which makes the item its selected file. */
+  const showInfo = vi.fn((_item: LibraryProjectionItem) => {});
   const service = createLibrary({
     config: { apiBaseUrl: "http://server/", sseUrl: "http://server/api/events" },
     store,
@@ -236,7 +236,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     tagCatalog: createTagCatalog({ api, connection }),
     contextMenu,
     editTags,
-    showStats,
+    showInfo,
     createGrid(_host, gridOptions) {
       const grid = fakeGrid(gridOptions, page);
       grids.push(grid);
@@ -249,7 +249,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     library: service,
     contextMenu,
     editTags,
-    showStats,
+    showInfo,
     fakeLibrary: library,
     store,
     page,
@@ -1635,7 +1635,7 @@ describe("menus", () => {
 
     await t.library.openTileMenu("item-3", POINT);
     expect(t.contextMenu.view.peek()!.point).toEqual(POINT);
-    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show stats", "Clear playback stats…", "Delete file…"]);
+    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show info", "Clear playback stats…", "Delete file…"]);
     expect(t.grid.ringed.at(-1)).toBe("item-3");
     expect(t.requests("/api/library/item-summary")).toEqual([]);
 
@@ -1651,7 +1651,7 @@ describe("menus", () => {
       "Add to blacklist",
       "Rate…",
       "Edit tags…",
-      "Show stats",
+      "Show info",
       "Clear playback stats… (No playback stats to clear)",
       "Delete file…"
     ]);
@@ -1712,19 +1712,19 @@ describe("menus", () => {
     expect(t.panel.showTab.mock.calls).toEqual([["tags"]]);
   });
 
-  it("Show stats shows the Stats tab on the one item a menu acts on, and isn't offered on several", async () => {
+  it("Show info shows the Info tab on the one item a menu acts on, and isn't offered on several", async () => {
     const t = await shown();
     await t.library.openTileMenu("item-3", POINT);
-    await pick(t, "Show stats");
-    expect(t.panel.showTab.mock.calls).toEqual([["stats"]]);
-    expect(t.showStats.mock.calls.map(([item]) => item.id)).toEqual(["item-3"]);
+    await pick(t, "Show info");
+    expect(t.panel.showTab.mock.calls).toEqual([["info"]]);
+    expect(t.showInfo.mock.calls.map(([item]) => item.id)).toEqual(["item-3"]);
 
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
     await t.library.toggleSelectionMenu();
-    expect(selectionMenuItems(t)).toContain("Show stats");
+    expect(selectionMenuItems(t)).toContain("Show info");
     t.library.clickTile("item-2", PLAIN);
     await t.library.openTileMenu("item-2", POINT);
-    expect(tileMenuItems(t)).not.toContain("Show stats");
+    expect(tileMenuItems(t)).not.toContain("Show info");
   });
 
   it("shows one menu at a time: a tile's menu closes the Selection actions menu, and that menu closes a tile's", async () => {

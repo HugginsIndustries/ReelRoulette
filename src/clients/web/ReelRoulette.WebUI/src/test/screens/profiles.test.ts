@@ -273,12 +273,12 @@ function profileIds(calls: FetchCall[]): (string | null)[] {
   return calls.map((call) => (call.method === "GET" ? new URL(call.url).searchParams.get("profileId") : (call.body?.profileId ?? null)));
 }
 
-function panelTab(name: "Library" | "Tags" | "Filter" | "Stats" | "Randomization"): HTMLButtonElement {
+function panelTab(name: "Library" | "Tags" | "Filter" | "Info" | "Randomization"): HTMLButtonElement {
   const tablist = document.getElementById("panel")!.querySelector(".panel-tablist") as HTMLElement;
   return within(tablist).getByRole("tab", { name: new RegExp(`^${name}(, unsaved changes)?$`), hidden: true }) as HTMLButtonElement;
 }
 
-async function openPanelTab(name: "Library" | "Tags" | "Filter" | "Stats" | "Randomization"): Promise<void> {
+async function openPanelTab(name: "Library" | "Tags" | "Filter" | "Info" | "Randomization"): Promise<void> {
   if (document.getElementById("panel")!.hidden) {
     await click(document.getElementById("panel-btn")!);
   }
@@ -948,7 +948,7 @@ describe("switching", () => {
     await waitFor(() => expect(profileIds(server.requests("POST", "/api/random"))).toEqual(["kids"]));
     await openPanelTab("Randomization");
     await waitFor(() => expect(profileIds(server.requests("POST", "/api/random/cycle")).at(-1)).toBe("kids"));
-    await openPanelTab("Stats");
+    await openPanelTab("Info");
     await waitFor(() => expect(profileIds(server.requests("GET", "/api/library/stats")).at(-1)).toBe("kids"));
 
     await openPanelTab("Tags");
@@ -957,11 +957,11 @@ describe("switching", () => {
     await waitFor(() => expect(profileIds(server.requests("POST", "/api/autotag/scan"))).toEqual(["kids"]));
   });
 
-  it("starts the library over, loads the Stats tab and the cycle again, and leaves the playing item playing", async () => {
+  it("starts the library over, loads the Info tab and the cycle again, and leaves the playing item playing", async () => {
     const { server } = await mountProfiles();
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip.mp4"));
-    await openPanelTab("Stats");
+    await openPanelTab("Info");
     // The loads the play and the tab opening asked for land first, gathered for 250 ms.
     await new Promise((resolve) => setTimeout(resolve, 400));
     await settle();
@@ -1181,10 +1181,10 @@ describe("the profile's sources", () => {
     expect(popupsShown().some((text) => text.startsWith("Rated"))).toBe(false);
   });
 
-  it("leave the Library and Stats tabs as they are for another device's change to an item in a source the profile hides", async () => {
+  it("leave the Library and Info tabs as they are for another device's change to an item in a source the profile hides", async () => {
     const { page, server } = await mountProfiles();
     await chooseProfile("Kids");
-    await openPanelTab("Stats");
+    await openPanelTab("Info");
     // The loads the switch and the tab opening asked for land first, gathered for 250 ms.
     await new Promise((resolve) => setTimeout(resolve, 400));
     await settle();
@@ -1228,11 +1228,11 @@ describe("the profile's sources", () => {
     await waitFor(() => expect(server.requests("POST", "/api/library/query").length).toBeGreaterThan(sorted));
   });
 
-  it("still load the Stats tab again for a change to the playing file, which a switch leaves playing from a source the profile hides", async () => {
+  it("still load the Info tab again for a change to the playing file, which a switch leaves playing from a source the profile hides", async () => {
     const { page, server } = await mountProfiles();
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await chooseProfile("Kids");
-    await openPanelTab("Stats");
+    await openPanelTab("Info");
     await new Promise((resolve) => setTimeout(resolve, 400));
     await settle();
     const before = server.requests("GET", "/api/library/stats").length;

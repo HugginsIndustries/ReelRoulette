@@ -1,12 +1,12 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { requestFailure, requestWithNotice, UnauthorizedError } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
+import type { StatsCard } from "../info/infoModel";
 import type { Notifications } from "../notifications/notifications";
 import { currentRandomPickRequest } from "../playback/randomPick";
-import { createCoalescedRefresh } from "../stats/coalescedRefresh";
-import type { StatsCard } from "../stats/statsModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, RandomCycle } from "../state/appStore";
+import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { heldBackText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";

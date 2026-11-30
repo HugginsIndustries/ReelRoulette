@@ -9,7 +9,7 @@ import { createAppStore, type ApiPreset, type PlayingItem } from "../state/appSt
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
-import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
+import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createTagEditor } from "../tags/tagEditor";
 import type { TagEditorModel } from "../tags/tagEditorModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";

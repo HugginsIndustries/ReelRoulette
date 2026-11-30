@@ -455,10 +455,11 @@ Last milestone completed: M12t
 - A server-owned playback events table (catalog schema change), written when the server records a play, with a retention setting.
 - Server analytics queries over that history and library stats: plays per day, week, and month; top-played items; favorites ratio; duration, source, and time-of-day distributions; tag usage.
 - Date ranges (`7d`, `30d`, `90d`, `1y`, `all`) and optional grouping.
-- Charts and summary panels in the WebUI stats panel, a date-range selector, and image and CSV or JSON export.
+- Charts and summary panels in the WebUI, a date-range selector, and image and CSV or JSON export.
+- This milestone's plan decides whether the charts and summary panels go in the Info tab or a tab of their own.
 - The server computes analytics; clients only render.
 - History is kept per account once accounts exist, as Per-Account Library Data sets out.
-- Analytics cover the active profile's sources, as the Stats tab's library cards do.
+- Analytics cover the active profile's sources, as the Info tab's library cards do.
 
 #### Traps
 
@@ -2359,8 +2360,8 @@ Last milestone completed: M12t
 **Scope**
 
 - `requestPlayItem` (`src/api/coreApi.ts`) takes `AppApi` instead of `api.request` and a URL of its own, so a play goes through `sendRequest` once.
-- One read of `POST /api/library/item`, with its 404 and 401 handling, serves the player, the Stats tab, and the library.
-- One loader of `GET /api/library/stats` feeds the Stats tab and the library baseline, so the stats load once per event while the Stats tab is open.
+- One read of `POST /api/library/item`, with its 404 and 401 handling, serves the player, the Info tab, and the library.
+- One loader of `GET /api/library/stats` feeds the Info tab and the library baseline, so the stats load once per event while the Info tab is open.
 - The Filter tab loads `/api/sources` through the library's loader, and loads sources, the tag model, and presets together.
 - One helper builds preset rows from the server's presets, in place of `presetRowsFromApi`, `presetRowsFromHeaderPresets`, and `filterStateForHeaderPresetSelection`'s own copy.
 - The Uncategorized check lives once, in `tagEditorModel.ts`.
@@ -2371,14 +2372,14 @@ Last milestone completed: M12t
 
 **Traps**
 
-- `statsTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, and `resyncRequired`, and `src/test/screens/stats.test.ts` expects both loads.
+- `infoTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, and `resyncRequired`, and `src/test/screens/info.test.ts` expects both loads.
 - `library.ts` shares a sources load already under way, while `filterDialog.ts` loads sources on its own, and its `loadRemote` loads sources, the tag model, and presets one after another.
-- The player, `statsTab.ts`, and `library.ts` each read `/api/library/item` with the same 404 and 401 handling.
+- The player, `infoTab.ts`, and `library.ts` each read `/api/library/item` with the same 404 and 401 handling.
 - A screen test whose page ended with a gathered reload pending leaked that query into the next test's page and failed a resync test that passed alone; one test was changed to wait for its reload, and the harness itself still allows it (measured before promotion).
 
 **Acceptance**
 
-- The stats load once per event while the Stats tab is open, in Stats screen tests.
+- The stats load once per event while the Info tab is open, in Info screen tests.
 - A play goes through `sendRequest` once, in WebUI tests of the play request.
 - A test that ends with a gathered reload pending sends nothing to the next test's page, in a test of the harness.
 - `npm run verify` passes, with the other helpers changing no behavior.

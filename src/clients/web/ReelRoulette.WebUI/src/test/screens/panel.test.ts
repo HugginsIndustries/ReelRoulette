@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
-import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
+import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
   click,
   closeNotices,
@@ -246,10 +246,10 @@ describe("panel button", () => {
 });
 
 describe("tabs", () => {
-  it("are Library, Tags, Stats, Filter, Randomization, and Settings, each with a tooltip and an accessible name", async () => {
+  it("are Library, Tags, Info, Filter, Randomization, and Settings, each with a tooltip and an accessible name", async () => {
     await mount();
     const tabs = within(tabRow()).getAllByRole("tab", { hidden: true });
-    const names = new Set(["Library", "Tags", "Stats", "Filter", "Randomization", "Settings"]);
+    const names = new Set(["Library", "Tags", "Info", "Filter", "Randomization", "Settings"]);
 
     expect(new Set(tabs.map((button) => button.getAttribute("aria-label")))).toEqual(names);
     expect(new Set(tabs.map((button) => button.title))).toEqual(names);

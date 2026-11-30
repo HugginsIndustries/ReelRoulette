@@ -1,4 +1,4 @@
-import { BULK_FLAG_ACTIONS, SHOW_STATS, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
+import { BULK_FLAG_ACTIONS, SHOW_INFO, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
 import type { FileLocation } from "../library/fileLocation";
 import type { Library } from "../library/library";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
@@ -13,14 +13,14 @@ import type { PlayerControls } from "./playerControls";
 
 /**
  * The menus on the playing item: the player's picture's and its scrub bar's, the header's now-playing name's, and
- * those on the file's name and path in the Stats tab's Current file. Each works as the controls it repeats do, and
+ * those on the file's name and path in the Info tab's Current file. Each works as the controls it repeats do, and
  * closes when another item plays, as the rating's stars do, so none acts on an item that has gone.
  */
 export interface PlayingItemMenus {
   /**
    * The player's picture's menu, at `point`, once the playing item's playback stats are known: Add to or Remove from
    * favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
-   * shows the Tags tab on the item, Show stats, and Clear playback stats…, disabled with its reason while the item has
+   * shows the Tags tab on the item, Show info, and Clear playback stats…, disabled with its reason while the item has
    * none to clear; Copy name, Copy path, and Show in File Manager; and Delete file…, held over the player as
    * `showOverPlayer` holds it. With nothing playing, nothing opens.
    */
@@ -32,12 +32,12 @@ export interface PlayingItemMenus {
    */
   showOverPlayer(point: WindowPoint, groups: MenuGroups): void;
   /**
-   * The header's now-playing name's menu: Show stats, then Copy name, Copy path, and Show in File Manager, or null
+   * The header's now-playing name's menu: Show info, then Copy name, Copy path, and Show in File Manager, or null
    * while nothing plays.
    */
   nameGroups(): MenuGroups | null;
   /**
-   * Opens a menu on the playing item, as the Stats tab's Current file does its name's and path's, which closes when
+   * Opens a menu on the playing item, as the Info tab's Current file does its name's and path's, which closes when
    * another item plays.
    */
   show(view: ContextMenuView): void;
@@ -87,7 +87,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     playerControls.hold("menu", true);
   }
 
-  const showStats: MenuItem = { ...SHOW_STATS, onPick: () => void panel.showTab("stats") };
+  const showInfo: MenuItem = { ...SHOW_INFO, onPick: () => void panel.showTab("info") };
 
   function fileItems(item: PlayingItem): MenuItem[] {
     return fileLocation.menuItems({ itemId: item.itemId, path: item.id, name: playingFileName(item) });
@@ -111,7 +111,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
       [
         { label: "Rate…", icon: "star", onPick: () => playerRating.openPopover() },
         bulk.editTagsItem(target),
-        showStats,
+        showInfo,
         bulk.clearPlaybackStatsItem(target, known && summarizeLoaded([known.id], [known]))
       ],
       fileItems(item),
@@ -160,7 +160,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
 
     nameGroups() {
       const item = store.current.peek();
-      return item ? [[showStats], fileItems(item)] : null;
+      return item ? [[showInfo], fileItems(item)] : null;
     },
 
     show

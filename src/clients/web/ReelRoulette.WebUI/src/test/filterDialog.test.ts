@@ -22,7 +22,7 @@ import { createSourceList } from "../state/sourceList";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
-import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
+import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "./fakePresetServer";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
 import { PRESET_GONE, PRESETS_CHANGED, REMOTE_CONNECTIONS_OFF } from "./serverReasons";

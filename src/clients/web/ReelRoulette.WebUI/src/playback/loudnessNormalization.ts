@@ -147,7 +147,7 @@ export interface NormalizedItem {
 /**
  * Loudness normalization, on by default and kept in the profile with its settings, which evens out loudness between
  * videos toward the target. The audio stage applies its gain to the playing video, which Enhanced audio's gain stage
- * needs, and the Stats tab shows its adjustment.
+ * needs, and the Info tab shows its adjustment.
  */
 export interface LoudnessNormalization {
   readonly enabled: ReadonlySignal<boolean>;

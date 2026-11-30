@@ -509,7 +509,7 @@ function SeekIndicator() {
 
 /**
  * The playing item's rating: the star at the top right, orange with the rating in its badge while the item is rated,
- * and the popover it opens, the Stats tab's stars at the player's center. Pressing the star does nothing while nothing
+ * and the popover it opens, the Info tab's stars at the player's center. Pressing the star does nothing while nothing
  * plays or while the server asks for pairing. The stars are built anew each time it opens, so no preview is left from
  * the last time. A click, tap, or drag that sets a rating closes it, as do Escape and a press elsewhere, which still
  * does what it does. So do another item playing, a volume change, and the panel opening. Escape comes to it before

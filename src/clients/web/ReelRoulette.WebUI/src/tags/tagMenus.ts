@@ -11,7 +11,7 @@ import type { TagCategoryRow, TagChipRow } from "./tagEditorModel";
 export const SAVE_TAG_FIRST_REASON = "Save this tag first";
 
 /**
- * The menus on tags: the Tags tab's tags' and categories', the Stats tab's tags', and Auto Tag's file rows'. Each item
+ * The menus on tags: the Tags tab's tags' and categories', the Info tab's tags', and Auto Tag's file rows'. Each item
  * works as the control it repeats does, with the same confirmations and the same wait for Save or Apply.
  */
 export interface TagMenus {
@@ -19,8 +19,8 @@ export interface TagMenus {
   tagGroups(chip: TagChipRow): MenuGroups;
   /** A Tags tab category's menu: New tag in this category, Edit…, Copy name, and Delete…. Uncategorized's has no Edit… or Delete…. */
   categoryGroups(category: TagCategoryRow): MenuGroups;
-  /** A Stats tab tag's menu: Filter by this tag, while the Filter tab's filter doesn't include the tag, then Copy name. */
-  statsTagGroups(name: string): MenuGroups;
+  /** An Info tab tag's menu: Filter by this tag, while the Filter tab's filter doesn't include the tag, then Copy name. */
+  infoTagGroups(name: string): MenuGroups;
   /** An Auto Tag file row's menu: Copy path, and Show in File Manager while the server offers it. */
   autoTagFileGroups(file: AutoTagFile): MenuGroups;
 }
@@ -79,8 +79,8 @@ export function createTagMenus({ tagEditor, filterDialog, fileLocation, copyText
       ];
     },
 
-    statsTagGroups(name) {
-      // The Stats tab's tags come from the catalog, so they are saved.
+    infoTagGroups(name) {
+      // The Info tab's tags come from the catalog, so they are saved.
       return [filterGroup(name, true), [copyNameItem(copyText, name)]];
     },
 

@@ -10,12 +10,12 @@ describe("device store", () => {
     const device = createDeviceStore(storage);
 
     device.write("panel.width", 512);
-    device.write("panel.tab", "stats");
+    device.write("panel.tab", "info");
 
     expect(storage.values.get("rr_device.panel.width")).toBe("512");
-    expect(storage.values.get("rr_device.panel.tab")).toBe('"stats"');
+    expect(storage.values.get("rr_device.panel.tab")).toBe('"info"');
     expect(device.read("panel.width", 420, isNumber)).toBe(512);
-    expect(createDeviceStore(storage).read("panel.tab", "library", (value): value is string => typeof value === "string")).toBe("stats");
+    expect(createDeviceStore(storage).read("panel.tab", "library", (value): value is string => typeof value === "string")).toBe("info");
   });
 
   it("reads the fallback for a setting not kept, not JSON, or not accepted", () => {

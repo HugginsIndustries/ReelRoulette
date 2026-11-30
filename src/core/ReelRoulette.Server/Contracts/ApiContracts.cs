@@ -279,7 +279,7 @@ public sealed class RandomResetRequest
 /// <summary>An item to play, as the play route and a random pick give it, with a media token for its file.</summary>
 public sealed class PlaybackItemResponse
 {
-    /// <summary>Full path of the file, which the WebUI's Stats tab shows.</summary>
+    /// <summary>Full path of the file, which the WebUI's Info tab shows.</summary>
     public string Id { get; set; } = string.Empty;
     public string ItemId { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;

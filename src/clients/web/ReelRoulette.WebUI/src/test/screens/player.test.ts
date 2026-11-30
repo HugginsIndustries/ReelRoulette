@@ -3952,7 +3952,7 @@ describe("the player's rating", () => {
     expect(ratingPopover().hidden).toBe(false);
   });
 
-  it("opens the Stats tab's stars at the player's center, which set a rating by a click, a tap, or a drag and close as they set it, with the popup and the request", async () => {
+  it("opens the Info tab's stars at the player's center, which set a rating by a click, a tap, or a drag and close as they set it, with the popup and the request", async () => {
     const { page, server } = await playRated(VIDEO_ITEM);
     expect(ratingPopover().hidden).toBe(true);
     expect(ratingPopover().querySelector(".rating")).toBeNull();
@@ -4275,7 +4275,7 @@ describe("the player's menu", () => {
     "Add to blacklist",
     "Rate…",
     "Edit tags…",
-    "Show stats",
+    "Show info",
     "Clear playback stats…",
     "Copy name",
     "Copy path",
@@ -4543,7 +4543,7 @@ describe("the player's menu", () => {
     expect(server.requests("POST", "/api/blacklist")[1]!.body).toEqual({ itemId: "item-video", isBlacklisted: false, clientId: page.clientId() });
   });
 
-  it("Rate… opens the rating's stars, Edit tags… the Tags tab on the playing item, and Show stats the Stats tab", async () => {
+  it("Rate… opens the rating's stars, Edit tags… the Tags tab on the playing item, and Show info the Info tab", async () => {
     const server = menuServer();
     await mountAndPlay(server);
 
@@ -4558,8 +4558,8 @@ describe("the player's menu", () => {
     await closePanel();
 
     await openMenu();
-    await pick("Show stats");
-    await waitFor(() => expect([panel().hidden, document.getElementById("panel-page-stats")!.hidden]).toEqual([false, false]));
+    await pick("Show info");
+    await waitFor(() => expect([panel().hidden, document.getElementById("panel-page-info")!.hidden]).toEqual([false, false]));
   });
 
   it("Clear playback stats… asks first, then clears the playing item's, and is disabled with its reason while it has none", async () => {

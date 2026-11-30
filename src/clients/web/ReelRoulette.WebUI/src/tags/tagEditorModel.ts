@@ -285,7 +285,7 @@ function canonicalizeCategories(categories: readonly Partial<TagCategory>[]): Ta
   return Array.from(deduped.values());
 }
 
-/** Orders categories by their saved sort order, then name, as the Tags tab starts them and the Stats tab orders tags. */
+/** Orders categories by their saved sort order, then name, as the Tags tab starts them and the Info tab orders tags. */
 export function bySortOrderThenName(a: { name: string; sortOrder?: number | null }, b: { name: string; sortOrder?: number | null }): number {
   const x = Number(a.sortOrder || 0);
   const y = Number(b.sortOrder || 0);

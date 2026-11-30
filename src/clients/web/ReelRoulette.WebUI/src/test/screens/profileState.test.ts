@@ -45,7 +45,7 @@ const VIDEO = {
 const STATE = `/api/profiles/${MAIN_PROFILE.id}/state`;
 const NOT_OPEN = "The library isn't open.";
 
-type Tab = "Library" | "Tags" | "Stats" | "Filter" | "Randomization" | "Settings";
+type Tab = "Library" | "Tags" | "Info" | "Filter" | "Randomization" | "Settings";
 
 /** A current filter that differs from the default one, with no preset. */
 const UNRATED: KeptFilter = { filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), onlyUnrated: true }), presetId: null, unchanged: false };
@@ -300,10 +300,10 @@ describe("another profile chosen before any values have been read", () => {
       fake.on("POST", "/api/tag-editor/model", () => json(CATALOG));
     });
 
-  it("drops the Tags tab's changes, which its question asked about, and loads the Stats tab's totals again", async () => {
+  it("drops the Tags tab's changes, which its question asked about, and loads the Info tab's totals again", async () => {
     const server = unread();
     await mount(server);
-    await openTab("Stats");
+    await openTab("Info");
     await openTab("Tags");
     const newTag = panelPage("Tags").querySelector<HTMLInputElement>("#tag-editor-new-tag")!;
     fireEvent.input(newTag, { target: { value: "Shore" } });
@@ -311,7 +311,7 @@ describe("another profile chosen before any values have been read", () => {
     await click(within(panelPage("Tags")).getByRole("button", { name: "Add tag" }));
     await click(buttonIn(dialogWith('Which profiles show the new tag "Shore"?'), "All profiles"));
     expect(panelPage("Tags").textContent).toContain("Shore");
-    await openTab("Stats");
+    await openTab("Info");
     const loads = () => server.requests("GET", "/api/library/stats").map((call) => new URL(call.url).searchParams.get("profileId"));
     await waitFor(() => expect(loads().at(-1)).not.toBe(KIDS_PROFILE.id));
 

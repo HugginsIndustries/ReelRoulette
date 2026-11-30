@@ -6,6 +6,7 @@ import { unauthorizedLogText } from "../api/serverRequest";
 import { createDialogs, DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
+import { createInfoTab, type InfoTab } from "../info/infoTab";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
 import { createNotificationMenus, type NotificationMenus } from "../notifications/notificationMenus";
@@ -28,7 +29,6 @@ import { createProfiles, type Profiles } from "../profiles/profiles";
 import { BY_CATEGORY_ID, createRandomizationTab, type RandomizationTab } from "../random/randomizationTab";
 import { createSettings, type Settings } from "../settings/settings";
 import { createLibraryBaseline } from "../stats/libraryBaseline";
-import { createStatsTab, type StatsTab } from "../stats/statsTab";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import { createTagMenus, type TagMenus } from "../tags/tagMenus";
@@ -61,7 +61,7 @@ export function anyUnsaved(unsaved: UnsavedTabs): boolean {
 /**
  * One page's runtime config, shared state, server requests, in-app dialogs, admin access, server connection, player,
  * when its controls show, its sound and loudness normalization and compression, ambient mode's glow, fullscreen, side
- * panel, the panel's library, tag editor, stats, filter, randomization, and settings tabs, and the values the last two
+ * panel, the panel's library, tag editor, info, filter, randomization, and settings tabs, and the values the last two
  * keep in the active profile, with Auto-Pause pausing the player as its mode says while the panel and Auto Tag cover it.
  */
 export interface AppServices {
@@ -92,7 +92,7 @@ export interface AppServices {
   library: Library;
   filterDialog: FilterDialog;
   tagEditor: TagEditor;
-  statsTab: StatsTab;
+  infoTab: InfoTab;
   randomization: RandomizationTab;
   /** The profiles the header's picker switches between, and Add Profile and Edit Profile. */
   profiles: Profiles;
@@ -118,7 +118,7 @@ export interface AppServices {
   fileLocation: FileLocation;
   /** The menus on the playing item, such as the player's picture's, which close when another item plays. */
   playingMenus: PlayingItemMenus;
-  /** The menus on tags: the Tags tab's tags' and categories', and the Stats tab's tags'. */
+  /** The menus on tags: the Tags tab's tags' and categories', and the Info tab's tags'. */
   tagMenus: TagMenus;
   /** The menus on the Filter tab's preset rows and sources. */
   filterMenus: FilterMenus;
@@ -203,7 +203,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     normalizationGainDb: normalization.gainDb,
     compressor: compression.compressor
   });
-  // The ratings this device sets and shows, which the Stats tab's stars, the player's, and the rating keys set, and
+  // The ratings this device sets and shows, which the Info tab's stars, the player's, and the rating keys set, and
   // which a history step's play answer reads again.
   const ratings = createItemRatings({ store, api, connection, dialogs, notifications });
   const player = createPlayer({ apiBaseUrl: config.apiBaseUrl, store, audio, api, connection, profileLoader, dialogs, notifications, ratings });
@@ -220,7 +220,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     paused: player.paused,
     openFromControls: computed(() => notifications.listOpen.value || playerRating.popoverOpen.value)
   });
-  // The tag catalog the Filter and Tags tabs load, which the Stats tab orders a file's tags by, whose categories By
+  // The tag catalog the Filter and Tags tabs load, which the Info tab orders a file's tags by, whose categories By
   // category lists and the Library tab's Random line names, and which Add Profile and Edit Profile list. The store keeps
   // it, so what the active profile hides can place tags in their categories.
   const tagCatalog = createTagCatalog({
@@ -254,9 +254,9 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     device,
     tagCatalog,
     contextMenu,
-    // The tag editor and the Stats tab, created after the library, take Edit tags… and Show stats from its menus.
+    // The tag editor and the Info tab, created after the library, take Edit tags… and Show info from its menus.
     editTags: (target) => tagEditor.editTags(target),
-    showStats: (item) => statsTab.select(item)
+    showInfo: (item) => infoTab.select(item)
   });
   const filterDialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs, notifications, tagCatalog, sources });
   const tagEditor = createTagEditor({
@@ -310,7 +310,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagCatalog,
     copyText
   });
-  const statsTab = createStatsTab({
+  const infoTab = createInfoTab({
     store,
     api,
     connection,
@@ -366,10 +366,10 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
         return true;
       }
     },
-    stats: {
-      enter: () => statsTab.open(),
+    info: {
+      enter: () => infoTab.open(),
       leave() {
-        statsTab.close();
+        infoTab.close();
         return true;
       }
     },
@@ -439,7 +439,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     library,
     filterDialog,
     tagEditor,
-    statsTab,
+    infoTab,
     randomization,
     valuesTabs,
     profiles,

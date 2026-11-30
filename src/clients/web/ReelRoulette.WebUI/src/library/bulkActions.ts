@@ -28,8 +28,8 @@ export const CHOOSE_RATING_REASON = "Choose a rating first";
 /** Clear playback stats…' tooltip while none of the items it would act on has stats to clear. */
 export const NO_PLAYBACK_STATS_REASON = "No playback stats to clear";
 
-/** Show stats, as the library's menus and the menus on the playing item show it. */
-export const SHOW_STATS = { label: "Show stats", icon: "bar_chart" };
+/** Show info, as the library's menus and the menus on the playing item show it. */
+export const SHOW_INFO = { label: "Show info", icon: "info" };
 
 /** What a menu's actions act on: every selected item, read when an action is picked, or one item alone. */
 export type BulkTarget = { kind: "selection" } | { kind: "item"; itemId: string };
@@ -157,7 +157,7 @@ export interface BulkActions {
   /**
    * A menu's items for `target`, in their groups: the favorite and blacklist actions that apply to the items the
    * summary describes, or all four while it is null, as when its read failed; Rate…, which starts at the rating of the
-   * one item it acts on; Edit tags…; Show stats, only on one item; Clear playback stats…, disabled with its reason
+   * one item it acts on; Edit tags…; Show info, only on one item; Clear playback stats…, disabled with its reason
    * while none has stats to clear; Copy path and Show in File Manager, only on one item; and Delete files…, which names
    * one file for one item.
    */
@@ -204,8 +204,8 @@ export interface BulkActionsOptions {
   player: Pick<Player, "next">;
   /** Edit tags…: points the Tags tab at the items and shows it. */
   editTags(target: BulkTarget): Promise<void>;
-  /** Show stats: shows the Stats tab with the item as its selected file. */
-  showStats(item: LibraryProjectionItem): Promise<void>;
+  /** Show info: shows the Info tab with the item as its selected file. */
+  showInfo(item: LibraryProjectionItem): Promise<void>;
 }
 
 export function createBulkActions(options: BulkActionsOptions): BulkActions {
@@ -256,7 +256,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
         [
           { label: "Rate…", icon: "star", onPick: () => actions.openRate(target, item?.rating ?? null) },
           actions.editTagsItem(target),
-          ...(item ? [{ ...SHOW_STATS, onPick: () => void options.showStats(item) }] : []),
+          ...(item ? [{ ...SHOW_INFO, onPick: () => void options.showInfo(item) }] : []),
           actions.clearPlaybackStatsItem(target, summary)
         ],
         file,

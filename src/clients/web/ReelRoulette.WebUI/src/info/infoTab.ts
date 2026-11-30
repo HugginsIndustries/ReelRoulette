@@ -7,35 +7,35 @@ import { showsSource } from "../profiles/profileModel";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
+import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { heldBackText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { TagCatalog } from "../tags/tagCatalog";
-import { createCoalescedRefresh } from "./coalescedRefresh";
-import { createLastPlayedBeforePlay } from "./lastPlayed";
 import {
   adjustmentText,
   fileRows,
   libraryCards,
   orderTags,
-  type LibraryStats,
-  type StatsFileView,
-  type StatsLibraryView,
-  type StatsView
-} from "./statsModel";
+  type InfoFileView,
+  type InfoLibraryView,
+  type InfoView,
+  type LibraryStats
+} from "./infoModel";
+import { createLastPlayedBeforePlay } from "./lastPlayed";
 
 /**
- * The panel's Stats tab: the playing file's stats, those of the selected file, which Show stats in the library's menus
- * chose, and the library's. It loads only while it shows: showing it loads once, and while it shows, a new playing
+ * The panel's Info tab: the playing file's info, that of the selected file, which Show info in the library's menus
+ * chose, and the library's stats. It loads only while it shows: showing it loads once, and while it shows, a new playing
  * item, a new selected file, and the server's events load again, a burst of them once. A failed load keeps what the tab
  * showed; with nothing loaded yet, the Library section says why. Nothing loads while the server fails the compatibility
  * check, runs without a library, or asks for pairing, nor once the connection stops, as when the page closes, not even
- * a load that was waiting. Under a file's name and path, its rating shows and is set once its stats load. The selected
+ * a load that was waiting. Under a file's name and path, its rating shows and is set once its info loads. The selected
  * file stays until another is selected, the profile is switched, or a load finds it has left the library. Show exact
  * times, which this device remembers, shows both files' times themselves in place of how long ago they were.
  */
-export interface StatsTab {
-  readonly view: ReadonlySignal<StatsView>;
+export interface InfoTab {
+  readonly view: ReadonlySignal<InfoView>;
   /** Show exact times is on, off until this device turns it on. */
   readonly exactTimes: ReadonlySignal<boolean>;
   /** Counts the requests to scroll to the selected file: each one new, so selecting it again scrolls to it again. */
@@ -47,12 +47,12 @@ export interface StatsTab {
   /** Makes `item` the selected file and scrolls to it, once the tab shows. */
   select(item: LibraryProjectionItem): void;
   /** Sets the rating of a file the tab shows, or clears it with null. */
-  setRating(file: StatsFileView, rating: number | null): void;
+  setRating(file: InfoFileView, rating: number | null): void;
   /** Turns Show exact times on or off, which this device remembers. */
   toggleExactTimes(): void;
 }
 
-export interface StatsTabOptions {
+export interface InfoTabOptions {
   store: AppStore;
   api: Pick<AppApi, "getJson" | "postJson">;
   connection: Pick<ServerConnection, "on">;
@@ -68,7 +68,7 @@ export interface StatsTabOptions {
   device: DeviceStore;
 }
 
-const EXACT_TIMES_KEY = "stats.exactTimes";
+const EXACT_TIMES_KEY = "info.exactTimes";
 
 /** The library stats, whose totals count the profile with `profileId`'s sources, or every source without one. */
 function statsPath(profileId: string | null): string {
@@ -80,12 +80,12 @@ interface LoadedItem {
   item: LibraryProjectionItem | null;
 }
 
-export function createStatsTab(options: StatsTabOptions): StatsTab {
+export function createInfoTab(options: InfoTabOptions): InfoTab {
   const { store, api, connection, tagCatalog, normalization, enhanced, ratings, device } = options;
   const isOpen = signal(false);
   const stats = signal<LibraryStats | null>(null);
   const loadedItem = signal<LoadedItem | null>(null);
-  /** The selected file as Show stats gave it, then as each load reads it, or null for none. */
+  /** The selected file as Show info gave it, then as each load reads it, or null for none. */
   const selected = signal<LibraryProjectionItem | null>(null);
   const selectedRequest = signal(0);
   /** Why the last load failed, while the library has never loaded. */
@@ -97,12 +97,12 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
   /** The connection has stopped, as when the page closes, so nothing loads. */
   let stopped = false;
 
-  /** A file's stats as its section shows them, from `item`, or none of them while it is null. */
-  function fileStats(
+  /** A file's info as its section shows it, from `item`, or none of it while it is null. */
+  function fileInfo(
     item: LibraryProjectionItem | null,
     lastPlayedFor: (itemLastPlayedUtcMs: number | null) => number | null,
     adjustment: string | null
-  ): Pick<StatsFileView, "rows" | "rating" | "tags"> {
+  ): Pick<InfoFileView, "rows" | "rating" | "tags"> {
     if (!item) {
       return { rows: null, rating: null, tags: [] };
     }
@@ -114,13 +114,13 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     };
   }
 
-  const view = computed<StatsView>(() => {
+  const view = computed<InfoView>(() => {
     const playing = store.current.value;
     const blocked = heldBackText(store);
     const unavailable = blocked !== null || store.pairingRequired.value;
     // Read so the view follows what the playback events said, which the tracker keeps outside signals.
     void lastPlayedChanged.value;
-    let file: StatsView["file"] = null;
+    let file: InfoView["file"] = null;
     if (playing) {
       const loaded = loadedItem.value;
       const item = !unavailable && loaded?.itemId === playing.itemId ? loaded.item : null;
@@ -128,7 +128,7 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
         itemId: playing.itemId,
         name: playingFileName(playing),
         path: playing.id,
-        ...fileStats(item, lastPlayed.shownFor, adjustmentText(normalization.adjustment.value, enhanced.value))
+        ...fileInfo(item, lastPlayed.shownFor, adjustmentText(normalization.adjustment.value, enhanced.value))
       };
     }
     const chosen = selected.value;
@@ -137,9 +137,9 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
       name: chosen.fileName,
       path: chosen.fullPath ?? "",
       // Its own latest play, and no adjustment, which is the playing file's.
-      ...fileStats(unavailable ? null : chosen, (utcMs) => utcMs, null)
+      ...fileInfo(unavailable ? null : chosen, (utcMs) => utcMs, null)
     };
-    let library: StatsLibraryView = { kind: "none" };
+    let library: InfoLibraryView = { kind: "none" };
     const loadedStats = stats.value;
     if (store.pairingRequired.value) {
       library = { kind: "none" };
@@ -197,7 +197,7 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
       if (error instanceof UnauthorizedError) {
         return;
       }
-      const { text, logText } = requestFailure("Stats load failed", error);
+      const { text, logText } = requestFailure("Info load failed", error);
       failure.value = text;
       store.relayStatus(logText);
     }
@@ -275,7 +275,7 @@ export function createStatsTab(options: StatsTabOptions): StatsTab {
     async select(item) {
       selected.value = item;
       selectedRequest.value += 1;
-      // The load can add the current file's stats above it, so the tab scrolls to it again once it lands.
+      // The load can add the current file's info above it, so the tab scrolls to it again once it lands.
       await refresh.request();
       selectedRequest.value += 1;
     },

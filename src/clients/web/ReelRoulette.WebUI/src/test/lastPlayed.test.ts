@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLastPlayedBeforePlay } from "../stats/lastPlayed";
+import { createLastPlayedBeforePlay } from "../info/lastPlayed";
 
 const EARLIER = "2026-10-01T12:00:00Z";
 const EARLIER_MS = Date.parse(EARLIER);

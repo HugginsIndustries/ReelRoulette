@@ -2,9 +2,9 @@ import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpStatusError, UnauthorizedError } from "../api/serverRequest";
 import type { FilterSource } from "../filter/filterDialogModel";
+import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import type { ServerConnectionEvents } from "../state/serverConnection";
 import { createSourceList } from "../state/sourceList";
-import { REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
 
 /** A source list over a fake `getJson` whose answers wait until the test settles them, and a connection's events. */
 function setup() {

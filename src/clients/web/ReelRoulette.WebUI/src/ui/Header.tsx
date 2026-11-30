@@ -56,14 +56,14 @@ function PairingPrompt() {
 }
 
 /**
- * The playing file's name and duration. A click on the name opens the panel on the Stats tab, and a right-click or a
+ * The playing file's name and duration. A click on the name opens the panel on the Info tab, and a right-click or a
  * long press opens its menu.
  */
 function NowPlaying() {
   const { panel, store, playingMenus } = useApp();
   const view = nowPlayingView(store.current.value);
   const name = useRef<HTMLSpanElement>(null);
-  const showStats = () => void panel.showTab("stats");
+  const showInfo = () => void panel.showTab("info");
   useMenuSurface(name, playingMenus.nameGroups, { open: playingMenus.show });
   return (
     <div id="now-playing" class="now-playing" style={{ display: view ? "block" : "none" }}>
@@ -71,8 +71,8 @@ function NowPlaying() {
         id="now-playing-name"
         class="is-link menu-surface"
         ref={name}
-        title={view ? `${view.name}\nShow stats` : undefined}
-        onClick={showStats}
+        title={view ? `${view.name}\nShow info` : undefined}
+        onClick={showInfo}
       >
         {view?.name}
       </span>{" "}

@@ -11,7 +11,7 @@ export interface TagCatalogSnapshot {
 
 /**
  * The tag catalog as the server last gave it, shared by the tabs that show it: the Tags and Filter tabs give it each
- * catalog they load, and a catalog change from any client brings the new one, so the Stats tab orders a file's tags
+ * catalog they load, and a catalog change from any client brings the new one, so the Info tab orders a file's tags
  * without loading the catalog again. A resync drops it, since a change may have been missed.
  */
 export interface TagCatalog {

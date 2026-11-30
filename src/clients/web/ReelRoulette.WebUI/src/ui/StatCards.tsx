@@ -1,6 +1,6 @@
-import type { StatsCard } from "../stats/statsModel";
+import type { StatsCard } from "../info/infoModel";
 
-/** Cards of numbers, each a value over its label, as the Stats tab's Library and the Randomization tab's cycle card show them. */
+/** Cards of numbers, each a value over its label, as the Info tab's Library and the Randomization tab's cycle card show them. */
 export function StatCards({ cards }: { cards: readonly StatsCard[] }) {
   return (
     <div class="stats-grid">

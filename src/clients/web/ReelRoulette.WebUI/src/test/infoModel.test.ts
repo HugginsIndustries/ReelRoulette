@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { adjustmentText, fileRows, loudnessText, orderTags, timeAgo, truePeakText } from "../info/infoModel";
 import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { hiddenInProfile } from "../profiles/profileVisibility";
-import { adjustmentText, fileRows, loudnessText, orderTags, timeAgo, truePeakText } from "../stats/statsModel";
 import { KIDS_PROFILE } from "./profileFixtures";
 
 const NOW = Date.parse("2026-10-13T20:00:00Z");
@@ -19,7 +19,7 @@ const rowsOf = (from: LibraryProjectionItem, exactTimes = false) =>
 /** Noon on 22 October 2026 on this device, which the calendar wording counts from. */
 const LOCAL_NOW = new Date(2026, 9, 22, 12, 0, 0).getTime();
 
-describe("stats model", () => {
+describe("info model", () => {
   it.each([
     ["30 seconds before", "Just now", LOCAL_NOW - 30_000],
     ["a time after now", "Just now", LOCAL_NOW + 5 * MINUTE],

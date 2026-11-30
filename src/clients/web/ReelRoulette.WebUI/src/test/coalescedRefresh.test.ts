@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCoalescedRefresh, REFRESH_GATHER_MS } from "../stats/coalescedRefresh";
+import { createCoalescedRefresh, REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 
 /** A refresh whose runs finish only when the test says, counting them. */
 function heldRuns() {

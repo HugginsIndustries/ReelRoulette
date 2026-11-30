@@ -95,7 +95,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On a phone and an iPad, the field validation pattern's red icons and its tooltip fade in and out, and with Reduce Motion on they show and hide at once.
 - [ ] On a phone and an iPad, the sample popup shows at each of the six positions, clear of the player's controls and the indicator.
 - [ ] While the loudness rescan runs, a video from the NAS plays on the iPad without stalling, and starts and seeks without a noticeable wait.
-- [ ] After the loudness rescan, the Stats tab shows a peak for a video with audio.
+- [ ] After the loudness rescan, the Info tab shows a peak for a video with audio.
 - [ ] On the iPad, in Safari and Firefox, with ambient mode on, the player's corners stay rounded.
 - [ ] On the iPad, with ambient mode on, a video playing for an hour or more doesn't make it run noticeably warm or drain its battery noticeably faster than with ambient mode off, and playback stays smooth.
 - [ ] On the iPad in Safari and on a desktop browser, with Autoplay and Loop on and Loop stops autoplay off, a video shorter than Advance after repeats and advances once Advance after has passed, and pausing it holds the timer.
@@ -135,7 +135,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On the iPad and the Android phone, a long press on a library tile opens its menu, whose Select starts selecting, with no menu or text highlight of the browser's own.
 - [ ] On Firefox on the desktop, the iPad, and the Android phone, every gap in the library grid looks the same, unselected and selected, the grid's scrollbar sits in the tab's right margin, and the preset dropdown reads "Preset: {name}" with its arrow.
 - [ ] In Firefox on the desktop, right-clicking a library tile opens the app's menu at the pointer, never Firefox's own, with only the items that apply, and its actions reach the selection or that tile alone.
-- [ ] In Firefox on the desktop, with Don't record plays on, a random pick and a library play leave the file's play count in the Stats tab unchanged, and Counts disabled shows and hides with the controls, on the player and in fullscreen.
+- [ ] In Firefox on the desktop, with Don't record plays on, a random pick and a library play leave the file's play count in the Info tab unchanged, and Counts disabled shows and hides with the controls, on the player and in fullscreen.
 - [ ] On the iPad, with Show layout measurements on, the figures show at their elements and follow a rotation.
 - [ ] On the iPad and the Android phone, the panel beside the player, the overlay panel, and a field's tooltip in the Settings tab look and sit as before.
 - [ ] In Firefox on the desktop, right-clicking the player, a tag, a preset, and a notification opens the app's menu, and right-clicking in the library search opens Firefox's own.
@@ -145,7 +145,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] After an in-app update between two dev releases that both have the update notice, a page left open in Firefox on the desktop, in the iPad's installed app, and in the Android phone's installed app shows the notice, and a tap reloads it onto the new version with the bell's messages still listed.
 - [ ] On the iPad and a desktop browser, setting, moving, and clearing the markers on the scrub bar works by touch and by mouse, and a video repeats between them.
 - [ ] On the iPad, the Android phone, and a desktop browser, the scrub bar and the volume slider grow under a finger or the mouse and show the value above it.
-- [ ] On two devices on two profiles, each one's library, random picks, and Stats tab show only its profile's sources, and an Other devices popup for an item in a source one profile hides doesn't show there.
+- [ ] On two devices on two profiles, each one's library, random picks, and Info tab show only its profile's sources, and an Other devices popup for an item in a source one profile hides doesn't show there.
 - [ ] On the iPad and an Android phone, the picker opens, switches profiles, and adds and edits a profile.
 - [ ] In a profile that hides a tag and a preset, neither shows in any tab, a preset updated there keeps its condition on the hidden tag in the default profile, and a tag created "Only this profile" doesn't show in another profile.
 - [ ] From another machine, the admin section asks for the control token and works after it is entered.

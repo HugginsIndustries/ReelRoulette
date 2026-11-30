@@ -507,14 +507,14 @@ describe("keyboard shortcuts", () => {
     expect([volumeSlider().value, volumeIndicator()]).toEqual(["95", { shown: true, text: "95%" }]);
   });
 
-  it("1 to 6 open the panel on Library, Tags, Stats, Filter, Randomization, and Settings, the open tab's key closes it, T and S open Tags and Settings, and P shows or hides it", async () => {
+  it("1 to 6 open the panel on Library, Tags, Info, Filter, Randomization, and Settings, the open tab's key closes it, T and S open Tags and Settings, and P shows or hides it", async () => {
     await mount(serverPicking(VIDEO_ITEM));
     const shown: (string | null)[] = [];
     for (const key of ["1", "1", "2", "3", "4", "5", "6", "t", "s", "s", "p", "p"]) {
       await press(key);
       shown.push(shownTab());
     }
-    expect(shown).toEqual(["library", null, "tags", "stats", "filter", "randomization", "settings", "tags", "settings", null, "settings", null]);
+    expect(shown).toEqual(["library", null, "tags", "info", "filter", "randomization", "settings", "tags", "settings", null, "settings", null]);
   });
 
   it("Shift+F enters and leaves fullscreen", async () => {
@@ -598,7 +598,7 @@ describe("keyboard shortcuts", () => {
       ["I / O", "Set the loop's start or end marker where the video is, turning Loop on"],
       ["X", "Clear the loop markers"],
       ["[ / ]", "Volume down or up by the volume step"],
-      ["1 – 6", "Open Library, Tags, Stats, Filter, Randomization, or Settings; the open tab's key closes the panel"],
+      ["1 – 6", "Open Library, Tags, Info, Filter, Randomization, or Settings; the open tab's key closes the panel"],
       ["T", "Tags"],
       ["S", "Settings"],
       ["P", "Show or hide the panel"],
@@ -854,15 +854,15 @@ describe("rating keys", () => {
   });
 });
 
-describe("the Stats tab's rating", () => {
-  /** A server that plays two videos, reads each one rated 2 stars for the Stats tab, and takes ratings. */
+describe("the Info tab's rating", () => {
+  /** A server that plays two videos, reads each one rated 2 stars for the Info tab, and takes ratings. */
   function ratingServer(): FakeServer {
     const server = takeRatings(serverPicking(VIDEO_ITEM, SECOND_VIDEO));
     server.on("POST", "/api/library/item", (call) => json({ id: call.body?.id, sourceId: "s1", fileName: "clip.mp4", mediaType: 0, rating: 2, tags: [] }));
     return server;
   }
 
-  /** Plays both videos, the second one now, and opens the Stats tab on it, whose stars it returns once they show. */
+  /** Plays both videos, the second one now, and opens the Info tab on it, whose stars it returns once they show. */
   async function openOnSecond(server: FakeServer): Promise<HTMLElement> {
     stubStarLayout();
     await mount(server);
@@ -870,8 +870,8 @@ describe("the Stats tab's rating", () => {
     await press("ArrowRight");
     expect(video().src).toContain("item-video-2");
     await press("3");
-    await waitFor(() => expect(document.querySelector("#stats-body .rating")).not.toBeNull());
-    return document.querySelector<HTMLElement>("#stats-body .rating")!;
+    await waitFor(() => expect(document.querySelector("#info-body .rating")).not.toBeNull());
+    return document.querySelector<HTMLElement>("#info-body .rating")!;
   }
 
   it.each(["mouse", "touch"])(

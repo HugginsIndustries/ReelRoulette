@@ -1,10 +1,10 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { errorText, UnauthorizedError } from "../api/serverRequest";
+import type { LibraryStats } from "../info/infoModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
+import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import type { ServerConnection } from "../state/serverConnection";
-import { createCoalescedRefresh } from "./coalescedRefresh";
-import type { LibraryStats } from "./statsModel";
 
 /** A load that failed is tried again after this time, until one succeeds. */
 export const BASELINE_RETRY_MS = 5_000;

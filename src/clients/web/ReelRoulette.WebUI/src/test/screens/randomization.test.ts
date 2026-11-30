@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
-import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
+import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
   click,
   COMPATIBLE_VERSION,

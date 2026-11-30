@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { renderStartupError } from "../../shell";
-import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
+import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { takesText } from "../../ui/menuOpener";
 import { refreshStatus } from "../refreshStatus";
 import {
@@ -548,7 +548,7 @@ describe("preset dropdown", () => {
 });
 
 describe("now playing", () => {
-  it("is hidden before anything plays, then shows the file name, its full name and Show stats as a tooltip, and the duration", async () => {
+  it("is hidden before anything plays, then shows the file name, its full name and Show info as a tooltip, and the duration", async () => {
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     mountPage({ server });
@@ -557,7 +557,7 @@ describe("now playing", () => {
 
     await startRandomPick();
     await waitFor(() => expect(name.textContent).toBe("holiday clip.mp4"));
-    expect(name.title).toBe("holiday clip.mp4\nShow stats");
+    expect(name.title).toBe("holiday clip.mp4\nShow info");
     const line = name.closest(".now-playing") as HTMLElement;
     expect(line.style.display).not.toBe("none");
     expect((line.textContent ?? "").replace(/\s+/g, " ").trim()).toBe("holiday clip.mp4 1:05");

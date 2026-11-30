@@ -199,7 +199,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 ### A video replaced at the same path keeps its old duration and loudness
 
-- **What goes wrong**: When a video's file is replaced by a different one at the same path, refresh hashes the new file but keeps the old file's duration and loudness. The Filter tab's duration limits, the Stats tab, and the frame the thumbnail stage picks use the old length, and Loudness normalization sets the new file's volume from the old file's loudness (inferred).
+- **What goes wrong**: When a video's file is replaced by a different one at the same path, refresh hashes the new file but keeps the old file's duration and loudness. The Filter tab's duration limits, the Info tab, and the frame the thumbnail stage picks use the old length, and Loudness normalization sets the new file's volume from the old file's loudness (inferred).
 - **How to make it happen**:
   - Replace a video in a source folder with a different video under the same name, such as a re-encoded or trimmed copy, then refresh. A forced duration or loudness rescan corrects it, but no ReelRoulette screen offers one yet: it is set through `POST /api/refresh/settings` or in `core-settings.json`.
   - Copy a video into a source folder on the NAS while a refresh runs. The refresh adds the partly copied file, the fingerprint stage marks it unstable, and the loudness stage still scans it, since whether it has audio isn't known yet. Once the copy ends, its size changes and it is hashed again, but its loudness is never scanned again (inferred).

@@ -1,9 +1,9 @@
 import { UnauthorizedError } from "../api/serverRequest";
 import type { FilterSource } from "../filter/filterDialogModel";
 import { failureLine } from "../logging/relayLogLines";
-import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { AppApi } from "./appApi";
 import type { AppStore } from "./appStore";
+import { createCoalescedRefresh } from "./coalescedRefresh";
 import type { ServerConnection } from "./serverConnection";
 
 /**

@@ -21,9 +21,9 @@ import {
 } from "../library/tagSave";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
+import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
-import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";

@@ -1,11 +1,11 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 
-export type PanelTab = "library" | "tags" | "stats" | "filter" | "randomization" | "settings";
+export type PanelTab = "library" | "tags" | "info" | "filter" | "randomization" | "settings";
 /** To the right of the player, or as a full-screen overlay over it. */
 export type PanelMode = "side" | "overlay";
 
-export const PANEL_TABS: readonly PanelTab[] = ["library", "tags", "stats", "filter", "randomization", "settings"];
+export const PANEL_TABS: readonly PanelTab[] = ["library", "tags", "info", "filter", "randomization", "settings"];
 export const PANEL_MIN_WIDTH = 360;
 export const PANEL_DEFAULT_WIDTH = 420;
 /** The narrowest the player gets beside the panel. */
@@ -76,7 +76,7 @@ export interface PanelElements {
 
 /**
  * The side panel, at the player's right: whether it is open, the tab it shows, its width beside the player, and whether it sits
- * beside the player or covers it as the overlay. Its tabs hold the library, the tag editor, the stats, the filter, the
+ * beside the player or covers it as the overlay. Its tabs hold the library, the tag editor, the file and library info, the filter, the
  * random pick options, and the settings. The host shows and hides the panel and its pages by their `hidden`, before a tab's `enter`, so a tab
  * measures itself shown. It remembers whether the panel is open, its tab, and width on this device.
  */

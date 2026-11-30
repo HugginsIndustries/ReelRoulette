@@ -660,7 +660,7 @@ body {
   text-overflow: ellipsis;
 }
 .now-playing .muted { color: var(--muted-fg); margin-left: 8px; }
-/* The file name opens the Stats tab. */
+/* The file name opens the Info tab. */
 .now-playing .is-link { cursor: pointer; }
 .now-playing .is-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .top-bar-end { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; margin-left: auto; }
@@ -873,7 +873,7 @@ html.theme-light .ambient canvas {
 #rating-btn.overlay-corner-btn { right: 116px; }
 #favorite-btn.overlay-corner-btn { right: 64px; }
 #blacklist-btn.overlay-corner-btn { right: 12px; }
-/* The rating's popover: the Stats tab's stars at the player's center, where the volume indicator shows, with no
+/* The rating's popover: the Info tab's stars at the player's center, where the volume indicator shows, with no
    background. It spans the player and centers the stars without a transform, and only the stars take presses. Empty
    stars are white over the video. Each star's glyph has a text shadow matching the corner buttons' drop shadow, since
    Safari on the iPad draws a drop shadow filter on the popover, or on each star, as a shadowed rectangle. A half
@@ -1377,7 +1377,7 @@ html.theme-light .ambient canvas {
 .library-overlay,
 .preset-tab,
 .tag-editor,
-.stats-tab {
+.info-tab {
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -1389,7 +1389,7 @@ html.theme-light .ambient canvas {
 .library-overlay-header,
 .preset-tab-header,
 .tag-editor-header,
-.stats-tab-header {
+.info-tab-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1399,7 +1399,7 @@ html.theme-light .ambient canvas {
 .library-overlay-header h2,
 .preset-tab-header h2,
 .tag-editor-header h2,
-.stats-tab-header h2 {
+.info-tab-header h2 {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
@@ -1409,7 +1409,7 @@ html.theme-light .ambient canvas {
   text-overflow: ellipsis;
 }
 .icon-btn.has-pending { color: var(--huggins-orange); }
-/* A header's toggle, such as the Stats tab's Show exact times, is orange while it is on. */
+/* A header's toggle, such as the Info tab's Show exact times, is orange while it is on. */
 .icon-btn.active { color: var(--huggins-orange); }
 /* Auto Tag and admin, over the whole page, the header included: a modal in the top layer that fills the viewport, over a
    background just see-through enough that the player shows faintly behind it. */
@@ -1486,8 +1486,8 @@ html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
   padding: 10px;
 }
 .tag-editor-body .tag-category { background: var(--surface); }
-/* The Stats, Randomization, and Settings tabs: their sections, each bordered, in a body that scrolls. */
-.stats-body,
+/* The Info, Randomization, and Settings tabs: their sections, each bordered, in a body that scrolls. */
+.info-body,
 .settings-body {
   flex: 1;
   min-height: 0;
@@ -1496,21 +1496,21 @@ html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
   flex-direction: column;
   gap: 12px;
 }
-.stats-section,
+.info-section,
 .settings-section { border: 1px solid var(--surface-border); border-radius: 8px; padding: 10px 12px; }
-.stats-section h3,
+.info-section h3,
 .settings-section h3 { margin: 0 0 8px; font-size: 0.95rem; }
-/* The playing file's name, its path with its icon button, its rating, its stats as a table of labels and values, and
-   its tags, then the library's cards. */
-.stats-file-name { font-weight: 600; word-break: break-word; margin: 0 0 4px; }
-.stats-path { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
-.stats-path code { flex: 1 1 auto; min-width: 0; font-size: 0.82rem; color: var(--muted-fg); word-break: break-all; }
+/* A file's name, its path, its rating, its info as a table of labels and values, and its tags, then the library's
+   cards. */
+.info-file-name { font-weight: 600; word-break: break-word; margin: 0 0 4px; }
+.info-path { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.info-path code { flex: 1 1 auto; min-width: 0; font-size: 0.82rem; color: var(--muted-fg); word-break: break-all; }
 /* The rating's line: its label at the left, and the stars at the right, lined up with the table's values, wrapping
    under the label on a screen too narrow for both. The stars start at the first star, whose left edge clears the
    rating, and each is only as tall as its icon. A touch that starts on them stays theirs however the finger moves, so
    it never scrolls the tab. */
-.stats-rating { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 6px; font-size: 0.92rem; }
-.stats-rating-label { color: var(--muted-fg); }
+.info-rating { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 6px; font-size: 0.92rem; }
+.info-rating-label { color: var(--muted-fg); }
 .rating { display: flex; margin-left: auto; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .rating-star { position: relative; display: flex; align-items: center; justify-content: center; width: 36px; height: 30px; color: var(--page-fg); }
 .rating-star .material-symbol-icon { font-size: 30px; }
@@ -1521,17 +1521,17 @@ html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
 .rating-star.is-full .rating-fill, .rating-star.is-half .rating-fill { visibility: visible; }
 .rating-star.is-half .rating-fill { clip-path: inset(0 50% 0 0); }
 .rating-star.is-full .rating-outline { visibility: hidden; }
-.stats-table { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 0.92rem; }
-.stats-table dt { color: var(--muted-fg); }
-.stats-table dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.info-table { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 0.92rem; }
+.info-table dt { color: var(--muted-fg); }
+.info-table dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 /* The file's tags, in a row of their own below the table, with no label. */
-.stats-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 8px; }
-.stats-tag { padding: 2px 8px; border-radius: 999px; background: var(--violet); color: #fff; font-size: 0.8rem; font-weight: 600; }
+.info-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 8px; }
+.info-tag { padding: 2px 8px; border-radius: 999px; background: var(--violet); color: #fff; font-size: 0.8rem; font-weight: 600; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .stat-card { border: 1px solid var(--surface-border); border-radius: 8px; padding: 8px 10px; }
 .stat-card .value { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .stat-card .label { font-size: 0.8rem; color: var(--muted-fg); }
-.stats-section .filter-hint.is-error,
+.info-section .filter-hint.is-error,
 .settings-section .filter-hint.is-error { color: var(--error); opacity: 1; }
 .setting { margin-bottom: 12px; }
 .setting:last-child { margin-bottom: 0; }
@@ -2042,7 +2042,7 @@ body.sorting * {
   right: 0;
   z-index: 40;
 }
-/* Rate…: the Stats tab's stars, centered, with the rating they choose under them. */
+/* Rate…: the Info tab's stars, centered, with the rating they choose under them. */
 .rate-dialog .rating {
   margin: 6px auto 0;
 }
@@ -2548,20 +2548,20 @@ body.short-screen .panel-tab[aria-selected="true"]::after {
 body.short-screen .library-overlay,
 body.short-screen .preset-tab,
 body.short-screen .tag-editor,
-body.short-screen .stats-tab {
+body.short-screen .info-tab {
   padding: 6px 10px;
   gap: 6px;
 }
 body.short-screen .library-overlay-header,
 body.short-screen .preset-tab-header,
 body.short-screen .tag-editor-header,
-body.short-screen .stats-tab-header {
+body.short-screen .info-tab-header {
   min-height: 36px;
 }
 body.short-screen .library-overlay-header h2,
 body.short-screen .preset-tab-header h2,
 body.short-screen .tag-editor-header h2,
-body.short-screen .stats-tab-header h2 {
+body.short-screen .info-tab-header h2 {
   font-size: 1rem;
 }
 body.short-screen .btn,
@@ -2602,7 +2602,7 @@ body.short-screen .dialog-body {
 .is-menu-target:not(.library-grid-tile) {
   box-shadow: inset 0 0 0 100vmax rgba(127, 127, 127, 0.16);
 }
-.is-menu-target:not(.toast, .tag-chip, .stats-tag, .library-grid-tile, .logbox) {
+.is-menu-target:not(.toast, .tag-chip, .info-tag, .library-grid-tile, .logbox) {
   border-radius: 4px;
 }
 

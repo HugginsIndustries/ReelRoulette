@@ -8,7 +8,6 @@ import { createSseClient, type EventSourceLike, type SseClient } from "../events
 import type { Notifications } from "../notifications/notifications";
 import type { ProfilesChangedPayload } from "../profiles/profileModel";
 import { showsPreset } from "../profiles/profileVisibility";
-import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { components } from "../types/openapi.generated";
 import type {
   BulkItemRatingChangedPayload,
@@ -20,6 +19,7 @@ import type {
 } from "../types/serverContracts";
 import type { AppApi } from "./appApi";
 import { PRESET_MENU_BLOCKED, PRESET_MENU_LOAD_FAILED, PRESET_MENU_NO_LIBRARY, type ApiPreset, type AppStore } from "./appStore";
+import { createCoalescedRefresh } from "./coalescedRefresh";
 import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
 import { serverCapabilitiesOf, serverCompatibilityError, serverVersionOf } from "./serverCompatibility";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";

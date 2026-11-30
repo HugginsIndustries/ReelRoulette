@@ -197,7 +197,7 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
       return confirmed.has(itemId) ? confirmed.get(itemId)! : read;
     },
     set(item, rating, { byKey }) {
-      // A change waiting for the keys goes to the item it was set on before another is rated, as the Stats tab's
+      // A change waiting for the keys goes to the item it was set on before another is rated, as the Info tab's
       // selected file can be.
       if (waiting && waiting.itemId !== item.itemId) {
         send();

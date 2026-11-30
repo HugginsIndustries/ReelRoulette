@@ -146,7 +146,7 @@ function itemRow(played: typeof VIDEO, fields: Record<string, unknown> = {}): Re
   };
 }
 
-interface StatsPage {
+interface InfoPage {
   page: MountedPage;
   server: FakeServer;
   /** The server's item reads by item id, which a test changes as the server would. */
@@ -158,9 +158,9 @@ interface StatsPage {
 /** The page loads the library stats once the server is ready, for loudness normalization's baseline. */
 const BASELINE_LOADS = 1;
 
-async function mountStats(
+async function mountInfo(
   options: { play?: boolean; items?: Record<string, unknown>[]; picks?: PickedItem[]; setup?: (server: FakeServer) => void } = {}
-): Promise<StatsPage> {
+): Promise<InfoPage> {
   const server = new FakeServer();
   const items = new Map((options.items ?? [itemRow(VIDEO)]).map((row) => [String(row.id), row]));
   const picks = [...(options.picks ?? [VIDEO])];
@@ -191,35 +191,35 @@ async function playNext(played: typeof VIDEO, from = "Next"): Promise<void> {
   await settle();
 }
 
-/** Opens the panel's Stats tab from the panel button and the tab row. */
-async function openStatsTab(): Promise<void> {
+/** Opens the panel's Info tab from the panel button and the tab row. */
+async function openInfoTab(): Promise<void> {
   fireEvent.click(document.getElementById("panel-btn")!);
   await settle();
-  fireEvent.click(document.getElementById("panel-tab-stats")!);
+  fireEvent.click(document.getElementById("panel-tab-info")!);
   await settle();
 }
 
-function statsBody(): HTMLElement {
-  return document.getElementById("stats-body")!;
+function infoBody(): HTMLElement {
+  return document.getElementById("info-body")!;
 }
 
 function section(heading: "Current file" | "Selected file" | "Library"): HTMLElement {
-  return [...statsBody().querySelectorAll<HTMLElement>(".stats-section")].find((part) => part.querySelector("h3")?.textContent === heading)!;
+  return [...infoBody().querySelectorAll<HTMLElement>(".info-section")].find((part) => part.querySelector("h3")?.textContent === heading)!;
 }
 
-function rows(part = statsBody()): Record<string, string> {
+function rows(part = infoBody()): Record<string, string> {
   return Object.fromEntries([...part.querySelectorAll("dt")].map((dt) => [dt.textContent ?? "", dt.nextElementSibling?.textContent ?? ""]));
 }
 
 function cards(): Array<[string, string]> {
-  return [...statsBody().querySelectorAll(".stat-card")].map((card) => [
+  return [...infoBody().querySelectorAll(".stat-card")].map((card) => [
     card.querySelector(".label")?.textContent ?? "",
     card.querySelector(".value")?.textContent ?? ""
   ]);
 }
 
-function tagChips(part = statsBody()): string[] {
-  return [...part.querySelectorAll(".stats-tag")].map((chip) => chip.textContent ?? "");
+function tagChips(part = infoBody()): string[] {
+  return [...part.querySelectorAll(".info-tag")].map((chip) => chip.textContent ?? "");
 }
 
 /** Switches to the profile with `name` in the header's picker. */
@@ -235,29 +235,29 @@ function emit(page: MountedPage, eventType: string, payload: unknown): void {
 }
 let emitted = 0;
 
-describe("Stats tab", () => {
+describe("Info tab", () => {
   beforeEach(() => {
     resetPage();
   });
 
   it("opens from the header's file name, showing the current file", async () => {
-    const { page } = await mountStats();
+    const { page } = await mountInfo();
 
     fireEvent.click(document.getElementById("now-playing-name")!);
     await settle();
 
     expect(document.getElementById("panel")!.hidden).toBe(false);
-    expect(document.getElementById("panel-tab-stats")!.getAttribute("aria-selected")).toBe("true");
-    expect(document.getElementById("panel-page-stats")!.hidden).toBe(false);
+    expect(document.getElementById("panel-tab-info")!.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
     await waitFor(() => expect(rows().Plays).toBe("1"));
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("holiday clip.mp4");
-    expect(section("Current file").querySelector(".stats-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip.mp4");
+    expect(section("Current file").querySelector(".info-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
     expect(page.server.requests("POST", "/api/library/item").map((call) => call.body)).toEqual([{ id: "item-video" }]);
   });
 
   it("says nothing is playing yet, and shows the library's cards, which match the stats response", async () => {
-    await mountStats({ play: false });
-    await openStatsTab();
+    await mountInfo({ play: false });
+    await openInfoTab();
 
     await waitFor(() => expect(cards()).toHaveLength(12));
     expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
@@ -285,7 +285,7 @@ describe("Stats tab", () => {
     ["a video without audio", { hasAudio: false, integratedLoudness: undefined, peakDb: undefined }, ["No", "N/A", "N/A"]],
     ["a video not scanned yet", { hasAudio: undefined, integratedLoudness: undefined, peakDb: undefined }, ["Unknown", "Unknown", "Not measured"]]
   ])("shows %s's audio, loudness, and true peak", async (_, fields, expected) => {
-    await mountStats({ items: [itemRow(VIDEO, fields)] });
+    await mountInfo({ items: [itemRow(VIDEO, fields)] });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect(rows()["Has audio"]).toBe(expected[0]));
@@ -298,32 +298,32 @@ describe("Stats tab", () => {
     ["a quiet video whose peak holds its boost back", { integratedLoudness: -32.44, peakDb: -4 }, "+9.0 dB (limited by peak)"],
     ["a video without loudness data", {}, "N/A"]
   ])("shows the adjustment normalization applies to %s, toward the library's baseline", async (_, fields, expected) => {
-    await mountStats({ picks: [{ ...VIDEO, ...fields }] });
+    await mountInfo({ picks: [{ ...VIDEO, ...fields }] });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect(rows().Adjustment).toBe(expected));
   });
 
   it("shows the adjustment Off while normalization or Enhanced audio is off, and follows the settings as they change", async () => {
-    await mountStats({ picks: [{ ...VIDEO, integratedLoudness: -32.44, peakDb: -4 }] });
+    await mountInfo({ picks: [{ ...VIDEO, integratedLoudness: -32.44, peakDb: -4 }] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(rows().Adjustment).toBe("+9.0 dB (limited by peak)"));
 
     const settingsTab = () => fireEvent.click(document.getElementById("panel-tab-settings")!);
-    const statsTab = () => fireEvent.click(document.getElementById("panel-tab-stats")!);
+    const infoTab = () => fireEvent.click(document.getElementById("panel-tab-info")!);
     const checkbox = (name: string) => screen.getByRole("checkbox", { name, hidden: true }) as HTMLInputElement;
     settingsTab();
     await settle();
     fireEvent.click(checkbox("Allow limiting"));
     await settle();
-    statsTab();
+    infoTab();
     await waitFor(() => expect(rows().Adjustment).toBe("+3.0 dB (limited by peak)"));
 
     settingsTab();
     await settle();
     fireEvent.click(checkbox("Loudness normalization"));
     await settle();
-    statsTab();
+    infoTab();
     await waitFor(() => expect(rows().Adjustment).toBe("Off"));
 
     settingsTab();
@@ -331,12 +331,12 @@ describe("Stats tab", () => {
     fireEvent.click(checkbox("Loudness normalization"));
     fireEvent.click(checkbox("Enhanced audio"));
     await settle();
-    statsTab();
+    infoTab();
     await waitFor(() => expect(rows().Adjustment).toBe("Off"));
   });
 
   it("follows a new play, and the server's favorite, blacklist, tag, and playback events", async () => {
-    const { page, items } = await mountStats({
+    const { page, items } = await mountInfo({
       items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })],
       picks: [VIDEO, OTHER_VIDEO]
     });
@@ -345,7 +345,7 @@ describe("Stats tab", () => {
 
     await playNext(OTHER_VIDEO);
     await waitFor(() => expect(rows().Plays).toBe("7"));
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach day.mp4");
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach day.mp4");
 
     items.set("item-other", { ...items.get("item-other")!, isFavorite: true });
     emit(page, "itemStateChanged", { itemId: "item-other", path: OTHER_VIDEO.id, isFavorite: true, isBlacklisted: false, clientId: page.clientId() });
@@ -365,7 +365,7 @@ describe("Stats tab", () => {
   });
 
   it("shows no rows for a new play until its own read lands, not the last file's", async () => {
-    const { server } = await mountStats({
+    const { server } = await mountInfo({
       items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7 })],
       picks: [VIDEO, OTHER_VIDEO]
     });
@@ -376,8 +376,8 @@ describe("Stats tab", () => {
     server.on("POST", "/api/library/item", () => new Promise<Response>((resolve) => (release = () => resolve(json(itemRow(OTHER_VIDEO, { playCount: 7 }))))));
     await playNext(OTHER_VIDEO);
     await waitFor(() => expect(server.requests("POST", "/api/library/item")).toHaveLength(2));
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach day.mp4");
-    expect(statsBody().querySelector("dl")).toBeNull();
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach day.mp4");
+    expect(infoBody().querySelector("dl")).toBeNull();
     expect(ratingStars()).toBeNull();
 
     release();
@@ -386,7 +386,7 @@ describe("Stats tab", () => {
   });
 
   it("shows the time before this play, from the play's event, also when it comes before the item plays", async () => {
-    const { page } = await mountStats({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
+    const { page } = await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     // Until the play's event comes, the item's own time stands in, which this play has already moved to now.
     await waitFor(() => expect(rows()["Last played"]).toBe("Just now"));
@@ -398,7 +398,7 @@ describe("Stats tab", () => {
     emit(page, "playbackRecorded", { itemId: "item-other", playCount: 1, previousLastPlayedUtc: new Date(Date.now() - 2 * DAY).toISOString() });
     await settle();
     await playNext(OTHER_VIDEO);
-    await waitFor(() => expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach day.mp4"));
+    await waitFor(() => expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach day.mp4"));
     await waitFor(() => expect(rows()["Last played"]).toBe("2 days ago"));
   });
 
@@ -406,7 +406,7 @@ describe("Stats tab", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 9, 22, 12, 0, 0));
     const dated = itemRow(VIDEO, { dateAddedUtc: new Date(2026, 6, 10, 9, 0, 0).toISOString(), dateCreatedUtc: new Date(2021, 2, 1, 8, 0, 0).toISOString() });
-    const { page } = await mountStats({ items: [dated, itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
+    const { page } = await mountInfo({ items: [dated, itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect([rows().Added, rows().Created]).toEqual(["3 months ago", "5 years ago"]));
@@ -415,7 +415,7 @@ describe("Stats tab", () => {
     await waitFor(() => expect(rows()["Last played"]).toBe("2 minutes ago"));
 
     await playNext(OTHER_VIDEO);
-    await waitFor(() => expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach day.mp4"));
+    await waitFor(() => expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach day.mp4"));
     await waitFor(() => expect([rows().Added, rows().Created]).toEqual(["Unknown", "Unknown"]));
   });
 
@@ -428,9 +428,9 @@ describe("Stats tab", () => {
       peakDb: undefined,
       dateAddedUtc: new Date(Date.now() - 2 * DAY).toISOString()
     });
-    await mountStats({ play: false, items: [photo], picks: [PHOTO] });
+    await mountInfo({ play: false, items: [photo], picks: [PHOTO] });
     fireEvent.click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
-    await waitFor(() => expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach.jpg"));
+    await waitFor(() => expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach.jpg"));
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect(rows().Added).toBe("2 days ago"));
@@ -448,13 +448,13 @@ describe("Stats tab", () => {
     const undated = itemRow(OTHER_VIDEO, { lastPlayedUtc: undefined });
     const times = () => [rows()["Last played"], rows().Added, rows().Created];
     const exact = ["2026-10-12 07:08:09", "2024-01-02 23:59:58", "2019-06-30 00:00:01"];
-    const button = () => document.getElementById("stats-exact-times-btn")!;
+    const button = () => document.getElementById("info-exact-times-btn")!;
     const orange = () => currentStyle(document.documentElement).getPropertyValue("--huggins-orange").trim();
-    const first = await mountStats({ items: [dated, undated], picks: [VIDEO, OTHER_VIDEO] });
+    const first = await mountInfo({ items: [dated, undated], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(rows().Plays).toBe("1"));
 
-    expect(button().closest(".stats-tab-header")).not.toBeNull();
+    expect(button().closest(".info-tab-header")).not.toBeNull();
     expect([button().getAttribute("aria-label"), button().title]).toEqual(["Show exact times", "Show exact times"]);
     expect(button().classList.contains("active")).toBe(false);
     expect(currentStyle(button()).color).not.toBe(orange());
@@ -466,11 +466,11 @@ describe("Stats tab", () => {
     expect(button().classList.contains("active")).toBe(true);
     expect(currentStyle(button()).color).toBe(orange());
     expect([button().getAttribute("aria-label"), button().title]).toEqual(["Show exact times", "Show exact times"]);
-    expect(localStorage.getItem("rr_device.stats.exactTimes")).toBe("true");
+    expect(localStorage.getItem("rr_device.info.exactTimes")).toBe("true");
 
     // A page refresh keeps it on, and a file without the times still says Never and Unknown.
     first.page.unmount();
-    await mountStats({ items: [dated, undated], picks: [VIDEO, OTHER_VIDEO] });
+    await mountInfo({ items: [dated, undated], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(times()).toEqual(exact));
     expect(button().classList.contains("active")).toBe(true);
@@ -480,15 +480,15 @@ describe("Stats tab", () => {
     fireEvent.click(button());
     await settle();
     expect(button().classList.contains("active")).toBe(false);
-    expect(localStorage.getItem("rr_device.stats.exactTimes")).toBe("false");
+    expect(localStorage.getItem("rr_device.info.exactTimes")).toBe("false");
   });
 
   it("shows the file's tags in the tag catalog's category order, from the catalog the Tags tab loaded, kept by its events", async () => {
-    const { page, server } = await mountStats({ items: [itemRow(VIDEO, { tags: ["Loose", "Bob", "Beach", "Calm"] })] });
-    await openStatsTab();
+    const { page, server } = await mountInfo({ items: [itemRow(VIDEO, { tags: ["Loose", "Bob", "Beach", "Calm"] })] });
+    await openInfoTab();
     fireEvent.click(document.getElementById("panel-tab-tags")!);
     await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
-    fireEvent.click(document.getElementById("panel-tab-stats")!);
+    fireEvent.click(document.getElementById("panel-tab-info")!);
 
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
@@ -508,11 +508,11 @@ describe("Stats tab", () => {
 
   it("leaves out of the file's tags those the active profile hides, itself or by their category, following a change to them", async () => {
     const travel = { ...TRAVEL_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["cat-mood"] };
-    const { page } = await mountStats({
+    const { page } = await mountInfo({
       items: [itemRow(VIDEO, { tags: ["Loose", "Bob", "Beach", "Calm"] })],
       setup: (server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, travel])))
     });
-    await openStatsTab();
+    await openInfoTab();
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
 
     await chooseProfile("Travel");
@@ -523,7 +523,7 @@ describe("Stats tab", () => {
   });
 
   it("loads the tag catalog itself when no tab has loaded it", async () => {
-    const { server } = await mountStats({ items: [itemRow(VIDEO, { tags: ["Bob", "Beach"] })] });
+    const { server } = await mountInfo({ items: [itemRow(VIDEO, { tags: ["Bob", "Beach"] })] });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Bob"]));
@@ -531,7 +531,7 @@ describe("Stats tab", () => {
   });
 
   it("loads only while it shows, and a burst of events loads once, plus once more for events during a load", async () => {
-    const { page, server } = await mountStats();
+    const { page, server } = await mountInfo();
     const statsLoads = () => server.requests("GET", "/api/library/stats").length - BASELINE_LOADS;
     emit(page, "itemStateChanged", { itemId: "item-other", isFavorite: false, isBlacklisted: false });
     emit(page, "itemStateChanged", { itemId: "item-video", isFavorite: true, isBlacklisted: false });
@@ -563,7 +563,7 @@ describe("Stats tab", () => {
   });
 
   it("loads again for a batch of favorites or ratings, and, with the baseline, for removed items and a source turned on or off", async () => {
-    const { page, server } = await mountStats();
+    const { page, server } = await mountInfo();
     const loads = () => server.requests("GET", "/api/library/stats").length;
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(loads()).toBe(BASELINE_LOADS + 1));
@@ -583,7 +583,7 @@ describe("Stats tab", () => {
       clientId: "another-client"
     });
     await waitFor(() => expect(loads()).toBe(BASELINE_LOADS + 3));
-    // The tab's stats and the baseline loudness each load again.
+    // The tab's library stats and the baseline loudness each load again.
     emit(page, "itemsRemoved", { itemIds: ["item-other"] });
     await waitFor(() => expect(loads()).toBe(BASELINE_LOADS + 5));
     // The totals and the baseline count only enabled sources.
@@ -594,10 +594,10 @@ describe("Stats tab", () => {
   });
 
   it("loads nothing once the page closes, not even the load it was waiting to make", async () => {
-    const { page, server } = await mountStats();
+    const { page, server } = await mountInfo();
     fireEvent.click(document.getElementById("now-playing-name")!);
     await settle();
-    expect(document.getElementById("panel-tab-stats")!.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById("panel-tab-info")!.getAttribute("aria-selected")).toBe("true");
 
     page.unmount();
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -606,19 +606,19 @@ describe("Stats tab", () => {
   });
 
   it("says a failed first load once, in the Library section, and the current file keeps its name and path", async () => {
-    const { server } = await mountStats({ setup: (fake) => fake.on("GET", "/api/library/stats", () => status(500)) });
+    const { server } = await mountInfo({ setup: (fake) => fake.on("GET", "/api/library/stats", () => status(500)) });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
-    await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe("Stats load failed."));
-    expect(statsBody().querySelectorAll(".filter-hint.is-error")).toHaveLength(1);
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("holiday clip.mp4");
-    expect(section("Current file").querySelector(".stats-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
-    expect(statsBody().querySelector("dl")).toBeNull();
-    expect(server.logLines().some((line) => line.startsWith("status=Stats load failed (HTTP 500)."))).toBe(true);
+    await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe("Info load failed."));
+    expect(infoBody().querySelectorAll(".filter-hint.is-error")).toHaveLength(1);
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip.mp4");
+    expect(section("Current file").querySelector(".info-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
+    expect(infoBody().querySelector("dl")).toBeNull();
+    expect(server.logLines().some((line) => line.startsWith("status=Info load failed (HTTP 500)."))).toBe(true);
   });
 
   it("keeps what it showed when a later load fails", async () => {
-    const { page, server } = await mountStats();
+    const { page, server } = await mountInfo();
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(cards()).toHaveLength(12));
 
@@ -628,22 +628,22 @@ describe("Stats tab", () => {
     await settle();
     expect(cards()).toHaveLength(12);
     expect(rows().Plays).toBe("1");
-    expect(statsBody().querySelector(".filter-hint.is-error")).toBeNull();
+    expect(infoBody().querySelector(".filter-hint.is-error")).toBeNull();
   });
 
   it("loads the library's cards and shows only the name and path for a playing item no longer in the catalog", async () => {
     // A refresh drops a file gone from disk, and a duplicate's delete its file, so the item's read answers 404.
-    const { server } = await mountStats({ items: [] });
+    const { server } = await mountInfo({ items: [] });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect(cards()).toHaveLength(12));
     expect(server.requests("POST", "/api/library/item").map((call) => call.body)).toEqual([{ id: "item-video" }]);
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("holiday clip.mp4");
-    expect(section("Current file").querySelector(".stats-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
-    expect(statsBody().querySelector("dl")).toBeNull();
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip.mp4");
+    expect(section("Current file").querySelector(".info-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
+    expect(infoBody().querySelector("dl")).toBeNull();
     expect(ratingStars()).toBeNull();
-    expect(statsBody().querySelector(".filter-hint.is-error")).toBeNull();
-    expect(server.logLines().some((line) => line.startsWith("status=Stats load failed"))).toBe(false);
+    expect(infoBody().querySelector(".filter-hint.is-error")).toBeNull();
+    expect(server.logLines().some((line) => line.startsWith("status=Info load failed"))).toBe(false);
   });
 
   it("shows the server's message while it runs without a library, and loads nothing", async () => {
@@ -654,7 +654,7 @@ describe("Stats tab", () => {
     mountPage({ server });
     await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
     await settle();
-    await openStatsTab();
+    await openInfoTab();
 
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe(`Running without a library. ${message}`));
     expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
@@ -670,7 +670,7 @@ describe("Stats tab", () => {
     mountPage({ server });
     await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
     await settle();
-    await openStatsTab();
+    await openInfoTab();
 
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe("Server requires client API version 3 or newer."));
     expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
@@ -679,8 +679,8 @@ describe("Stats tab", () => {
     expect(document.querySelectorAll(".stat-card")).toHaveLength(0);
   });
 
-  it("shows nothing in place of its stats while the server asks for pairing, and the file keeps its name and path", async () => {
-    const { page, server } = await mountStats();
+  it("shows nothing in place of its info while the server asks for pairing, and the file keeps its name and path", async () => {
+    const { page, server } = await mountInfo();
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(cards()).toHaveLength(12));
     expect(rows().Plays).toBe("1");
@@ -691,17 +691,17 @@ describe("Stats tab", () => {
     await waitFor(() => expect(pairingPrompt.style.display).toBe("flex"));
     await settle();
 
-    expect(statsBody().querySelector("dl")).toBeNull();
+    expect(infoBody().querySelector("dl")).toBeNull();
     expect(ratingStars()).toBeNull();
     expect(cards()).toHaveLength(0);
-    expect(statsBody().querySelector(".filter-hint.is-error")).toBeNull();
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("holiday clip.mp4");
-    expect(section("Current file").querySelector(".stats-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
-    expect(server.logLines().some((line) => line.startsWith("status=Stats load failed"))).toBe(false);
+    expect(infoBody().querySelector(".filter-hint.is-error")).toBeNull();
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip.mp4");
+    expect(section("Current file").querySelector(".info-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
+    expect(server.logLines().some((line) => line.startsWith("status=Info load failed"))).toBe(false);
   });
 
   it("shows only the file's name and path once the server turns out to run without a library while it plays", async () => {
-    const { page, server } = await mountStats();
+    const { page, server } = await mountInfo();
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(ratingStars()).not.toBeNull());
 
@@ -711,20 +711,20 @@ describe("Stats tab", () => {
     page.stream().fail();
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe(`Running without a library. ${message}`));
 
-    expect(statsBody().querySelector("dl")).toBeNull();
+    expect(infoBody().querySelector("dl")).toBeNull();
     expect(ratingStars()).toBeNull();
-    expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("holiday clip.mp4");
+    expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip.mp4");
   });
 
   it("shows the file's tags, and nothing there for a file without tags", async () => {
-    await mountStats({ items: [itemRow(VIDEO, { tags: ["Beach"] }), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
+    await mountInfo({ items: [itemRow(VIDEO, { tags: ["Beach"] }), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach"]));
 
     await playNext(OTHER_VIDEO);
-    await waitFor(() => expect(section("Current file").querySelector(".stats-file-name")?.textContent).toBe("beach day.mp4"));
-    await waitFor(() => expect(statsBody().querySelector("dl")).not.toBeNull());
-    expect(statsBody().querySelector(".stats-tags")).toBeNull();
+    await waitFor(() => expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach day.mp4"));
+    await waitFor(() => expect(infoBody().querySelector("dl")).not.toBeNull());
+    expect(infoBody().querySelector(".info-tags")).toBeNull();
     expect(section("Current file").textContent).not.toContain("None");
   });
 });
@@ -738,9 +738,9 @@ function offerFileManager(server: FakeServer): void {
   server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...REQUIRED_CAPABILITIES, "api.showInFileManager"] }));
 }
 
-/** Plays the video and opens the Stats tab on it, with or without the server offering Show in File Manager. */
-async function openOnFile(options: { fileManager: boolean; setup?: (server: FakeServer) => void }): Promise<StatsPage> {
-  const page = await mountStats({
+/** Plays the video and opens the Info tab on it, with or without the server offering Show in File Manager. */
+async function openOnFile(options: { fileManager: boolean; setup?: (server: FakeServer) => void }): Promise<InfoPage> {
+  const page = await mountInfo({
     picks: [ENCODED_VIDEO],
     items: [itemRow(ENCODED_VIDEO)],
     setup(server) {
@@ -756,13 +756,13 @@ async function openOnFile(options: { fileManager: boolean; setup?: (server: Fake
 }
 
 /** The file name in `part`, the Current file section's unless given, which has a menu. */
-function fileName(part = statsBody()): HTMLElement {
-  return part.querySelector<HTMLElement>(".stats-file-name")!;
+function fileName(part = infoBody()): HTMLElement {
+  return part.querySelector<HTMLElement>(".info-file-name")!;
 }
 
 /** The path in `part`, the Current file section's unless given, which has a menu. */
-function filePath(part = statsBody()): HTMLElement {
-  return part.querySelector<HTMLElement>(".stats-path")!;
+function filePath(part = infoBody()): HTMLElement {
+  return part.querySelector<HTMLElement>(".info-path")!;
 }
 
 /** Right-clicks `element` and answers the menu that opens on it. */
@@ -789,7 +789,7 @@ function relayedFile(server: FakeServer): boolean {
 
 const PATH = "C:\\media\\holiday clip.mp4";
 
-describe("Stats tab's file menus", () => {
+describe("Info tab's file menus", () => {
   beforeEach(() => {
     resetPage();
   });
@@ -825,7 +825,7 @@ describe("Stats tab's file menus", () => {
   });
 
   it("close when another item plays, which the file's name and path stay shown for", async () => {
-    await mountStats({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
+    await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(rows().Plays).toBe("1"));
     const path = filePath();
@@ -838,11 +838,11 @@ describe("Stats tab's file menus", () => {
   });
 
   it("open on a playing item no longer in the catalog", async () => {
-    await mountStats({ items: [] });
+    await mountInfo({ items: [] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(cards()).toHaveLength(12));
 
-    expect(statsBody().querySelector("dl")).toBeNull();
+    expect(infoBody().querySelector("dl")).toBeNull();
     expect(menuLabels(await openMenuOn(filePath()))).toEqual(new Set(["Copy name", "Copy path"]));
   });
 
@@ -960,28 +960,28 @@ describe("Stats tab's file menus", () => {
 });
 
 /** The stars in `part`, the Current file section's unless given, or null while they don't show. */
-function ratingStars(part = statsBody()): HTMLElement | null {
+function ratingStars(part = infoBody()): HTMLElement | null {
   return part.querySelector<HTMLElement>(".rating");
 }
 
 /**
- * Plays the video, whose pick and read give it `rating`, with its stars laid out, and opens the Stats tab on it, with
+ * Plays the video, whose pick and read give it `rating`, with its stars laid out, and opens the Info tab on it, with
  * the server taking ratings as `reply` answers them. The first pick is the one played, and carries `rating` too.
  */
 async function openRated(
   rating: number | null,
   options: { items?: Record<string, unknown>[]; picks?: PickedItem[]; reply?: (call: FetchCall) => Response | Promise<Response> } = {}
-): Promise<StatsPage> {
+): Promise<InfoPage> {
   stubStarLayout();
   const [first, ...rest] = options.picks ?? [VIDEO];
-  const stats = await mountStats({
+  const info = await mountInfo({
     items: options.items ?? [itemRow(VIDEO, rating === null ? {} : { rating })],
     picks: [rating === null ? first! : { ...first!, rating }, ...rest],
     setup: (server) => server.on("POST", "/api/rating", options.reply ?? ratingAnswer)
   });
   fireEvent.click(document.getElementById("now-playing-name")!);
   await waitFor(() => expect(ratingStars()).not.toBeNull());
-  return stats;
+  return info;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -993,15 +993,15 @@ async function pressShortcut(key: string): Promise<void> {
   await settle();
 }
 
-describe("Stats tab's tag menus", () => {
+describe("Info tab's tag menus", () => {
   beforeEach(() => {
     resetPage();
   });
 
-  function statsTag(name: string): HTMLElement {
-    const found = [...statsBody().querySelectorAll<HTMLElement>(".stats-tag")].find((tag) => tag.textContent === name);
+  function infoTag(name: string): HTMLElement {
+    const found = [...infoBody().querySelectorAll<HTMLElement>(".info-tag")].find((tag) => tag.textContent === name);
     if (!found) {
-      throw new Error(`The Stats tab shows no tag ${name}.`);
+      throw new Error(`The Info tab shows no tag ${name}.`);
     }
     return found;
   }
@@ -1014,29 +1014,29 @@ describe("Stats tab's tag menus", () => {
   }
 
   it("filter by the tag, including it in the Filter tab's filter until Apply, on that tab's Tags section, and only copy its name once it does", async () => {
-    await mountStats({ items: [itemRow(VIDEO, { tags: ["Beach", "Calm"] })] });
+    await mountInfo({ items: [itemRow(VIDEO, { tags: ["Beach", "Calm"] })] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm"]));
-    expect(statsTag("Beach").classList.contains("menu-surface")).toBe(true);
+    expect(infoTag("Beach").classList.contains("menu-surface")).toBe(true);
 
-    expect(menuLabels(await openMenuOn(statsTag("Beach")))).toEqual(new Set(["Filter by this tag", "Copy name"]));
-    expect(statsTag("Beach").classList.contains("is-menu-target")).toBe(true);
+    expect(menuLabels(await openMenuOn(infoTag("Beach")))).toEqual(new Set(["Filter by this tag", "Copy name"]));
+    expect(infoTag("Beach").classList.contains("is-menu-target")).toBe(true);
     fireEvent.click(menuItemIn(contextMenuShown()!, "Filter by this tag"));
     await waitFor(() => expect(filterIncluded()).toEqual(["Beach"]));
     expect(document.getElementById("panel-page-filter")!.hidden).toBe(false);
     expect(document.querySelector("#filter-dialog [data-tab][aria-selected='true']")?.getAttribute("data-tab")).toBe("tags");
     expect(document.getElementById("filter-apply-btn")!.classList.contains("has-pending")).toBe(true);
 
-    // Back on the Stats tab, the tag the filter includes has only Copy name.
+    // Back on the Info tab, the tag the filter includes has only Copy name.
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm"]));
-    expect(menuLabels(await openMenuOn(statsTag("Beach")))).toEqual(new Set(["Copy name"]));
+    expect(menuLabels(await openMenuOn(infoTag("Beach")))).toEqual(new Set(["Copy name"]));
     expect(await copiedBy("Copy name")).toEqual(["Beach"]);
-    expect(menuLabels(await openMenuOn(statsTag("Calm")))).toEqual(new Set(["Filter by this tag", "Copy name"]));
+    expect(menuLabels(await openMenuOn(infoTag("Calm")))).toEqual(new Set(["Filter by this tag", "Copy name"]));
   });
 });
 
-describe("Stats tab's rating", () => {
+describe("Info tab's rating", () => {
   beforeEach(() => {
     resetPage();
   });
@@ -1046,8 +1046,8 @@ describe("Stats tab's rating", () => {
 
     const stars = ratingStars()!;
     expect(starsShown(stars)).toBe(3.5);
-    const line = stars.closest(".stats-rating")!;
-    expect(line.querySelector(".stats-rating-label")?.textContent).toBe("Rating");
+    const line = stars.closest(".info-rating")!;
+    expect(line.querySelector(".info-rating-label")?.textContent).toBe("Rating");
 
     resetPage();
     await openRated(null);
@@ -1081,7 +1081,7 @@ describe("Stats tab's rating", () => {
 
   it("does nothing for a click or tap left of the stars", async () => {
     const { server } = await openRated(2);
-    const label = ratingStars()!.closest(".stats-rating")!.querySelector(".stats-rating-label")!;
+    const label = ratingStars()!.closest(".info-rating")!.querySelector(".info-rating-label")!;
 
     for (const pointerType of ["mouse", "touch"]) {
       fireEvent.pointerDown(label, { pointerId: 1, pointerType, button: 0, clientX: STARS_LEFT - 40 });
@@ -1325,11 +1325,11 @@ describe("Stats tab's rating", () => {
     await openRated(2);
 
     expect(currentStyle(ratingStars()!).touchAction).toBe("none");
-    expect(currentStyle(ratingStars()!.closest(".stats-rating")!).touchAction).not.toBe("none");
+    expect(currentStyle(ratingStars()!.closest(".info-rating")!).touchAction).not.toBe("none");
   });
 });
 
-describe("Stats tab's selected file", () => {
+describe("Info tab's selected file", () => {
   beforeEach(() => {
     resetPage();
     stubLayoutSize();
@@ -1349,33 +1349,33 @@ describe("Stats tab's selected file", () => {
     await waitFor(() => expect(tile(VIDEO)).not.toBeNull());
   }
 
-  /** Picks Show stats in the menu of the file's tile. */
-  async function showStats(file: typeof VIDEO): Promise<void> {
+  /** Picks Show info in the menu of the file's tile. */
+  async function showInfo(file: typeof VIDEO): Promise<void> {
     await openLibraryTab();
-    await pickOn(tile(file), "Show stats");
+    await pickOn(tile(file), "Show info");
   }
 
-  /** Plays the video, rated 2 stars, and shows the stats of the other video, played 7 times and in another source. */
-  async function mountSelected(setup?: (server: FakeServer) => void): Promise<StatsPage> {
-    const stats = await mountStats({
+  /** Plays the video, rated 2 stars, and shows the info of the other video, played 7 times and in another source. */
+  async function mountSelected(setup?: (server: FakeServer) => void): Promise<InfoPage> {
+    const info = await mountInfo({
       items: [itemRow(VIDEO, { rating: 2 }), itemRow(OTHER_VIDEO, { playCount: 7, sourceId: "s2" }), itemRow(THIRD_VIDEO)],
       picks: [{ ...VIDEO, rating: 2 }, THIRD_VIDEO],
       setup
     });
-    await showStats(OTHER_VIDEO);
+    await showInfo(OTHER_VIDEO);
     await waitFor(() => expect([rows(current()).Plays, rows(selected()).Plays]).toEqual(["1", "7"]));
-    return stats;
+    return info;
   }
 
-  it("shows a tile's file from Show stats at once and scrolls to it, again once Current file's stats load above it", async () => {
+  it("shows a tile's file from Show info at once and scrolls to it, again once Current file's info loads above it", async () => {
     const scrolls = vi.spyOn(Element.prototype, "scrollIntoView");
     const scrolled = () => scrolls.mock.contexts.filter((element) => element === selected()).length;
     try {
-      await mountStats({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })] });
+      await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })] });
       expect(selected().textContent).toBe(NOTHING_SELECTED);
 
-      await showStats(OTHER_VIDEO);
-      expect(document.getElementById("panel-page-stats")!.hidden).toBe(false);
+      await showInfo(OTHER_VIDEO);
+      expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
       expect([fileName(selected()).textContent, filePath(selected()).textContent]).toEqual(["beach day.mp4", "C:\\media\\beach day.mp4"]);
       expect([rows(selected()).Plays, tagChips(selected()), rows(current())]).toEqual(["7", ["Beach"], {}]);
       expect(scrolled()).toBe(1);
@@ -1386,25 +1386,25 @@ describe("Stats tab's selected file", () => {
       expect(Object.keys(rows(current())).filter((label) => !(label in rows(selected())))).toEqual(["Adjustment"]);
 
       // The same file again scrolls to it again.
-      await showStats(OTHER_VIDEO);
+      await showInfo(OTHER_VIDEO);
       expect(scrolled()).toBe(3);
     } finally {
       scrolls.mockRestore();
     }
   });
 
-  it("stays while tiles are selected and another file plays, until Show stats on another tile or a page reload", async () => {
+  it("stays while tiles are selected and another file plays, until Show info on another tile or a page reload", async () => {
     const { page } = await mountSelected();
     await openLibraryTab();
     await pickOn(tile(THIRD_VIDEO), "Select");
     await playNext(THIRD_VIDEO);
     expect([fileName(current()).textContent, fileName(selected()).textContent]).toEqual(["forest.mp4", "beach day.mp4"]);
 
-    await showStats(VIDEO);
+    await showInfo(VIDEO);
     expect(fileName(selected()).textContent).toBe("holiday clip.mp4");
 
     page.unmount();
-    await mountStats();
+    await mountInfo();
     expect(selected().textContent).toBe(NOTHING_SELECTED);
   });
 
@@ -1470,7 +1470,7 @@ describe("Stats tab's selected file", () => {
     emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: [], removedTags: [] });
     await waitFor(() => expect(held).toHaveLength(2));
 
-    await showStats(THIRD_VIDEO);
+    await showInfo(THIRD_VIDEO);
     await release();
     expect(fileName(selected()).textContent).toBe("forest.mp4");
 
@@ -1482,14 +1482,14 @@ describe("Stats tab's selected file", () => {
   });
 
   it("shows the playing file's latest play, while Current file shows the time before this play, both exact with Show exact times", async () => {
-    const { page } = await mountStats();
+    const { page } = await mountInfo();
     emit(page, "playbackRecorded", { itemId: "item-video", playCount: 1, previousLastPlayedUtc: new Date(2026, 9, 12, 7, 8, 9).toISOString() });
-    await showStats(VIDEO);
+    await showInfo(VIDEO);
     await waitFor(() => expect(rows(current()).Plays).toBe("1"));
     expect(rows(selected())["Last played"]).toBe("Just now");
     expect(rows(current())["Last played"]).not.toBe("Just now");
 
-    fireEvent.click(document.getElementById("stats-exact-times-btn")!);
+    fireEvent.click(document.getElementById("info-exact-times-btn")!);
     await settle();
     expect(rows(current())["Last played"]).toBe("2026-10-12 07:08:09");
     expect(rows(selected())["Last played"]).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);

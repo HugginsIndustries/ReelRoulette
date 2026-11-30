@@ -20,11 +20,11 @@ import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { profileSources, showsSource } from "../profiles/profileModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
+import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { playRefusalNotice, profileHeldText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
-import { createCoalescedRefresh } from "../stats/coalescedRefresh";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { RuntimeConfig } from "../types/runtimeConfig";
 import type { RefreshKeptSource } from "../types/serverContracts";
@@ -254,8 +254,8 @@ export interface LibraryOptions {
    * says whether it did, so the Tags tab shows.
    */
   editTags: (target: BulkTarget) => Promise<boolean>;
-  /** Show stats in the menus, once the Stats tab shows: makes the item its selected file. */
-  showStats: (item: LibraryProjectionItem) => void;
+  /** Show info in the menus, once the Info tab shows: makes the item its selected file. */
+  showInfo: (item: LibraryProjectionItem) => void;
   /** Defaults to the grid controller. */
   createGrid?: CreateLibraryGrid;
   /** Defaults to `requestAnimationFrame`. */
@@ -309,9 +309,9 @@ export function createLibrary(options: LibraryOptions): Library {
         await panel.showTab("tags");
       }
     },
-    async showStats(item) {
-      await panel.showTab("stats");
-      options.showStats(item);
+    async showInfo(item) {
+      await panel.showTab("info");
+      options.showInfo(item);
     }
   });
   /** Select all's request under way, which a selection ending aborts. */

@@ -2,17 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { PANEL_TABS, type PanelTab } from "../panel/panelHost";
 import { useApp } from "./appContext";
 import { FilterDialog } from "./FilterDialog";
+import { InfoTab } from "./InfoTab";
 import { LibraryOverlay } from "./LibraryOverlay";
 import { RandomizationTab } from "./RandomizationTab";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { SettingsTab } from "./SettingsTab";
-import { StatsTab } from "./StatsTab";
 import { TagEditor } from "./TagEditor";
 
 const TABS: Record<PanelTab, { label: string; icon: string }> = {
   library: { label: "Library", icon: "browse" },
   tags: { label: "Tags", icon: "tag" },
-  stats: { label: "Stats", icon: "bar_chart" },
+  info: { label: "Info", icon: "info" },
   filter: { label: "Filter", icon: "filter_alt" },
   randomization: { label: "Randomization", icon: "casino" },
   settings: { label: "Settings", icon: "settings" }
@@ -29,7 +29,7 @@ export function Panel() {
   const aside = useRef<HTMLElement>(null);
   const library = useRef<HTMLElement>(null);
   const tags = useRef<HTMLElement>(null);
-  const stats = useRef<HTMLElement>(null);
+  const info = useRef<HTMLElement>(null);
   const filter = useRef<HTMLElement>(null);
   const randomization = useRef<HTMLElement>(null);
   const settings = useRef<HTMLElement>(null);
@@ -43,7 +43,7 @@ export function Panel() {
       pages: {
         library: library.current!,
         tags: tags.current!,
-        stats: stats.current!,
+        info: info.current!,
         filter: filter.current!,
         randomization: randomization.current!,
         settings: settings.current!
@@ -68,9 +68,9 @@ export function Panel() {
             <TagEditor />
           </ScreenBoundary>
         </section>
-        <section id="panel-page-stats" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-stats" hidden ref={stats}>
-          <ScreenBoundary screen="stats" relay={relay}>
-            <StatsTab />
+        <section id="panel-page-info" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-info" hidden ref={info}>
+          <ScreenBoundary screen="info" relay={relay}>
+            <InfoTab />
           </ScreenBoundary>
         </section>
         <section id="panel-page-filter" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-filter" hidden ref={filter}>
@@ -100,8 +100,8 @@ export function Panel() {
 function PanelTabs() {
   const { panel, unsaved } = useApp();
   const shown = panel.tab.value;
-  // The Library and Stats tabs hold no changes, so they have no dot.
-  const dots: Record<PanelTab, boolean | null> = { library: null, stats: null, ...unsaved.value };
+  // The Library and Info tabs hold no changes, so they have no dot.
+  const dots: Record<PanelTab, boolean | null> = { library: null, info: null, ...unsaved.value };
   return (
     <div class="panel-tabs">
       <div class="panel-tablist" role="tablist" aria-label="Panel tabs">

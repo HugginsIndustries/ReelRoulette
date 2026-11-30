@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
-import { REFRESH_GATHER_MS } from "../../stats/coalescedRefresh";
+import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import type { RefreshKeptSource } from "../../types/serverContracts";
 import { refreshStatus } from "../refreshStatus";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
@@ -3204,7 +3204,7 @@ describe("a tile's menu", () => {
     expect([currentStyle(host).position, currentStyle(host).zIndex]).toEqual(["fixed", "1500"]);
     expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 120, top: 140 });
     expect(menuLabels(menu)).toEqual(
-      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show stats", "Clear playback stats…", "Copy path", "Delete file…"])
+      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"])
     );
     expect([menuItemIn(menu, "Clear playback stats…").disabled, menuItemIn(menu, "Clear playback stats…").title]).toEqual([true, "No playback stats to clear"]);
     expect(ringed("item-1")).toBe(true);
