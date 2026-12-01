@@ -146,7 +146,7 @@ Last milestone completed: M12y
 
 ### M13a - Release Workflow Cleanup
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: `release.yml`'s matrix step builds the server's legs without the loops and flags left from the desktop client.
 
 #### Scope
@@ -170,9 +170,22 @@ Last milestone completed: M12y
 
 - The matrix step's JSON holds the same 2 legs for a dev version and 4 for a stable one, with the same values as before apart from the dropped fields, checked by running only the part that builds it for both versions.
 
+#### Evidence
+
+- The old and new parts that build the JSON were run by themselves, for `v0.15.1-dev.1` and `v0.15.1`, without Guard 3 or any network calls. Both give 2 legs for the dev version and 4 for the stable one, in the same order. Each leg goes from 16 fields to 12, with only `component`, `tier`, `stage_webui`, and `native_component` dropped and every other value the same (measured).
+- The feed URLs those parts pass to Guard 3, and the bare version, dev flag, and assembly version, are also the same for both versions (measured).
+- With a wrong Windows icon put in the new part, the same comparison failed on both Windows legs of `v0.15.1`.
+- A script evaluated the old and new conditions of the two steps that read a dropped field, on all 6 legs, since GitHub evaluates them only in a run. "Stage WebUI assets (server)", which no longer has a condition, runs on every leg as before. "Bundle FFmpeg and its license into publish output (Windows server)" keeps its name, and still runs on the Windows legs and not on the Linux ones.
+- "Publish application" now always passes `-f`, which the Scope doesn't list. Its check that `framework` isn't empty was also left from the desktop client, whose legs were the only ones without a framework. On all 6 legs, the 17 `dotnet publish` arguments are the same and in the same order (measured).
+- The matrix step was also tidied beyond the Scope's bullets. `framework` and `icon` are set with the other platform values, one `tier_suffix` replaces two suffixes that were always equal, and one `if` replaces two checks of `tier`.
+- PyYAML 6.0.4 parses the edited file. Compared with the old one, only the matrix step's script, the "Publish application" script, and those two conditions differ. `bash -n` passes on every bash script in the file, with each `${{ }}` expression replaced by a word, and the workflow reads all 12 remaining fields.
+- `check-milestones.ps1` passes. The .NET and WebUI tests weren't run, since no app code changes.
+- No current-state doc describes the removed fields or flags, so only the testing checklist changes, with the Agent check below.
+- There is no spot check, since nothing in the app changes.
+
 #### Release checks
 
-- Agent: The first dev release run after this change builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
+- Agent: The first dev release run after the release workflow's cleanup builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
 
 ### M13b - Server and WebUI Cleanup
 

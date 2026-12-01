@@ -71,114 +71,86 @@ jobs:
           numeric_three="$(printf '%s' "$bare" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
           assembly_version="${numeric_three}.0"
 
-          tiers=(stable)
           if [[ "$is_dev" == true ]]; then
             tiers=(dev)
           else
             tiers=(dev stable)
           fi
 
-          components=(server)
           platforms=(linux windows)
+
+          pack_id="ReelRoulette.Server"
+          pack_title="ReelRoulette Server"
+          csproj="src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj"
+          main_exe_base="ReelRoulette.ServerApp"
 
           matrix_json='{"include":[]}'
           feed_urls=()
 
-          for component in "${components[@]}"; do
-            case "$component" in
-              server)
-                pack_id="ReelRoulette.Server"
-                pack_title="ReelRoulette Server"
-                csproj="src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj"
-                main_exe_base="ReelRoulette.ServerApp"
+          for platform in "${platforms[@]}"; do
+            case "$platform" in
+              linux)
+                runner="ubuntu-latest"
+                rid="linux-x64"
+                os_key="linux"
+                framework="net10.0"
+                exe_suffix=""
+                icon="assets/logo/png/icon-256.png"
+                ;;
+              windows)
+                runner="windows-latest"
+                rid="win-x64"
+                os_key="win"
+                framework="net10.0-windows"
+                exe_suffix=".exe"
+                icon="assets/logo/app.ico"
                 ;;
             esac
 
-            for platform in "${platforms[@]}"; do
-              case "$platform" in
-                linux)
-                  runner="ubuntu-latest"
-                  rid="linux-x64"
-                  os_key="linux"
-                  framework_server="net10.0"
-                  exe_suffix=""
-                  ;;
-                windows)
-                  runner="windows-latest"
-                  rid="win-x64"
-                  os_key="win"
-                  framework_server="net10.0-windows"
-                  exe_suffix=".exe"
-                  ;;
-              esac
+            main_exe="${main_exe_base}${exe_suffix}"
 
-              main_exe="${main_exe_base}${exe_suffix}"
-
-              for tier in "${tiers[@]}"; do
-                tier_suffix=""
-                channel_suffix=""
-                native_component=""
-                stage_webui=false
-                if [[ "$tier" == "dev" ]]; then
-                  tier_suffix="-dev"
-                  channel_suffix="-dev"
-                fi
-                channel="${os_key}-${component}${channel_suffix}"
-                prefix="reelroulette/${component}${tier_suffix}"
+            for tier in "${tiers[@]}"; do
+              if [[ "$tier" == "dev" ]]; then
+                tier_suffix="-dev"
                 mirror_github=false
-                if [[ "$tier" == "stable" ]]; then
-                  mirror_github=true
-                fi
+              else
+                tier_suffix=""
+                mirror_github=true
+              fi
+              channel="${os_key}-server${tier_suffix}"
+              prefix="reelroulette/server${tier_suffix}"
 
-                feed_urls+=("${PUBLIC_FEED_BASE}/${prefix}/releases.${channel}.json")
+              feed_urls+=("${PUBLIC_FEED_BASE}/${prefix}/releases.${channel}.json")
 
-                framework="$framework_server"
-                stage_webui=true
-                if [[ "$platform" == "windows" ]]; then
-                  icon="assets/logo/app.ico"
-                  native_component="server"
-                else
-                  icon="assets/logo/png/icon-256.png"
-                fi
+              leg="$(jq -nc \
+                --arg pack_id "$pack_id" \
+                --arg pack_title "$pack_title" \
+                --arg csproj "$csproj" \
+                --arg main_exe "$main_exe" \
+                --arg runner "$runner" \
+                --arg rid "$rid" \
+                --arg os_key "$os_key" \
+                --arg channel "$channel" \
+                --arg prefix "$prefix" \
+                --arg framework "$framework" \
+                --arg icon "$icon" \
+                --argjson mirror_github "$mirror_github" \
+                '{
+                  pack_id: $pack_id,
+                  pack_title: $pack_title,
+                  csproj: $csproj,
+                  main_exe: $main_exe,
+                  runner: $runner,
+                  rid: $rid,
+                  os_key: $os_key,
+                  channel: $channel,
+                  prefix: $prefix,
+                  framework: $framework,
+                  icon: $icon,
+                  mirror_github: $mirror_github
+                }')"
 
-                leg="$(jq -nc \
-                  --arg component "$component" \
-                  --arg pack_id "$pack_id" \
-                  --arg pack_title "$pack_title" \
-                  --arg csproj "$csproj" \
-                  --arg main_exe "$main_exe" \
-                  --arg runner "$runner" \
-                  --arg rid "$rid" \
-                  --arg os_key "$os_key" \
-                  --arg tier "$tier" \
-                  --arg channel "$channel" \
-                  --arg prefix "$prefix" \
-                  --arg framework "$framework" \
-                  --arg icon "$icon" \
-                  --argjson mirror_github "$mirror_github" \
-                  --argjson stage_webui "$stage_webui" \
-                  --arg native_component "${native_component:-}" \
-                  '{
-                    component: $component,
-                    pack_id: $pack_id,
-                    pack_title: $pack_title,
-                    csproj: $csproj,
-                    main_exe: $main_exe,
-                    runner: $runner,
-                    rid: $rid,
-                    os_key: $os_key,
-                    tier: $tier,
-                    channel: $channel,
-                    prefix: $prefix,
-                    framework: $framework,
-                    icon: $icon,
-                    mirror_github: $mirror_github,
-                    stage_webui: $stage_webui,
-                    native_component: $native_component
-                  }')"
-
-                matrix_json="$(jq -c --argjson leg "$leg" '.include += [$leg]' <<<"$matrix_json")"
-              done
+              matrix_json="$(jq -c --argjson leg "$leg" '.include += [$leg]' <<<"$matrix_json")"
             done
           done
 
@@ -305,22 +277,19 @@ jobs:
             -p:AssemblyVersion="$ASSEMBLY_VERSION"
             -p:FileVersion="$ASSEMBLY_VERSION"
             -o "$publish_dir"
+            -f "${{ matrix.framework }}"
           )
-          if [[ -n "${{ matrix.framework }}" ]]; then
-            publish_args+=(-f "${{ matrix.framework }}")
-          fi
           dotnet "${publish_args[@]}"
 
           echo "PUBLISH_DIR=$publish_dir" >> "$GITHUB_ENV"
 
       - name: Stage WebUI assets (server)
-        if: matrix.stage_webui
         shell: pwsh
         run: |
           pwsh ./tools/scripts/stage-webui-assets.ps1 -RepoRoot "$env:GITHUB_WORKSPACE" -PublishDir "$env:PUBLISH_DIR"
 
       - name: Bundle FFmpeg and its license into publish output (Windows server)
-        if: matrix.native_component == 'server'
+        if: matrix.os_key == 'win'
         shell: pwsh
         env:
           # A BtbN month-end build, which BtbN keeps; daily builds are pruned after about two weeks.
