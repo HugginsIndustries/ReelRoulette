@@ -6,6 +6,295 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M13b - Server and WebUI Cleanup
+
+- **Status**: ✅ Complete
+- **Goal**: The tag retarget rule is one rule in C# and the WebUI, locked to a shared fixture, the random route loses the preset id no client uses, the helpers the server and the WebUI each repeat become one each, the WebUI no longer checks the server's API version and required capabilities, which the update notice makes unneeded, and the capabilities nothing uses and the built-in recovery page go.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Tag retarget fixture | ✅ Complete | One tag retarget rule in C# and the WebUI, locked to `shared/fixtures/filter-tag-retarget.json`, which leaves no name twice after a merge. |
+| Random preset id | ✅ Complete | `presetId` gone from the random and cycle requests, in the server, OpenAPI, the generated WebUI types, and `docs/api.md`. |
+| Server helpers | ✅ Complete | One copy of each helper the server repeats. |
+| WebUI helpers | ✅ Complete | One copy of the item read and of each helper the WebUI repeats, the Filter tab's sources and tags loaded together, and gathered reloads that stop with the connection. |
+| Compatibility check | ✅ Complete | The WebUI's server compatibility check gone, with the API version fields, the fixed capabilities, and the `/api/capabilities` route, which nothing else needs. |
+| Recovery page | ✅ Complete | The built-in recovery page gone, with the code, tests, and docs that exist only for it. |
+
+#### Tag retarget fixture slice
+
+**Scope**
+
+- The tag retarget rule, which renames or removes a tag in a filter's tag arrays, compares names trimmed and folded as the catalog folds them (`LibraryCatalogStore.Fold`), in `FilterTagRevision` and in the WebUI's `retargetTagFilter` (`src/library/tagSave.ts`).
+- The tag rename and delete routes pass trimmed names.
+- When a rename replaces an entry, the array keeps one entry for the new name, ignoring case, in both. It sits where the first entry with either name was and is spelled as the new name. This fixes the duplicate names in "A tag delete or rename can leave a preset that shows as Default or as another preset", and that part leaves the issue.
+- Any other name the array holds twice stays as it is.
+- A rename to the same name, as a category move sends, still changes nothing, and one that changes only the case still rewrites the entry.
+- `shared/fixtures/filter-tag-retarget.json`, read by a C# test and a WebUI test, locks the rule.
+
+**Traps**
+
+- `RenameIn` and `RemoveFrom` (`FilterTagRevision.cs`), which rewrite presets and each profile's default and current filters, compare untrimmed entries with `OrdinalIgnoreCase`, while the WebUI trims each entry and compares with `toLowerCase`.
+- The rename and delete routes pass untrimmed names (`ServerHostComposition.cs`), while the catalog trims.
+- Every other shared fixture under `shared/fixtures/` is read by both C# and the WebUI (measured).
+- `Fold` and JavaScript's `toLowerCase` treat some non-ASCII letters differently, such as a Greek capital sigma at the end of a word, so the fixture's names are ASCII (inferred).
+
+**Acceptance**
+
+- C# and the WebUI retarget every case in the fixture alike, in a Core test and a WebUI test reading `filter-tag-retarget.json`.
+- A rename that merges two tags leaves the new name once in each of a preset's tag arrays that had the old name, in server tests of the rename route and WebUI tests of retargeting.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `FilterTagRevisionTests` and `tagSave.test.ts` read all 15 cases in the fixture, and each case checks the included tags, the excluded tags, and whether anything changed.
+- `LibraryProfileStateTests.ATagMerge_LeavesTheNewNameOnce_InPresetsAndInEachProfilesFilters` runs the rename route with spaces around both names, and checks two presets and a profile's default and current filters.
+- With the old C# rule, the fixture test and the route test fail. With untrimmed route names, the route test fails. With the old WebUI rule, 7 fixture cases fail (measured).
+- A category move used to change an entry's case to match the tag's on the server only. Now it changes nothing in either, as the Scope says.
+- `dotnet test ReelRoulette.sln` passed 1041 Core tests and 35 ServerApp tests, `npm run verify` passed with 3270 tests, and SystemChecks passed.
+- Docs updated: `docs/api.md`, `CONTEXT.md`, and `docs/domain-inventory.md`. `ISSUES.md` no longer includes the duplicate names, and `CHANGELOG.md` records the fix.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records. It didn't ask for merging tags, which the automated tests cover.
+
+#### Random preset id slice
+
+**Scope**
+
+- `presetId` leaves `POST /api/random` and `POST /api/random/cycle`: the server's preset lookup (`ResolvePreset`), the `all-media` id, and the preset 404 go.
+- A request without `filterState` uses the built-in default filter (`new FilterStateModel()`), not a profile's default filter. The request's profile still limits its sources and hidden tags.
+- `POST /api/random` still answers 404 for a picked item that has left the library.
+- The WebUI's pick body stops sending it.
+- Neither route clones the filter presets under `LibraryPresetService`'s lock any more.
+- OpenAPI, the generated WebUI types, `docs/api.md`, `CONTEXT.md`, and `docs/domain-inventory.md` drop it.
+
+**Traps**
+
+- The WebUI always sends `filterState`, which wins over `presetId`, so `ResolvePreset`, the `all-media` id, and the preset 404 never run for the only client.
+- A request with neither `filterState` nor `presetId` answers 400 today (`TryResolveFilter`).
+- Every pick and every cycle request clones the filter presets under `LibraryPresetService`'s lock, which preset writes also hold.
+- A pick still waits for the catalog's write lock to save itself.
+- 12 screen test assertions use a pick's `presetId` to check which preset is applied: 5 in the filter tests, 3 in the tags tests, 2 in the foundation tests, and 1 each in the library and player tests. They need another way, such as the preset dropdown's label (measured).
+
+**Acceptance**
+
+- A pick and a cycle request without `filterState` use the built-in default filter, in server tests of both routes.
+- The random and cycle requests match their OpenAPI schemas, in contract tests, and `npm run verify:contracts` passes.
+- The random and cycle handlers don't take `LibraryPresetService`, checked by reading them.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `ProfileRouteTests.ARandomPickAndItsCycle_WithoutAFilter_UseTheBuiltInDefaultFilter_InTheProfilesSources` runs both routes with no filter and with a null one. Its profile has a chosen source and its own default filter, which would find nothing. It fails when the default is a favorites-only filter like the profile's, when it includes blacklisted items, or when the pick leaves out the profile (measured).
+- The pick and the cycle pass the profile to the candidate query as before. `LibraryProfileHiddenTagsTests` covers its hidden tags.
+- `SelectRandom` and `GetRandomCycle` no longer take `LibraryPresetService`, and `LibraryPlaybackService` no longer takes presets (read).
+- `LibraryPresetService.GetPresets` lost its kind filter, which only tests still used. Their calls are unchanged, through an extension method in `PresetReads.cs`.
+- `ItemIdContractTests.RandomRequests_MatchTheirSchemas` and `ProfileRouteTests.ProfileId_IsInEachScopedRequestsSchema` compare the request both routes take with its schema. OpenAPI no longer lists a 404 for the cycle route.
+- Three tests that stored presets without a newer field and picked with their ids went with the preset lookup. `{}` filters cover the missing fields, and the rating test now includes one.
+- Of the 12 screen assertions, 9 went because the test already checks the dropdown's label. The player test still checks the pick's filter, the test of Load checks the pick's tags, and the new preset's id is checked as the dropdown's value.
+- `dotnet test ReelRoulette.sln` passed 1038 Core tests and 35 ServerApp tests, `npm run verify` passed with 3269 tests, including `verify:contracts`, and SystemChecks passed.
+- Docs updated: `docs/api.md`, `CONTEXT.md`, and `docs/domain-inventory.md`. `CHANGELOG.md` has no entry, because nothing changes for users.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records.
+
+#### Server helpers slice
+
+**Scope**
+
+- `ResolveFfmpegPath` and `ResolveFfprobePath` become one `ResolveTool(name)` (`RefreshPipelineService.cs`).
+- The `playbackRecorded` payload is built once, for `PlayItem` and `RecordPlayback` (`ServerHostComposition.cs`).
+- `POST /api/pair` and `IssueControlSession`, which control pairing and a changed control token already share, create their session and cookie through one helper that takes the scope and the cookie name.
+- `SetFavorite` and `SetBlacklist`, which take different request types, share one helper for their item id check and their call to `PublishItemState`.
+- Catalog backups read their settings through `CoreSettingsService`, instead of parsing `core-settings.json` again with their own defaults and limits (`LibraryCatalogBackup.ReadSettings`).
+- A hand edit to the backup settings in `core-settings.json` then needs a server restart, while a change made in admin still applies at once.
+- The tray and Show in File Manager share one desktop check on Linux, `DISPLAY` or `WAYLAND_DISPLAY`, so a headless run under a user bus no longer writes "Tray UI ended…" on every start.
+- The tray still runs on macOS, where Show in File Manager doesn't.
+- Each event stream subscriber cleans up on cancel through `token.Register`, in place of a `Task.Run` waiting on `Task.Delay(Infinite, token)` (`ServerStateService.cs`).
+
+**Traps**
+
+- The backup settings' defaults are 360 minutes, 8 backups, and 0 days of daily backups, in `LibraryCatalogBackup`, `ServerRuntimeOptions`, `ApiContracts`, and `appsettings.json`.
+- Their limits are 1–10,080, 1–100, and 0–365, in `LibraryCatalogBackup`, `CoreSettingsService`, `ServerRuntimeOptions`, and the WebUI's `adminModel.ts`.
+- This slice removes only `LibraryCatalogBackup`'s copies.
+- Backup tests write `core-settings.json` themselves, one of them while it runs, so they need another way to set the backup settings.
+- `SupportsTrayHostUi` (`Program.cs`) counts a session bus alone as a desktop and allows macOS. `DesktopFileManagerLauncher.IsAvailable` does neither, since an SSH login has a session bus too.
+
+**Acceptance**
+
+- Backups, daily ones included, follow the settings `CoreSettingsService` holds, in backup tests.
+- A session bus alone doesn't count as a desktop, in a ServerApp test of the check the tray uses.
+- `dotnet test ReelRoulette.sln` passes, with the other helpers changing no behavior.
+
+**Evidence**
+
+- `LibraryCatalogBackup` asks `CoreSettingsService` for the backup settings at each check, at startup and after an import or restore, and its parser, defaults, and limits are gone.
+- 18 backup tests in `LibraryOperationsServiceTests`, the daily ones included, use a real `CoreSettingsService`, and so do the import, restore, and upgrade tests.
+- `RecordPlayback_WhenBackupGapIsShortened_CreatesACheckpoint` changes the gap while backups run. It fails when the settings are read once and kept (measured).
+- The tests of the old parser went. `CoreSettingsServiceTests.Constructor_KeepsTheSavedBackupSettingsWithinTheirLimits` covers limits on load, which had no test. It fails without them (measured).
+- `LinuxDesktopTests` covers the tray's Linux check. Its session bus case fails when a bus counts as a desktop (measured). A headless start of the server wasn't run.
+- `EventStreamTests.ASubscriptionEndsWithItsToken_EvenOneAlreadyCanceled` fails with the old cleanup (measured).
+- Before they were combined, the two tool lookups, the two event payloads, the two session starts, and the favorite and blacklist handlers were compared with diffs. They differed only in names, scope, cookie, and the request that supplied the ids (measured).
+- `GET /api/pair` shares its handler with `POST /api/pair`, so it uses the shared session code too. The plain HTTP pairing test now also checks that pairing starts an API session, and fails when it starts a control session (measured).
+- `ServerSessionStore` lost its two shorter overloads. Nothing used one, and only tests would still have used the other.
+- No test covers the tool lookup, so its bundled path and fallback were compared by reading them.
+- 16 tests that don't attach backups no longer write backup settings, and neither does `PlayItemOrchestrationTests`.
+- `dotnet test ReelRoulette.sln` passed 1036 Core tests and 38 ServerApp tests, twice, and SystemChecks passed. Nothing in the WebUI or the contract changed.
+- Docs updated: `CONTEXT.md`, `docs/api.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md`. `CHANGELOG.md` records the restart a hand edit needs and the warning a server without a desktop no longer writes.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records.
+
+#### WebUI helpers slice
+
+**Scope**
+
+- One read of `POST /api/library/item`, which answers null for a 404, serves the player, the Info tab, and the library.
+- Each of the three keeps its own handling of a 401 and of other failures, and the library still logs a failed read, a 404 included.
+- The Info tab and the library baseline keep their own loads of `GET /api/library/stats`, because sharing them takes more code than it removes.
+- The Filter tab loads sources and the tag model together, then presets, so a failure of the first two leaves the preset dropdown as it is.
+- One helper builds preset rows from the server's presets, in place of `presetRowsFromApi`, `presetRowsFromHeaderPresets`, and `filterStateForHeaderPresetSelection`'s own copy.
+- One `trace` helper serves the player and the library.
+- `absolutizeMediaUrl` uses the API's URL building.
+- `requestVersion` uses `withTimeout` from `api/serverRequest.ts`.
+- `tagFold` replaces `normalizeTagKey`, which does the same for tag names, and one comparison in `tagSave.ts` that trimmed and lowercased names itself.
+- The screen tests' page harness (`src/test/screens/pageHarness.ts`) settles or cancels a page's pending gathered reloads when a test resets the page, so no test's request reaches the next test's page through the shared fetch stub.
+- If the harness can't do that alone, the five gathered reloads listed in Traps cancel on the connection's `stopped` event, as four others already do.
+
+**Traps**
+
+- `filterDialog.ts`'s `loadRemote` loads sources, the tag model, and presets one after another.
+- The player, `infoTab.ts`, and `library.ts` each read `/api/library/item`, but handle failures differently: for a 404, the player does nothing, the Info tab reads null, and the library logs it like any other failure.
+- A gathered reload still pending when a screen test resets its page sends its request to the next test's page, as a presets reload did (measured).
+- The Info tab and Randomization cancel their gathered reloads on `stopped`. The library baseline cancels only its retry, so its gathered load leaks too, and what ratings cancel is a key's wait, not a gathered reload. The reloads in `sourceList.ts`, `library.ts`, `filterDialog.ts`, and `tagEditor.ts`, and the presets reload in `serverConnection.ts`, don't cancel.
+
+**Acceptance**
+
+- A test that ends with a gathered reload pending sends nothing to the next test's page, in a test of the harness.
+- `npm run verify` passes, with the other helpers changing no behavior.
+
+**Evidence**
+
+- **Gathered reloads:** The harness can't cancel them alone without waiting out each test's gather or replacing every timer.
+  - Resetting a page already sends `stopped`, so `createCoalescedRefresh` takes the connection and runs nothing after it. Every reload that uses the helper stops, the five in the Scope and the baseline's gathered load included, with one flag instead of five. The Info tab's own flag went.
+  - `pageHarness.test.ts` resets a page with reloads pending, once on the Filter tab and once on the Tags tab. Without the flag, the next test's server gets 8 and 7 requests, the baseline's stats load among them each time (measured). `coalescedRefresh.test.ts` covers requests before and after the stop.
+  - Users see no change. Only `connection.stop()` sends `stopped`, and only `App` calls it, when it unmounts, which the real page never does.
+- **Filter tab:** The sources and tags load together, and then the presets, as before. A Filter test checks that the preset dropdown stays as it was when the server can't be reached. It fails when all three load in one `Promise.all`, which changes the dropdown to "Error loading presets" (measured).
+  - If the sources and tags fail for different reasons, the notice names the first failure. It always named the sources' before.
+- **Item reads:** The player, the Info tab, and the library share `readLibraryItem` and keep their own handling of a 401 and other failures. The library's 404 line had no test. A player test now covers its 404 and 503 lines, and fails without the 404 line (measured).
+- **Preset rows:** `presetRows` replaced both row builders, and `presetFilter`, the renamed `filterStateForHeaderPresetSelection`, reads a preset's filter everywhere. The builders differed only for presets without an id, names of only spaces, and answers that aren't a list, which the server never sends.
+- **Media URLs:** They use `api.url`, which differs only for an empty, invalid, or `//host` URL, or a base address with a path. Neither the server nor the runtime config gives those.
+- **Tag names:** `tagFold` replaced all 43 uses of `normalizeTagKey`. They give the same result for text, and differ only for values such as `0` and `false`.
+  - TypeScript's types show that 42 uses take a string (measured). The other takes the tag names in `tagCatalogChanged`, which the server sends as strings (read).
+  - The comparison in `tagSave.ts` uses `hasTag`, which folds both names with `tagFold`. One was already trimmed, so nothing changes (read).
+- **Others:** The two `trace` helpers were identical (measured). The version check uses `withTimeout`, and its tests pass unchanged.
+- The slice's app code is 28 lines shorter (176 added, 204 removed), comments included (measured without the Compatibility check slice's edits to the same files).
+- `npm run verify` passed with 3249 tests, with all six slices in place, and a second run of the tests passed with the same count. This slice changes nothing in C# or the contract.
+- Docs updated: `CONTEXT.md` and `docs/domain-inventory.md`. `CHANGELOG.md` says the Filter tab can open sooner, which wasn't measured.
+- The user's spot check on main after `1221e4da` passed. It asked for normal use: picking a preset, changing something in the Filter tab, playing a few files, and opening the Info tab. Diagnostics was to show `0.15.1-dev.1`, without the API versions.
+
+#### Compatibility check slice
+
+**Scope**
+
+- The WebUI stops checking the server's API version, minimum compatible API version, and required capabilities: `serverCompatibilityError` in `src/state/serverCompatibility.ts` and its use in `serverConnection.ts` go, since the server always serves the WebUI it talks to and the update notice covers a page left open across an update.
+- Everything that shows or acts on a failed check goes with it: the "Server not compatible" state, the preset dropdown's message, the tabs' messages, and the refusals to play, pair, and use Reset now. The no-library state stays.
+- The server's 18 fixed capabilities and the `/api/capabilities` route go, with the route's handler, its `LibraryRouteGate` entry, its part of OpenAPI, `CapabilitiesResponse` included, and its generated WebUI types.
+- `/api/version` keeps `capabilities`, which lists only `api.showInFileManager`, for the same callers as today, and the WebUI keeps reading it.
+- The contract requires `assetsVersion` and `libraryState` in `/api/version`, with `assetsVersion` never null, because the WebUI relies on both and the server always sends them.
+- `verify-web-deploy.ps1` checks `/api/version` instead of `/api/capabilities`.
+- The tests that name the check, the fields, the fixed capabilities, or the route are updated.
+- `apiVersion`, `minimumCompatibleApiVersion`, and `supportedApiVersions` leave `/api/version` and the WebUI, with Diagnostics' two "(API …)" values, in the server, OpenAPI, and the generated WebUI types.
+- The "Ready (API …)" log line becomes one without the version that differs from the plain "Ready", such as "Server ready".
+- `docs/api.md`, `CONTEXT.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` drop the check, the fields, the fixed capabilities, and the route.
+- WebUI Instrumentation's entry loses "compatibility checks" and "compatibility gating".
+
+**Traps**
+
+- The installed app's service worker fetches page navigations from the network, leaves other requests alone, and caches nothing, so every page comes from the server it then talks to.
+- `serverCompatibilityError` runs in `serverConnection.ts`'s version check, and Diagnostics in `SettingsTab.tsx` and the status relay in `serverConnection.ts` show the API version.
+- Nothing outside the check and those displays needs `apiVersion` or `minimumCompatibleApiVersion`, the updater, the tray, mDNS, the scripts, and the workflows included, and nothing in the app reads `supportedApiVersions` (measured).
+- Apart from the check, the WebUI reads only the `api.showInFileManager` capability, from `/api/version`, and only `verify-web-deploy.ps1` requests `/api/capabilities` (measured).
+- Without the fixed capabilities, `/api/version`'s list is empty for callers that can't use Show in File Manager. `LibraryUnavailableServerTests` expects it not to be empty, and `ShowInFileManagerRouteTests` expects `identity.sessionId` in it.
+- Filter, foundation, library, panel, and phone screen tests leave out required capabilities to reach the "Server not compatible" state. `pageHarness.ts` holds that list, as `REQUIRED_CAPABILITIES`.
+- The update notice compares the page's built files, not a version field (`checkBuild`).
+- The screen tests' `pageReady` waits for a line that starts with "status=Ready (API". Waiting for plain "Ready" would return too early, since `start()` already relays it.
+- `set-release-version.ps1` stops with an error unless `ServerStateService.cs` has `assetsVersion: "…"` and `ServerContractTests.cs` has both `assetsVersion: "…"` and `Assert.Equal("…", response.AssetsVersion);`.
+- Both texts in `ServerContractTests.cs` are in `VersionResponse_ShouldContainApiVersion`, which this slice changes. No test runs the script, so only the release would show the break.
+
+**Acceptance**
+
+- The WebUI connects to a server that answers `/api/version`, in server connection tests.
+- `/api/version`'s response matches its OpenAPI schema, in contract tests, and `npm run verify:contracts` passes.
+- `/api/version` lists `api.showInFileManager` for the same callers as today, in `ShowInFileManagerRouteTests`.
+- `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
+- The text `set-release-version.ps1` needs is still in `ServerStateService.cs` and `ServerContractTests.cs`, checked by a search.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `serverConnection.test.ts` covers a server that answers `/api/version`, ready or without a library. Library, Filter, Info, Randomization, panel, and player tests cover what the page does without one.
+- These went too, since nothing uses them without the check:
+  - `heldBack` would always match `noLibrary`, so the code that read it reads `noLibrary`. `heldBackText` is now `currentNoLibraryText`.
+  - Diagnostics could never show "Stopped", so that label went. A flag now stops a check that fails after the connection stops from asking for another. `serverConnection.test.ts` covers this, which had no test, and fails without the flag (measured).
+  - The fallbacks for older servers went: showing `appVersion` without an `assetsVersion`, and treating a missing library state as ready. The tests' version answers now have every field the server sends. The type check covers their types and that the required fields are there, and fails without `assetsVersion` or `libraryState`, or with a null `assetsVersion` (measured).
+  - `serverCompatibility.ts`, which now only reads the version and capabilities, is `serverVersion.ts`.
+- The info, profileState, settings, notifications, player, and randomization screen tests, and several unit tests, also reached the incompatible state. Tests used only for it went. Mixed tests kept what still applies or moved to the no-library state. The panel test for a remembered Library tab is the only panel test that fails when the panel doesn't start it without a library (measured).
+- `ShowInFileManagerRouteTests` checks the whole capabilities list for each caller. It fails when another device's request gets Show in File Manager, or when another capability is listed (measured).
+- `LibraryUnavailableServerTests` compares the version response with its schema with and without a library, and fails when the response has a field the contract doesn't (measured). `verify:contracts` passes as part of `npm run verify`.
+- `set-release-version.ps1`'s three pieces of text are each there once, in `ServerStateService.cs` and `ServerContractTests.cs` (searched). The script wasn't run.
+- `ServerContractTests.OpenApi_ListsTheVersionAndControlRoutes` now also checks for `/api/version`, and fails without it (measured).
+- `pwsh ./tools/scripts/verify-web-deploy.ps1` passed, with its check that `/api/version` answers 200, and left no server or temporary data behind.
+- The WebUI's app code is 160 lines shorter (134 added, 294 removed, not counting generated types), and the server's is 59 shorter (14 added, 73 removed) (measured).
+- `dotnet test ReelRoulette.sln` passed 1035 Core tests and 38 ServerApp tests, `npm run verify` passed with 3254 tests, including `verify:contracts`, and SystemChecks passed.
+- Docs updated: `docs/api.md`, `CONTEXT.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md`. WebUI Instrumentation's entry loses its two phrases. `CHANGELOG.md` records what users and API callers would notice.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records. It asked for a look at Diagnostics.
+
+#### Recovery page slice
+
+**Scope**
+
+- `RecoveryPage.html`, `RecoveryPage.cs`, the `/recovery` route, and the embedded copies of `RecoveryPage.html`, `styles.css`, and `logo-icon.svg` go.
+- Without the WebUI's `index.html`, opening the app gets a plain 404, with no replacement page (`WebUiStaticServing.Fallback`).
+- `last.log` still gets the startup warning that names the missing folder or file, without "ReelRoulette opens on the recovery page."
+- `RecoveryPageTests.cs` and the page's theme script test in `themeBoot.test.ts` go, and `/recovery` leaves `OpenApiRouteContractTests` and `ReverseProxyAccessTests`.
+- `verify-linux-packaged-server-smoke.sh` no longer checks the page.
+- The script sets the AppImage's `TMPDIR` to its own temporary folder, so its cleanup deletes the extracted files too.
+- The summary of `GET /control/update/status` in OpenAPI no longer names the page, and the WebUI's types are generated again.
+- Comments no longer name the page, in `Program.cs`, `WebUiStaticServing.cs`, `UpdateService.cs`, `ServerHostComposition.cs`, `ServerPairingAuthMiddleware.cs`, `ReelRoulette.ServerApp.csproj`, `OpenApiRouteContractTests.cs`, `styles.css`, and `theme.ts`.
+- The control routes the page uses stay.
+- `README.md`, `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` no longer describe the page, and `CHANGELOG.md` records its removal.
+- The README's Windows and Linux Upgrades items say to install a working release from GitHub if the app won't load.
+
+**Traps**
+
+- Admin uses every control route the page uses (measured).
+- `ControlTokenTests` covers the control token on control routes and a control session on API routes, so both stay tested without `RecoveryPageTests`.
+- The server also copies `logo-icon.svg` beside itself for the Linux menu entry's icon, so only the embedded copy goes.
+- `WebUiStaticServingTests` checks the redirect and the whole text of both warnings.
+
+**Acceptance**
+
+- Opening the app without the WebUI's `index.html` gets a 404, in `WebUiStaticServingTests`.
+- The startup warning names the missing folder or `index.html`, in `WebUiStaticServingTests`.
+- The code, the contract, and the current-state docs don't mention the page, in a search for "recovery page", "RecoveryPage", and "/recovery".
+- The README's Windows and Linux Upgrades items say what to do if the app won't load, checked by reading them.
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- `WebUiStaticServingTests.WithoutIndexHtml_OpeningTheApp_IsNotFound` covers a missing folder and a missing `index.html`, each with an empty body. It fails with a redirect instead (measured).
+- `WebUiStaticServingTests.MissingWebUiFiles_WriteOneWarningToLastLog_SayingWhy` checks both warnings' whole text. It fails without the `index.html` warning (measured). `WarnIfMissing` no longer returns a value, which nothing used.
+- `RecoveryPageTests` had the only check that another device can reach `/control/pair` without a session while remote connections are on, which admin needs to send the control token. `ControlTokenTests.ControlPair_IsOpenToAnotherDevice` now checks it, and fails when the route needs a session (measured).
+- With the WebUI's files there, `/recovery` opens the app like any other path (read).
+- The project file's line that copies `logo-icon.svg` beside the server for the Linux menu entry's icon is unchanged, and it embeds nothing any more (read).
+- Outside this entry and the history files (`CHANGELOG.md`, `RELEASE-NOTES.md`, and `MILESTONES-COMPLETED.md`), the three searches find nothing. A search for "recovery" alone finds only playback, reconnecting, and replacing a library (searched, ignoring case).
+- The README's Windows and Linux Upgrades items say to install, or download and run, a working release from GitHub if ReelRoulette won't load (read).
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` passed, building its own AppImage (exit 0).
+  - With the user's approval, vpk 1.2.161 was copied from the main checkout instead of installed. The copy matched the original byte for byte, and the original didn't change.
+  - Its output shows package restores but no downloads, so it doesn't say whether any packages were downloaded. No `npm ci` was needed.
+  - While the server ran, its program was in an `appimage_extracted_…` folder inside the script's own temporary folder, and there was none directly in `/tmp` (measured).
+  - Afterward, its server had stopped, its port was free, its temporary folder was gone, and there were no `appimage_extracted_*` folders in `/tmp` (measured).
+- `dotnet test ReelRoulette.sln` passed 1035 Core tests and 33 ServerApp tests, `npm run verify` passed with 3252 tests, and SystemChecks and `test-scripts.ps1` passed.
+- Docs updated: `README.md`, `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md`. `CHANGELOG.md` records the removal and what to do instead.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records. It didn't ask for opening ReelRoulette without the WebUI's files, which the automated tests cover.
+
 ### M13a - Release Workflow Cleanup
 
 - **Status**: ✅ Complete
