@@ -192,6 +192,7 @@ Last milestone completed: M13a
 - A category move used to change an entry's case to match the tag's on the server only. Now it changes nothing in either, as the Scope says.
 - `dotnet test ReelRoulette.sln` passed 1041 Core tests and 35 ServerApp tests, `npm run verify` passed with 3270 tests, and SystemChecks passed.
 - Docs updated: `docs/api.md`, `CONTEXT.md`, and `docs/domain-inventory.md`. `ISSUES.md` no longer includes the duplicate names, and `CHANGELOG.md` records the fix.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records. It didn't ask for merging tags, which the automated tests cover.
 
 #### Random preset id slice
 
@@ -230,6 +231,7 @@ Last milestone completed: M13a
 - Of the 12 screen assertions, 9 went because the test already checks the dropdown's label. The player test still checks the pick's filter, the test of Load checks the pick's tags, and the new preset's id is checked as the dropdown's value.
 - `dotnet test ReelRoulette.sln` passed 1038 Core tests and 35 ServerApp tests, `npm run verify` passed with 3269 tests, including `verify:contracts`, and SystemChecks passed.
 - Docs updated: `docs/api.md`, `CONTEXT.md`, and `docs/domain-inventory.md`. `CHANGELOG.md` has no entry, because nothing changes for users.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records.
 
 #### Server helpers slice
 
@@ -274,6 +276,7 @@ Last milestone completed: M13a
 - 16 tests that don't attach backups no longer write backup settings, and neither does `PlayItemOrchestrationTests`.
 - `dotnet test ReelRoulette.sln` passed 1036 Core tests and 38 ServerApp tests, twice, and SystemChecks passed. Nothing in the WebUI or the contract changed.
 - Docs updated: `CONTEXT.md`, `docs/api.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md`. `CHANGELOG.md` records the restart a hand edit needs and the warning a server without a desktop no longer writes.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records.
 
 #### WebUI helpers slice
 
@@ -321,6 +324,7 @@ Last milestone completed: M13a
 - The slice's app code is 28 lines shorter (176 added, 204 removed), comments included (measured without the Compatibility check slice's edits to the same files).
 - `npm run verify` passed with 3249 tests, with all six slices in place, and a second run of the tests passed with the same count. This slice changes nothing in C# or the contract.
 - Docs updated: `CONTEXT.md` and `docs/domain-inventory.md`. `CHANGELOG.md` says the Filter tab can open sooner, which wasn't measured.
+- The user's spot check on main after `1221e4da` passed. It asked for normal use: picking a preset, changing something in the Filter tab, playing a few files, and opening the Info tab. Diagnostics was to show `0.15.1-dev.1`, without the API versions.
 
 #### Compatibility check slice
 
@@ -377,6 +381,7 @@ Last milestone completed: M13a
 - The WebUI's app code is 160 lines shorter (134 added, 294 removed, not counting generated types), and the server's is 59 shorter (14 added, 73 removed) (measured).
 - `dotnet test ReelRoulette.sln` passed 1035 Core tests and 38 ServerApp tests, `npm run verify` passed with 3254 tests, including `verify:contracts`, and SystemChecks passed.
 - Docs updated: `docs/api.md`, `CONTEXT.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md`. WebUI Instrumentation's entry loses its two phrases. `CHANGELOG.md` records what users and API callers would notice.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records. It asked for a look at Diagnostics.
 
 #### Recovery page slice
 
@@ -426,6 +431,7 @@ Last milestone completed: M13a
   - Afterward, its server had stopped, its port was free, its temporary folder was gone, and there were no `appimage_extracted_*` folders in `/tmp` (measured).
 - `dotnet test ReelRoulette.sln` passed 1035 Core tests and 33 ServerApp tests, `npm run verify` passed with 3252 tests, and SystemChecks and `test-scripts.ps1` passed.
 - Docs updated: `README.md`, `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md`. `CHANGELOG.md` records the removal and what to do instead.
+- The user's spot check on main after `1221e4da` passed, as the WebUI helpers slice records. It didn't ask for opening ReelRoulette without the WebUI's files, which the automated tests cover.
 
 ### M13c - WebUI Module Split
 
