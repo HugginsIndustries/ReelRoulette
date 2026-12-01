@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Services;
 using Xunit;
@@ -32,11 +33,13 @@ public sealed class ServerContractTests
     [Fact]
     public void MapSource_EmptyDisplayName_DerivesLastPathSegment()
     {
-        var response = ApiContractMapper.MapSource(
-            "src-yt",
-            "/mnt/nas/multimedia/YouTube/",
-            displayName: "",
-            isEnabled: true);
+        var response = ApiContractMapper.MapSource(new LibraryCatalogSource
+        {
+            Id = "src-yt",
+            RootPath = "/mnt/nas/multimedia/YouTube/",
+            DisplayName = "",
+            IsEnabled = true
+        });
 
         Assert.Equal("YouTube", response.DisplayName);
         Assert.Equal("/mnt/nas/multimedia/YouTube/", response.RootPath);

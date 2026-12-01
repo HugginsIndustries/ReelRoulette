@@ -939,7 +939,7 @@ describe("live updates", () => {
   const PHONE_SOURCE = { id: "source-2", displayName: "Phone", rootPath: "E:\\phone", isEnabled: true };
   const SOURCE_EVENTS: Array<[string, Record<string, unknown>]> = [
     ["sourceAdded", { source: PHONE_SOURCE }],
-    ["sourceRenamed", { source: { ...PHONE_SOURCE, displayName: "Tablet" } }],
+    ["sourceUpdated", { source: { ...PHONE_SOURCE, displayName: "Tablet" } }],
     ["sourceRemoved", { sourceId: "source-2" }],
     ["sourceStateChanged", { sourceId: "source-2", isEnabled: false }]
   ];

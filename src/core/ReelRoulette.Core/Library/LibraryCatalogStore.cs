@@ -107,13 +107,16 @@ public sealed class LibraryCatalogSnapshot
     public IReadOnlyList<LibraryCatalogTag> Tags { get; init; } = [];
 }
 
-public sealed class LibraryCatalogSource
+public sealed record LibraryCatalogSource
 {
     public string Id { get; init; } = string.Empty;
     public string RootPath { get; init; } = string.Empty;
     public string RootPathFold { get; init; } = string.Empty;
     public string? DisplayName { get; init; }
     public bool IsEnabled { get; init; }
+
+    /// <summary>What it takes (see <see cref="SourceMediaTypes"/>).</summary>
+    public string MediaTypes { get; init; } = SourceMediaTypes.All;
 }
 
 public sealed class LibraryCatalogCategory
@@ -236,7 +239,7 @@ public enum LibraryCatalogVisibilityKind
 
 public static class LibraryCatalogStore
 {
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
 
     /// <summary>The default profile's fixed id. It always shows every source and can't be deleted.</summary>
     public const string DefaultProfileId = "default";
@@ -465,7 +468,8 @@ public static class LibraryCatalogStore
         [9] = new(Schema2Tables, Schema9ItemColumns),
         [10] = new(Schema10Tables, Schema9ItemColumns),
         [11] = new(Schema11Tables, Schema9ItemColumns),
-        [12] = new(Schema12Tables, Schema9ItemColumns)
+        [12] = new(Schema12Tables, Schema9ItemColumns),
+        [13] = new(Schema12Tables, Schema9ItemColumns)
     };
 
     /// <summary>
@@ -484,7 +488,8 @@ public static class LibraryCatalogStore
         [8] = UpgradeSchema8To9,
         [9] = UpgradeSchema9To10,
         [10] = UpgradeSchema10To11,
-        [11] = UpgradeSchema11To12
+        [11] = UpgradeSchema11To12,
+        [12] = UpgradeSchema12To13
     };
 
     /// <summary>
@@ -773,6 +778,12 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, ProfileStateSql);
         Execute(connection, transaction, "ALTER TABLE presets RENAME COLUMN filter_state TO content;");
         Execute(connection, transaction, "ALTER TABLE presets ADD COLUMN kind TEXT NOT NULL DEFAULT 'filter';");
+    }
+
+    /// <summary>Schema version 12 to 13: adds each source's media types (see <see cref="SourceMediaTypes"/>), all for every one.</summary>
+    private static void UpgradeSchema12To13(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, "ALTER TABLE sources ADD COLUMN media_types TEXT NOT NULL DEFAULT 'all';");
     }
 
     private static string WithFlagModesWritten(string filterStateJson)
@@ -1203,6 +1214,7 @@ public static class LibraryCatalogStore
         return LibraryCatalogRemapResult.Ok();
     }
 
+    /// <summary>Reads only schema version 2's columns, so it also reads a catalog that hasn't been upgraded.</summary>
     public static LibraryCatalogSnapshot Read(string databasePath)
     {
         using var connection = OpenReadOnly(databasePath);
@@ -1264,7 +1276,8 @@ public static class LibraryCatalogStore
                 root_path TEXT NOT NULL,
                 root_path_fold TEXT NOT NULL,
                 display_name TEXT NULL,
-                is_enabled INTEGER NOT NULL
+                is_enabled INTEGER NOT NULL,
+                media_types TEXT NOT NULL DEFAULT 'all'
             );
             CREATE TABLE items (
                 id TEXT PRIMARY KEY,

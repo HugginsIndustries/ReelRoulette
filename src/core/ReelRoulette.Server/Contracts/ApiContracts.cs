@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ReelRoulette.Core.Library;
 
 namespace ReelRoulette.Server.Contracts;
 
@@ -91,6 +92,9 @@ public sealed class SourceResponse
     public string RootPath { get; set; } = string.Empty;
     public string? DisplayName { get; set; }
     public bool IsEnabled { get; set; } = true;
+
+    /// <summary>What it takes: "all", "videos", or "photos".</summary>
+    public string MediaTypes { get; set; } = SourceMediaTypes.All;
 }
 
 public sealed class LibraryStatsResponse
@@ -126,6 +130,7 @@ public sealed class SourceStatsResponse
     public string RootPath { get; set; } = string.Empty;
     public string? DisplayName { get; set; }
     public bool IsEnabled { get; set; } = true;
+    public string MediaTypes { get; set; } = SourceMediaTypes.All;
     public int TotalVideos { get; set; }
     public int TotalPhotos { get; set; }
     public int TotalMedia { get; set; }
@@ -138,6 +143,13 @@ public sealed class SourceStatsResponse
 public sealed class UpdateSourceEnabledRequest
 {
     public bool IsEnabled { get; set; }
+}
+
+/// <summary>A folder on the server machine to add as a source, as the user typed it, and what the source takes.</summary>
+public sealed class AddSourceRequest
+{
+    public string? RootPath { get; set; }
+    public string? MediaTypes { get; set; }
 }
 
 /// <summary>A folder on the server machine, as the user typed it.</summary>
@@ -206,10 +218,11 @@ public sealed class SourcePathCheckResponse
     public string? Message { get; set; }
 }
 
-public sealed class RenameSourceRequest
+public sealed class UpdateSourceRequest
 {
-    /// <summary>The source's new name; empty clears it, so the source shows its folder's name.</summary>
+    /// <summary>The source's name; empty clears it, so the source shows its folder's name.</summary>
     public string? DisplayName { get; set; }
+    public string? MediaTypes { get; set; }
 }
 
 /// <summary>A random pick's body, which the cycle route takes too.</summary>
@@ -1129,8 +1142,8 @@ public sealed class SourceAddedPayload
     public SourceResponse Source { get; set; } = new();
 }
 
-/// <summary>A source was renamed, as the source list now shows it.</summary>
-public sealed class SourceRenamedPayload
+/// <summary>A source's name, its media types, or both changed, as the source list now shows it.</summary>
+public sealed class SourceUpdatedPayload
 {
     public SourceResponse Source { get; set; } = new();
 }

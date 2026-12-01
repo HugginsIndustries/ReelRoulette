@@ -1004,10 +1004,10 @@ export function createLibrary(options: LibraryOptions): Library {
       void session.resync();
     }
   });
-  // A source added, renamed, removed, enabled, or disabled changes which items match; the check of the selected items
+  // A source added, updated, removed, enabled, or disabled changes which items match; the check of the selected items
   // after the reload drops those a source took out.
   connection.on("sourceAdded", () => requestEventReload());
-  connection.on("sourceRenamed", () => requestEventReload());
+  connection.on("sourceUpdated", () => requestEventReload());
   connection.on("sourceRemoved", () => requestEventReload());
   connection.on("sourceStateChanged", () => requestEventReload());
   connection.on("refreshKeptSources", (keptSources) => {

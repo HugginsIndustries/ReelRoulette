@@ -9,6 +9,7 @@ import {
   osFromUserAgent,
   portProblem,
   refreshLine,
+  removeItemsMessage,
   removeSourceMessage,
   runningForText,
   sharedTokenProblem,
@@ -161,6 +162,7 @@ describe("admin sources", () => {
       rootPath: "/media/videos",
       displayName: "Videos",
       isEnabled: true,
+      mediaTypes: "all",
       totalVideos: 0,
       totalPhotos: 0,
       totalMedia: 0,
@@ -178,6 +180,23 @@ describe("admin sources", () => {
     );
     // Half an hour and more rounds up; one video or photo is counted in the singular.
     expect(sourceStatsLine(source({ totalMedia: 2, totalVideos: 1, totalPhotos: 1, videosWithAudio: 1, totalDurationSeconds: 1800 }))).toBe("2 media: 1 video, 1 photo · 1 h · 1 with audio, 0 without");
+    // A source that takes only one type says so.
+    expect(sourceStatsLine(source({ mediaTypes: "videos" }))).toContain("Videos only");
+    expect(sourceStatsLine(source({ mediaTypes: "photos" }))).toContain("Photos only");
+  });
+
+  it("asks before a source stops taking a type it has items of, with how many, and not otherwise", () => {
+    const lost = "Their tags, favorites, ratings, and play history will be lost. Their files stay on disk.";
+    const both = source({ totalVideos: 1, totalPhotos: 2300 });
+    expect(removeItemsMessage(both, "videos")).toBe(`Remove ${(2300).toLocaleString()} photos from the library? ${lost}`);
+    expect(removeItemsMessage(source({ totalVideos: 2 }), "photos")).toBe(`Remove 2 videos from the library? ${lost}`);
+    expect(removeItemsMessage(both, "photos")).toBe(
+      "Remove 1 video from the library? Its tags, favorites, rating, and play history will be lost. Its file stays on disk."
+    );
+    expect(removeItemsMessage(source({ totalVideos: 2 }), "videos")).toBeNull();
+    expect(removeItemsMessage(source({ mediaTypes: "videos", totalVideos: 2 }), "all")).toBeNull();
+    // It already doesn't take photos: the ones left go at the next refresh, whatever this save changes.
+    expect(removeItemsMessage(source({ mediaTypes: "videos", totalPhotos: 5 }), "videos")).toBeNull();
   });
 
   it("flags an Edit Source name another source has, ignoring case, and leaves an empty name unflagged", () => {

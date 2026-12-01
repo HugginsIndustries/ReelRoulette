@@ -72,7 +72,7 @@ ReelRoulette is a thin-client, API-first system:
 ### Domain execution (`src/core/ReelRoulette.Core` + server services)
 
 - API-authoritative library operations (sources, duplicates, auto-tag, playback stats, refresh pipeline).
-- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 12).
+- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 13).
   - A catalog at an older version from 2 is upgraded in place on open in one transaction, one step per version, and `last.log` records it:
     - Version 2 to 3 adds the stored file name sort key and the sort indexes and drops the item tag index that duplicates its primary key and the file name fold index that no query uses.
     - Version 3 to 4 adds each item's loudness analysis version, clears every stored peak, and marks every video as scanned under analysis version 1.
@@ -84,6 +84,7 @@ ReelRoulette is a thin-client, API-first system:
     - Version 9 to 10 adds the profile tables, with the default profile, "Main" in `#ef7f22`, which shows every source.
     - Version 10 to 11 adds whether new profiles show each tag, category, and preset, on for every one, and the tables of the profiles that differ, empty, so everything shows in every profile as before.
     - Version 11 to 12 adds each profile's settings, randomization options, and current filter, with every profile on the defaults, the tables of its random picks, empty, and each preset's kind, a filter preset for every one.
+    - Version 12 to 13 adds each source's media types, `all` for every one.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - An upgrade that cannot run leaves the catalog unchanged and is reported like a catalog that cannot be read.
   - A `library.db`, `library.db.previous`, or `library.db.incoming` that a newer version saved, or that cannot be opened or read at the moment, is left unchanged.
@@ -170,22 +171,29 @@ ReelRoulette is a thin-client, API-first system:
   - Duplicate scan items carry each file's tag names, rating, date created, and size.
   - Duplicate apply deletes the non-kept files and rows through the delete-files code, takes the same admin check, and publishes `itemsRemoved`.
   - It never deletes an item on the kept item's path, ignoring case, and deletes nothing in a group whose kept file isn't on disk or can't be read, and words each file it didn't delete as a sentence for the user.
-- Sources: `GET /api/sources` lists them by name, and checking a typed folder, adding, renaming, enabling or disabling, and removing one are admin actions, accepted by the `/control` routes' check, so from another machine only with a control session or the control token, and any other caller gets 403 with `control_token_required`.
+- Sources: `GET /api/sources` lists them by name, and checking a typed folder, adding, updating, enabling or disabling, and removing one are admin actions, accepted by the `/control` routes' check, so from another machine only with a control session or the control token, and any other caller gets 403 with `control_token_required`.
   - A source shows its stored name or, without one, its folder's, or the whole path for a root such as `D:\`.
+  - Each source's media types, which `GET /api/sources` and library stats give, say which files it takes into the library: `all`, `videos`, or `photos`. A file's type goes by its extension, so a GIF is a photo.
   - `GET /api/sources`, library stats, and an uploaded library's sources share one order: by the name shown, ignoring case, then by folder.
   - `POST /api/sources/check-path` answers why a typed folder can't be added, as a sentence for the user, or nothing when it can: it must be a full path to a folder on the server that is not a source already, inside one, or holding one, compared ignoring case and trailing separators with `.` and `..` resolved, since a file in both sources would get two items.
     - With `forImport`, it checks a folder an import points a source folder at: only that it is a full path to a folder on the server, and it then works without a library.
-  - `POST /api/sources/add` refuses such a folder with the same sentence, and otherwise adds the source, enabled and named after its folder, and starts a refresh, which is the only way its files enter the library; a new source joins only the profiles that follow all sources.
-  - `POST /api/sources/{sourceId}/rename` renames one, an empty name showing its folder's name again, and `POST /api/sources/{sourceId}/enabled` enables or disables one.
+  - `POST /api/sources/add` refuses such a folder with the same sentence, and otherwise adds the source, enabled, named after its folder, and with the media types sent, and starts a refresh, which is the only way its files enter the library; a new source joins only the profiles that follow all sources.
+  - `POST /api/sources/{sourceId}/update` saves one's name and media types in one write, an empty name showing its folder's name again, and `POST /api/sources/{sourceId}/enabled` enables or disables one.
+  - Adding and updating refuse a missing or unknown `mediaTypes` with 400.
   - `POST /api/sources/{sourceId}/remove` removes the source, its items with their tags, and the source from every profile's chosen sources in one write, leaving the files on disk.
-  - Each change publishes its event, `sourceAdded`, `sourceRenamed`, `sourceStateChanged`, or `sourceRemoved`, a change that sets what the source already has publishing nothing, and writes a `last.log` line; removing also publishes `itemsRemoved`, or `resyncRequired` in its place past 1,000 items, and `profilesChanged` when a chosen list named the source.
-  - Adding or removing a source cancels a running refresh and starts a new one once it has stopped, with a `last.log` line, since a run reads the source list at its start.
+  - Each change publishes its event, `sourceAdded`, `sourceUpdated`, `sourceStateChanged`, or `sourceRemoved`, a change that sets what the source already has publishing nothing, and writes a `last.log` line, or one for each when an update changes both the name and the media types. The media types' line has only the source's id and the new value. Removing also publishes `itemsRemoved`, or `resyncRequired` in its place past 1,000 items, and `profilesChanged` when a chosen list named the source.
+  - Adding or removing a source, or changing its media types, cancels a running refresh and starts a new one once it has stopped, with a `last.log` line, since a run reads the sources at its start. Adding one and changing its media types also start a refresh when none runs.
   - The refresh inserts a file it found, or moves an item into a source, only while that source still exists, checked in the same statement, so a source removed during its source stage gets no item.
 - Refresh removes items whose files are gone, except from a disabled source, a source whose folder is missing, or a source whose folder exists but lists no media files while the library holds items from it, such as a mount point whose drive or share isn't mounted: those items stay.
   - In that last case `last.log` gets a warning naming the folder, and the refresh status lists the source by id with its kept item count in `keptSources`, which each run starts empty. This covers only the first listing: the items kept after the second one count as unmatched.
+- A refresh lists every media file in a source, whatever it takes, so a source with only files it doesn't take isn't one that lists none. It treats the ones a source doesn't take this way:
+  - They are never added or matched with a missing item, and never keep one, so a photo moved to a source that takes only videos leaves the library.
+  - A listed item of a type its source doesn't take is removed with its data, only while its file is there, and counts as removed. Its file stays on disk.
+  - A listed item whose file has gone since stays for the next refresh, since the file may have moved or its drive or share may have gone.
+  - An item whose file is gone is matched before it's removed, whatever its type, so one moved to a source that takes it keeps its data if no refresh has removed it yet.
 - Refresh writes the columns each stage owns as that work finishes.
   - Every file one refresh adds gets the time its source stage started as its date added.
-  - Its source stage lists every source, then matches missing items with new files, and only then saves the moves, adds the new files, and removes the missing items, so neither the sources' order nor which one a file moved to matters, and a run stopped before it saves changes nothing.
+  - Its source stage lists every source, then matches missing items with new files, and only then saves the moves, adds the new files, and removes the missing items and the ones their source doesn't take, so neither the sources' order nor which one a file moved to matters, and a run stopped before it saves changes nothing.
   - A file moved or renamed within a source or between sources keeps its row, so its tags, flags, rating, plays, date added, duration, loudness, thumbnail, and shuffle cycle picks stay, and only its source, path, name, size, and write time change. Its thumbnail is made again if the write time changed.
     - A match needs the same media type, size, and fingerprint of the whole file, for an item whose fingerprint is ready and whose file is gone. Only new files that could be such an item are read, each once.
     - The items of a disabled source, of one whose folder is missing, and of one whose folder lists no media files never match.
@@ -197,7 +205,7 @@ ReelRoulette is a thin-client, API-first system:
   - When the source stage can't tell whether a file moved, it leaves the item and the file for the next refresh and counts them as unmatched:
     - A new file that can't be read in full, changes while it's read, or whose size can't be read is left out, and a missing item it could be is kept.
     - A missing item is kept, for one refresh, while a new file has its type and size but other content, and that file is added.
-    - Before it removes anything, it lists the sources again. A missing item that could be a file which appeared since the first listing is kept, and so are the missing items of a source whose folder is missing or lists no media files by then. If listing again fails, the refresh fails and saves nothing.
+    - Before it removes a missing item, it lists the sources again. A missing item that could be a file which appeared since the first listing is kept, and so are the missing items of a source whose folder is missing or lists no media files by then. If listing again fails, the refresh fails and saves nothing.
     - A new file that could be a listed item whose file has gone since is left out. The listed item's file is checked by its listed name, since its stored path can differ in case, and the stored path stays as it is.
   - A listed file that isn't there, because it vanished or is a broken link, is neither added nor a reason to wait.
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
@@ -865,13 +873,17 @@ ReelRoulette is a thin-client, API-first system:
   - Restore…, on the row or in its menu by right-click or a long press, asks "Restore the backup from {label}? The current library is kept aside until the backup opens." with a red Restore, sends `POST /api/library/import` with the backup's name, and pops up "Restored the backup from {label}."; a failure shows "Restoring the backup from {label} failed: {reason}" in the notice.
   - Restore… works without a library, and is disabled as Import Library… is, with "A refresh is running.", "An import is running.", or "A restore is running.".
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
-- Sources (`folder`), a list card placed after Backups and before Duplicates, lists every source from the library's stats, in the Filter tab's order, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", and Edit (`edit_note`, "Edit source").
+- Sources (`folder`), a list card placed after Backups and before Duplicates, lists every source from the library's stats, in the Filter tab's order, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", followed by " · Videos only" or " · Photos only" when it takes only one type, and Edit (`edit_note`, "Edit source").
   - Refresh Sources starts a refresh of the whole library, which the player's indicator and the bell's list show, disabled as Refresh Now is.
   - "Add a folder on the server" takes a path typed on the server machine, which the server checks 300 ms after typing stops, the field flagging the server's sentence; an answer for a path no longer typed is dropped, and an empty path isn't flagged.
-  - Add Source, beside the path, has no icon and is disabled while the path is empty, flagged, or still being checked; adding clears the path.
-  - Edit Source renames in the name dialog, flagging a name another source has, ignoring case, with "Use a name no other source has.", and its Remove asks `Remove the source "{name}"? Its items leave the library; its files stay on disk.` with a red Remove.
+  - Media Type, beside Add Source, has the Filter tab's choices, "All (Videos and Photos)", "Videos only", and "Photos only". It starts on All, and is disabled without a library, as the path is.
+  - Add Source, beside Media Type, has no icon and is disabled while the path is empty, flagged, or still being checked. It sends both, and adding clears the path and sets Media Type back to All.
+  - The path, Media Type, and Add Source share a line where they fit. On a narrower card, the path has a line of its own above the other two, and Media Type fills the rest of theirs.
+  - Edit Source is the name dialog with a Media Type select under the name, starting on the source's, and its Save sends both. It flags a name another source has, ignoring case, with "Use a name no other source has."
+  - Save first asks "Remove {n} photos from the library? Their tags, favorites, ratings, and play history will be lost. Their files stay on disk.", or the same for videos, with a red Remove, when the source would stop taking a type its row counts items of. For one item it says "Its tags, favorites, rating, and play history will be lost. Its file stays on disk." Cancel goes back to Edit Source with its changes, and any other change saves without asking.
+  - Edit Source's Remove asks `Remove the source "{name}"? Its items leave the library; its files stay on disk.` with a red Remove.
   - A row's menu holds Enable or Disable, Edit…, and Remove…, as its switch, its Edit button, and Edit Source's Remove do, with Copy name and Copy path before Remove….
-  - Each change pops up "Source added. Refreshing the library…", "Source renamed.", "{name} enabled." or "{name} disabled.", or "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open."
+  - Each change pops up "Source added. Refreshing the library…", "Source saved.", or "Source saved. Refreshing the library…" when its media types changed, "{name} enabled." or "{name} disabled.", or "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open." A failed save shows "Saving the source failed: {reason}" in the notice and leaves Edit Source open.
   - The card reads the stats again after each change, and while admin shows when a refresh completes, on each source event, when items are removed, here or on another device, and on a resync, so its counts and the Server card's Library line drop deleted files.
 - A source route's or duplicate apply's 403 with `control_token_required`, as after the control token changed on another machine, asks for the token again, as a control route's 401 does.
 - Duplicates (`src/admin/duplicateReview.ts`, `src/ui/DuplicateReview.tsx`) has the scan's scope, The whole library, All enabled sources, or one source, Scan, and "Each group starts at" Keep All or Select Best, which each device keeps as `admin.duplicateDefault`, Keep All until it chooses.
@@ -1447,7 +1459,7 @@ ReelRoulette is a thin-client, API-first system:
 - Favorite, blacklist, playback, tag, and rating updates patch the loaded tiles or reload that window whether the tab is shown or hidden.
   - An update for many items at once, a bulk favorite, blacklist, or rating event, patches every loaded tile it names or reloads the window once.
   - `itemsRemoved` reloads the window once.
-  - A source added, renamed, enabled or disabled, or removed (`sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`) reloads the window, keeping its scroll position, and the check of the selected ids that follows drops a disabled or removed source's items from the selection.
+  - A source added, updated, enabled or disabled, or removed (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) reloads the window, keeping its scroll position, and the check of the selected ids that follows drops a disabled or removed source's items from the selection.
   - These, a finished refresh, and `itemsRemoved` reload the window through one coalesced reload: a burst shares one, only one is in flight at a time, and events during one get one more after it.
   - `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled.
   - The WebUI matches them to loaded tiles, the playing item, and its pending tag saves by item id only, and names items by id in favorite, blacklist, record-playback, and tag-editor requests.

@@ -2035,7 +2035,7 @@ describe("server events", () => {
     { id: "source-3", displayName: "Archive" }
   ];
 
-  it.each(["tagCatalogChanged", "sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged", "resyncRequired"])(
+  it.each(["tagCatalogChanged", "sourceAdded", "sourceUpdated", "sourceRemoved", "sourceStateChanged", "resyncRequired"])(
     "%s loads the sources, tags, and presets again while it shows without unsaved changes, without starting over",
     async (event) => {
       const { dialog, view, server, notices, messages, serverEvents, loads } = setup([FAVORITES, RECENT]);
@@ -2062,7 +2062,7 @@ describe("server events", () => {
     }
   );
 
-  it.each(["tagCatalogChanged", "sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged"])(
+  it.each(["tagCatalogChanged", "sourceAdded", "sourceUpdated", "sourceRemoved", "sourceStateChanged"])(
     "%s loads them again while it has unsaved changes, keeping the working copy, a typed preset name, and an open Edit Preset",
     async (event) => {
       const { dialog, view, server, serverEvents, loads } = setup([FAVORITES, RECENT]);
@@ -2096,7 +2096,7 @@ describe("server events", () => {
     server.sources = THREE_SOURCES;
     const before = loads();
 
-    await serverEvents("tagCatalogChanged", "sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged", "resyncRequired");
+    await serverEvents("tagCatalogChanged", "sourceAdded", "sourceUpdated", "sourceRemoved", "sourceStateChanged", "resyncRequired");
     expect(loads()).toEqual(before);
     expect(view().sources).toHaveLength(2);
 
@@ -2110,7 +2110,7 @@ describe("server events", () => {
     await dialog.open();
     const before = loads();
 
-    await serverEvents("itemsRemoved", "sourceRemoved", "tagCatalogChanged", "sourceAdded", "sourceRenamed", "resyncRequired", "sourceStateChanged");
+    await serverEvents("itemsRemoved", "sourceRemoved", "tagCatalogChanged", "sourceAdded", "sourceUpdated", "resyncRequired", "sourceStateChanged");
 
     expect(loads()).toEqual({ sources: before.sources + 1, tags: before.tags + 1, presets: before.presets + 1 });
   });

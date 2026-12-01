@@ -3,7 +3,13 @@ using ReelRoulette.Core.Library;
 
 namespace ReelRoulette.Core.Tests;
 
-internal sealed record SeedSource(string Id, string RootPath, string? DisplayName = null, bool IsEnabled = true);
+/// <summary>A source, with its media types from schema version 13.</summary>
+internal sealed record SeedSource(
+    string Id,
+    string RootPath,
+    string? DisplayName = null,
+    bool IsEnabled = true,
+    string MediaTypes = SourceMediaTypes.All);
 
 internal sealed record SeedCategory(string Id, string Name, int SortOrder);
 
@@ -123,6 +129,7 @@ internal static class CatalogSeed
             10 => Schema10,
             11 => Schema11,
             12 => Schema12,
+            13 => Schema13,
             _ => throw new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, "The seed has no tables for this schema version.")
         };
 
@@ -155,13 +162,15 @@ internal static class CatalogSeed
             {
                 Execute(
                     connection,
-                    "INSERT INTO sources VALUES ($id, $position, $root, $rootFold, $display, $enabled);",
+                    "INSERT INTO sources VALUES ($id, $position, $root, $rootFold, $display, $enabled" +
+                    (schemaVersion >= 13 ? ", $mediaTypes);" : ");"),
                     ("$id", source.Id),
                     ("$position", position),
                     ("$root", source.RootPath),
                     ("$rootFold", Fold(source.RootPath)),
                     ("$display", source.DisplayName),
-                    ("$enabled", source.IsEnabled ? 1 : 0));
+                    ("$enabled", source.IsEnabled ? 1 : 0),
+                    ("$mediaTypes", source.MediaTypes));
             }
 
             foreach (var (category, position) in categoryRows.Select((row, index) => (row, index)))
@@ -314,7 +323,8 @@ internal static class CatalogSeed
         string fileName = "library.db",
         IEnumerable<SeedItem>? items = null,
         bool standalone = false,
-        IEnumerable<SeedPreset>? presets = null)
+        IEnumerable<SeedPreset>? presets = null,
+        IEnumerable<SeedSource>? sources = null)
     {
         Directory.CreateDirectory(directory);
         var staging = Path.Combine(Path.GetTempPath(), "rr-seed-" + Guid.NewGuid().ToString("N"));
@@ -322,11 +332,11 @@ internal static class CatalogSeed
         {
             if (userVersion is >= LibraryCatalogStore.OldestUpgradableSchemaVersion and <= LibraryCatalogStore.SchemaVersion)
             {
-                WriteSchemaVersion(staging, userVersion, items: items, presets: presets);
+                WriteSchemaVersion(staging, userVersion, sources, items, presets: presets);
             }
             else
             {
-                Write(staging, items: items, presets: presets);
+                Write(staging, sources, items, presets: presets);
             }
 
             var staged = Path.Combine(staging, "library.db");
@@ -654,6 +664,9 @@ internal static class CatalogSeed
     /// each preset's kind, as its last column, with its filter renamed to its content.
     /// </summary>
     private const string Schema12 = Schema11 + "\n" + ProfileStateSchema;
+
+    /// <summary>Schema version 13 added each source's media types, as its last column.</summary>
+    private const string Schema13 = Schema12 + "\nALTER TABLE sources ADD COLUMN media_types TEXT NOT NULL DEFAULT 'all';";
 
     private const string ProfileStateSchema =
         """

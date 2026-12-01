@@ -223,7 +223,7 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     /// <summary>
-    /// For a source change that changes what a refresh walks: cancels a running refresh and starts a new run once the
+    /// For a source change that changes what a refresh does: cancels a running refresh and starts a new run once the
     /// canceled one has fully stopped, or, with <paramref name="startWhenIdle"/>, starts a run when none runs.
     /// <paramref name="change"/> words the change for last.log, such as "a source was added".
     /// </summary>
@@ -621,9 +621,10 @@ public sealed class RefreshPipelineService : BackgroundService
 
     /// <summary>
     /// Lists every source, then matches the missing items with the files they moved to, within a source or between
-    /// sources, and only then saves the moves, adds new files, and removes missing items. So a run that stops before it
-    /// saves changes nothing, and neither the sources' order nor which one a file moved to matters. Whenever it can't
-    /// tell whether a file moved, it leaves the item and the file as they are for the next refresh.
+    /// sources, and only then saves the moves, adds new files, and removes missing items and the listed ones of a type
+    /// their source doesn't take, whose files stay on disk. So a run that stops before it saves changes nothing, and
+    /// neither the sources' order nor which one a file moved to matters. Whenever it can't tell whether a file moved, it
+    /// leaves the item and the file as they are for the next refresh.
     /// </summary>
     private Task RunSourceRefreshAsync(CancellationToken cancellationToken)
     {
@@ -641,6 +642,8 @@ public sealed class RefreshPipelineService : BackgroundService
         // Each present item's path as it was listed. Paths compare ignoring case, so on a case-sensitive disk the item's
         // own spelling may not open the file.
         var presentPaths = new Dictionary<CatalogRefreshItem, string>();
+        // The present items of a type their source doesn't take.
+        var notTaken = new List<CatalogRefreshItem>();
         var missing = new List<CatalogRefreshItem>();
         foreach (var (source, paths) in listed)
         {
@@ -664,6 +667,10 @@ public sealed class RefreshPipelineService : BackgroundService
                 if (paths.TryGetValue(item.FullPath, out var path))
                 {
                     presentPaths[item] = path;
+                    if (!SourceMediaTypes.Take(source.MediaTypes, item.MediaType))
+                    {
+                        notTaken.Add(item);
+                    }
                 }
                 // An item whose file is still there, though it wasn't listed, stays as it is and never matches.
                 else if (!File.Exists(item.FullPath))
@@ -762,6 +769,18 @@ public sealed class RefreshPipelineService : BackgroundService
             }
         }
 
+        // An item its source doesn't take is removed only while its file is there. A file that's gone since it was
+        // listed may have moved, or its drive or share may have gone, so its item waits for the next refresh.
+        foreach (var item in notTaken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (File.Exists(presentPaths[item]))
+            {
+                DeleteRefreshItem(item);
+                removed++;
+            }
+        }
+
         CompleteStage(SourceRefreshStage, status =>
         {
             var stage = status.Stages.SourceRefresh;
@@ -779,8 +798,9 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     /// <summary>
-    /// The media files in each source whose folder exists. The stage's percent and source count follow it, from 0 each
-    /// time the sources are listed.
+    /// The media files in each source whose folder exists, of every type whatever the source takes, since a source that
+    /// lists none may be a drive or share that isn't mounted. The stage's percent and source count follow it, from 0
+    /// each time the sources are listed.
     /// </summary>
     private List<ListedSource> ListSources(IReadOnlyList<CatalogRefreshSource> sources, CancellationToken cancellationToken)
     {
@@ -810,14 +830,17 @@ public sealed class RefreshPipelineService : BackgroundService
     /// <summary>A source whose folder exists, and the media files in it.</summary>
     private sealed record ListedSource(CatalogRefreshSource Source, HashSet<string> Paths);
 
-    /// <summary>The listed files that their source has no item for.</summary>
+    /// <summary>The listed files of a type their source takes that it has no item for.</summary>
     private static List<FoundFile> FindNewFiles(IEnumerable<ListedSource> listed, ILookup<string, CatalogRefreshItem> itemsBySource)
     {
         var newFiles = new List<FoundFile>();
         foreach (var (source, paths) in listed)
         {
             var itemPaths = itemsBySource[source.Id].Select(item => item.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            newFiles.AddRange(paths.Where(path => !itemPaths.Contains(path)).Select(path => new FoundFile(source, path)));
+            newFiles.AddRange(paths
+                .Where(path => !itemPaths.Contains(path))
+                .Select(path => new FoundFile(source, path))
+                .Where(file => SourceMediaTypes.Take(source.MediaTypes, file.MediaType)));
         }
 
         return newFiles;

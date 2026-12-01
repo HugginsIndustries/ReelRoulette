@@ -1,7 +1,11 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Server.Contracts;
+using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
 using Xunit;
 
@@ -60,6 +64,7 @@ public sealed class LibraryCatalogMigrationTests
             CatalogSeed.ReadDatesAdded(opened.Session.DatabasePath));
         AssertUpgradedNightPreset(Assert.Single(opened.Session.ReadPresets()));
         AssertOnlyTheDefaultProfile(opened.Session);
+        AssertSourceOnAll(opened.Session);
         var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
         Assert.Equal(["categories Uncategorized=1", "presets Night=1", "tags Ann=1"], visibility.ShownInNewProfiles);
         Assert.Equal(0, visibility.DifferingRows);
@@ -77,7 +82,9 @@ public sealed class LibraryCatalogMigrationTests
             version,
             items: [new SeedItem("import", "/clips/Import.mp4") { LastWriteTimeUtc = Modified, DateAddedUtc = Modified }],
             standalone: true,
-            presets: [NightPreset(version)]);
+            presets: [NightPreset(version)],
+            sources: [new SeedSource("on", "/media", "On")]);
+        Assert.Equal([new LibraryCatalogStore.UploadSource("On", "/media")], LibraryCatalogStore.InspectUpload(export).Sources);
 
         LibraryCatalogStore.PrepareIncomingFromFile(dir.Path, export);
 
@@ -91,9 +98,39 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal("import", Assert.Single(opened.Snapshot()!.Items).Id);
         AssertUpgradedNightPreset(Assert.Single(opened.Session!.ReadPresets()));
         AssertOnlyTheDefaultProfile(opened.Session);
+        AssertSourceOnAll(opened.Session);
         var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
         Assert.Equal(["categories Uncategorized=1", "presets Night=1"], visibility.ShownInNewProfiles);
         Assert.Equal(0, visibility.DifferingRows);
+    }
+
+    [Fact]
+    public async Task Restore_OfABackupFromBeforeMediaTypes_BringsItsSourceBackOnAll()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(Path.Combine(dir.Path, "core-settings.json"), """{"backup":{"enabled":false}}""");
+        CatalogSeed.Write(dir.Path, sources: [new SeedSource("on", "/media", "On", MediaTypes: SourceMediaTypes.Videos)]);
+        const string backup = "library.db.backup.2026-10-01_10-00-00";
+        CatalogSeed.WriteAtVersion(
+            Path.Combine(dir.Path, "backups"),
+            12,
+            backup,
+            items: [new SeedItem("a", "/media/a.jpg") { SourceId = "on", MediaType = 1 }],
+            standalone: true,
+            sources: [new SeedSource("on", "/media", "On")]);
+        var host = CatalogOpen.Host(dir.Path);
+        var log = new ServerLogService(dir.Path);
+        var state = new ServerStateService(log);
+        var refresh = new RefreshPipelineService(
+            state, NullLogger<RefreshPipelineService>.Instance, new CoreSettingsService(new ServerRuntimeOptions(), dir.Path), host, dir.Path);
+        var transfer = new LibraryCatalogTransferService(
+            host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), log, TimeProvider.System);
+
+        var restored = await transfer.ImportAsync(new LibraryImportRequest { Backup = backup });
+
+        Assert.Equal(StatusCodes.Status204NoContent, restored.StatusCode);
+        Assert.Equal("a", Assert.Single(host.Session.ReadItemsByIds(["a"])).Id);
+        AssertSourceOnAll(host.Session);
     }
 
     [Fact]
@@ -459,6 +496,12 @@ public sealed class LibraryCatalogMigrationTests
             (profile.Id, profile.Name, profile.Color, profile.FollowsAllSources, profile.DefaultFilterJson));
         Assert.Empty(profile.SourceIds);
     }
+
+    /// <summary>An upgraded catalog keeps its source, which takes videos and photos as before.</summary>
+    private static void AssertSourceOnAll(LibraryCatalogSession session) =>
+        Assert.Equal(
+            [new LibraryCatalogSource { Id = "on", RootPath = "/media", DisplayName = "On", IsEnabled = true, MediaTypes = SourceMediaTypes.All }],
+            session.ReadSources());
 
     private static void AssertUpgradedNightPreset(LibraryCatalogPreset preset)
     {

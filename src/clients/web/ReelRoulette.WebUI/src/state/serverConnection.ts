@@ -26,7 +26,7 @@ import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild
 
 type RandomCycleChangedPayload = components["schemas"]["RandomCycleChangedPayload"];
 type SourceAddedPayload = components["schemas"]["SourceAddedPayload"];
-type SourceRenamedPayload = components["schemas"]["SourceRenamedPayload"];
+type SourceUpdatedPayload = components["schemas"]["SourceUpdatedPayload"];
 type SourceRemovedPayload = components["schemas"]["SourceRemovedPayload"];
 
 /** A version check that gets no answer in this time counts as not reaching the server. */
@@ -72,8 +72,8 @@ export interface ServerConnectionEvents {
   sourceStateChanged: (payload: any) => void;
   /** A source was added; a refresh brings in its files. */
   sourceAdded: (payload: SourceAddedPayload) => void;
-  /** A source was renamed. */
-  sourceRenamed: (payload: SourceRenamedPayload) => void;
+  /** A source's name, its media types, or both changed. */
+  sourceUpdated: (payload: SourceUpdatedPayload) => void;
   /** A source was removed with its items. */
   sourceRemoved: (payload: SourceRemovedPayload) => void;
   /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
@@ -167,7 +167,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     tagCatalogChanged: [],
     sourceStateChanged: [],
     sourceAdded: [],
-    sourceRenamed: [],
+    sourceUpdated: [],
     sourceRemoved: [],
     profilesChanged: [],
     randomCycleChanged: [],
@@ -597,8 +597,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         sourceAdded(payload: SourceAddedPayload) {
           emit("sourceAdded", payload);
         },
-        sourceRenamed(payload: SourceRenamedPayload) {
-          emit("sourceRenamed", payload);
+        sourceUpdated(payload: SourceUpdatedPayload) {
+          emit("sourceUpdated", payload);
         },
         sourceRemoved(payload: SourceRemovedPayload) {
           emit("sourceRemoved", payload);

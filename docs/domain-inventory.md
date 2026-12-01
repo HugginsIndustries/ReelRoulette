@@ -22,8 +22,10 @@ Core/server domain services own business rules and persisted state semantics.
   - the video containers a browser can play (`.mp4`, `.m4v`, `.webm`), which the library list filter's `onlyBrowserPlayable` keeps, with every photo.
 - `src/core/ReelRoulette.Core/Filtering/FilterDateRange.cs`
   - the library list filter's `addedRange` and `createdRange`: a preset or a custom range of days, read and compared by the choice, and resolved each time it filters to whole days in the server's time zone.
+- `src/core/ReelRoulette.Core/Library/SourceMediaTypes.cs`
+  - the media types a source can take, by the names the catalog stores and the API uses, and the one rule for which files and items they take.
 - `src/core/ReelRoulette.Core/Library/LibraryCatalogStore.cs` and `LibraryCatalogSession.cs`
-  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 12) is the live library store.
+  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 13) is the live library store.
   - Opening a catalog at an older version from 2 upgrades it in place in one transaction, one step per version:
     - Version 3 brings the stored file name sort key, the sort indexes, and neither a separate item tag index nor a file name fold index, which no query uses.
     - Version 4 brings each item's loudness analysis version, with every stored peak cleared.
@@ -35,6 +37,7 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 10 brings the profile tables, `profiles` and `profile_sources`, with the default profile.
     - Version 11 brings `shows_in_new_profiles` on `tags`, `categories`, and `presets`, and the tables of the profiles that differ, `tag_differing_profiles`, `category_differing_profiles`, and `preset_differing_profiles`.
     - Version 12 brings each profile's settings, randomization options, and current filter as columns of `profiles`, its random picks in `profile_picks` and `profile_recent_picks`, and each preset's `kind`, with `filter_state` renamed `content`.
+    - Version 13 brings `media_types` on `sources`, `all` for every one.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert and rename write it with the row.
   - Presets, profiles with their chosen sources, the visibility of tags, categories, and presets, and thumbnail revision, width, and height are catalog columns.
@@ -54,7 +57,7 @@ Core/server domain services own business rules and persisted state semantics.
   - `LibraryProfileState.cs` holds what a profile keeps for its devices, and `LibraryProfileValues.Merge` changes only the values a save names, within groups too, and `Same` compares them, both matching the WebUI's, locked to `shared/fixtures/profile-values.json`. `LibraryPresetKind.cs` names the kinds of preset.
   - Direct play reads one item and its source.
   - Tag-editor model reads and tag-editor writes (item tags, categories, tags, and auto-tag apply) update those rows.
-  - The source list reads those rows, and enabling, disabling, and renaming a source update its row.
+  - The source list reads those rows, and enabling, disabling, and updating a source, its name and media types in one write, update its row.
   - The tag table is the catalog's tag list.
   - An item can still hold a tag name that is not in that table.
   - Favorite, blacklist, rating, record-playback, and clear-stats update those rows.
@@ -83,7 +86,8 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`
   - unified refresh pipeline stage execution (including `nameSortKeys`, which fills missing name sort keys and recomputes every key after a key version change, and `fingerprintScan` for per-file SHA-256 backfill).
   - Each stage writes its own catalog columns as work finishes, and the source stage gives every file it adds the time the stage started as its date added.
-  - The source stage lists every source, matches files moved within a source or between sources so their items keep their data, and only then saves moves, adds, and removes. It lists the sources again before it removes anything.
+  - The source stage lists every source, matches files moved within a source or between sources so their items keep their data, and only then saves moves, adds, and removes. It lists the sources again before it removes missing items.
+  - It lists every file in a source, whatever the source takes, then leaves the types it doesn't take out of the new files, and removes the listed items of those types whose files are still there.
   - Thumbnail reuse trusts the revision stored on the item and does not walk unchanged source files.
   - The stage writes that item's revision, width, and height as the item finishes, and a completed stage deletes a JPEG whose item is not in the catalog.
   - There is no thumbnail file-count or byte cap.
@@ -102,9 +106,9 @@ Core/server domain services own business rules and persisted state semantics.
   - Tag rename and delete update the filter presets that hold the tag, through `FilterTagRevision`, which profiles' filters share, and are never refused for the filters they leave, and a failed preset write of theirs gets a `last.log` warning.
   - A preset update in a profile keeps the stored conditions on what the profile hides, through `ProfilePresetUpdate`, and the refusals above apply to the filter as it would be stored.
 - `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`
-  - the source list, the typed folder check, and add, rename, enable and disable, and remove, read from and written to catalog rows on every call, each change publishing its event (`sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`) and writing a `last.log` line.
+  - the source list, the typed folder check, and add, update, enable and disable, and remove, read from and written to catalog rows on every call, each change publishing its event (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) and writing to `last.log`.
   - The folder check takes a full path to a folder on the server that is not a source, inside one, or holding one, by Core's `LibrarySourcePath`, and words why not; add refuses with the same sentence.
-  - Adding or removing a source restarts a running refresh through `RefreshPipelineService.RestartForSourceChange`, and adding starts one when none runs, so a new source's files enter the library only through the refresh.
+  - Adding or removing a source, or changing its media types, restarts a running refresh through `RefreshPipelineService.RestartForSourceChange`. Adding one and changing its media types also start one when none runs, so only the refresh brings in a source's files or removes the items it no longer takes.
   - Removing a source publishes `itemsRemoved` for its items and writes through `LibraryProfileService.WriteTrackingVisibility`, which publishes `profilesChanged` when a chosen list named it.
 - `src/core/ReelRoulette.Server/Services/LibraryProfileService.cs`
   - profile reads and writes, read from the catalog on every call, each write publishing `profilesChanged` with every profile.
@@ -1049,7 +1053,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
   - the Log Viewer's service: splitting a line in today's format, held with the server's parser to `shared/fixtures/log-lines.json`, its filters and the levels and sources offered, reading the newest matching lines once for its filters, polling for newer ones while it is live and Activity shows, the lines after the newest held, dropping those held from before the time window's start, its chips, and a row's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
-  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, and the values each settings field accepts through one whole-number check.
+  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`
   - the Admin tab's columns: how many fit and where, the default columns, each card into the shortest, a saved layout merged with the cards there are, placing the columns with room for a dragged card and wrapping whole columns to new rows, where a dragged card lands, and the columns after the drop.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`

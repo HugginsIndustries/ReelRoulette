@@ -147,7 +147,7 @@ Last milestone completed: M12x
 
 ### M12y - Source Media Types
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: Each source can take videos only, photos only, or both, so files that don't belong in it, such as the posters in a movies folder, never enter the library.
 - **Depends on**: Admin Source Management, and Moves Between Sources
 
@@ -159,21 +159,24 @@ Last milestone completed: M12x
   - It never adds a new one, and never matches one to a missing item as a move, so moving photos to a Videos only source takes them out of the library, as deleting them would.
   - It removes an item it lists whose type the source doesn't take, with its tags, flags, rating, and plays, and leaves the file on disk. Such items count as removed in the refresh's status.
   - An item whose file is gone is still matched with the files it could have moved to before it is removed, whatever its type. So posters moved to a source that takes photos keep their data, if no refresh has removed them yet.
-  - A source counts as listing no media files only when it lists none of either type, so every item of a source whose drive isn't mounted still stays. Every item of a source that is off or whose folder is missing stays too.
+  - It removes such an item only while the item's file is there. When the file has gone since it was listed, it may have moved or its drive may have gone, so the item stays for the next refresh. These items need no second listing.
+  - A source counts as listing no media files only when it lists none of either type, so every item of a source whose drive isn't mounted still stays. Every item of a source that is off when the refresh starts, or whose folder is missing, stays too.
 - Saving a change to a source's media types cancels a running refresh and starts a new one, or starts one when none runs, as adding a source does. Saving anything else doesn't.
 - `POST /api/sources/add` takes `mediaTypes` with `rootPath`, in a request of its own, so `POST /api/sources/check-path` doesn't take it.
 - `POST /api/sources/{sourceId}/update` replaces `rename`. It takes `displayName` and `mediaTypes` and saves both in one write.
-- Both routes refuse a missing or unknown `mediaTypes` with 400.
+- Both routes refuse a missing or unknown `mediaTypes` with 400 and "mediaTypes must be all, videos, or photos". Only a page left open from before the update could send one, so the WebUI has nothing for it.
 - `sourceUpdated` replaces `sourceRenamed`. It carries the source and is published when either value changed. A change to the media types also writes a `last.log` line with the source's id and the new value, and no name or path.
 - `GET /api/sources` and each source in the library stats give `mediaTypes`.
 - The admin section's Sources card:
   - Edit Source has a Media Type select under the name, with the Filter tab's labels: "All (Videos and Photos)", "Videos only", and "Photos only". Its Save sends both values.
   - Adding a folder has the same select beside the path and Add Source. It starts on All (Videos and Photos), and goes back to it once the source is added, so a new source never adds files of a type it doesn't take.
+  - The path, the select, and Add Source share a line where they fit. On a narrower card, as most are, the path has its own line above the select and Add Source, and the select fills the rest of their line, which takes about 52 px from the source list.
   - A source's row ends its statistics with "Videos only" or "Photos only" when it takes only one type.
 - When Edit Source's Save would make the source stop taking a type it has items of, by the row's counts, it asks first:
   - It asks "Remove {n} photos from the library? Their tags, favorites, ratings, and play history will be lost. Their files stay on disk.", or the same for videos, with a red Remove. For one item, it says "Remove 1 photo from the library? Its tags, favorites, rating, and play history will be lost. Its file stays on disk."
   - Cancel goes back to Edit Source with its changes kept, and saves nothing.
   - Any other change saves without asking.
+- A save in Edit Source pops up "Source saved.", or "Source saved. Refreshing the library…" when the media types changed. A failed one says "Saving the source failed: {reason}".
 - `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change.
 
 #### Traps
@@ -183,7 +186,11 @@ Last milestone completed: M12x
 - A missing item is also kept while a new file that could be it is unmatched, so files a source doesn't take must be left out of the new files and the files that appeared since (`FindNewFiles` gives both), not just out of what is added.
 - Items have their type in `media_type` (0 for a video, 1 for a photo), as `FoundFile.MediaType` does.
 - A run reads the sources at its start. `RestartForSourceChange` in `RefreshPipelineService.cs`, with `startWhenIdle` on, does what adding a source does.
-- The sources are read in four places that need the new column: `ReadRefreshSources`, `ReadSources`, and `BuildSourceStats` in `LibraryCatalogSession.cs`, and `ReadSourceRows` in `LibraryCatalogStore.cs`.
+- A listed item its source doesn't take must still hold back a new file that could be it. Otherwise, a file that moves while the sources are listed, and is seen in both places, is added as new and the item's data is lost.
+- The sources are read in three places that need the new column: `ReadRefreshSources`, `ReadSources`, and `BuildSourceStats` in `LibraryCatalogSession.cs`.
+- `ReadSourceRows` in `LibraryCatalogStore.cs` must not read it. Only tests call `LibraryCatalogStore.Read`, which uses it, and the upgrade tests read catalogs with it before their upgrade.
+- The server doesn't copy the library before it upgrades it. `OpenLibraryCatalog` in `ServerHostComposition.cs` upgrades it in place, in one transaction, and only then takes the startup backup.
+- `CatalogSeed` inserts each source by column position, so its insert needs a value for the new column from the new schema version on.
 - `ReadUploadSources` in `LibraryCatalogStore.cs` reads an uploaded library before its upgrade, when it may not have the column, so it must not read it.
 - Tests call `InsertSource` about 38 times, so a default of `all` there keeps them as they are.
 - A refresh deletes each item in a write of its own, so removing thousands at once takes longer than removing a source (inferred).
@@ -201,6 +208,17 @@ Last milestone completed: M12x
 - A row says when its source takes only one type, in WebUI admin tests.
 - The Sources card and Edit Source look right, and setting a movies folder to Videos only takes its posters out of the library and leaves them on disk, in the user's spot check.
 - `pwsh ./tools/scripts/check-milestones.ps1`, `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln`, and `npm run verify` pass.
+
+#### Evidence
+
+- `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln` (1,039 Core and 35 ServerApp tests), `npm run verify` (3,256 tests), and `check-milestones.ps1` pass. SystemChecks wasn't run, since it uses nothing this changes in Core.
+- `LibraryCatalogMigrationTests` covers the upgrade and the import from each older version, the import reading the file's sources before its upgrade, and a restore of a version 12 backup through the server. `CatalogSeedTests` covers a new catalog.
+- `RefreshPipelineServiceMediaTypesTests.cs` covers adding and removing with each type left out, the matches of missing photos, and a source with only photos. It also covers files a source doesn't take that could be a missing item, in either listing, and a listed item whose file then moves, with its new place listed before or after the move.
+- In `RefreshPipelineServiceMovedFilesTests.cs`, the tests of a source that may be offline have a Videos only source with a photo, off, with its folder missing, and listing no media files, and the last two again by the second listing. The second-listing test now takes the files away, where it returned an empty list while they were still there. The test of a refresh stopped while it matches has such a source too.
+- `SourceRouteTests` covers saving, the one event, the refresh it starts or restarts, the log line, the rename and the save that changes nothing, the refusals on both routes, and adding with a media type. It also covers switching back to All during a refresh, which stops that refresh before it removes a photo, whose item keeps its id and its favorite.
+- `screens/admin.test.ts` and `adminModel.test.ts` cover the add row, Edit Source, its question, and the rows.
+- The code was broken in 29 ways, one at a time, 19 on the server and 10 in the WebUI, and a test failed each time. Without the cancel check in the loop that removes the items their source doesn't take, only the test of switching back to All failed, of the 64 source stage and source route tests run: the photo came back as another item, no longer a favorite. The others include the checks for a source that is off, missing, or lists no media files in either listing, the types a source takes, matching before removing, and removing an item only while its file is there. Seven of the server's were repeated after the tests of an offline source changed, and a test failed each time.
+- `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change. It has a changelog bullet of its own, after the one on managing sources, since it can remove items and their data.
 
 #### Not included
 
@@ -836,7 +854,7 @@ Last milestone completed: M12x
 
 #### Traps
 
-- The source stage lists the sources a second time before it removes anything (`ListSources` in `RefreshPipelineService.cs`). Both listings' walks are timed, each entry says which listing it's from, and a slow walk in either logs the warning.
+- The source stage lists the sources a second time before it removes missing files' items (`ListSources` in `RefreshPipelineService.cs`). Both listings' walks are timed, each entry says which listing it's from, and a slow walk in either logs the warning.
 - Refresh writes to `last.log` only its warning for a source whose folder lists no media files and an error line with the exception of a run that fails; its progress, and how a run ended, reach the log otherwise only as `status=` lines relayed by connected WebUI clients, once per client, and not at all when none is connected.
 - On a 49,100-item library, a refresh run takes 3.5–6.5 min, the largest source's walk 8.5–15 s, and the file checks 3.4–4.6 min (measured).
 - Kestrel answers `408` only when a request's headers don't finish within 30 s (`RequestHeadersTimeout`) or its body arrives slower than 240 bytes a second after a 5 s grace (`MinRequestBodyDataRate`), in ASP.NET Core 10.0.12's source.

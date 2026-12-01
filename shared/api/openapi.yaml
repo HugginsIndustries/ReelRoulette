@@ -1232,15 +1232,16 @@ paths:
       summary: Add a folder on the server as a source and refresh the library
       description: |
         An admin action. Checks the folder as `POST /api/sources/check-path` does, then adds it, enabled, named after
-        the folder, publishes `sourceAdded`, and starts a refresh, which brings in its files; a refresh that runs is
-        canceled and starts again once it has stopped. A new source joins only the profiles that follow all sources.
+        the folder, with its media types, publishes `sourceAdded`, and starts a refresh, which brings in the files the
+        source takes; a refresh that runs is canceled and starts again once it has stopped. A new source joins only the
+        profiles that follow all sources.
       operationId: postSourceAdd
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SourcePathRequest"
+              $ref: "#/components/schemas/AddSourceRequest"
       responses:
         "200":
           description: The new source
@@ -1249,7 +1250,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/SourceResponse"
         "400":
-          description: The folder can't be added, and `error` says why, as the path check words it
+          description: |
+            The folder can't be added, and `error` says why, as the path check words it, or `mediaTypes` is missing or
+            unknown
           content:
             application/json:
               schema:
@@ -1265,13 +1268,15 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/sources/{sourceId}/rename:
+  /api/sources/{sourceId}/update:
     post:
-      summary: Rename a source
+      summary: Set a source's name and media types
       description: |
-        An admin action. Publishes `sourceRenamed` when the name changed. An empty name clears the stored one, so the
-        source shows its folder's name.
-      operationId: postSourceRename
+        An admin action. Saves both in one write and publishes `sourceUpdated` when either changed. An empty name clears
+        the stored one, so the source shows its folder's name. A change to the media types starts a refresh, which
+        removes the source's items of a type it no longer takes, leaving their files on disk, and adds its files of a
+        type it now takes; a refresh that runs is canceled and starts again once it has stopped.
+      operationId: postSourceUpdate
       parameters:
         - name: sourceId
           in: path
@@ -1283,7 +1288,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RenameSourceRequest"
+              $ref: "#/components/schemas/UpdateSourceRequest"
       responses:
         "200":
           description: The source as it is now
@@ -1291,6 +1296,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SourceResponse"
+        "400":
+          description: "`mediaTypes` is missing or unknown"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Unauthorized when auth is required and request is not paired
           content:
@@ -3740,12 +3751,20 @@ components:
             - type: "null"
           description: The values of a settings or randomization preset, as they were posted. Null for a filter preset.
 
+    SourceMediaTypes:
+      type: string
+      enum: [all, videos, photos]
+      description: >
+        Which media files a source takes into the library: videos and photos, or only one of them. A file's type goes
+        by its extension, so a GIF is a photo.
+
     SourceResponse:
       type: object
       required:
         - id
         - rootPath
         - isEnabled
+        - mediaTypes
       properties:
         id:
           type: string
@@ -3756,6 +3775,8 @@ components:
           nullable: true
         isEnabled:
           type: boolean
+        mediaTypes:
+          $ref: "#/components/schemas/SourceMediaTypes"
 
     UpdateSourceEnabledRequest:
       type: object
@@ -3764,6 +3785,18 @@ components:
       properties:
         isEnabled:
           type: boolean
+
+    AddSourceRequest:
+      type: object
+      required:
+        - rootPath
+        - mediaTypes
+      properties:
+        rootPath:
+          type: string
+          description: A folder on the server machine, as the user typed it.
+        mediaTypes:
+          $ref: "#/components/schemas/SourceMediaTypes"
 
     SourcePathRequest:
       type: object
@@ -3869,13 +3902,18 @@ components:
           nullable: true
           description: Why the folder can't be added, as a sentence for the user; absent or null when it can.
 
-    RenameSourceRequest:
+    UpdateSourceRequest:
       type: object
+      required:
+        - displayName
+        - mediaTypes
       properties:
         displayName:
           type: string
           nullable: true
-          description: The new name; empty clears it, so the source shows its folder's name.
+          description: The source's name; empty clears it, so the source shows its folder's name.
+        mediaTypes:
+          $ref: "#/components/schemas/SourceMediaTypes"
 
     LibraryIdsQueryRequest:
       type: object
@@ -4569,7 +4607,7 @@ components:
             - $ref: "#/components/schemas/RandomCycleChangedPayload"
             - $ref: "#/components/schemas/SourceStateChangedPayload"
             - $ref: "#/components/schemas/SourceAddedPayload"
-            - $ref: "#/components/schemas/SourceRenamedPayload"
+            - $ref: "#/components/schemas/SourceUpdatedPayload"
             - $ref: "#/components/schemas/SourceRemovedPayload"
             - $ref: "#/components/schemas/RefreshStatusChangedPayload"
             - $ref: "#/components/schemas/StreamOpenedPayload"
@@ -5713,6 +5751,7 @@ components:
         - rootPath
         - displayName
         - isEnabled
+        - mediaTypes
         - totalVideos
         - totalPhotos
         - totalMedia
@@ -5730,6 +5769,8 @@ components:
           nullable: true
         isEnabled:
           type: boolean
+        mediaTypes:
+          $ref: "#/components/schemas/SourceMediaTypes"
         totalVideos:
           type: integer
           format: int32
@@ -6051,7 +6092,7 @@ components:
       description: >
         The source stage lists every enabled source's folder, fingerprints the new files that could be missing
         files moved or renamed, within a source or between sources, and only then saves what changed. It lists
-        the sources again before it removes anything. Its percent follows the sources it lists, then starts
+        the sources again before it removes missing files. Its percent follows the sources it lists, then starts
         again at 0 for the new files it fingerprints and for the sources it lists again.
       required: [percent, isComplete, source, sourceCount, newFilesFingerprinted, newFilesToFingerprint, added, removed, renamed, moved, unmatched]
       properties:
@@ -6088,6 +6129,9 @@ components:
         removed:
           type: integer
           format: int32
+          description: >
+            Items removed because their file is gone, or because their source doesn't take their type, whose files stay
+            on disk.
         renamed:
           type: integer
           format: int32
@@ -6338,9 +6382,9 @@ components:
         source:
           $ref: "#/components/schemas/SourceResponse"
 
-    SourceRenamedPayload:
+    SourceUpdatedPayload:
       type: object
-      description: A source was renamed.
+      description: A source's name, its media types, or both changed.
       required:
         - source
       properties:

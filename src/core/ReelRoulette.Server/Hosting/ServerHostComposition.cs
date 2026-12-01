@@ -223,7 +223,7 @@ public static class ServerHostComposition
 
         app.MapPost("/api/sources/add", AddSource);
 
-        app.MapPost("/api/sources/{sourceId}/rename", RenameSource);
+        app.MapPost("/api/sources/{sourceId}/update", UpdateSource);
 
         app.MapPost("/api/sources/{sourceId}/enabled", SetSourceEnabled);
 
@@ -1224,7 +1224,7 @@ public static class ServerHostComposition
     /// <summary>Adds a folder on the server as a source and starts a refresh, for an admin caller.</summary>
     internal static IResult AddSource(
         HttpContext context,
-        SourcePathRequest? request,
+        AddSourceRequest? request,
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
@@ -1232,22 +1232,22 @@ public static class ServerHostComposition
         LibrarySourceService sources)
     {
         return RefuseSourceManagement(context, "Source add", options, sessions, settings, logs)
-            ?? SourceWritten(sources.Add(request?.RootPath));
+            ?? SourceWritten(sources.Add(request?.RootPath, request?.MediaTypes));
     }
 
-    /// <summary>Renames a source, for an admin caller.</summary>
-    internal static IResult RenameSource(
+    /// <summary>Sets a source's name and media types, for an admin caller.</summary>
+    internal static IResult UpdateSource(
         HttpContext context,
         string sourceId,
-        RenameSourceRequest? request,
+        UpdateSourceRequest? request,
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
         ServerLogService logs,
         LibrarySourceService sources)
     {
-        return RefuseSourceManagement(context, "Source rename", options, sessions, settings, logs)
-            ?? SourceWritten(sources.Rename(sourceId, request?.DisplayName));
+        return RefuseSourceManagement(context, "Source update", options, sessions, settings, logs)
+            ?? SourceWritten(sources.Update(sourceId, request?.DisplayName, request?.MediaTypes));
     }
 
     /// <summary>Enables or disables a source, for an admin caller.</summary>

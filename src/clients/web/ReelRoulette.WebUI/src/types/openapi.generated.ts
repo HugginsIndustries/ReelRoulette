@@ -657,8 +657,9 @@ export interface paths {
         /**
          * Add a folder on the server as a source and refresh the library
          * @description An admin action. Checks the folder as `POST /api/sources/check-path` does, then adds it, enabled, named after
-         *     the folder, publishes `sourceAdded`, and starts a refresh, which brings in its files; a refresh that runs is
-         *     canceled and starts again once it has stopped. A new source joins only the profiles that follow all sources.
+         *     the folder, with its media types, publishes `sourceAdded`, and starts a refresh, which brings in the files the
+         *     source takes; a refresh that runs is canceled and starts again once it has stopped. A new source joins only the
+         *     profiles that follow all sources.
          */
         post: operations["postSourceAdd"];
         delete?: never;
@@ -667,7 +668,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sources/{sourceId}/rename": {
+    "/api/sources/{sourceId}/update": {
         parameters: {
             query?: never;
             header?: never;
@@ -677,11 +678,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Rename a source
-         * @description An admin action. Publishes `sourceRenamed` when the name changed. An empty name clears the stored one, so the
-         *     source shows its folder's name.
+         * Set a source's name and media types
+         * @description An admin action. Saves both in one write and publishes `sourceUpdated` when either changed. An empty name clears
+         *     the stored one, so the source shows its folder's name. A change to the media types starts a refresh, which
+         *     removes the source's items of a type it no longer takes, leaving their files on disk, and adds its files of a
+         *     type it now takes; a refresh that runs is canceled and starts again once it has stopped.
          */
-        post: operations["postSourceRename"];
+        post: operations["postSourceUpdate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1990,14 +1993,25 @@ export interface components {
             /** @description The values of a settings or randomization preset, as they were posted. Null for a filter preset. */
             values?: components["schemas"]["ProfileValues"] | null;
         };
+        /**
+         * @description Which media files a source takes into the library: videos and photos, or only one of them. A file's type goes by its extension, so a GIF is a photo.
+         * @enum {string}
+         */
+        SourceMediaTypes: "all" | "videos" | "photos";
         SourceResponse: {
             id: string;
             rootPath: string;
             displayName?: string | null;
             isEnabled: boolean;
+            mediaTypes: components["schemas"]["SourceMediaTypes"];
         };
         UpdateSourceEnabledRequest: {
             isEnabled: boolean;
+        };
+        AddSourceRequest: {
+            /** @description A folder on the server machine, as the user typed it. */
+            rootPath: string;
+            mediaTypes: components["schemas"]["SourceMediaTypes"];
         };
         SourcePathRequest: {
             /** @description A folder on the server machine, as the user typed it. */
@@ -2053,9 +2067,10 @@ export interface components {
             /** @description Why the folder can't be added, as a sentence for the user; absent or null when it can. */
             message?: string | null;
         };
-        RenameSourceRequest: {
-            /** @description The new name; empty clears it, so the source shows its folder's name. */
-            displayName?: string | null;
+        UpdateSourceRequest: {
+            /** @description The source's name; empty clears it, so the source shows its folder's name. */
+            displayName: string | null;
+            mediaTypes: components["schemas"]["SourceMediaTypes"];
         };
         LibraryIdsQueryRequest: {
             /** @description As in `LibraryQueryRequest`. */
@@ -2482,7 +2497,7 @@ export interface components {
             eventType: string;
             /** Format: date-time */
             timestamp: string;
-            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceRenamedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
+            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
         };
         ItemStateChangedPayload: {
             itemId: string;
@@ -3043,6 +3058,7 @@ export interface components {
             rootPath: string;
             displayName: string | null;
             isEnabled: boolean;
+            mediaTypes: components["schemas"]["SourceMediaTypes"];
             /** Format: int32 */
             totalVideos: number;
             /** Format: int32 */
@@ -3198,7 +3214,7 @@ export interface components {
             loudnessScan: components["schemas"]["RefreshMediaScanStage"];
             thumbnailGeneration: components["schemas"]["RefreshThumbnailStage"];
         };
-        /** @description The source stage lists every enabled source's folder, fingerprints the new files that could be missing files moved or renamed, within a source or between sources, and only then saves what changed. It lists the sources again before it removes anything. Its percent follows the sources it lists, then starts again at 0 for the new files it fingerprints and for the sources it lists again. */
+        /** @description The source stage lists every enabled source's folder, fingerprints the new files that could be missing files moved or renamed, within a source or between sources, and only then saves what changed. It lists the sources again before it removes missing files. Its percent follows the sources it lists, then starts again at 0 for the new files it fingerprints and for the sources it lists again. */
         RefreshSourceStage: {
             /** Format: int32 */
             percent: number;
@@ -3225,7 +3241,10 @@ export interface components {
             newFilesToFingerprint: number;
             /** Format: int32 */
             added: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Items removed because their file is gone, or because their source doesn't take their type, whose files stay on disk.
+             */
             removed: number;
             /** Format: int32 */
             renamed: number;
@@ -3372,8 +3391,8 @@ export interface components {
         SourceAddedPayload: {
             source: components["schemas"]["SourceResponse"];
         };
-        /** @description A source was renamed. */
-        SourceRenamedPayload: {
+        /** @description A source's name, its media types, or both changed. */
+        SourceUpdatedPayload: {
             source: components["schemas"]["SourceResponse"];
         };
         /** @description A source was removed with its items, which `itemsRemoved` or a `resyncRequired` names. */
@@ -5019,7 +5038,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SourcePathRequest"];
+                "application/json": components["schemas"]["AddSourceRequest"];
             };
         };
         responses: {
@@ -5032,7 +5051,10 @@ export interface operations {
                     "application/json": components["schemas"]["SourceResponse"];
                 };
             };
-            /** @description The folder can't be added, and `error` says why, as the path check words it */
+            /**
+             * @description The folder can't be added, and `error` says why, as the path check words it, or `mediaTypes` is missing or
+             *     unknown
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5054,7 +5076,7 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
-    postSourceRename: {
+    postSourceUpdate: {
         parameters: {
             query?: never;
             header?: never;
@@ -5065,7 +5087,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameSourceRequest"];
+                "application/json": components["schemas"]["UpdateSourceRequest"];
             };
         };
         responses: {
@@ -5076,6 +5098,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceResponse"];
+                };
+            };
+            /** @description `mediaTypes` is missing or unknown */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unauthorized when auth is required and request is not paired */

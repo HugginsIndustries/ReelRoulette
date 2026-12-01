@@ -108,14 +108,15 @@ public static class ApiContractMapper
         };
     }
 
-    public static SourceResponse MapSource(string id, string rootPath, string? displayName, bool isEnabled)
+    public static SourceResponse MapSource(LibraryCatalogSource source)
     {
         return new SourceResponse
         {
-            Id = id,
-            RootPath = rootPath,
-            DisplayName = LibrarySourcePath.ResolveDisplayName(displayName, rootPath),
-            IsEnabled = isEnabled
+            Id = source.Id,
+            RootPath = source.RootPath,
+            DisplayName = LibrarySourcePath.ResolveDisplayName(source.DisplayName, source.RootPath),
+            IsEnabled = source.IsEnabled,
+            MediaTypes = source.MediaTypes
         };
     }
 }

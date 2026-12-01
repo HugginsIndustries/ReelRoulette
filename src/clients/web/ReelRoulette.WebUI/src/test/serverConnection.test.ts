@@ -180,7 +180,7 @@ describe("createServerConnection", () => {
     connection.on("bulkItemRatingChanged", (payload) => received.push(["bulkItemRatingChanged", payload]));
     connection.on("itemsRemoved", (payload) => received.push(["itemsRemoved", payload]));
     connection.on("sourceAdded", (payload) => received.push(["sourceAdded", payload]));
-    connection.on("sourceRenamed", (payload) => received.push(["sourceRenamed", payload]));
+    connection.on("sourceUpdated", (payload) => received.push(["sourceUpdated", payload]));
     connection.on("sourceRemoved", (payload) => received.push(["sourceRemoved", payload]));
     connection.start();
     await settle();
@@ -202,7 +202,7 @@ describe("createServerConnection", () => {
     const added = { source: { id: "source-2", rootPath: "/media/new", displayName: "new", isEnabled: true } };
     const renamed = { source: { id: "source-2", rootPath: "/media/new", displayName: "New", isEnabled: true } };
     stream.emit("sourceAdded", 11, added);
-    stream.emit("sourceRenamed", 12, renamed);
+    stream.emit("sourceUpdated", 12, renamed);
     stream.emit("sourceRemoved", 13, { sourceId: "source-2" });
 
     expect(received).toEqual([
@@ -216,7 +216,7 @@ describe("createServerConnection", () => {
       ["bulkItemRatingChanged", bulkRating],
       ["itemsRemoved", { itemIds: ["d"] }],
       ["sourceAdded", added],
-      ["sourceRenamed", renamed],
+      ["sourceUpdated", renamed],
       ["sourceRemoved", { sourceId: "source-2" }]
     ]);
   });

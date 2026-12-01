@@ -176,7 +176,7 @@ Control-plane endpoints under `/control/*` provide:
   - A `fingerprintScan` stage (server-side full-file SHA-256 for items that need hashing) runs before duration/loudness/thumbnail work; fingerprint parallelism is configurable via core refresh settings.
   - The loudness stage scans one video at a time and scans a video with audio again when it was scanned under an older loudness analysis version.
   - Each stage after the source stage writes the columns it owns as each file finishes.
-  - The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item.
+  - The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item and each listed one of a type its source doesn't take.
   - A catalog backup for that refresh is taken after the refresh finishes and still follows the backup gap. A shorter backup gap applies on the next catalog save.
 - Thumbnail generation is pipeline-owned and retrieval is API-served.
   - Revision, width, and height are stored on the item, and the stage writes those columns as the item finishes.

@@ -11,7 +11,7 @@ using Xunit;
 namespace ReelRoulette.Core.Tests;
 
 /// <summary>
-/// The source routes: listing, the typed folder check, add, rename, enable and disable, and remove, each an admin
+/// The source routes: listing, the typed folder check, add, update, enable and disable, and remove, each an admin
 /// action with its event, checked against shared/api/openapi.yaml.
 /// </summary>
 public sealed class SourceRouteTests : IDisposable
@@ -131,7 +131,7 @@ public sealed class SourceRouteTests : IDisposable
     }
 
     [Fact]
-    public void Add_AddsTheFolderEnabledAndNamedAfterIt_PublishesSourceAdded_AndInsertsNoFilesItself()
+    public void Add_AddsTheFolderEnabledNamedAfterItAndWithItsMediaTypes_PublishesSourceAdded_AndInsertsNoFilesItself()
     {
         var photos = Folder("Photos", create: true);
         File.WriteAllText(Path.Combine(photos, "beach.mp4"), "x");
@@ -140,12 +140,16 @@ public sealed class SourceRouteTests : IDisposable
         var (sources, refresh, _, host) = Create();
         refresh.CancelRunsForShutdown();
 
-        var result = AddSource(sources, photos + Path.DirectorySeparatorChar);
+        var result = AddSource(sources, photos + Path.DirectorySeparatorChar, mediaTypes: SourceMediaTypes.Photos);
 
         var added = Assert.IsType<SourceResponse>(Value(result));
-        Assert.Equal((photos, "Photos", true), (added.RootPath, added.DisplayName, added.IsEnabled));
+        Assert.Equal((photos, "Photos", true, "photos"), (added.RootPath, added.DisplayName, added.IsEnabled, added.MediaTypes));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(added), "SourceResponse");
-        Assert.Equal(added.Id, Assert.Single(sources.GetSources()).Id);
+        OpenApiSpec.AssertMatchesSchema(
+            OpenApiSpec.SerializeAsServer(new AddSourceRequest { RootPath = photos, MediaTypes = SourceMediaTypes.Photos }),
+            "AddSourceRequest");
+        var listed = Assert.Single(sources.GetSources());
+        Assert.Equal((added.Id, "photos"), (listed.Id, listed.MediaTypes));
         Assert.Empty(LibraryCatalogStore.Read(host.Session.DatabasePath).Items);
         Assert.Null(refresh.GetStatus().RunId);
 
@@ -206,37 +210,143 @@ public sealed class SourceRouteTests : IDisposable
     }
 
     [Fact]
-    public void Rename_RenamesTheSource_AndAnEmptyNameShowsTheFolderName()
+    public void Update_OfTheName_RenamesTheSourceWithoutARefresh_AndAnEmptyNameShowsTheFolderName()
     {
         var videos = Folder("Videos", create: true);
         CatalogSeed.Write(_dataDir, sources: [new SeedSource("src-1", videos, "Clips")]);
-        var (sources, _, _, host) = Create();
+        var (sources, refresh, _, host) = Create();
 
-        var renamed = Assert.IsType<SourceResponse>(Value(RenameSource(sources, "src-1", "  Holiday  ")));
+        var renamed = Assert.IsType<SourceResponse>(Value(UpdateSource(sources, "src-1", "  Holiday  ")));
 
         Assert.Equal(("src-1", "Holiday"), (renamed.Id, renamed.DisplayName));
         Assert.Equal("Holiday", Assert.Single(sources.GetSources()).DisplayName);
         var envelope = Assert.Single(_state.GetReplayAfter(0).Events);
-        Assert.Equal("sourceRenamed", envelope.EventType);
-        var payload = Assert.IsType<SourceRenamedPayload>(envelope.Payload);
+        Assert.Equal("sourceUpdated", envelope.EventType);
+        var payload = Assert.IsType<SourceUpdatedPayload>(envelope.Payload);
         Assert.Equal(("src-1", "Holiday"), (payload.Source.Id, payload.Source.DisplayName));
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "SourceRenamedPayload");
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new RenameSourceRequest { DisplayName = "Holiday" }), "RenameSourceRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "SourceUpdatedPayload");
+        OpenApiSpec.AssertMatchesSchema(
+            OpenApiSpec.SerializeAsServer(new UpdateSourceRequest { DisplayName = "Holiday", MediaTypes = SourceMediaTypes.All }),
+            "UpdateSourceRequest");
 
-        // The name it already has neither writes nor publishes.
+        // The values it already has neither write nor publish.
         var revision = _state.GetCurrentRevision();
         var catalogRevision = host.Session.Revision;
-        Assert.Equal("Holiday", Assert.IsType<SourceResponse>(Value(RenameSource(sources, "src-1", "Holiday"))).DisplayName);
+        Assert.Equal("Holiday", Assert.IsType<SourceResponse>(Value(UpdateSource(sources, "src-1", "Holiday"))).DisplayName);
         Assert.Equal(catalogRevision, host.Session.Revision);
         Assert.Empty(_state.GetReplayAfter(revision).Events);
 
-        Assert.Equal("Videos", Assert.IsType<SourceResponse>(Value(RenameSource(sources, "src-1", " "))).DisplayName);
+        Assert.Equal("Videos", Assert.IsType<SourceResponse>(Value(UpdateSource(sources, "src-1", " "))).DisplayName);
         Assert.Equal("Videos", Assert.Single(sources.GetSources()).DisplayName);
-        Assert.Equal("sourceRenamed", Assert.Single(_state.GetReplayAfter(revision).Events).EventType);
+        Assert.Equal("sourceUpdated", Assert.Single(_state.GetReplayAfter(revision).Events).EventType);
+        Assert.Null(refresh.GetStatus().RunId);
 
-        var missing = RenameSource(sources, "missing", "Other");
+        var missing = UpdateSource(sources, "missing", "Other");
         Assert.Equal(StatusCodes.Status404NotFound, Status(missing));
         Assert.Equal("That source is no longer in the library.", Error(missing));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Update_OfTheMediaTypes_PublishesOneEvent_AndStartsARefreshThatFollowsThem_CancelingOneThatRuns(bool refreshRuns)
+    {
+        var movies = Folder("Movies", create: true);
+        var (movie, poster) = (Path.Combine(movies, "movie.mp4"), Path.Combine(movies, "poster.jpg"));
+        File.WriteAllText(movie, "x");
+        File.WriteAllText(poster, "x");
+        // The unhashed movie gives the fingerprint stage a write to hold, after the source stage.
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("src-1", movies, "Movies")],
+            items:
+            [
+                new SeedItem("movie", movie) { SourceId = "src-1", RelativePath = "movie.mp4", FingerprintStatus = 0 },
+                new SeedItem("poster", poster) { SourceId = "src-1", RelativePath = "poster.jpg", MediaType = 1 }
+            ]);
+        var (sources, refresh, _, host) = Create();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? canceled = null;
+        if (refreshRuns)
+        {
+            refresh.HoldNextFingerprintWrite(hold.Task);
+            canceled = refresh.TryStartManual().RunId;
+            await refresh.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+
+        var revision = _state.GetCurrentRevision();
+        var updated = Assert.IsType<SourceResponse>(Value(UpdateSource(sources, "src-1", "Films", SourceMediaTypes.Videos)));
+        hold.TrySetResult();
+
+        Assert.Equal(("Films", "videos"), (updated.DisplayName, updated.MediaTypes));
+        var status = await WaitForRefreshAsync(refresh);
+        Assert.NotEqual(canceled, status.RunId);
+        Assert.Equal((false, 1), (status.Failed, status.Stages.SourceRefresh.Removed));
+        Assert.Equal(["movie"], LibraryCatalogStore.Read(host.Session.DatabasePath).Items.Select(item => item.Id));
+        Assert.True(File.Exists(poster));
+        var listed = Assert.Single(sources.GetSources());
+        Assert.Equal(("Films", "videos"), (listed.DisplayName, listed.MediaTypes));
+        var stats = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir).GetLibraryStats();
+        Assert.Equal("videos", Assert.Single(stats.Sources).MediaTypes);
+        var envelope = Assert.Single(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "sourceUpdated");
+        var source = Assert.IsType<SourceUpdatedPayload>(envelope.Payload).Source;
+        Assert.Equal(("Films", "videos"), (source.DisplayName, source.MediaTypes));
+        Assert.Contains(LogLines(), line => line.EndsWith("Source media types changed id=src-1 mediaTypes=videos.", StringComparison.Ordinal));
+        Assert.Equal(
+            refreshRuns,
+            LogLines().Any(line => line.EndsWith($"run={canceled} canceled: a source's media types changed. A new run starts once it stops.", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Update_BackToAllDuringARefresh_StopsItBeforeItRemovesWhatTheSourceTakesAgain()
+    {
+        var movies = Folder("Movies", create: true);
+        var poster = Path.Combine(movies, "poster.jpg");
+        File.WriteAllText(poster, "x");
+        File.WriteAllText(Path.Combine(movies, "new.mp4"), "a new movie");
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("src-1", movies, "Movies", MediaTypes: SourceMediaTypes.Videos)],
+            items: [new SeedItem("poster", poster) { SourceId = "src-1", RelativePath = "poster.jpg", MediaType = 1, IsFavorite = true }]);
+        var (sources, refresh, _, host) = Create();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        refresh.HoldNextDiscoveredInsert(hold.Task);
+        var first = refresh.TryStartManual();
+        // It holds at its only insert, so it next checks for a cancel just before it removes the poster's item.
+        await refresh.DiscoveredInsertEntered.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(StatusCodes.Status200OK, Status(UpdateSource(sources, "src-1", "Movies", SourceMediaTypes.All)));
+        hold.TrySetResult();
+
+        Assert.NotEqual(first.RunId, (await WaitForRefreshAsync(refresh)).RunId);
+        // Had the old run removed it, the new one would have added its file as another item.
+        var kept = Assert.Single(LibraryCatalogStore.Read(host.Session.DatabasePath).Items, item => item.FullPath == poster);
+        Assert.Equal(("poster", true), (kept.Id, kept.IsFavorite));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Videos")]
+    [InlineData("music")]
+    public void AddAndUpdate_RefuseMissingOrUnknownMediaTypes_AndChangeNothing(string? mediaTypes)
+    {
+        CatalogSeed.Write(_dataDir, sources: [new SeedSource("src-1", Folder("Videos"), "Videos")]);
+        var sources = Create().Sources;
+
+        IResult[] refusals =
+        [
+            AddSource(sources, Folder("Photos", create: true), mediaTypes: mediaTypes),
+            UpdateSource(sources, "src-1", "Other", mediaTypes)
+        ];
+        foreach (var refused in refusals)
+        {
+            Assert.Equal(StatusCodes.Status400BadRequest, Status(refused));
+            Assert.Equal("mediaTypes must be all, videos, or photos", Error(refused));
+        }
+
+        var source = Assert.Single(sources.GetSources());
+        Assert.Equal(("Videos", "all"), (source.DisplayName, source.MediaTypes));
+        Assert.Empty(_state.GetReplayAfter(0).Events);
     }
 
     [Fact]
@@ -403,13 +513,13 @@ public sealed class SourceRouteTests : IDisposable
         refresh.CancelRunsForShutdown();
 
         var id = Assert.IsType<SourceResponse>(Value(AddSource(sources, photos))).Id;
-        RenameSource(sources, id, "Beach");
+        UpdateSource(sources, id, "Beach");
         SetEnabled(sources, id, false);
         SetEnabled(sources, id, true);
         RemoveSource(sources, id);
 
         Assert.Equal(
-            ["sourceAdded", "sourceRenamed", "sourceStateChanged", "sourceStateChanged", "sourceRemoved"],
+            ["sourceAdded", "sourceUpdated", "sourceStateChanged", "sourceStateChanged", "sourceRemoved"],
             _state.GetReplayAfter(0).Events.Select(envelope => envelope.EventType));
     }
 
@@ -426,7 +536,7 @@ public sealed class SourceRouteTests : IDisposable
         {
             ("Source path check", CheckPath(sources, photos, Lan())),
             ("Source add", AddSource(sources, photos, Lan())),
-            ("Source rename", RenameSource(sources, "src-1", "Other", Lan())),
+            ("Source update", UpdateSource(sources, "src-1", "Other", context: Lan())),
             ("Source enable", SetEnabled(sources, "src-1", false, Lan())),
             ("Source remove", RemoveSource(sources, "src-1", Lan()))
         };
@@ -446,7 +556,7 @@ public sealed class SourceRouteTests : IDisposable
 
         var withToken = Lan();
         withToken.Request.Headers.Authorization = $"Bearer {_settings.GetControlRuntimeSettings().AdminSharedToken}";
-        Assert.Equal("Other", Assert.IsType<SourceResponse>(Value(RenameSource(sources, "src-1", "Other", withToken))).DisplayName);
+        Assert.Equal("Other", Assert.IsType<SourceResponse>(Value(UpdateSource(sources, "src-1", "Other", context: withToken))).DisplayName);
 
         var withSession = Lan();
         var sessionId = _sessions.CreateSession(ServerSessionStore.ControlScope, DateTimeOffset.UtcNow, TimeSpan.FromHours(1));
@@ -491,11 +601,14 @@ public sealed class SourceRouteTests : IDisposable
     private IResult CheckPath(LibrarySourceService sources, string? path, HttpContext? context = null) =>
         ServerHostComposition.CheckSourcePath(context ?? Local(), new SourcePathRequest { RootPath = path }, _options, _sessions, _settings, Log(), sources);
 
-    private IResult AddSource(LibrarySourceService sources, string? path, HttpContext? context = null) =>
-        ServerHostComposition.AddSource(context ?? Local(), new SourcePathRequest { RootPath = path }, _options, _sessions, _settings, Log(), sources);
+    private IResult AddSource(LibrarySourceService sources, string? path, HttpContext? context = null, string? mediaTypes = SourceMediaTypes.All) =>
+        ServerHostComposition.AddSource(
+            context ?? Local(), new AddSourceRequest { RootPath = path, MediaTypes = mediaTypes }, _options, _sessions, _settings, Log(), sources);
 
-    private IResult RenameSource(LibrarySourceService sources, string id, string? name, HttpContext? context = null) =>
-        ServerHostComposition.RenameSource(context ?? Local(), id, new RenameSourceRequest { DisplayName = name }, _options, _sessions, _settings, Log(), sources);
+    private IResult UpdateSource(
+        LibrarySourceService sources, string id, string? name, string? mediaTypes = SourceMediaTypes.All, HttpContext? context = null) =>
+        ServerHostComposition.UpdateSource(
+            context ?? Local(), id, new UpdateSourceRequest { DisplayName = name, MediaTypes = mediaTypes }, _options, _sessions, _settings, Log(), sources);
 
     private IResult SetEnabled(LibrarySourceService sources, string id, bool isEnabled, HttpContext? context = null) =>
         ServerHostComposition.SetSourceEnabled(context ?? Local(), id, new UpdateSourceEnabledRequest { IsEnabled = isEnabled }, _options, _sessions, _settings, Log(), sources);

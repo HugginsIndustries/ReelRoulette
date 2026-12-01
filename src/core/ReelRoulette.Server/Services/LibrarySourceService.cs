@@ -6,13 +6,16 @@ namespace ReelRoulette.Server.Services;
 
 /// <summary>
 /// The library's sources, kept in the catalog and read from it on every call: lists them, checks a typed folder, and
-/// adds, renames, enables or disables, and removes one. Each change publishes its event within one lock, so events
-/// follow the order of the changes, and writes one <c>last.log</c> line. Adding or removing a source changes what a
-/// refresh walks, so it cancels a running refresh and starts a new one; adding starts one when none runs, which is the
-/// only way a new source's files enter the library.
+/// adds, updates, enables or disables, and removes one. Each change publishes its event within one lock, so events
+/// follow the order of the changes, and is written to <c>last.log</c>. Adding or removing a source, or changing its
+/// media types, changes what a refresh does, so it cancels a running refresh and starts a new one. Adding and changing
+/// the media types also start one when none runs, since only a refresh brings in a source's files, or removes the items
+/// it no longer takes.
 /// </summary>
 public sealed class LibrarySourceService
 {
+    private const string UnknownMediaTypes = "mediaTypes must be all, videos, or photos";
+
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerStateService _state;
     private readonly LibraryProfileService _profiles;
@@ -38,7 +41,7 @@ public sealed class LibrarySourceService
     public IReadOnlyList<SourceResponse> GetSources()
     {
         return LibrarySourcePath.OrderByName(_catalog.Session.ReadSources(), source => source.DisplayName, source => source.RootPath)
-            .Select(Map)
+            .Select(ApiContractMapper.MapSource)
             .ToList();
     }
 
@@ -54,11 +57,17 @@ public sealed class LibrarySourceService
     }
 
     /// <summary>
-    /// Adds a typed folder as a source, enabled and named after the folder, and starts a refresh that brings in its files,
-    /// canceling one that runs. Refused with <see cref="CheckPath"/>'s sentence for a folder that can't be added.
+    /// Adds a typed folder as a source, enabled and named after the folder, and starts a refresh that brings in the files
+    /// it takes, canceling one that runs. Refused for unknown media types, and with <see cref="CheckPath"/>'s sentence
+    /// for a folder that can't be added.
     /// </summary>
-    public SourceWriteResult Add(string? typedPath)
+    public SourceWriteResult Add(string? typedPath, string? mediaTypes)
     {
+        if (!SourceMediaTypes.IsKnown(mediaTypes))
+        {
+            return SourceWriteResult.Refused(UnknownMediaTypes);
+        }
+
         SourceResponse added;
         lock (_writeLock)
         {
@@ -68,11 +77,18 @@ public sealed class LibrarySourceService
                 return SourceWriteResult.Refused(problem);
             }
 
-            var id = Guid.NewGuid().ToString();
             var name = LibrarySourcePath.GetFolderDisplayName(folder);
-            _catalog.Session.InsertSource(id, folder, string.IsNullOrEmpty(name) ? null : name, isEnabled: true);
-            added = ApiContractMapper.MapSource(id, folder, name, isEnabled: true);
-            _serverLog.Append("info", $"Source added id={id} root={folder} name={added.DisplayName}.");
+            var source = new LibraryCatalogSource
+            {
+                Id = Guid.NewGuid().ToString(),
+                RootPath = folder,
+                DisplayName = string.IsNullOrEmpty(name) ? null : name,
+                IsEnabled = true,
+                MediaTypes = mediaTypes
+            };
+            _catalog.Session.InsertSource(source.Id, source.RootPath, source.DisplayName, source.IsEnabled, source.MediaTypes);
+            added = ApiContractMapper.MapSource(source);
+            _serverLog.Append("info", $"Source added id={source.Id} root={folder} name={added.DisplayName}.");
             _state.PublishExternal("sourceAdded", new SourceAddedPayload { Source = added });
         }
 
@@ -81,11 +97,20 @@ public sealed class LibrarySourceService
     }
 
     /// <summary>
-    /// Renames a source. An empty name clears the stored one, so the source shows its folder's name. A name another
-    /// source has isn't refused: the admin section's validation keeps it from being sent.
+    /// Sets a source's name and media types in one write, refused for unknown media types. An empty name clears the
+    /// stored one, so the source shows its folder's name. A name another source has isn't refused: the admin section's
+    /// validation keeps it from being sent. A change to the media types starts a refresh, canceling one that runs, and
+    /// setting the values it already has publishes nothing.
     /// </summary>
-    public SourceWriteResult Rename(string sourceId, string? displayName)
+    public SourceWriteResult Update(string sourceId, string? displayName, string? mediaTypes)
     {
+        if (!SourceMediaTypes.IsKnown(mediaTypes))
+        {
+            return SourceWriteResult.Refused(UnknownMediaTypes);
+        }
+
+        SourceResponse updated;
+        bool mediaTypesChanged;
         lock (_writeLock)
         {
             var stored = Find(sourceId);
@@ -94,18 +119,34 @@ public sealed class LibrarySourceService
                 return SourceWriteResult.NotFound();
             }
 
-            var name = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
-            var renamed = ApiContractMapper.MapSource(stored.Id, stored.RootPath, name, stored.IsEnabled);
-            if (string.Equals(name, stored.DisplayName, StringComparison.Ordinal))
+            var source = stored with { DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(), MediaTypes = mediaTypes };
+            updated = ApiContractMapper.MapSource(source);
+            if (source == stored)
             {
-                return SourceWriteResult.Done(renamed);
+                return SourceWriteResult.Done(updated);
             }
 
-            _catalog.Session.SetSourceDisplayName(stored.Id, name);
-            _serverLog.Append("info", $"Source renamed id={stored.Id} name={renamed.DisplayName}.");
-            _state.PublishExternal("sourceRenamed", new SourceRenamedPayload { Source = renamed });
-            return SourceWriteResult.Done(renamed);
+            _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes);
+            if (source.DisplayName != stored.DisplayName)
+            {
+                _serverLog.Append("info", $"Source renamed id={source.Id} name={updated.DisplayName}.");
+            }
+
+            mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
+            if (mediaTypesChanged)
+            {
+                _serverLog.Append("info", $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
+            }
+
+            _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
         }
+
+        if (mediaTypesChanged)
+        {
+            _refresh.RestartForSourceChange("a source's media types changed", startWhenIdle: true);
+        }
+
+        return SourceWriteResult.Done(updated);
     }
 
     /// <summary>Enables or disables a source. Setting the state it already has publishes nothing.</summary>
@@ -119,7 +160,7 @@ public sealed class LibrarySourceService
                 return SourceWriteResult.NotFound();
             }
 
-            var updated = ApiContractMapper.MapSource(stored.Id, stored.RootPath, stored.DisplayName, isEnabled);
+            var updated = ApiContractMapper.MapSource(stored with { IsEnabled = isEnabled });
             if (stored.IsEnabled == isEnabled)
             {
                 return SourceWriteResult.Done(updated);
@@ -192,12 +233,12 @@ public sealed class LibrarySourceService
 
         if (relations.FirstOrDefault(entry => entry.Relation == SourceRootRelation.Inside).Source is { } outer)
         {
-            return $"That folder is inside the source \"{Map(outer).DisplayName}\".";
+            return $"That folder is inside the source \"{ApiContractMapper.MapSource(outer).DisplayName}\".";
         }
 
         if (relations.FirstOrDefault(entry => entry.Relation == SourceRootRelation.Holds).Source is { } inner)
         {
-            return $"That folder contains the source \"{Map(inner).DisplayName}\".";
+            return $"That folder contains the source \"{ApiContractMapper.MapSource(inner).DisplayName}\".";
         }
 
         // A source whose folder is missing, such as an unmounted share, is still named as a source above.
@@ -210,9 +251,6 @@ public sealed class LibrarySourceService
         return _catalog.Session.ReadSources()
             .FirstOrDefault(source => string.Equals(source.Id.Trim(), id, StringComparison.OrdinalIgnoreCase));
     }
-
-    private static SourceResponse Map(LibraryCatalogSource source) =>
-        ApiContractMapper.MapSource(source.Id, source.RootPath, source.DisplayName, source.IsEnabled);
 }
 
 public enum SourceWriteStatus

@@ -1141,7 +1141,7 @@ public sealed partial class RefreshPipelineServiceTests
                 source.NewFilesFingerprinted, source.NewFilesToFingerprint));
 
         // Each source it lists starts at the share of sources before it. Then come every source's new files that could
-        // be a missing item, starting again at 0, and the sources again before it removes anything.
+        // be a missing item, starting again at 0, and the sources again before it removes missing items.
         var progress = state.GetReplayAfter(0).Events
             .Select(e => e.Payload)
             .OfType<RefreshStatusChangedPayload>()

@@ -10,7 +10,7 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
-import { CLEAR_ALL_STATS_MESSAGE, removeSourceMessage, updateView } from "./adminModel";
+import { CLEAR_ALL_STATS_MESSAGE, removeItemsMessage, removeSourceMessage, updateView } from "./adminModel";
 import { createDuplicateReview, type DuplicateReview } from "./duplicateReview";
 import { createLibraryTransfer, type LibraryTransfer } from "./libraryTransfer";
 import { createLogViewer, type LogViewer } from "./logViewer";
@@ -28,6 +28,7 @@ type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
 type RestartResponse = Schemas["RestartResponse"];
 type SourceStatsResponse = Schemas["SourceStatsResponse"];
 type SourceResponse = Schemas["SourceResponse"];
+type SourceMediaTypes = Schemas["SourceMediaTypes"];
 type SourcePathCheckResponse = Schemas["SourcePathCheckResponse"];
 type RefreshStatusSnapshot = Schemas["RefreshStatusSnapshot"];
 type RefreshSettingsSnapshot = Schemas["RefreshSettingsSnapshot"];
@@ -125,10 +126,13 @@ export interface Admin {
    * With `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder.
    */
   checkSourcePath(rootPath: string, options?: { forImport?: boolean }): Promise<string | null>;
-  /** Adds the folder at `rootPath` as a source, which starts a refresh. */
-  addSource(rootPath: string): Promise<AddSourceResult>;
-  /** Renames a source, answering whether it was renamed, so Edit Source can close. */
-  renameSource(source: SourceStatsResponse, name: string): Promise<boolean>;
+  /** Adds the folder at `rootPath` as a source that takes `mediaTypes`, which starts a refresh. */
+  addSource(rootPath: string, mediaTypes: SourceMediaTypes): Promise<AddSourceResult>;
+  /**
+   * Saves a source's name and media types, asking first when that would remove items, and answers whether it saved them,
+   * so Edit Source can close. A change to the media types starts a refresh.
+   */
+  updateSource(source: SourceStatsResponse, name: string, mediaTypes: SourceMediaTypes): Promise<boolean>;
   setSourceEnabled(source: SourceStatsResponse, enabled: boolean): Promise<void>;
   /** Asks first, then removes a source, its files staying on disk, answering whether it was removed. */
   removeSource(source: SourceStatsResponse): Promise<boolean>;
@@ -165,7 +169,7 @@ const OPEN_FAILED = "Opening admin failed";
  */
 const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
   "sourceAdded",
-  "sourceRenamed",
+  "sourceUpdated",
   "sourceStateChanged",
   "sourceRemoved",
   "refreshCompleted",
@@ -572,9 +576,9 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       }
     },
 
-    async addSource(rootPath) {
+    async addSource(rootPath, mediaTypes) {
       try {
-        await control.post<SourceResponse>("/api/sources/add", { rootPath });
+        await control.post<SourceResponse>("/api/sources/add", { rootPath, mediaTypes } satisfies Schemas["AddSourceRequest"]);
         done("Source added. Refreshing the library…");
         return { added: true };
       } catch (error) {
@@ -587,7 +591,13 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       }
     },
 
-    renameSource: (source, name) => sourceChange(source, "rename", { displayName: name.trim() }, "Renaming the source failed", "Source renamed."),
+    async updateSource(source, name, mediaTypes) {
+      const message = removeItemsMessage(source, mediaTypes);
+      if (message && !(await dialogs.confirm({ message, confirmLabel: "Remove", danger: true }))) return false;
+      const body: Schemas["UpdateSourceRequest"] = { displayName: name.trim(), mediaTypes };
+      const saved = mediaTypes === source.mediaTypes ? "Source saved." : "Source saved. Refreshing the library…";
+      return sourceChange(source, "update", body, "Saving the source failed", saved);
+    },
 
     async setSourceEnabled(source, enabled) {
       const what = enabled ? "Enabling the source failed" : "Disabling the source failed";

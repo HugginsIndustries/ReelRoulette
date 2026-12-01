@@ -117,6 +117,7 @@ function sourceStats(overrides: Record<string, unknown>) {
     rootPath: "/media/s",
     displayName: "s",
     isEnabled: true,
+    mediaTypes: "all",
     totalVideos: 0,
     totalPhotos: 0,
     totalMedia: 0,
@@ -146,7 +147,7 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "POST /control/stop": () => json({ accepted: true, message: "Stop scheduled." }),
     "GET /api/library/stats": () => json(LIBRARY),
     "POST /api/sources/check-path": () => json({ message: null }),
-    "POST /api/sources/add": (call) => json({ id: "s4", rootPath: call.body.rootPath, displayName: null, isEnabled: true }),
+    "POST /api/sources/add": (call) => json({ id: "s4", rootPath: call.body.rootPath, displayName: null, isEnabled: true, mediaTypes: call.body.mediaTypes }),
     "POST /api/refresh/start": () => json({ accepted: true, message: "Refresh started.", runId: "run-1" }),
     "GET /api/refresh/status": () => json(refreshStatus()),
     "GET /api/refresh/settings": () => json(REFRESH_SETTINGS),
@@ -169,14 +170,15 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
   return server;
 }
 
-/** Answers a change to one source, by its id, as the server does: its rename and enabled state, and its removal with no body. */
+/** Answers a change to one source, by its id, as the server does: its update and enabled state, and its removal with no body. */
 function sourceChange(call: FetchCall): Response | null {
-  const match = /^\/api\/sources\/([^/]+)\/(rename|enabled|remove)$/.exec(call.path);
+  const match = /^\/api\/sources\/([^/]+)\/(update|enabled|remove)$/.exec(call.path);
   if (call.method !== "POST" || !match) return null;
   const source = LIBRARY.sources.find((entry) => entry.sourceId === decodeURIComponent(match[1]!));
   if (!source) return json({ error: "That source is no longer in the library." }, 404);
   if (match[2] === "remove") return new Response(null, { status: 200 });
-  const changed = { id: source.sourceId, rootPath: source.rootPath, displayName: source.displayName, isEnabled: source.isEnabled, ...call.body };
+  const { sourceId: id, rootPath, displayName, isEnabled, mediaTypes } = source;
+  const changed = { id, rootPath, displayName, isEnabled, mediaTypes, ...call.body };
   return json(changed);
 }
 
@@ -2778,6 +2780,19 @@ describe("admin Manage Sources", () => {
     return byId<HTMLButtonElement>("admin-source-edit-save");
   }
 
+  function editMediaTypes(): HTMLSelectElement {
+    return within(editSource()).getByRole("combobox", { name: "Media Type" }) as HTMLSelectElement;
+  }
+
+  function addMediaTypes(): HTMLSelectElement {
+    return within(byId("admin-card-sources")).getByRole("combobox", { name: "Media Type" }) as HTMLSelectElement;
+  }
+
+  async function choose(select: HTMLSelectElement, label: string): Promise<void> {
+    fireEvent.change(select, { target: { value: [...select.options].find((option) => option.text === label)!.value } });
+    await flush();
+  }
+
   const REMOVE_VIDEOS = 'Remove the source "Videos"? Its items leave the library; its files stay on disk.';
 
   it("lists each source with its switch, name, path, and statistics, and an Edit button", async () => {
@@ -2813,7 +2828,7 @@ describe("admin Manage Sources", () => {
 
   it("a change the server refuses says what failed, shows the source as the server has it, and leaves Edit Source open", async () => {
     const gone = () => json({ error: "That source is no longer in the library." }, 404);
-    await mountAdmin(serveAdmin(new FakeServer(), { "POST /api/sources/s1/enabled": gone, "POST /api/sources/s1/rename": gone }));
+    await mountAdmin(serveAdmin(new FakeServer(), { "POST /api/sources/s1/enabled": gone, "POST /api/sources/s1/update": gone }));
     await openAdmin();
 
     await click(switchOf("Videos"));
@@ -2825,9 +2840,9 @@ describe("admin Manage Sources", () => {
     await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
     await type(editName(), "Clips");
     await click(saveButton());
-    await waitFor(() => expect(openNotices()).toContain("Renaming the source failed: That source is no longer in the library."));
+    await waitFor(() => expect(openNotices()).toContain("Saving the source failed: That source is no longer in the library."));
     expect(editSource().open).toBe(true);
-    expect(popupsShown()).not.toContain("Source renamed.");
+    expect(popupsShown()).not.toContain("Source saved.");
   });
 
   it("flags each reason the server gives for a typed path once typing rests, disabling Add Source without an icon until the path is corrected", async () => {
@@ -2850,7 +2865,7 @@ describe("admin Manage Sources", () => {
     await typePath("/media/new-folder");
     expect([flagOf(pathField()), addButton().disabled]).toEqual([null, false]);
     await click(addButton());
-    expect(server.requests("POST", "/api/sources/add").map((call) => call.body)).toEqual([{ rootPath: "/media/new-folder" }]);
+    expect(server.requests("POST", "/api/sources/add").map((call) => call.body)).toEqual([{ rootPath: "/media/new-folder", mediaTypes: "all" }]);
   });
 
   it("leaves an empty path unflagged and unchecked, and disables Add Source while the path is empty or its check is pending", async () => {
@@ -2889,16 +2904,19 @@ describe("admin Manage Sources", () => {
     expect([flagOf(pathField()), addButton().disabled]).toEqual([null, false]);
   });
 
-  it("adds a checked path, clearing the field and saying it refreshes the library, and reads the totals again", async () => {
+  it("adds a checked path with the media type chosen, clearing both and saying it refreshes the library, and reads the totals again", async () => {
     const server = await mountAdmin();
     await openAdmin();
+    expect(addMediaTypes().selectedOptions[0]!.text).toBe("All (Videos and Photos)");
+    expect(new Set([...addMediaTypes().options].map((option) => option.text))).toEqual(new Set(["All (Videos and Photos)", "Videos only", "Photos only"]));
     await typePath("/media/new-folder");
+    await choose(addMediaTypes(), "Videos only");
     const reads = server.requests("GET", "/api/library/stats").length;
 
     await click(addButton());
-    expect(server.requests("POST", "/api/sources/add").map((call) => call.body)).toEqual([{ rootPath: "/media/new-folder" }]);
+    expect(server.requests("POST", "/api/sources/add").map((call) => call.body)).toEqual([{ rootPath: "/media/new-folder", mediaTypes: "videos" }]);
     await waitFor(() => expect(popupsShown()).toContain("Source added. Refreshing the library…"));
-    expect(pathField().value).toBe("");
+    expect([pathField().value, addMediaTypes().value]).toEqual(["", "all"]);
     expect([flagOf(pathField()), addButton().disabled]).toEqual([null, true]);
     expect(server.requests("GET", "/api/library/stats").length).toBeGreaterThan(reads);
   });
@@ -2908,11 +2926,12 @@ describe("admin Manage Sources", () => {
     await mountAdmin(server);
     await openAdmin();
     await typePath("/media/new-folder");
+    await choose(addMediaTypes(), "Photos only");
 
     await click(addButton());
     await settle();
     expect([flagOf(pathField()), addButton().disabled, showsIcon(addButton())]).toEqual(["That folder is already a source.", true, false]);
-    expect(pathField().value).toBe("/media/new-folder");
+    expect([pathField().value, addMediaTypes().value]).toEqual(["/media/new-folder", "photos"]);
     expect(openNotices()).toEqual([]);
   });
 
@@ -2925,8 +2944,45 @@ describe("admin Manage Sources", () => {
     expect(within(editSource()).getByText("Source Name")).toBeTruthy();
     await type(editName(), "  Films ");
     await click(saveButton());
-    expect(server.requests("POST", "/api/sources/s1/rename").map((call) => call.body)).toEqual([{ displayName: "Films" }]);
-    await waitFor(() => expect(popupsShown()).toContain("Source renamed."));
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ displayName: "Films", mediaTypes: "all" }]);
+    await waitFor(() => expect(popupsShown()).toContain("Source saved."));
+    expect(findDialog("Edit Source")).toBeNull();
+  });
+
+  it("says in its row that a source takes only one type, starts Edit Source on it, and saves another that removes nothing without asking", async () => {
+    const sources = LIBRARY.sources.map((source) => (source.sourceId === "s1" ? { ...source, mediaTypes: "videos" } : source));
+    const server = await mountAdmin(serveAdmin(new FakeServer(), { "GET /api/library/stats": () => json({ ...LIBRARY, sources }) }));
+    await openAdmin();
+
+    expect(sourceRow("Videos").textContent).toContain("Videos only");
+    expect(sourceRow("Phone backup").textContent).not.toContain("only");
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+    expect([editName().value, editMediaTypes().value]).toEqual(["Videos", "videos"]);
+    await choose(editMediaTypes(), "All (Videos and Photos)");
+    await click(saveButton());
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ displayName: "Videos", mediaTypes: "all" }]);
+    await waitFor(() => expect(popupsShown()).toContain("Source saved. Refreshing the library…"));
+    expect(findDialog("Edit Source")).toBeNull();
+  });
+
+  it("asks before Edit Source's Save removes items, and Cancel sends nothing and keeps the changes", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+    await click(within(sourceRow("Phone backup")).getByRole("button", { name: "Edit source Phone backup" }));
+    await type(editName(), "Phone videos");
+    await choose(editMediaTypes(), "Videos only");
+    const question = "Remove 230 photos from the library? Their tags, favorites, ratings, and play history will be lost. Their files stay on disk.";
+
+    await click(saveButton());
+    expect(buttonIn(dialogWith(question), "Remove").classList.contains("btn-danger")).toBe(true);
+    await click(buttonIn(dialogWith(question), "Cancel"));
+    expect(server.requests("POST", "/api/sources/s2/update")).toEqual([]);
+    expect([editName().value, editMediaTypes().value]).toEqual(["Phone videos", "videos"]);
+
+    await click(saveButton());
+    await click(buttonIn(dialogWith(question), "Remove"));
+    expect(server.requests("POST", "/api/sources/s2/update").map((call) => call.body)).toEqual([{ displayName: "Phone videos", mediaTypes: "videos" }]);
+    await waitFor(() => expect(popupsShown()).toContain("Source saved. Refreshing the library…"));
     expect(findDialog("Edit Source")).toBeNull();
   });
 
@@ -2942,7 +2998,7 @@ describe("admin Manage Sources", () => {
     // Its own name, in another case, is no other source's.
     await type(editName(), "VIDEOS");
     expect([flagOf(editName()), saveButton().disabled]).toEqual([null, false]);
-    expect(server.requests("POST", "/api/sources/s1/rename")).toEqual([]);
+    expect(server.requests("POST", "/api/sources/s1/update")).toEqual([]);
   });
 
   it("removes a source from Edit Source's Remove after a confirmation whose red button says Remove", async () => {
@@ -3016,12 +3072,12 @@ describe("admin Manage Sources", () => {
     expect([refresh.disabled, refresh.title]).toEqual([true, "A refresh is running."]);
   });
 
-  it("says the server runs without a library on Refresh Sources, the path, and Add Source, and lists no sources", async () => {
+  it("says the server runs without a library on Refresh Sources, the path, its media type, and Add Source, and lists no sources", async () => {
     const server = serveAdmin(new FakeServer(), { "GET /control/status": () => json(controlStatus({ libraryState: "newer", libraryMessage: "Newer catalog." })) });
     await mountAdmin(server);
     await openAdmin();
 
-    for (const id of ["admin-sources-refresh", "admin-source-path", "admin-source-add"]) {
+    for (const id of ["admin-sources-refresh", "admin-source-path", "admin-source-media-types", "admin-source-add"]) {
       expect([id, byId<HTMLInputElement>(id).disabled, byId(id).title]).toEqual([id, true, "Running without a library."]);
     }
     expect(sourceNames()).toEqual([]);
@@ -3033,7 +3089,7 @@ describe("admin Manage Sources", () => {
       "GET /control/access": () => (session ? status(204) : json({ error: "Unauthorized" }, 401))
     });
     server.on("POST", "/api/sources/s1/enabled", () =>
-      session ? json({ id: "s1", rootPath: "/media/videos", isEnabled: false }) : json({ error: "Admin needs the control token.", code: "control_token_required" }, 403)
+      session ? json({ id: "s1", rootPath: "/media/videos", isEnabled: false, mediaTypes: "all" }) : json({ error: "Admin needs the control token.", code: "control_token_required" }, 403)
     );
     await mountAdmin(server);
     await openAdmin();
@@ -3054,8 +3110,8 @@ describe("admin Manage Sources", () => {
     await openAdmin();
 
     const events: Array<[string, unknown]> = [
-      ["sourceAdded", { source: { id: "s4", rootPath: "/media/new", displayName: null, isEnabled: true } }],
-      ["sourceRenamed", { source: { id: "s1", rootPath: "/media/videos", displayName: "Films", isEnabled: true } }],
+      ["sourceAdded", { source: { id: "s4", rootPath: "/media/new", displayName: null, isEnabled: true, mediaTypes: "all" } }],
+      ["sourceUpdated", { source: { id: "s1", rootPath: "/media/videos", displayName: "Films", isEnabled: true, mediaTypes: "videos" } }],
       ["sourceStateChanged", { sourceId: "s1", isEnabled: false }],
       ["sourceRemoved", { sourceId: "s4" }],
       ["refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: "2026-11-28T12:00:00Z" }) }]

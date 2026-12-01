@@ -673,11 +673,11 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     }
   }
 
-  // A tag catalog change, a source added, renamed, removed, enabled, or disabled, or a resync changes what the tab lists.
+  // A tag catalog change, a source added, updated, removed, enabled, or disabled, or a resync changes what the tab lists.
   // While it shows it loads again; a hidden tab loads when it next shows.
   connection.on("tagCatalogChanged", requestEventLoad);
   connection.on("sourceAdded", requestEventLoad);
-  connection.on("sourceRenamed", requestEventLoad);
+  connection.on("sourceUpdated", requestEventLoad);
   connection.on("sourceRemoved", requestEventLoad);
   connection.on("sourceStateChanged", requestEventLoad);
   connection.on("resyncRequired", requestEventLoad);

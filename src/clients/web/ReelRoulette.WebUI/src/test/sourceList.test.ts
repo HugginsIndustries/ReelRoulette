@@ -75,13 +75,13 @@ describe("createSourceList", () => {
     requests[0]!.resolve([VIDEOS]);
     await vi.advanceTimersByTimeAsync(0);
 
-    emit("sourceAdded", "sourceRenamed", "sourceRemoved", "sourceStateChanged", "resyncRequired");
+    emit("sourceAdded", "sourceUpdated", "sourceRemoved", "sourceStateChanged", "resyncRequired");
     await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS - 1);
     expect(requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(requests).toHaveLength(2);
 
-    emit("sourceRenamed", "sourceStateChanged");
+    emit("sourceUpdated", "sourceStateChanged");
     await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS * 4);
     expect(requests).toHaveLength(2);
     requests[1]!.resolve([VIDEOS, PHOTOS]);

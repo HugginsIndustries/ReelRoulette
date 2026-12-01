@@ -12,7 +12,7 @@ function json(body: unknown, status = 200): Response {
 
 describe("control requests", () => {
   it("reads a success's JSON, and a success with no body as nothing", async () => {
-    await expect(answering(json({ id: "s1" })).post("/api/sources/s1/rename", { displayName: "Films" })).resolves.toEqual({ id: "s1" });
+    await expect(answering(json({ id: "s1" })).post("/api/sources/s1/update", { displayName: "Films" })).resolves.toEqual({ id: "s1" });
     await expect(answering(new Response(null, { status: 200 })).post("/api/sources/s1/remove")).resolves.toBeUndefined();
   });
 

@@ -65,10 +65,10 @@ export function createSourceList({
   }
   const eventLoads = createCoalescedRefresh(loadForEvents);
   const requestEventLoad = () => void eventLoads.request();
-  // A source added, renamed, removed, enabled, or disabled, or a resync, which may have missed one, changes the list, so
+  // A source added, updated, removed, enabled, or disabled, or a resync, which may have missed one, changes the list, so
   // whatever reads it, such as an open Edit Profile's Sources, follows.
   connection.on("sourceAdded", requestEventLoad);
-  connection.on("sourceRenamed", requestEventLoad);
+  connection.on("sourceUpdated", requestEventLoad);
   connection.on("sourceRemoved", requestEventLoad);
   connection.on("sourceStateChanged", requestEventLoad);
   connection.on("resyncRequired", requestEventLoad);

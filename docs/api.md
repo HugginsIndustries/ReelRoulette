@@ -137,7 +137,7 @@ Reconnect/resync behavior:
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
   - The WebUI tells another device's changes from its own by `clientId`, a missing one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
   - When another device changes the filter of the preset the page has applied unchanged, or a resync finds it changed, the page applies the new filter.
-- WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceRenamed`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
+- WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
 - WebUI profiles: the page reads the active profile's state once the server is ready, before its first query and before any play, and a reconnect or a resync loads only the profile list again. `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Info tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
 - WebUI Info tab and loudness baseline: `sourceStateChanged` loads the Info tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
@@ -162,7 +162,7 @@ Reconnect/resync behavior:
 - `randomCycleChanged`, from each `POST /api/random` that picks an item and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed.
   - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
 - `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once.
-- `sourceAdded` and `sourceRenamed` include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
+- `sourceAdded` and `sourceUpdated`, from changing a source's name, media types, or both, include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
 - `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to. The WebUI matches tiles and its own saves by them.
 - The WebUI matches every item event to loaded tiles and the playing item by item id only, so two files whose paths differ only in case stay apart. It names items by id in favorite, blacklist, rating, record-playback, and tag-editor requests.
 
@@ -224,7 +224,7 @@ Reconnect/resync behavior:
 - `GET /api/sources`
 - `POST /api/sources/check-path`
 - `POST /api/sources/add`
-- `POST /api/sources/{sourceId}/rename`
+- `POST /api/sources/{sourceId}/update`
 - `POST /api/sources/{sourceId}/enabled`
 - `POST /api/sources/{sourceId}/remove`
 - `POST /api/library/import/upload`
@@ -235,22 +235,26 @@ Reconnect/resync behavior:
 #### Sources
 
 - Every source route but `GET /api/sources` is an admin action, accepted by the `/control` routes' check, so from another machine only with a control session or the control token; any other caller gets **403** with `control_token_required` and "Managing sources is an admin action, which needs the server's control token.", and `last.log` a warning naming the action and the address.
+- `mediaTypes`, in every source's answer and its library stats, is `all`, `videos`, or `photos`, the files the source takes into the library. A file's type goes by its extension, so a GIF is a photo. Adding and updating a source take it, and answer **400** with "mediaTypes must be all, videos, or photos" when it's missing or unknown.
 - `POST /api/sources/check-path` (`{ rootPath }`) answers `{ message }`, why the typed folder can't be added, as a sentence for the user, or no message when it can.
   - The folder must be a full path, a folder on the server, and not a source already, inside one, or holding one, since a file in both sources would get two items.
   - Paths are trimmed and compared ignoring case and trailing separators, with `.` and `..` resolved, and on Windows either slash; Windows drive roots such as `D:\` stay a volume root.
   - A source whose folder is missing, such as an unmounted share, is still named as a source.
   - With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full path to a folder on the server, since the import replaces the sources it would be compared with. It then works without a library.
-- `POST /api/sources/add` (`{ rootPath }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, named after its folder, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, folder, and name, and starts a refresh, which is how its files enter the library.
+- `POST /api/sources/add` (`{ rootPath, mediaTypes }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, named after its folder, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, folder, and name, and starts a refresh, which is how the files it takes enter the library.
   - A refresh that runs is canceled and starts again once it has stopped, as the refresh pipeline section describes.
   - A new source joins only the profiles that follow all sources.
-- `POST /api/sources/{sourceId}/rename` (`{ displayName }`) answers with the source and publishes `sourceRenamed` when the name changed; an empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused, since the admin section's validation keeps it from being sent.
+- `POST /api/sources/{sourceId}/update` (`{ displayName, mediaTypes }`) saves both in one write, answers with the source, and publishes one `sourceUpdated` when either changed.
+  - An empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused, since the admin section's validation keeps it from being sent.
+  - A change to the name writes a `last.log` line with the source's id and name, and a change to the media types one with its id and the new value, and no name or path.
+  - A change to the media types starts a refresh, or cancels a running one and starts it again once it has stopped. The refresh removes the source's items of a type it no longer takes, as the refresh pipeline section describes, and adds its files of a type it now takes.
 - `POST /api/sources/{sourceId}/enabled` (`{ isEnabled }`) answers with the source and publishes `sourceStateChanged` when the state changed.
 - `POST /api/sources/{sourceId}/remove` removes the source, its items with their tags, and the source from every profile's chosen sources, in one write; the files stay on disk, and a removed item's JPEG goes when the next thumbnail stage completes.
   - It publishes `itemsRemoved` for the items, or `resyncRequired` in its place past 1,000, `sourceRemoved`, and `profilesChanged` when a chosen list named the source, and writes a `last.log` line with the item and profile counts.
   - A refresh that runs is canceled and starts again without the source, since it read the source list at its start and would otherwise walk the removed folder and add its files back.
   - The refresh inserts a file it found only while its source still exists, checked in the same statement, so a file it was inserting as the source went gets no item.
   - A filter or preset naming the removed source keeps the id, so one naming only removed sources finds nothing.
-- Rename, enable, and remove answer **404** with "That source is no longer in the library." for an id no source has, matched ignoring case; each change that succeeds writes a `last.log` line.
+- Update, enable, and remove answer **404** with "That source is no longer in the library." for an id no source has, matched ignoring case; each change that succeeds writes a `last.log` line.
 - `GET /api/sources` and `GET /api/library/stats` return the folder name when the stored `displayName` is empty, or the whole path for a root such as `D:\`, which has no folder name; they do not write it into the catalog.
   - Both list the sources in the same order: by that name ignoring case, then by folder.
 
@@ -642,7 +646,7 @@ Reconnect/resync behavior:
 
 - Refresh runs as a unified core-owned pipeline with ordered stages.
 - The fingerprint, duration, and loudness stages write their own catalog columns as each file finishes.
-- The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item.
+- The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item and each listed one of a type its source doesn't take.
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
   - The source stage adds, removes, moves, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
   - In that last case, `last.log` gets a warning naming the folder, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
@@ -666,7 +670,8 @@ Reconnect/resync behavior:
 - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap. A shorter backup gap applies on the next catalog save.
 - A run that fails sets `failed` and `completedUtc`, and keeps `currentStage` at the stage it stopped in, which the WebUI names in its failed line. The exception, which can name a file, goes only to `last.log`, as an error line with the stage. A cancelled run, such as one that shutdown stops, sets neither `failed` nor `completedUtc`.
 - Each run has a cancellation of its own, linked to the server's shutdown.
-  - Adding or removing a source cancels a running run and starts a `manual` run once the canceled one has stopped, on the same task, so the canceled run's end never writes over the new run's status; `last.log` gets "Library refresh run={runId} canceled: a source was added. A new run starts once it stops." (or removed).
+  - Adding or removing a source, or changing its media types, cancels a running run and starts a `manual` run once the canceled one has stopped, on the same task, so the canceled run's end never writes over the new run's status; `last.log` gets "Library refresh run={runId} canceled: a source was added. A new run starts once it stops.", with "a source was removed" or "a source's media types changed" for those.
+  - Adding a source and changing its media types start a run when none runs.
   - A canceled run keeps what it already wrote, and ends as shutdown's cancel does.
   - A run notices a cancel between files and stages, so it can lag by a source's folder walk or one file's hash.
 - `POST /api/refresh/start` takes no body, and rejects overlap with `409` and "A refresh is already running."
@@ -679,8 +684,10 @@ Reconnect/resync behavior:
 - The source stage lists every enabled source, matches missing files with new ones, within a source and between sources, and only then saves what changed.
   - It counts `source`, the source it is listing from 1, or the last one once it has listed them all, of `sourceCount`, and its percent follows them.
   - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. The counts stay at N of N until it lists the sources again or the stage ends.
-  - Before it removes anything, it lists the sources again, and `source` and the percent start again.
-  - It counts `added`, `removed`, `renamed`, and `moved`, which counts a file moved between sources, and `unmatched`, what's left for the next refresh:
+  - Before it removes a missing file's item, it lists the sources again, and `source` and the percent start again.
+  - It lists every media file in a source, whatever the source takes. It never adds or matches a file of a type its source doesn't take, and such a file never keeps a missing item.
+  - It removes a listed item of a type its source doesn't take while its file is there, leaving the file on disk. If the file has gone since it was listed, the item waits for the next refresh, and isn't counted as `unmatched`.
+  - It counts `added`, `removed`, which includes the items their source doesn't take, `renamed`, and `moved`, which counts a file moved between sources, and `unmatched`, what's left for the next refresh:
     - missing files kept because an unmatched new file could be them by type and size, even one with other content, which is added,
     - missing files kept because, when the sources were listed again, a file that could be them had appeared, or their source's folder was missing or listed no media files,
     - and new files left out because they couldn't be read or might be files that were just moved.

@@ -2737,7 +2737,7 @@ describe("preset dropdown, server events, and clear all", () => {
 
     const tablet = { ...phone, displayName: "Tablet" };
     sources = [...SOURCES, tablet];
-    page.stream().emit("sourceRenamed", 41, { source: tablet });
+    page.stream().emit("sourceUpdated", 41, { source: tablet });
     await waitFor(() => expect(box("Tablet (E:\\phone)").checked).toBe(true));
 
     sources = SOURCES;

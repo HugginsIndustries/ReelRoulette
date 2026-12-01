@@ -262,6 +262,7 @@ public sealed class LibraryOperationsService
                         RootPath = source.RootPath,
                         DisplayName = LibrarySourcePath.ResolveDisplayName(source.DisplayName, source.RootPath),
                         IsEnabled = source.IsEnabled,
+                        MediaTypes = source.MediaTypes,
                         TotalVideos = source.TotalVideos,
                         TotalPhotos = source.TotalPhotos,
                         TotalMedia = source.TotalMedia,

@@ -526,7 +526,7 @@ describe("Add Profile and Edit Profile", () => {
 
     const renamed = { ...SOURCES[0]!, displayName: "Clips" };
     sources = [renamed, ...SOURCES.slice(1), phone];
-    page.stream().emit("sourceRenamed", 41, { source: renamed });
+    page.stream().emit("sourceUpdated", 41, { source: renamed });
     await waitFor(() => expect(sourceBox("Clips").checked).toBe(true));
     expect(within(profileDialog()).queryByLabelText(/^Videos \(/)).toBeNull();
 

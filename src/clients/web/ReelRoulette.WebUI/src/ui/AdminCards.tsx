@@ -11,6 +11,7 @@ import {
   refreshStartReason,
   runningForText,
   sharedTokenProblem,
+  SOURCE_MEDIA_TYPES,
   SOURCE_PATH_CHECK_MS,
   sourceNameProblem,
   sourceStatsLine,
@@ -29,6 +30,7 @@ import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
 
 type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
+type SourceMediaTypes = components["schemas"]["SourceMediaTypes"];
 
 // Admin's cards. Each always shows the same lines and controls: a state changes their text, or disables a control with
 // its reason as the tooltip, so a card's size changes only with the window.
@@ -324,23 +326,53 @@ interface PathCheck {
   message: string | null;
 }
 
+/** Edit Source's values, while it's open. */
+interface SourceEdit {
+  sourceId: string;
+  name: string;
+  mediaTypes: SourceMediaTypes;
+}
+
+/** Which media files a source takes, in Edit Source and for a folder to add. */
+function MediaTypeSelect(props: {
+  id: string;
+  class: string;
+  disabled?: boolean;
+  title?: string;
+  value: SourceMediaTypes;
+  onChange: (mediaTypes: SourceMediaTypes) => void;
+}) {
+  const { onChange, ...select } = props;
+  return (
+    <select {...select} aria-label="Media Type" onChange={(event) => onChange(event.currentTarget.value as SourceMediaTypes)}>
+      {SOURCE_MEDIA_TYPES.map(({ value, label }) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /**
  * The sources, each with its switch, name, path, statistics, and Edit, and its menu; one Refresh Sources for them all,
  * since a refresh covers every source; and the path of a folder on the server to add, which the server checks as it is
- * typed. Its list grows, so the card has a height of its own, which its bottom edge resizes in Edit Layout, `resizable`.
+ * typed, with what the source takes. Where they don't fit on one line, the path has its own. The list grows, so the
+ * card has a height of its own, which its bottom edge resizes in Edit Layout, `resizable`.
  */
 export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; resizable?: boolean }) {
   const { admin, store } = useApp();
   const { status, library } = admin.data.value;
   const sources = library?.sources ?? [];
   const noLibrary = status !== null && status.libraryState !== "ready";
-  // Without a library, Refresh Sources, the path, and Add Source say so in their tooltips.
+  // Without a library, Refresh Sources, the path, Media Type, and Add Source say so in their tooltips.
   const noLibraryReason = noLibrary ? noLibraryText(null) : null;
   const refreshReason = refreshStartReason(noLibrary, store.refreshProgress.value !== null);
-  const [edit, setEdit] = useState<{ sourceId: string; name: string } | null>(null);
+  const [edit, setEdit] = useState<SourceEdit | null>(null);
   const editing = edit ? sources.find((source) => source.sourceId === edit.sourceId) : undefined;
 
   const [text, setText] = useState("");
+  const [mediaTypes, setMediaTypes] = useState<SourceMediaTypes>("all");
   const [check, setCheck] = useState<PathCheck | null>(null);
   const adding = useRef(false);
   const path = text.trim();
@@ -365,16 +397,18 @@ export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; 
   // Empty, or waiting for the server's answer for the path as it is now, the path disables Add Source unflagged.
   const answer = check !== null && check.path === path && check.sources === sourcesKey ? check : null;
   const problem: FieldProblem | null = !path || !answer ? EMPTY_FIELD : answer.message ? { message: answer.message } : null;
-  // Add Source sits beside the path, so any problem in it disables Add Source, and the field's icon says why.
+  // The path is next to Add Source, or just above it, so any problem in the path disables Add Source, and the field's
+  // icon says why.
   const block = actionBlock(["path"], { path: problem }, ["path"]);
 
   async function add(): Promise<void> {
     if (block.disabled || noLibrary || adding.current) return;
     adding.current = true;
-    const result = await admin.addSource(path);
+    const result = await admin.addSource(path, mediaTypes);
     adding.current = false;
     if (result.added) {
       setText("");
+      setMediaTypes("all");
       setCheck(null);
     } else if (result.problem) {
       setCheck({ path, sources: sourcesKey, message: result.problem });
@@ -397,14 +431,18 @@ export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; 
         </div>
         <div class="list card-fill themed-scrollbar" id="admin-source-list">
           {sources.map((source) => (
-            <SourceRow key={source.sourceId} source={source} onEdit={() => setEdit({ sourceId: source.sourceId, name: sourceName(source) })} />
+            <SourceRow
+              key={source.sourceId}
+              source={source}
+              onEdit={() => setEdit({ sourceId: source.sourceId, name: sourceName(source), mediaTypes: source.mediaTypes })}
+            />
           ))}
         </div>
         <div class="setting">
           <label class="setting-label" for="admin-source-path">
             Add a folder on the server
           </label>
-          <div class="card-row card-row-tight">
+          <div class="card-row">
             <ValidatedField class="grow" problem={problem} flagged={isFlagged(problem)}>
               {(control) => (
                 <input
@@ -427,24 +465,32 @@ export function SourcesCard({ cardRef, resizable = false }: { cardRef: CardRef; 
                 />
               )}
             </ValidatedField>
-            <HeldButton
-              id="admin-source-add"
-              class="btn"
-              disabled={block.disabled || noLibrary}
-              heldReason={null}
-              disabledReason={noLibraryReason}
-              onClick={() => void add()}
-            >
-              Add Source
-            </HeldButton>
+            <div class="card-row card-row-tight grow">
+              <MediaTypeSelect
+                id="admin-source-media-types"
+                class="ctl grow"
+                disabled={noLibrary}
+                title={noLibraryReason ?? undefined}
+                value={mediaTypes}
+                onChange={setMediaTypes}
+              />
+              <HeldButton
+                id="admin-source-add"
+                class="btn"
+                disabled={block.disabled || noLibrary}
+                heldReason={null}
+                disabledReason={noLibraryReason}
+                onClick={() => void add()}
+              >
+                Add Source
+              </HeldButton>
+            </div>
           </div>
           <p class="setting-hint">The server checks the path as you type: a folder on the server that isn't a source yet.</p>
         </div>
         {resizable ? <div class="resize-handle" title="Drag to resize"></div> : null}
       </section>
-      {edit && editing ? (
-        <EditSourceDialog source={editing} sources={sources} name={edit.name} onInput={(name) => setEdit({ ...edit, name })} onClose={() => setEdit(null)} />
-      ) : null}
+      {edit && editing ? <EditSourceDialog source={editing} sources={sources} edit={edit} onChange={setEdit} onClose={() => setEdit(null)} /> : null}
     </>
   );
 }
@@ -481,15 +527,19 @@ function SourceRow({ source, onEdit }: { source: SourceStatsResponse; onEdit: ()
   );
 }
 
-/** Edit Source: the source's name, which no other source may have, and Remove, since the source's files stay on disk. */
+/**
+ * Edit Source: the source's name, which no other source may have, and what it takes, whose Save asks first when it would
+ * remove items; and Remove, since the source's files stay on disk.
+ */
 function EditSourceDialog(props: {
   source: SourceStatsResponse;
   sources: readonly SourceStatsResponse[];
-  name: string;
-  onInput: (name: string) => void;
+  edit: SourceEdit;
+  onChange: (edit: SourceEdit) => void;
   onClose: () => void;
 }) {
-  const { source, sources, name, onInput, onClose } = props;
+  const { source, sources, edit, onChange, onClose } = props;
+  const { name, mediaTypes } = edit;
   const { admin } = useApp();
   const problem = sourceNameProblem(name, source.sourceId, sources);
   return (
@@ -501,12 +551,20 @@ function EditSourceDialog(props: {
       value={name}
       problem={problem}
       flagged={isFlagged(problem)}
-      onInput={onInput}
-      onSave={() => void admin.renameSource(source, name).then((renamed) => renamed && onClose())}
+      onInput={(text) => onChange({ ...edit, name: text })}
+      onSave={() => void admin.updateSource(source, name, mediaTypes).then((saved) => saved && onClose())}
       onCancel={onClose}
       deleteLabel="Remove"
       onDelete={() => void admin.removeSource(source).then((removed) => removed && onClose())}
-    />
+    >
+      <label for="admin-source-edit-media-types">Media Type</label>
+      <MediaTypeSelect
+        id="admin-source-edit-media-types"
+        class="ctl"
+        value={mediaTypes}
+        onChange={(chosen) => onChange({ ...edit, mediaTypes: chosen })}
+      />
+    </NameDialog>
   );
 }
 

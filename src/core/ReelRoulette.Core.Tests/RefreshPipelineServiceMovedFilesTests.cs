@@ -137,16 +137,23 @@ public sealed partial class RefreshPipelineServiceTests
     public async Task SourceRefresh_ItemsOfASourceThatMayBeOffline_StayAndNeverMatch(string state)
     {
         using var scope = new DataFolderScope();
-        var library = new MovedFilesLibrary(scope, ["offline", "online"], disabled: state == "disabled" ? "offline" : null);
-        SeedItem[] items = [library.Item("kept", "offline", "clip.mp4", "content") with { IsFavorite = true }];
-        if (state == "disabled")
+        var library = new MovedFilesLibrary(
+            scope,
+            ["offline", "online"],
+            disabled: state == "disabled" ? "offline" : null,
+            mediaTypes: new() { ["offline"] = SourceMediaTypes.Videos });
+        library.Seed(
+        [
+            library.Item("kept", "offline", "clip.mp4", "content") with { IsFavorite = true },
+            library.Item("not-taken", "offline", "poster.jpg", "poster")
+        ]);
+        library.Move("offline", "clip.mp4", "online", "clip.mp4");
+        if (state != "disabled")
         {
-            // Another file keeps its folder from listing no media files, which would keep the item too.
-            items = [.. items, library.Item("stays", "offline", "stays.mp4", "stays")];
+            // Left in the disabled source, it keeps the folder from listing no media files, which would keep the items too.
+            File.Delete(library.PathOf("offline", "poster.jpg"));
         }
 
-        library.Seed(items);
-        library.Move("offline", "clip.mp4", "online", "clip.mp4");
         if (state == "missing folder")
         {
             Directory.Delete(library.Root("offline"));
@@ -157,6 +164,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Equal((1, 0, 0, 0, 0), Counts(stage));
         var kept = library.Items()["kept"];
         Assert.Equal(("offline", library.PathOf("offline", "clip.mp4"), true), (kept.SourceId, kept.FullPath, kept.IsFavorite));
+        Assert.Contains("not-taken", library.Items().Keys);
     }
 
     [Fact]
@@ -265,13 +273,14 @@ public sealed partial class RefreshPipelineServiceTests
     public async Task SourceRefresh_StoppedWhileItMatches_ChangesNothing_AndTheNextOneMatches()
     {
         using var scope = new DataFolderScope();
-        var library = new MovedFilesLibrary(scope, ["old", "new"]);
+        var library = new MovedFilesLibrary(scope, ["old", "new", "movies"], mediaTypes: new() { ["movies"] = SourceMediaTypes.Videos });
         library.Seed(
         [
             library.Item("stays", "old", "stays.mp4", "stays"),
             library.Item("renamed", "old", "name.mp4", "renamed content"),
             library.Item("moved", "old", "clip.mp4", "content"),
-            library.Item("deleted", "old", "deleted.mp4", "this one is deleted")
+            library.Item("deleted", "old", "deleted.mp4", "this one is deleted"),
+            library.Item("not-taken", "movies", "poster.jpg", "poster")
         ]);
         library.Move("old", "name.mp4", "old", "new name.mp4");
         library.Move("old", "clip.mp4", "new", "clip.mp4");
@@ -294,11 +303,12 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Equal(1, reads);
         Assert.Equal(before, library.Paths());
 
-        Assert.Equal((1, 1, 1, 1, 0), Counts(await RefreshSourcesAsync(library.CreateService())));
+        Assert.Equal((1, 2, 1, 1, 0), Counts(await RefreshSourcesAsync(library.CreateService())));
         var items = library.Items();
         Assert.Equal(library.PathOf("old", "new name.mp4"), items["renamed"].FullPath);
         Assert.Equal(library.PathOf("new", "clip.mp4"), items["moved"].FullPath);
         Assert.False(items.ContainsKey("deleted"));
+        Assert.False(items.ContainsKey("not-taken"));
     }
 
     [Theory]
@@ -374,25 +384,34 @@ public sealed partial class RefreshPipelineServiceTests
     public async Task SourceRefresh_SourceThatGoesOfflineBeforeItIsListedAgain_KeepsItsItems(bool folderMissing)
     {
         using var scope = new DataFolderScope();
-        var library = new MovedFilesLibrary(scope, ["old"]);
-        library.Seed([library.Item("stays", "old", "stays.mp4", "stays"), library.Item("clip", "old", "clip.mp4", "content")]);
+        var library = new MovedFilesLibrary(scope, ["old"], mediaTypes: new() { ["old"] = SourceMediaTypes.Videos });
+        library.Seed(
+        [
+            library.Item("stays", "old", "stays.mp4", "stays"),
+            library.Item("clip", "old", "clip.mp4", "content"),
+            library.Item("not-taken", "old", "poster.jpg", "poster")
+        ]);
         File.Delete(library.PathOf("old", "clip.mp4"));
         var service = library.CreateService();
         var listings = 0;
         service.SetMediaFileLister((root, list) =>
         {
             var listed = list(root).ToList();
-            listings++;
-            if (listings == 1 && folderMissing)
+            if (++listings == 1)
             {
+                // As a drive goes: with its folder, or leaving the empty one it was mounted on.
                 Directory.Delete(root, recursive: true);
+                if (!folderMissing)
+                {
+                    Directory.CreateDirectory(root);
+                }
             }
 
-            return listings == 1 ? listed : [];
+            return listed;
         });
 
         Assert.Equal((0, 0, 0, 0, 1), Counts(await RefreshSourcesAsync(service)));
-        Assert.Equal(["clip", "stays"], library.Items().Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["clip", "not-taken", "stays"], library.Items().Keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -670,12 +689,18 @@ public sealed partial class RefreshPipelineServiceTests
         private readonly DataFolderScope _scope;
         private readonly string[] _sourceIds;
         private readonly string? _disabled;
+        private readonly Dictionary<string, string> _mediaTypes;
 
-        public MovedFilesLibrary(DataFolderScope scope, string[] sourceIds, string? disabled = null)
+        public MovedFilesLibrary(
+            DataFolderScope scope,
+            string[] sourceIds,
+            string? disabled = null,
+            Dictionary<string, string>? mediaTypes = null)
         {
             _scope = scope;
             _sourceIds = sourceIds;
             _disabled = disabled;
+            _mediaTypes = mediaTypes ?? [];
             foreach (var id in sourceIds)
             {
                 Directory.CreateDirectory(Root(id));
@@ -727,7 +752,11 @@ public sealed partial class RefreshPipelineServiceTests
         {
             CatalogSeed.Write(
                 _scope.RootPath,
-                sources: _sourceIds.Select(id => new SeedSource(id, Root(id), IsEnabled: id != _disabled)),
+                sources: _sourceIds.Select(id => new SeedSource(
+                    id,
+                    Root(id),
+                    IsEnabled: id != _disabled,
+                    MediaTypes: _mediaTypes.GetValueOrDefault(id, SourceMediaTypes.All))),
                 items: items,
                 tags: tags);
             Host = CatalogOpen.Host(_scope.RootPath);

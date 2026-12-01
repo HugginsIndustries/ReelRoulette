@@ -1,5 +1,6 @@
 import { refreshOutcome, type RefreshProgress } from "../events/refreshStatusProjection";
-import { sourceName } from "../filter/filterDialogModel";
+import { MEDIA_TYPES, sourceName } from "../filter/filterDialogModel";
+import { MEDIA_TYPE_FILTER } from "../filter/filterStateModel";
 import { noLibraryText } from "../state/lastingStates";
 import { countText } from "../text/countText";
 import { clockText, whenText } from "../time/timeText";
@@ -17,6 +18,7 @@ type SseClientInfoSnapshot = components["schemas"]["SseClientInfoSnapshot"];
 type ApiEventTelemetryEntry = components["schemas"]["ApiEventTelemetryEntry"];
 type LibraryStatsResponse = components["schemas"]["LibraryStatsResponse"];
 type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
+type SourceMediaTypes = components["schemas"]["SourceMediaTypes"];
 type LibraryState = NonNullable<components["schemas"]["ControlStatusResponse"]["libraryState"]>;
 
 // ---- Updates ----
@@ -245,15 +247,39 @@ export function backupSettingsChanges(loaded: BackupSettingsSnapshot, values: Ba
 /** How long the path typed in Add a folder on the server rests before the server checks it. */
 export const SOURCE_PATH_CHECK_MS = 300;
 
+const BY_FILTER = { [MEDIA_TYPE_FILTER.All]: "all", [MEDIA_TYPE_FILTER.VideosOnly]: "videos", [MEDIA_TYPE_FILTER.PhotosOnly]: "photos" } as const;
+
+/** What a source can take, with the Filter tab's labels. */
+export const SOURCE_MEDIA_TYPES = MEDIA_TYPES.map(({ value, label }) => ({ value: BY_FILTER[value], label }));
+
 /**
  * A source row's statistics, as the desktop dialog showed them: its items, videos and photos, total duration in whole
- * hours, and videos with and without audio, the numbers grouped as the device writes numbers.
+ * hours, and videos with and without audio, the numbers grouped as the device writes numbers; and its media type when it
+ * takes only one.
  */
 export function sourceStatsLine(source: SourceStatsResponse): string {
   const hours = Math.round(source.totalDurationSeconds / 3600);
+  const onlyType = source.mediaTypes === "all" ? undefined : SOURCE_MEDIA_TYPES.find(({ value }) => value === source.mediaTypes);
   return (
     `${source.totalMedia.toLocaleString()} media: ${countText(source.totalVideos, "video")}, ${countText(source.totalPhotos, "photo")}` +
-    ` · ${hours.toLocaleString()} h · ${source.videosWithAudio.toLocaleString()} with audio, ${source.videosWithoutAudio.toLocaleString()} without`
+    ` · ${hours.toLocaleString()} h · ${source.videosWithAudio.toLocaleString()} with audio, ${source.videosWithoutAudio.toLocaleString()} without` +
+    (onlyType ? ` · ${onlyType.label}` : "")
+  );
+}
+
+/**
+ * The question Edit Source's Save asks first when the source would stop taking a type it has items of, by its counts, or
+ * null when it would remove none.
+ */
+export function removeItemsMessage(source: SourceStatsResponse, mediaTypes: SourceMediaTypes): string | null {
+  if (mediaTypes === "all" || mediaTypes === source.mediaTypes) return null;
+  const [count, noun] = mediaTypes === "videos" ? [source.totalPhotos, "photo"] : [source.totalVideos, "video"];
+  if (count === 0) return null;
+  return (
+    `Remove ${countText(count, noun)} from the library? ` +
+    (count === 1
+      ? "Its tags, favorites, rating, and play history will be lost. Its file stays on disk."
+      : "Their tags, favorites, ratings, and play history will be lost. Their files stay on disk.")
   );
 }
 
