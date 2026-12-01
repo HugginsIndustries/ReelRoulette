@@ -568,8 +568,6 @@ describe("the list", () => {
     expect(emptyText().textContent).toBe("No notifications yet.");
 
     store.reconnecting.value = true;
-    store.compatibilityBlocked.value = true;
-    store.compatibilityMessage.value = "Server API 3 is newer than this page supports (API 2).";
     store.libraryState.value = "missing";
     store.libraryMessage.value = "The library file is missing.";
     store.settingsMessage.value = "The server couldn't read core-settings.json.";
@@ -580,14 +578,12 @@ describe("the list", () => {
     expect(emptyText().hidden).toBe(true);
     expect(rows("now")).toEqual([
       { text: "Reconnecting…", time: "", detail: RECONNECTING_DETAIL, classes: [] },
-      { text: "Server not compatible", time: "", detail: "Server API 3 is newer than this page supports (API 2).", classes: ["is-warning"] },
       { text: "Running without a library", time: "", detail: "The library file is missing.", classes: ["is-warning"] },
       { text: "Running with default settings", time: "", detail: "The server couldn't read core-settings.json.", classes: ["is-warning"] },
       { text: "Library refresh: Scanning durations (42%)", time: "", detail: "17 of 40 videos", classes: [] }
     ]);
 
     store.reconnecting.value = false;
-    store.compatibilityBlocked.value = false;
     store.libraryState.value = "ready";
     store.settingsMessage.value = null;
     store.refreshProgress.value = null;
@@ -596,19 +592,19 @@ describe("the list", () => {
     expect(emptyText().hidden).toBe(false);
   });
 
-  it("lists the update notice under Now, before Server not compatible, and only its row's tap reloads the page", async () => {
+  it("lists the update notice under Now, before Running without a library, and only its row's tap reloads the page", async () => {
     const reloadPage = vi.fn<() => void>();
     const { store } = await mountWithServices(new FakeServer(), { reloadPage });
     store.differentBuild.value = true;
-    store.compatibilityBlocked.value = true;
-    store.compatibilityMessage.value = "Server API 3 is newer than this page supports (API 2).";
+    store.libraryState.value = "missing";
+    store.libraryMessage.value = "The library file is missing.";
     await click(bell());
     expect(rows("now")).toEqual([
       { text: "ReelRoulette updated · Tap to reload", time: "", detail: "The server has a newer version. Reloading the page loads it.", classes: ["is-action"] },
-      { text: "Server not compatible", time: "", detail: "Server API 3 is newer than this page supports (API 2).", classes: ["is-warning"] }
+      { text: "Running without a library", time: "", detail: "The library file is missing.", classes: ["is-warning"] }
     ]);
 
-    await click(within(part("now")).getByText("Server not compatible"));
+    await click(within(part("now")).getByText("Running without a library"));
     expect(reloadPage).not.toHaveBeenCalled();
     await click(within(part("now")).getByText("ReelRoulette updated · Tap to reload"));
     expect(reloadPage).toHaveBeenCalledTimes(1);

@@ -38,19 +38,14 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        IReadOnlyList<StoredPreset> presets =
-        [
-            new StoredPreset { Name = "All Media", Content = ParseJson("{}") }
-        ];
         var request = new RandomRequest
         {
-            PresetId = "All Media",
             FilterState = ParseJson("{}"),
             IncludeVideos = true,
             IncludePhotos = false
         };
 
-        var ok = service.TrySelectRandom(request, presets, out var picked, out var statusCode, out var error);
+        var ok = service.TrySelectRandom(request, out var picked, out var statusCode, out var error);
 
         Assert.True(ok);
         Assert.Equal(StatusCodes.Status200OK, statusCode);
@@ -62,88 +57,6 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal("video", response.MediaType);
         Assert.Equal(12, response.DurationSeconds);
         Assert.StartsWith("/api/media/", response.MediaUrl, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void TrySelectRandom_ShouldUseFilterStateWhenPresetMissing()
-    {
-        Directory.CreateDirectory(_tempDir);
-        var mediaPath = Path.Combine(_tempDir, "clip-filter.mp4");
-        File.WriteAllBytes(mediaPath, [0x01, 0x02, 0x03]);
-        CatalogSeed.Write(
-            _tempDir,
-            sources: [new SeedSource("s1", _tempDir)],
-            items:
-            [
-                new SeedItem("item-2", mediaPath)
-                {
-                    FileName = "clip-filter.mp4",
-                    SourceId = "s1",
-                    IsFavorite = true
-                }
-            ]);
-
-        var service = CreateService();
-        var ok = service.TrySelectRandom(new RandomRequest
-        {
-            PresetId = string.Empty,
-            FilterState = ParseJson("{\"favoritesMode\":\"only\"}")
-        }, [], out var response, out var statusCode, out var error);
-
-        Assert.True(ok);
-        Assert.Equal(StatusCodes.Status200OK, statusCode);
-        Assert.Null(error);
-        Assert.Equal(mediaPath, response!.Item!.Id);
-    }
-
-    [Fact]
-    public void TrySelectRandom_ResolvesPresetIdByIdWhenNoFilterStateIsSent()
-    {
-        Directory.CreateDirectory(_tempDir);
-        var favoritePath = Path.Combine(_tempDir, "favorite.mp4");
-        var otherPath = Path.Combine(_tempDir, "other.mp4");
-        File.WriteAllBytes(favoritePath, [0x01, 0x02]);
-        File.WriteAllBytes(otherPath, [0x01, 0x02]);
-        CatalogSeed.Write(
-            _tempDir,
-            sources: [new SeedSource("s1", _tempDir)],
-            items:
-            [
-                new SeedItem("item-fav", favoritePath)
-                {
-                    FileName = "favorite.mp4",
-                    SourceId = "s1",
-                    IsFavorite = true
-                },
-                new SeedItem("item-other", otherPath)
-                {
-                    FileName = "other.mp4",
-                    SourceId = "s1"
-                }
-            ]);
-
-        var service = CreateService();
-        IReadOnlyList<StoredPreset> presets =
-        [
-            new StoredPreset { Id = "preset-1", Name = "Favorites", Content = ParseJson("{\"favoritesMode\":\"only\"}") }
-        ];
-
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            var ok = service.TrySelectRandom(new RandomRequest { PresetId = "preset-1" }, presets, out var response, out var statusCode, out var error);
-            Assert.True(ok, error);
-            Assert.Equal(StatusCodes.Status200OK, statusCode);
-            Assert.Equal(favoritePath, response!.Item!.Id);
-        }
-
-        // A preset's name, or its id in another case, finds no preset.
-        foreach (var presetId in new[] { "Favorites", "PRESET-1", "Unknown" })
-        {
-            var missing = service.TrySelectRandom(new RandomRequest { PresetId = presetId }, presets, out _, out var missingStatus, out var missingError);
-            Assert.False(missing);
-            Assert.Equal(StatusCodes.Status404NotFound, missingStatus);
-            Assert.Equal($"Preset '{presetId}' not found.", missingError);
-        }
     }
 
     [Fact]
@@ -177,12 +90,10 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var ok = service.TrySelectRandom(
             new RandomRequest
             {
-                PresetId = string.Empty,
                 FilterState = ParseJson("{\"mediaTypeFilter\":\"VideosOnly\"}"),
                 IncludeVideos = true,
                 IncludePhotos = true
             },
-            [],
             out var response,
             out var statusCode,
             out var error);
@@ -225,10 +136,8 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var ok = service.TrySelectRandom(
             new RandomRequest
             {
-                PresetId = string.Empty,
                 FilterState = ParseJson("{\"onlyNeverPlayed\":true}")
             },
-            [],
             out var response,
             out var statusCode,
             out var error);
@@ -272,10 +181,8 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var ok = service.TrySelectRandom(
             new RandomRequest
             {
-                PresetId = string.Empty,
                 FilterState = ParseJson("{\"audioFilter\":\"WithAudioOnly\",\"onlyKnownLoudness\":true}")
             },
-            [],
             out var response,
             out var statusCode,
             out var error);
@@ -310,8 +217,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
         var service = CreateService();
         var ok = service.TrySelectRandom(
-            new RandomRequest { PresetId = string.Empty, FilterState = ParseJson("{}") },
-            [],
+            new RandomRequest { FilterState = ParseJson("{}") },
             out var response,
             out _,
             out _);
@@ -335,8 +241,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
         var service = CreateService();
         var ok = service.TrySelectRandom(
-            new RandomRequest { PresetId = string.Empty, FilterState = ParseJson("{}") },
-            [],
+            new RandomRequest { FilterState = ParseJson("{}") },
             out var response,
             out _,
             out _);
@@ -371,12 +276,10 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var ok = service.TrySelectRandom(
             new RandomRequest
             {
-                PresetId = string.Empty,
                 FilterState = ParseJson("{}"),
                 IncludeVideos = true,
                 IncludePhotos = true
             },
-            [],
             out var response,
             out var statusCode,
             out var error);
@@ -470,8 +373,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
         var service = CreateService();
         Assert.True(service.TrySelectRandom(
-            new RandomRequest { PresetId = string.Empty, FilterState = ParseJson("{}") },
-            [],
+            new RandomRequest { FilterState = ParseJson("{}") },
             out var picked,
             out _,
             out _));
@@ -686,7 +588,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             IncludePhotos = true
         };
 
-        Assert.True(playback.TrySelectRandom(request, [], out var first, out var statusCode, out var error));
+        Assert.True(playback.TrySelectRandom(request, out var first, out var statusCode, out var error));
         Assert.Equal(StatusCodes.Status200OK, statusCode);
         Assert.Null(error);
         Assert.Equal(mediaPath, first!.Item!.Id);
@@ -698,7 +600,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ItemIds = ["kept"],
             AddTags = ["Later"]
         }));
-        Assert.True(playback.TrySelectRandom(request, [], out var second, out _, out _));
+        Assert.True(playback.TrySelectRandom(request, out var second, out _, out _));
         Assert.Equal(mediaPath, second!.Item!.Id);
 
         Assert.True(playback.TryPlayItem("kept", out var played, out var playStatus, out var playError, out var code));
@@ -742,7 +644,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
                 IncludeVideos = true,
                 IncludePhotos = false,
                 Options = new RandomPickOptionsRequest { Shuffle = shuffle, SpreadByFolder = spreadByFolder, FavorLessPlayed = favorLessPlayed }
-            }, [], out var response, out var statusCode, out var error));
+            }, out var response, out var statusCode, out var error));
             Assert.Equal(StatusCodes.Status200OK, statusCode);
             Assert.Null(error);
             seen.Add(response!.Item!.Id);
@@ -769,7 +671,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var first = new List<string>();
         for (var i = 0; i < 3; i++)
         {
-            Assert.True(playback.TrySelectRandom(request, [], out var response, out _, out _));
+            Assert.True(playback.TrySelectRandom(request, out var response, out _, out _));
             first.Add(Path.GetFileNameWithoutExtension(response!.Item!.Id));
         }
 
@@ -791,7 +693,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var rest = new List<string>();
         for (var i = 0; i < 3; i++)
         {
-            Assert.True(playback.TrySelectRandom(request, [], out var response, out _, out _));
+            Assert.True(playback.TrySelectRandom(request, out var response, out _, out _));
             Assert.StartsWith("/moved/", response!.Item!.Id, StringComparison.Ordinal);
             rest.Add(Path.GetFileNameWithoutExtension(response.Item.Id));
         }
@@ -1253,13 +1155,6 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         AssertCycle(Cycle(playback, """{"filterState":{},"includeVideos":false,"includePhotos":false}"""), picked: 0, eligible: 0);
         AssertCycle(Cycle(playback, """{"filterState":{}}""", NewProfile(host)), picked: 0, eligible: 3);
         Assert.Equal((2, 2), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
-
-        Assert.False(playback.TryGetRandomCycle(Body<RandomRequest>("{}"), [], out _, out var missingStatus, out var missingError));
-        Assert.Equal(StatusCodes.Status400BadRequest, missingStatus);
-        Assert.Equal("Either filterState or presetId is required.", missingError);
-        Assert.False(playback.TryGetRandomCycle(Body<RandomRequest>("""{"presetId":"Unknown"}"""), [], out _, out var unknownStatus, out var unknownError));
-        Assert.Equal(StatusCodes.Status404NotFound, unknownStatus);
-        Assert.Equal("Preset 'Unknown' not found.", unknownError);
     }
 
     // With three folders, Spread by folder still skips the folder picked last before the reset, b's, so the last roll
@@ -1294,7 +1189,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     {
         Directory.CreateDirectory(_tempDir);
         var service = CreateService();
-        var ok = service.TrySelectRandom(new RandomRequest(), [], out var response, out var statusCode, out var error);
+        var ok = service.TrySelectRandom(new RandomRequest(), out var response, out var statusCode, out var error);
 
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, statusCode);
@@ -1323,7 +1218,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             FilterState = ParseJson("{}"),
             IncludeVideos = false,
             IncludePhotos = false
-        }, [], out var response, out var statusCode, out var error);
+        }, out var response, out var statusCode, out var error);
 
         Assert.True(ok);
         Assert.Equal(StatusCodes.Status200OK, statusCode);
@@ -1351,7 +1246,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         InsertItem(host, "a", "on", "/media/a.mp4");
         var playback = CreateService(host, new RemovingRandom(() => host.Session.DeleteItem("a")));
 
-        var ok = playback.TrySelectRandom(Body<RandomRequest>("""{"filterState":{}}"""), [], out var response, out var statusCode, out var error);
+        var ok = playback.TrySelectRandom(Body<RandomRequest>("""{"filterState":{}}"""), out var response, out var statusCode, out var error);
 
         Assert.False(ok);
         Assert.Null(response);
@@ -1478,7 +1373,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     private static RandomPickResponse Pick(LibraryPlaybackService playback, string body, LibraryProfileView? profile = null)
     {
         Assert.True(
-            playback.TrySelectRandom(Body<RandomRequest>(body), [], out var response, out var statusCode, out var error, profile),
+            playback.TrySelectRandom(Body<RandomRequest>(body), out var response, out var statusCode, out var error, profile),
             $"{statusCode} {error}");
         return response!;
     }
@@ -1486,7 +1381,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     private static RandomPickCycleResponse Cycle(LibraryPlaybackService playback, string body, LibraryProfileView? profile = null)
     {
         Assert.True(
-            playback.TryGetRandomCycle(Body<RandomRequest>(body), [], out var response, out var statusCode, out var error, profile),
+            playback.TryGetRandomCycle(Body<RandomRequest>(body), out var response, out var statusCode, out var error, profile),
             $"{statusCode} {error}");
         return response!;
     }

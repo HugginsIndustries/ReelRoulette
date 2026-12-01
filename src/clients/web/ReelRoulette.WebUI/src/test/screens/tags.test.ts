@@ -10,7 +10,6 @@ import {
   chooseProfile,
   click,
   closeNotices,
-  COMPATIBLE_VERSION,
   contextMenuShown,
   copiedBy,
   currentStyle,
@@ -29,7 +28,6 @@ import {
   popupsShown,
   randomAnswer,
   removeClipboard,
-  REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
   selectedPresetLabel,
@@ -47,6 +45,7 @@ import {
   profileList,
   TRAVEL_PROFILE,
   useStylesheet,
+  VERSION_ANSWER,
   type MountedPage
 } from "./pageHarness";
 
@@ -2595,7 +2594,6 @@ describe("saving", () => {
     expect(selectedPresetLabel()).toBe("Beach days");
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual(["Shore"]);
-    expect(pick.presetId).toBe("preset-beach");
   });
 
   it("a renamed tag reaches the Filter tab's unsaved changes and preset list, so its Apply doesn't put the old name back", async () => {
@@ -2656,7 +2654,6 @@ describe("saving", () => {
     expect(server.requests("POST", "/api/profiles/default/filter")).toHaveLength(1);
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual([]);
-    expect(pick.presetId).toBeUndefined();
   });
 
   it("another client's rename is applied to the filter, its preset, and the library", async () => {
@@ -2684,7 +2681,6 @@ describe("saving", () => {
     expect(server.requests("POST", "/api/profiles/default/filter")).toHaveLength(1);
     const pick = await nextPick(server);
     expect(pick.filterState.selectedTags).toEqual(["Shore"]);
-    expect(pick.presetId).toBe("preset-beach");
   });
 });
 
@@ -3817,7 +3813,7 @@ describe("Auto Tag's file rows", () => {
     const { server } = await mountTags({
       setup(fake) {
         if (options.fileManager) {
-          fake.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...REQUIRED_CAPABILITIES, "api.showInFileManager"] }));
+          fake.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));
         }
         fake.on("POST", SHOW_BEACH_A, () => status(204));
       }

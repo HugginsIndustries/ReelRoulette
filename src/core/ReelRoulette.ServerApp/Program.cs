@@ -68,7 +68,6 @@ static async Task RunAsync(string[] args)
         var startupLaunchService = CreateStartupLaunchService(app);
 
         MapRuntimeConfig(app, runtimeOptions, startupWebRuntime);
-        app.MapGet("/recovery", RecoveryPage.Serve);
         MapRestartEndpoints(app, serverAppOptions);
         MapUpdateControlEndpoints(app);
         MapStartupLaunchEndpoints(app, startupLaunchService);
@@ -233,22 +232,9 @@ static IStartupLaunchService CreateStartupLaunchService(WebApplication app)
 
 static bool SupportsTrayHostUi()
 {
-    if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
-    {
-        return true;
-    }
-
-    if (OperatingSystem.IsLinux())
-    {
-        var display = Environment.GetEnvironmentVariable("DISPLAY");
-        var wayland = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
-        var hasSessionBus = Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS");
-        return !string.IsNullOrWhiteSpace(display) ||
-               !string.IsNullOrWhiteSpace(wayland) ||
-               !string.IsNullOrWhiteSpace(hasSessionBus);
-    }
-
-    return false;
+    return OperatingSystem.IsWindows() ||
+           OperatingSystem.IsMacOS() ||
+           (OperatingSystem.IsLinux() && LinuxDesktop.IsPresent(Environment.GetEnvironmentVariable));
 }
 
 // The address the tray's Open ReelRoulette opens: ReelRoulette's main page on this machine.
@@ -345,8 +331,8 @@ static void MapStartupLaunchEndpoints(WebApplication app, IStartupLaunchService 
     });
 }
 
-// The server always serves the WebUI, since the admin section lives there. Without its files, ReelRoulette opens on the
-// recovery page, which needs none of them, and last.log says why.
+// The server always serves the WebUI, since the admin section lives there. Without its files, last.log says what's
+// missing.
 static void MapWebUiStaticServing(WebApplication app, ServerAppOptions options)
 {
     var staticRoot = WebUiStaticServing.ExpectedRoot(app.Environment.ContentRootPath, options.WebUiStaticRootPath);

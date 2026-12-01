@@ -73,6 +73,7 @@ public sealed class LibraryCatalogTransferService
     private readonly ServerStateService _state;
     private readonly LibraryPresetService _presets;
     private readonly LibraryProfileService _profiles;
+    private readonly CoreSettingsService _coreSettings;
     private readonly ServerLogService _serverLog;
     private readonly ILogger _logger;
     private readonly TimeProvider _clock;
@@ -87,6 +88,7 @@ public sealed class LibraryCatalogTransferService
         ServerStateService state,
         LibraryPresetService presets,
         LibraryProfileService profiles,
+        CoreSettingsService coreSettings,
         ServerLogService serverLog,
         TimeProvider clock,
         ILogger<LibraryCatalogTransferService>? logger = null)
@@ -97,6 +99,7 @@ public sealed class LibraryCatalogTransferService
         _state = state;
         _presets = presets;
         _profiles = profiles;
+        _coreSettings = coreSettings;
         _serverLog = serverLog;
         _clock = clock;
         _logger = logger ?? (ILogger)NullLogger.Instance;
@@ -290,7 +293,7 @@ public sealed class LibraryCatalogTransferService
     {
         return new LibraryBackupListResponse
         {
-            Backups = LibraryCatalogBackup.ListRestorable(_catalog.DataDirectory, _clock)
+            Backups = LibraryCatalogBackup.ListRestorable(_catalog.DataDirectory, _coreSettings, _clock)
                 .Select(backup => new LibraryBackupResponse
                 {
                     Name = backup.Name,
@@ -519,7 +522,7 @@ public sealed class LibraryCatalogTransferService
         // of two backups taken before an import or a restore.
         try
         {
-            LibraryCatalogBackup.Rotate(directory, _clock);
+            LibraryCatalogBackup.Rotate(directory, _coreSettings, _clock);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -529,7 +532,7 @@ public sealed class LibraryCatalogTransferService
         _presets.Reload();
         _profiles.ForgetUnknownIds();
         _refresh.ForgetLastRun();
-        LibraryCatalogBackup.Attach(opened, directory, _logger);
+        LibraryCatalogBackup.Attach(opened, directory, _coreSettings, _logger);
         return true;
     }
 

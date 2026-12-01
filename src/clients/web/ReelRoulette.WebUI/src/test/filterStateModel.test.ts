@@ -8,7 +8,8 @@ import {
   buildHeaderPresetOptions,
   dialogPresetBase,
   filterDialogHasUnsavedChanges,
-  filterStateForHeaderPresetSelection,
+  presetFilter,
+  presetRows,
   filterStatesEqualForPresetMatch,
   headerPresetListAfterPick,
   headerPresetListForFilter,
@@ -181,7 +182,7 @@ describe("filterStateModel", () => {
   });
 
   it("a named preset selects that filter", () => {
-    const named = filterStateForHeaderPresetSelection({
+    const named = presetFilter({
       filterState: { favoritesMode: "only", blacklistedMode: "off" }
     });
     expect(named.favoritesMode).toBe("only");
@@ -446,7 +447,7 @@ describe("AND match modes read for use", () => {
     const leftover = { id: "p-beach", name: "Beach", filterState: { selectedTags: ["Beach"], categoryLocalMatchModes: { places: 0 } } };
     const described: FilterState = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
 
-    expect(filterStateForHeaderPresetSelection(leftover).categoryLocalMatchModes).toBeNull();
+    expect(presetFilter(leftover).categoryLocalMatchModes).toBeNull();
     expect(isPresetOwnFilter(described, [leftover], "p-beach")).toBe(true);
     const list = headerPresetListForFilter(described, [leftover], "p-beach", BUILT_IN);
     expect(list).toMatchObject({ baseId: "p-beach", selectedValue: "p-beach" });
@@ -469,5 +470,24 @@ describe("presetListsEqual", () => {
     expect(presetListsEqual([favorites], [{ ...favorites, filterState: createDefaultFilterState() }])).toBe(false);
     const sameFilter = { ...favorites, filterState: { ...favorites.filterState, globalMatchMode: null } };
     expect(presetListsEqual([favorites], [sameFilter])).toBe(true);
+  });
+});
+
+describe("preset rows", () => {
+  it("keep each preset's id and name it by its name, or its id while it has none", () => {
+    const rows = presetRows([
+      { id: "p1", name: " Favorites ", filterState: { favoritesMode: "only" } },
+      { id: "p2", name: "", filterState: {} }
+    ]);
+    expect(rows.map((row) => [row.id, row.name])).toEqual([["p1", "Favorites"], ["p2", "p2"]]);
+    expect(rows[0]!.filterState.favoritesMode).toBe("only");
+  });
+
+  it("leave out AND match modes and keep OR ones", () => {
+    const rows = presetRows([
+      { id: "mixed", name: "Mixed", filterState: { categoryLocalMatchModes: { places: 0, people: 1 } } },
+      { id: "and", name: "And", filterState: { categoryLocalMatchModes: { places: 0 } } }
+    ]);
+    expect(rows.map((row) => row.filterState.categoryLocalMatchModes)).toEqual([{ people: 1 }, null]);
   });
 });

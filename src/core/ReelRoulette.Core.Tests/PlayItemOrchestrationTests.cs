@@ -23,16 +23,6 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         var mediaPath = Path.Combine(_appData, "clip.mp4");
         File.WriteAllBytes(mediaPath, [0x01, 0x02, 0x03]);
 
-        File.WriteAllText(Path.Combine(_appData, "core-settings.json"), """
-{
-  "backup": {
-    "enabled": true,
-    "minimumBackupGapMinutes": 360,
-    "numberOfBackups": 8
-  }
-}
-""");
-
         // The catalog lists no source, so the item points at a source id it does not know.
         CatalogSeed.Write(
             _appData,

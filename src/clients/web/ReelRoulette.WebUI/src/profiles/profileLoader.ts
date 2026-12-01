@@ -206,14 +206,14 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
   }
 
   function retry(): void {
-    if (!store.heldBack.peek() && !store.pairingRequired.peek()) {
+    if (!store.noLibrary.peek() && !store.pairingRequired.peek()) {
       void ensureLoaded();
     }
   }
 
   /** Loads what may have changed: the list, and the active profile's values only while the page doesn't hold them. */
   function refresh(): void {
-    if (store.heldBack.peek()) {
+    if (store.noLibrary.peek()) {
       return;
     }
     if (store.profiles.peek() !== null) {

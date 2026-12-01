@@ -399,27 +399,6 @@ describe("opening and closing", () => {
     expect(context.view().categories).toBeNull();
   });
 
-  it("loads, saves, and scans nothing while the server fails the compatibility check", async () => {
-    const context = setup();
-    const { editor, server } = context;
-    context.store.compatibilityBlocked.value = true;
-    await openOn(context);
-    expect(editor.isOpen.value).toBe(true);
-    editor.discardChanges();
-    await serverEvents(context, ["tagCatalogChanged", "resyncRequired"]);
-
-    editor.addCategory();
-    editor.typeNewCategoryName("Food");
-    await editor.saveNewCategory();
-    expect(context.view().savePending).toBe(true);
-    editor.save();
-    await editor.scan();
-    await settle();
-
-    expect(server.posts).toEqual([]);
-    expect(editor.isOpen.value).toBe(true);
-  });
-
   it("keeps its changes, the new tag fields, the Edit Tag dialog's, Auto Tag's, and the categories expanded while it hides", async () => {
     const context = setup();
     const { editor, confirm } = context;

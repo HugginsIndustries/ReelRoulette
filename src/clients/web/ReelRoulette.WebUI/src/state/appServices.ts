@@ -210,7 +210,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // The ratings this device sets and shows, which the Info tab's stars, the player's, and the rating keys set, and
   // which a history step's play answer reads again.
   const ratings = createItemRatings({ store, api, connection, dialogs, notifications });
-  const player = createPlayer({ apiBaseUrl: config.apiBaseUrl, store, audio, api, connection, profileLoader, dialogs, notifications, ratings });
+  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings });
   const playerRating = createPlayerRating({ store, ratings, audio });
   // The panel opening closes the list behind the bell and the rating's popover.
   panel.isOpen.subscribe((open) => {
@@ -235,7 +235,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     needed: computed(() => {
       const profile = store.activeProfile.value;
       const hidesCategory = !!profile && !profile.isDefault && profile.hiddenCategoryIds.length > 0;
-      return hidesCategory && !store.heldBack.value && !store.pairingRequired.value;
+      return hidesCategory && !store.noLibrary.value && !store.pairingRequired.value;
     })
   });
   const contextMenu = createContextMenu();
@@ -412,14 +412,9 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
       }
     }
   });
-  // A panel remembered open starts its tab once the server has passed or failed the compatibility check, or turned out
-  // to have no library, so the Library tab can say why.
+  // A panel remembered open starts its tab once the server is ready, or turns out to have no library, so the Library
+  // tab can say why.
   connection.on("serverReady", () => panel.startRememberedTab());
-  store.compatibilityBlocked.subscribe((blocked) => {
-    if (blocked) {
-      panel.startRememberedTab();
-    }
-  });
   store.noLibrary.subscribe((noLibrary) => {
     if (noLibrary) {
       panel.startRememberedTab();

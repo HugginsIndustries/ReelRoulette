@@ -20,7 +20,6 @@ function setup() {
 function activateAll(store: ReturnType<typeof setup>["store"]): void {
   store.reconnecting.value = true;
   store.differentBuild.value = true;
-  store.compatibilityBlocked.value = true;
   store.libraryState.value = "newer";
   store.loading.hold("pick");
   vi.advanceTimersByTime(500);
@@ -39,7 +38,6 @@ describe("lasting states", () => {
   it.each([
     ["reconnecting", (store: ReturnType<typeof setup>["store"]) => (store.reconnecting.value = true), "Reconnecting…", "sync"],
     ["update", (store: ReturnType<typeof setup>["store"]) => (store.differentBuild.value = true), "ReelRoulette updated · Tap to reload", "refresh"],
-    ["incompatible", (store: ReturnType<typeof setup>["store"]) => (store.compatibilityBlocked.value = true), "Server not compatible", "sync_problem"],
     ["nolibrary", (store: ReturnType<typeof setup>["store"]) => (store.libraryState.value = "damaged"), "Running without a library", "warning"],
     [
       "loading",
@@ -66,8 +64,8 @@ describe("lasting states", () => {
   it("shows the first active state in the precedence order, so it never alternates", () => {
     const { store, indicator } = setup();
     activateAll(store);
-    expect(activeLastingStates(store).map((state) => state.id)).toEqual(["reconnecting", "incompatible", "nolibrary", "loading", "refresh"]);
-    expect(LASTING_STATE_ORDER).toEqual(["reconnecting", "update", "incompatible", "nolibrary", "settings", "loading", "refresh"]);
+    expect(activeLastingStates(store).map((state) => state.id)).toEqual(["reconnecting", "nolibrary", "loading", "refresh"]);
+    expect(LASTING_STATE_ORDER).toEqual(["reconnecting", "update", "nolibrary", "settings", "loading", "refresh"]);
 
     // Default settings never show on the indicator, which the next test checks.
     const onIndicator = LASTING_STATE_ORDER.filter((id) => id !== "settings");
@@ -76,7 +74,6 @@ describe("lasting states", () => {
       shown.push(indicator.value!.id);
       if (id === "reconnecting") store.reconnecting.value = false;
       if (id === "update") store.differentBuild.value = false;
-      if (id === "incompatible") store.compatibilityBlocked.value = false;
       if (id === "nolibrary") store.libraryState.value = "ready";
       if (id === "loading") store.loading.release("pick");
       if (id === "refresh") store.refreshProgress.value = null;
@@ -116,12 +113,11 @@ describe("lasting states", () => {
     expect(indicator.value!.id).toBe("loading");
   });
 
-  it("marks the server's states as warnings, spins what is under way, and lets only a refresh follow the controls", () => {
+  it("marks Running without a library as a warning, spins what is under way, and lets only a refresh follow the controls", () => {
     const { store } = setup();
     activateAll(store);
     expect(activeLastingStates(store).map((state) => [state.id, state.warning, state.spins, state.followsControls])).toEqual([
       ["reconnecting", false, true, false],
-      ["incompatible", true, false, false],
       ["nolibrary", true, false, false],
       ["loading", false, true, false],
       ["refresh", false, true, true]
@@ -129,7 +125,7 @@ describe("lasting states", () => {
     expect(activeLastingStates(store).at(-1)!.progress).toBe("(40%)");
   });
 
-  it("shows the update notice while the server serves a different build, not while Reconnecting… shows, and before Server not compatible", () => {
+  it("shows the update notice while the server serves a different build, not while Reconnecting… shows, and before Running without a library", () => {
     const { store, indicator } = setup();
     store.differentBuild.value = true;
     expect(activeLastingStates(store)).toEqual([
@@ -153,9 +149,9 @@ describe("lasting states", () => {
     store.reconnecting.value = false;
     expect(indicator.value!.id).toBe("update");
 
-    // While the server also fails the compatibility check, the list shows both and the indicator the notice.
-    store.compatibilityBlocked.value = true;
-    expect(activeLastingStates(store).map((state) => state.id)).toEqual(["update", "incompatible"]);
+    // While the server also has no library, the list shows both and the indicator the notice.
+    store.libraryState.value = "newer";
+    expect(activeLastingStates(store).map((state) => state.id)).toEqual(["update", "nolibrary"]);
     expect(indicator.value!.id).toBe("update");
   });
 
@@ -166,17 +162,14 @@ describe("lasting states", () => {
     expect(activeLastingStates(store).filter((state) => state.reloads).map((state) => state.id)).toEqual(["update"]);
   });
 
-  it("gives the server's states and a refresh a second line for the list's Now: the reconnect's, the server's own messages, and the refresh's progress", () => {
+  it("gives Reconnecting…, Running without a library, and a refresh a second line for the list's Now: the reconnect's, the server's own message, and the refresh's progress", () => {
     const { store } = setup();
     store.reconnecting.value = true;
-    store.compatibilityBlocked.value = true;
-    store.compatibilityMessage.value = "Unsupported server API version: 2.";
     store.libraryState.value = "newer";
     store.libraryMessage.value = "The library was saved by a newer version.";
     store.refreshProgress.value = { stage: "Scanning durations", percent: 40, line: "16 of 40 videos" };
     expect(activeLastingStates(store).map((state) => state.detail)).toEqual([
       "The connection to the server was lost. ReelRoulette keeps trying.",
-      "Unsupported server API version: 2.",
       "The library was saved by a newer version.",
       "16 of 40 videos"
     ]);

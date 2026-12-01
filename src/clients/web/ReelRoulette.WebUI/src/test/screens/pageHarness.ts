@@ -17,8 +17,10 @@ import { App } from "../../ui/App";
 import { createFakePresets, type FakePreset, type FakePresets } from "../fakePresetServer";
 import { enterProfile, MAIN_PROFILE, profileList, profileState } from "../profileFixtures";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "../stubs";
+import { VERSION_ANSWER } from "../versionAnswer";
 export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
 export { randomAnswer } from "../randomAnswer";
+export { VERSION_ANSWER } from "../versionAnswer";
 
 /**
  * Mounts the whole WebUI page in happy-dom against a fake server and a fake event stream, so screen tests
@@ -27,21 +29,6 @@ export { randomAnswer } from "../randomAnswer";
 
 export const API_BASE_URL = "http://localhost:51301";
 export const SSE_URL = `${API_BASE_URL}/api/events`;
-
-export const REQUIRED_CAPABILITIES = [
-  "auth.sessionCookie",
-  "identity.sessionId",
-  "events.refreshStatusChanged",
-  "events.resyncRequired",
-  "api.random.filterState",
-  "api.presets.byId"
-];
-
-export const COMPATIBLE_VERSION = {
-  apiVersion: "2",
-  minimumCompatibleApiVersion: "2",
-  capabilities: REQUIRED_CAPABILITIES
-};
 
 export const DESKTOP_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 export const IPHONE_USER_AGENT =
@@ -203,7 +190,7 @@ export class FakeServer {
   private readonly held = new Map<string, Promise<void>>();
 
   constructor() {
-    this.on("GET", "/api/version", () => json(COMPATIBLE_VERSION));
+    this.on("GET", "/api/version", () => json(VERSION_ANSWER));
     this.on("GET", "/api/presets", () => json([]));
     this.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE])));
     this.on("POST", "/api/logs/client", () => status(204));
@@ -1499,12 +1486,12 @@ export async function mountWithServices(server = new FakeServer(), options: Serv
 }
 
 /**
- * Waits until the page has found the server ready, which its relayed "Ready (API …)" line shows, since no status line
- * says so.
+ * Waits until the page has found the server ready, which its relayed "Server ready" line shows, since nothing on the
+ * page says so. The "Ready" line comes earlier, as the page starts connecting.
  */
 export async function pageReady(server: FakeServer): Promise<void> {
   await waitFor(() => {
-    if (!server.logLines().some((line) => line.startsWith("status=Ready (API"))) {
+    if (!server.logLines().some((line) => line.startsWith("status=Server ready"))) {
       throw new Error("The page hasn't found the server ready.");
     }
   });

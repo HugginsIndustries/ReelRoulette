@@ -1161,7 +1161,7 @@ public sealed class RefreshPipelineService : BackgroundService
             return true;
         }
 
-        if (!await VerifyFfprobeAsync(ResolveFfprobePath(), cancellationToken))
+        if (!await VerifyFfprobeAsync(ResolveTool("ffprobe"), cancellationToken))
         {
             CompleteStage(DurationScanStage, status => status.FfprobeNotFound = true);
             return false;
@@ -1261,7 +1261,7 @@ public sealed class RefreshPipelineService : BackgroundService
             return true;
         }
 
-        var ffmpegPath = ResolveFfmpegPath();
+        var ffmpegPath = ResolveTool("ffmpeg");
         if (!await VerifyFfmpegAsync(ffmpegPath, cancellationToken))
         {
             CompleteStage(LoudnessScanStage, status => status.FfmpegNotFound = true);
@@ -1316,7 +1316,7 @@ public sealed class RefreshPipelineService : BackgroundService
         var catalogIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int failed = 0;
         int total = items.Count;
-        var ffmpegPath = ResolveFfmpegPath();
+        var ffmpegPath = ResolveTool("ffmpeg");
         bool ffmpegChecked = false;
         bool ffmpegAvailable = false;
         var progressThrottle = new RefreshProgressThrottle(ScanProgressInterval, _progressClock);
@@ -2238,38 +2238,21 @@ public sealed class RefreshPipelineService : BackgroundService
         }
     }
 
-    private static string ResolveFfprobePath()
+    /// <summary>The path of the bundled tool, <c>ffmpeg</c> or <c>ffprobe</c>, or its name alone, which finds it on the PATH, when none is bundled.</summary>
+    private static string ResolveTool(string name)
     {
-        var exeDir = AppContext.BaseDirectory;
+        var exeName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? name + ".exe" : name;
         var rid = GetRuntimeIdentifier();
         if (!string.IsNullOrWhiteSpace(rid))
         {
-            var exeName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "ffprobe.exe" : "ffprobe";
-            var bundled = Path.Combine(exeDir, "runtimes", rid, "native", exeName);
+            var bundled = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", exeName);
             if (File.Exists(bundled))
             {
                 return bundled;
             }
         }
 
-        return RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "ffprobe.exe" : "ffprobe";
-    }
-
-    private static string ResolveFfmpegPath()
-    {
-        var exeDir = AppContext.BaseDirectory;
-        var rid = GetRuntimeIdentifier();
-        if (!string.IsNullOrWhiteSpace(rid))
-        {
-            var exeName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "ffmpeg.exe" : "ffmpeg";
-            var bundled = Path.Combine(exeDir, "runtimes", rid, "native", exeName);
-            if (File.Exists(bundled))
-            {
-                return bundled;
-            }
-        }
-
-        return RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "ffmpeg.exe" : "ffmpeg";
+        return exeName;
     }
 
     private static string GetRuntimeIdentifier()
@@ -2304,7 +2287,7 @@ public sealed class RefreshPipelineService : BackgroundService
             await _ffprobeSemaphore!.WaitAsync(cancellationToken);
             semaphoreAcquired = true;
 
-            var ffprobePath = ResolveFfprobePath();
+            var ffprobePath = ResolveTool("ffprobe");
             var startInfo = new ProcessStartInfo
             {
                 FileName = ffprobePath,

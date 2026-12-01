@@ -3,7 +3,7 @@ import type { RefreshProgress } from "../events/refreshStatusProjection";
 import type { FilterSource } from "../filter/filterDialogModel";
 import {
   createDefaultFilterState,
-  filterStateForHeaderPresetSelection,
+  presetFilter,
   filterStateFromApiObject,
   filterStatesEqualForPresetMatch,
   headerPresetListAfterPick,
@@ -47,7 +47,6 @@ const STATUS_RELAY_REPEAT_MS = 1000;
 
 export const PRESET_MENU_LOADING = "Loading…";
 export const PRESET_MENU_LOAD_FAILED = "Error loading presets";
-export const PRESET_MENU_BLOCKED = "Server compatibility check failed";
 export const PRESET_MENU_NO_LIBRARY = "Running without a library";
 
 /** The playing item, as the play response and a random pick's item describe it. */
@@ -100,13 +99,6 @@ export interface ClientIdentity {
   sessionId: string;
   clientType: string;
   deviceName: string;
-}
-
-/** The server's version and API version, as its last answered version check reported them. */
-export interface ServerVersion {
-  /** The release version, such as "0.15.0". */
-  version: string;
-  apiVersion: string;
 }
 
 /** Changes one screen makes that another screen acts on. */
@@ -259,12 +251,9 @@ export interface AppStore {
    * The active profile's default filter, which Default and Clear all load: the built-in one while it has none of its own.
    */
   readonly defaultFilter: ReadonlySignal<FilterState>;
-  readonly compatibilityBlocked: Signal<boolean>;
-  /** Why the server failed the compatibility check, while it has. */
-  readonly compatibilityMessage: Signal<string | null>;
   readonly pairingRequired: Signal<boolean>;
-  /** The server's version from the last version check it answered, or null before one has. */
-  readonly serverVersion: Signal<ServerVersion | null>;
+  /** The server's release version, such as "0.15.0", from the last version check it answered, or null before one has. */
+  readonly serverVersion: Signal<string | null>;
   /**
    * The capabilities the last version check the server answered listed, or none before one has. Some depend on the
    * caller, such as whether the server opens its file manager for this browser.
@@ -289,10 +278,8 @@ export interface AppStore {
    * as the last version check reported it, or null.
    */
   readonly settingsMessage: Signal<string | null>;
-  /** The server runs without a library, so the page loads nothing, as while it fails the compatibility check. */
+  /** The server runs without a library, so the page loads and sends nothing. */
   readonly noLibrary: ReadonlySignal<boolean>;
-  /** The server fails the compatibility check or runs without a library, so the page loads and sends nothing. */
-  readonly heldBack: ReadonlySignal<boolean>;
   /** A running refresh's stage and percent, or null while none runs. */
   readonly refreshProgress: Signal<RefreshProgress | null>;
   /** What the player is waiting for, which shows Loading… once it has waited half a second. */
@@ -300,7 +287,7 @@ export interface AppStore {
 
   /**
    * Relays a message's text to the server log as a `status=` line: a popup's, a notice's, a lasting state's, and the
-   * texts that show nothing, such as "Ready (API 2)". A repeat within a second is relayed once.
+   * texts that show nothing, such as "Server ready". A repeat within a second is relayed once.
    */
   relayStatus(logText: string): void;
   /** Rebuilds the preset dropdown from the presets and the applied filter. */
@@ -483,7 +470,6 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     return hidden || sources ? (filter) => filterAsSeen(filter, hidden, sources) : (filter) => filter;
   });
 
-  const compatibilityBlocked = signal(false);
   const libraryState = signal("ready");
   const loop = signal(options.device.read(LOOP_KEY, false, isBoolean));
   const autoplay = signal(options.device.read(AUTOPLAY_KEY, false, isBoolean));
@@ -536,10 +522,8 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     tagCatalog,
     profileHidden,
     defaultFilter,
-    compatibilityBlocked,
-    compatibilityMessage: signal<string | null>(null),
     pairingRequired: signal(false),
-    serverVersion: signal<ServerVersion | null>(null),
+    serverVersion: signal<string | null>(null),
     serverCapabilities: signal<readonly string[]>([]),
     reconnecting: signal(false),
     differentBuild: signal(false),
@@ -547,7 +531,6 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     libraryMessage: signal<string | null>(null),
     settingsMessage: signal<string | null>(null),
     noLibrary,
-    heldBack: computed(() => compatibilityBlocked.value || noLibrary.value),
     refreshProgress: signal<RefreshProgress | null>(null),
     loading: createLoadingHolds(),
 
@@ -577,7 +560,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         const before = activeBefore?.id === store.activePresetId.peek() ? activeBefore : null;
         const reloaded = before ? findPresetById(filterPresetsOf(presets), before.id) : undefined;
         const wasOwn = !!before && isPresetOwnFilter(applied, [before], before.id, filterView.peek());
-        const next = wasOwn && reloaded ? filterStateForHeaderPresetSelection(reloaded) : null;
+        const next = wasOwn && reloaded ? presetFilter(reloaded) : null;
         // The applied filter takes the preset's new filter, so its conditions on what the profile hides stay the preset's
         // own, but only a change the profile sees follows, starting the library over; one only to those conditions, or
         // none, as after a rename, changes nothing the profile shows.

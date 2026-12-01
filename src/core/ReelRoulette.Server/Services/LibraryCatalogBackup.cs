@@ -1,7 +1,7 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Core.Storage;
+using ReelRoulette.Server.Contracts;
 
 namespace ReelRoulette.Server.Services;
 
@@ -12,10 +12,14 @@ public static class LibraryCatalogBackup
     private static readonly Dictionary<string, Schedule> Schedules = new(StringComparer.OrdinalIgnoreCase);
     private static Task _pending = Task.CompletedTask;
 
-    public static void Attach(LibraryCatalogSession session, string appDataDirectory, ILogger logger)
+    /// <summary>
+    /// Backs up the catalog now and after each write, by the backup settings <paramref name="coreSettings"/> holds at
+    /// each check, so one saved in admin applies to the next.
+    /// </summary>
+    public static void Attach(LibraryCatalogSession session, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
-        session.AfterSuccessfulWrite = () => Queue(session.DatabasePath, appDataDirectory, logger);
-        TryCreate(session.DatabasePath, appDataDirectory, logger);
+        session.AfterSuccessfulWrite = () => Queue(session.DatabasePath, appDataDirectory, coreSettings, logger);
+        TryCreate(session.DatabasePath, appDataDirectory, coreSettings, logger);
     }
 
     internal static IDisposable Defer(string databasePath)
@@ -56,12 +60,13 @@ public static class LibraryCatalogBackup
         }
     }
 
-    private static void Queue(string databasePath, string appDataDirectory, ILogger logger)
+    private static void Queue(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
         lock (ScheduleGate)
         {
             var schedule = Get(databasePath);
             schedule.AppDataDirectory = appDataDirectory;
+            schedule.CoreSettings = coreSettings;
             schedule.Logger = logger;
             schedule.Epoch++;
             schedule.Dirty = true;
@@ -80,7 +85,7 @@ public static class LibraryCatalogBackup
 
     /// <summary>
     /// Backs up the catalog before an import or a restore replaces it, whatever the backup settings and the gap, so a
-    /// mistaken replace can be undone from the backups. It doesn't rotate them: the import does with <see cref="Rotate(string, TimeProvider)"/>
+    /// mistaken replace can be undone from the backups. It doesn't rotate them: the import does with <see cref="Rotate(string, CoreSettingsService, TimeProvider)"/>
     /// once the replace has succeeded, so a failed restore never loses the backup it read. Its name is
     /// a scheduled backup's with what it came before at the end, such as
     /// <c>library.db.backup.2026-11-29_14-32-00_p0100.before-import</c>. Answers its path; a failure throws.
@@ -101,14 +106,14 @@ public static class LibraryCatalogBackup
     }
 
     /// <summary>Rotates the backups as a scheduled backup does, after an import or a restore has replaced the catalog.</summary>
-    internal static void Rotate(string appDataDirectory, TimeProvider timeProvider)
+    internal static void Rotate(string appDataDirectory, CoreSettingsService coreSettings, TimeProvider timeProvider)
     {
         var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
         lock (Gate)
         {
             if (Directory.Exists(backupDirectory))
             {
-                Rotate(backupDirectory, ReadSettings(appDataDirectory), timeProvider);
+                Rotate(backupDirectory, coreSettings.GetBackupSettings(), timeProvider);
             }
         }
     }
@@ -146,15 +151,15 @@ public static class LibraryCatalogBackup
         return false;
     }
 
-    public static void TryCreate(string databasePath, string appDataDirectory, ILogger logger)
+    public static void TryCreate(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
-        TryCreate(databasePath, appDataDirectory, logger, TimeProvider.System);
+        TryCreate(databasePath, appDataDirectory, coreSettings, logger, TimeProvider.System);
     }
 
     /// <summary>Takes the clock that names the new backup and dates the backups daily retention keeps.</summary>
-    internal static void TryCreate(string databasePath, string appDataDirectory, ILogger logger, TimeProvider timeProvider)
+    internal static void TryCreate(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger, TimeProvider timeProvider)
     {
-        _ = CreateBackup(databasePath, appDataDirectory, logger, timeProvider);
+        _ = CreateBackup(databasePath, appDataDirectory, coreSettings, logger, timeProvider);
     }
 
     private static void ConsiderStart(string databasePath, Schedule schedule)
@@ -164,12 +169,12 @@ public static class LibraryCatalogBackup
             return;
         }
 
-        if (string.IsNullOrEmpty(schedule.AppDataDirectory) || schedule.Logger == null)
+        if (string.IsNullOrEmpty(schedule.AppDataDirectory) || schedule.CoreSettings == null || schedule.Logger == null)
         {
             return;
         }
 
-        var settings = ReadSettings(schedule.AppDataDirectory);
+        var settings = schedule.CoreSettings.GetBackupSettings();
         if (!settings.Enabled)
         {
             schedule.Dirty = false;
@@ -186,8 +191,9 @@ public static class LibraryCatalogBackup
         CancelGapRetry(schedule);
         schedule.CopyRunning = true;
         var appDataDirectory = schedule.AppDataDirectory;
+        var coreSettings = schedule.CoreSettings;
         var logger = schedule.Logger;
-        var work = Task.Run(() => RunAttempt(databasePath, appDataDirectory, logger));
+        var work = Task.Run(() => RunAttempt(databasePath, appDataDirectory, coreSettings, logger));
         _pending = Task.WhenAll(_pending, work).ContinueWith(
             static completed =>
             {
@@ -198,7 +204,7 @@ public static class LibraryCatalogBackup
             TaskScheduler.Default);
     }
 
-    private static void RunAttempt(string databasePath, string appDataDirectory, ILogger logger)
+    private static void RunAttempt(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
         Task? hold;
         TaskCompletionSource? entered;
@@ -215,7 +221,7 @@ public static class LibraryCatalogBackup
             hold.GetAwaiter().GetResult();
         }
 
-        var result = CreateBackup(databasePath, appDataDirectory, logger, TimeProvider.System);
+        var result = CreateBackup(databasePath, appDataDirectory, coreSettings, logger, TimeProvider.System);
         lock (ScheduleGate)
         {
             var schedule = Get(databasePath);
@@ -237,11 +243,11 @@ public static class LibraryCatalogBackup
         }
     }
 
-    private static BackupResult CreateBackup(string databasePath, string appDataDirectory, ILogger logger, TimeProvider timeProvider)
+    private static BackupResult CreateBackup(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger, TimeProvider timeProvider)
     {
         try
         {
-            var settings = ReadSettings(appDataDirectory);
+            var settings = coreSettings.GetBackupSettings();
             if (!settings.Enabled || !File.Exists(databasePath))
             {
                 lock (ScheduleGate)
@@ -269,7 +275,7 @@ public static class LibraryCatalogBackup
             {
                 Directory.CreateDirectory(backupDirectory);
                 var existing = ListCatalogBackups(backupDirectory);
-                var gap = TimeSpan.FromMinutes(Math.Max(1, settings.MinimumBackupGapMinutes));
+                var gap = TimeSpan.FromMinutes(settings.MinimumBackupGapMinutes);
                 if (existing.Count > 0)
                 {
                     var newestUtc = BackupFileNaming.GetFileOrderingUtcTimestamp(existing[^1]);
@@ -339,7 +345,7 @@ public static class LibraryCatalogBackup
             return false;
         }
 
-        var gap = TimeSpan.FromMinutes(Math.Max(1, minimumBackupGapMinutes));
+        var gap = TimeSpan.FromMinutes(minimumBackupGapMinutes);
         if (DateTime.UtcNow - schedule.NewestHealthyUtc.Value >= gap)
         {
             return false;
@@ -474,6 +480,7 @@ public static class LibraryCatalogBackup
     private sealed class Schedule
     {
         public string AppDataDirectory { get; set; } = string.Empty;
+        public CoreSettingsService? CoreSettings { get; set; }
         public ILogger? Logger { get; set; }
         public long Epoch { get; set; }
         public bool Dirty { get; set; }
@@ -520,66 +527,6 @@ public static class LibraryCatalogBackup
         }
     }
 
-    internal readonly record struct BackupSettings(bool Enabled, int MinimumBackupGapMinutes, int NumberOfBackups, int DailyBackupDays);
-
-    private static readonly BackupSettings DefaultSettings = new(Enabled: true, MinimumBackupGapMinutes: 360, NumberOfBackups: 8, DailyBackupDays: 0);
-
-    /// <summary>The backup settings saved in core-settings.json, each one missing or unreadable taking its default.</summary>
-    internal static BackupSettings ReadSettings(string appDataDirectory)
-    {
-        var settings = DefaultSettings;
-        var path = Path.Combine(appDataDirectory, "core-settings.json");
-        if (!File.Exists(path))
-        {
-            return settings;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(File.ReadAllText(path));
-            if (!document.RootElement.TryGetProperty("backup", out var backup) ||
-                backup.ValueKind != JsonValueKind.Object)
-            {
-                return settings;
-            }
-
-            if (backup.TryGetProperty("enabled", out var enabledValue) &&
-                enabledValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                settings = settings with { Enabled = enabledValue.GetBoolean() };
-            }
-
-            if (TryReadInt(backup, "minimumBackupGapMinutes", out var gapMinutes))
-            {
-                settings = settings with { MinimumBackupGapMinutes = Math.Clamp(gapMinutes, 1, 10080) };
-            }
-
-            if (TryReadInt(backup, "numberOfBackups", out var backups))
-            {
-                settings = settings with { NumberOfBackups = Math.Clamp(backups, 1, 100) };
-            }
-
-            if (TryReadInt(backup, "dailyBackupDays", out var days))
-            {
-                settings = settings with { DailyBackupDays = Math.Clamp(days, 0, 365) };
-            }
-        }
-        catch (JsonException)
-        {
-            return DefaultSettings;
-        }
-
-        return settings;
-    }
-
-    private static bool TryReadInt(JsonElement section, string name, out int value)
-    {
-        value = 0;
-        return section.TryGetProperty(name, out var element) &&
-               element.ValueKind == JsonValueKind.Number &&
-               element.TryGetInt32(out value);
-    }
-
     /// <summary>How many of the backups taken before an import or a restore are kept, apart from the scheduled ones.</summary>
     internal const int SafetyBackupsKept = 2;
 
@@ -591,14 +538,13 @@ public static class LibraryCatalogBackup
     /// count. Newer-version backups, files that are not a catalog, and files that cannot be read are never touched.
     /// Answers the scheduled backups the count kept, oldest first.
     /// </summary>
-    private static List<FileInfo> Rotate(string backupDirectory, BackupSettings settings, TimeProvider timeProvider)
+    private static List<FileInfo> Rotate(string backupDirectory, BackupSettingsSnapshot settings, TimeProvider timeProvider)
     {
         TrimSafetyBackups(backupDirectory);
-        var limit = Math.Max(1, settings.NumberOfBackups);
         if (settings.DailyBackupDays <= 0)
         {
             var existing = ListCatalogBackups(backupDirectory);
-            while (existing.Count > limit)
+            while (existing.Count > settings.NumberOfBackups)
             {
                 var oldest = existing[0];
                 existing.RemoveAt(0);
@@ -664,9 +610,9 @@ public static class LibraryCatalogBackup
     }
 
     /// <summary>The newest current-version backups the count keeps, by path, from <paramref name="current"/>, oldest first.</summary>
-    private static HashSet<string> KeptByCount(IEnumerable<FileInfo> current, BackupSettings settings)
+    private static HashSet<string> KeptByCount(IEnumerable<FileInfo> current, BackupSettingsSnapshot settings)
     {
-        return new HashSet<string>(current.TakeLast(Math.Max(1, settings.NumberOfBackups)).Select(file => file.FullName), StringComparer.Ordinal);
+        return new HashSet<string>(current.TakeLast(settings.NumberOfBackups).Select(file => file.FullName), StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -675,7 +621,7 @@ public static class LibraryCatalogBackup
     /// </summary>
     private static HashSet<string> KeptByDate(
         IEnumerable<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups,
-        BackupSettings settings,
+        BackupSettingsSnapshot settings,
         TimeProvider timeProvider)
     {
         if (settings.DailyBackupDays <= 0)
@@ -706,7 +652,7 @@ public static class LibraryCatalogBackup
     /// first, then the others, each newest first. One kept only by daily retention, by the rule rotation keeps it by, is
     /// daily.
     /// </summary>
-    internal static IReadOnlyList<ListedBackup> ListRestorable(string appDataDirectory, TimeProvider timeProvider)
+    internal static IReadOnlyList<ListedBackup> ListRestorable(string appDataDirectory, CoreSettingsService coreSettings, TimeProvider timeProvider)
     {
         var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
         if (!Directory.Exists(backupDirectory))
@@ -714,7 +660,7 @@ public static class LibraryCatalogBackup
             return [];
         }
 
-        var settings = ReadSettings(appDataDirectory);
+        var settings = coreSettings.GetBackupSettings();
         List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups;
         lock (Gate)
         {

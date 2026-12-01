@@ -1,6 +1,7 @@
 import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
-import { HttpStatusError, requestFailure, UnauthorizedError } from "../api/serverRequest";
-import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
+import { requestFailure, UnauthorizedError } from "../api/serverRequest";
+import { readLibraryItem } from "../library/libraryItemRead";
+import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import type { LoudnessNormalization } from "../playback/loudnessNormalization";
 import { playingFileName } from "../playback/nowPlaying";
 import { showsSource } from "../profiles/profileModel";
@@ -9,7 +10,7 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import { heldBackText } from "../state/lastingStates";
+import { currentNoLibraryText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { TagCatalog } from "../tags/tagCatalog";
 import {
@@ -28,9 +29,9 @@ import { createLastPlayedBeforePlay } from "./lastPlayed";
  * The panel's Info tab: the playing file's info, that of the selected file, which Show info in the library's menus
  * chose, and the library's stats. It loads only while it shows: showing it loads once, and while it shows, a new playing
  * item, a new selected file, and the server's events load again, a burst of them once. A failed load keeps what the tab
- * showed; with nothing loaded yet, the Library section says why. Nothing loads while the server fails the compatibility
- * check, runs without a library, or asks for pairing, nor once the connection stops, as when the page closes, not even
- * a load that was waiting. Under a file's name and path, its rating shows and is set once its info loads. The selected
+ * showed; with nothing loaded yet, the Library section says why. Nothing loads while the server runs without a
+ * library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was
+ * waiting. Under a file's name and path, its rating shows and is set once its info loads. The selected
  * file stays until another is selected, the profile is switched, or a load finds it has left the library. Show exact
  * times, which this device remembers, shows both files' times themselves in place of how long ago they were.
  */
@@ -94,8 +95,6 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
   const lastPlayed = createLastPlayedBeforePlay();
   /** Changes with what the playback events said about the time before this play. */
   const lastPlayedChanged = signal(0);
-  /** The connection has stopped, as when the page closes, so nothing loads. */
-  let stopped = false;
 
   /** A file's info as its section shows it, from `item`, or none of it while it is null. */
   function fileInfo(
@@ -116,7 +115,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
 
   const view = computed<InfoView>(() => {
     const playing = store.current.value;
-    const blocked = heldBackText(store);
+    const blocked = currentNoLibraryText(store);
     const unavailable = blocked !== null || store.pairingRequired.value;
     // Read so the view follows what the playback events said, which the tracker keeps outside signals.
     void lastPlayedChanged.value;
@@ -153,24 +152,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     return { file, selected: selectedFile, library };
   });
 
-  /**
-   * An item's read, or null once the item has left the catalog, as a refresh drops a file gone from disk and a
-   * duplicate's delete its file, so the library still loads: the playing file shows only its name and path, and the
-   * selected file none.
-   */
-  async function readItem(itemId: string): Promise<LibraryProjectionItem | null> {
-    try {
-      return parseLibraryItem(await api.postJson("/api/library/item", { id: itemId }));
-    } catch (error) {
-      if (error instanceof HttpStatusError && error.status === 404) {
-        return null;
-      }
-      throw error;
-    }
-  }
-
   async function load(): Promise<void> {
-    if (stopped || !isOpen.peek() || store.heldBack.peek() || store.pairingRequired.peek()) {
+    if (!isOpen.peek() || store.noLibrary.peek() || store.pairingRequired.peek()) {
       return;
     }
     const itemId = store.current.peek()?.itemId || null;
@@ -178,8 +161,10 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     try {
       const [loadedStats, item, chosenItem] = await Promise.all([
         api.getJson(statsPath(store.activeProfileId.peek())) as Promise<LibraryStats>,
-        itemId ? readItem(itemId) : null,
-        chosen ? readItem(chosen.id) : null,
+        // An item that has left the library reads as null, so the library still loads: the playing file shows only its
+        // name and path, and the selected file none.
+        itemId ? readLibraryItem(api, itemId) : null,
+        chosen ? readLibraryItem(api, chosen.id) : null,
         // The tags show by name without the catalog, so a catalog that fails to load doesn't fail the tab.
         tagCatalog.ensureLoaded().catch(() => {})
       ]);
@@ -204,7 +189,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
   }
 
   // A request while the tab is hidden comes to nothing, since a load checks that the tab shows.
-  const refresh = createCoalescedRefresh(load);
+  const refresh = createCoalescedRefresh(connection, load);
   function request(): void {
     void refresh.request();
   }
@@ -251,10 +236,6 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
   connection.on("refreshCompleted", request);
   connection.on("resyncRequired", request);
   connection.on("serverReady", request);
-  // A load already waiting comes to nothing, since a load checks that the connection hasn't stopped.
-  connection.on("stopped", () => {
-    stopped = true;
-  });
   store.pairingRequired.subscribe((required) => {
     if (!required) {
       request();

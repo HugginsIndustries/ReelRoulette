@@ -7,7 +7,7 @@ It describes current behavior and endpoint surfaces without roadmap/milestone hi
 
 - Canonical contract: `shared/api/openapi.yaml`
 - If this document and OpenAPI disagree, OpenAPI is authoritative.
-- OpenAPI lists every `/api/*` and `/control/*` route the server maps, plus `/health`. Only the WebUI shell (`/`), `/runtime-config.json`, and the recovery page (`/recovery`) are left out. A test compares the spec's paths with the server's route mappings.
+- OpenAPI lists every `/api/*` and `/control/*` route the server maps, plus `/health`. Only the WebUI shell (`/`) and `/runtime-config.json` are left out. A test compares the spec's paths with the server's route mappings.
 - Keep this file focused on integration semantics, not implementation history.
 
 ## Contract Principles
@@ -16,30 +16,17 @@ It describes current behavior and endpoint surfaces without roadmap/milestone hi
 - The WebUI is the only client, an API/SSE orchestration and rendering layer.
 - Server-owned flows must not gain client-local mutation fallbacks.
 
-## Version and Capability Contract
+## Server Version
 
-`GET /api/version` provides compatibility and capability metadata:
+`GET /api/version` gives the server's version and what it can do now:
 
-- `appVersion`
-- `apiVersion`
-- `assetsVersion`
-- `minimumCompatibleApiVersion`
-- `supportedApiVersions[]`
+- `appVersion`, the 4-part assembly version
+- `assetsVersion`, the release version, which the WebUI shows
 - `capabilities[]`
 - `libraryState` and `libraryMessage`, as `GET /control/status` reports them. The route answers without a library, so a client learns from it why library routes and the event stream answer 503.
 - `settingsMessage`, while the server runs with default settings because it couldn't read `core-settings.json` as it started and kept the file aside: it says so and how to get the saved settings back. It is null otherwise, and lasts for that server run, since the next start reads the defaults saved in its place.
 
-The server reports `apiVersion` 2, `minimumCompatibleApiVersion` 2, and `supportedApiVersions` `["2"]`. Version 2 names library items only by catalog id on every route that takes an item id, and clears every item's playback stats only on an explicit `allItems`, so a client written for version 1, such as the retired desktop app, refuses the server, and the WebUI refuses a server that isn't version 2.
-
-Client expectations:
-
-- Clients validate API compatibility before enabling API-required flows.
-- Clients validate required capability flags at startup.
-- Capability checks are used to gate behavior when server support is missing.
-
-`GET /api/capabilities` exposes explicit runtime capabilities for feature detection.
-
-Both routes return the same list. One capability depends on the caller: `api.showInFileManager` is listed only for a localhost request, as Auth and Pairing defines it, while the server has a desktop session to open a file manager in, so it says whether `POST /api/show-in-file-manager/{itemId}` would be accepted from that caller. The WebUI treats it as optional and offers Show in File Manager only when it is listed.
+`capabilities` lists only `api.showInFileManager`, and whether it does depends on the caller. It is listed only for a localhost request, as Auth and Pairing defines it, while the server has a desktop session to open a file manager in, so it says whether `POST /api/show-in-file-manager/{itemId}` would be accepted from that caller. The WebUI treats it as optional and offers Show in File Manager only when it is listed.
 
 ## Auth and Pairing
 
@@ -50,7 +37,7 @@ Pairing endpoints:
 
 Protected-route behavior:
 
-- Pairing covers `/api` routes only. Unpaired `/api` requests return `401` when auth is required. The WebUI's files, `/runtime-config.json`, `/recovery`, and `/health` load without a session.
+- Pairing covers `/api` routes only. Unpaired `/api` requests return `401` when auth is required. The WebUI's files, `/runtime-config.json`, and `/health` load without a session.
 - Localhost trust can be enabled for local development workflows. Localhost means a direct connection from the server machine: from loopback, or to the server's own LAN address from that address. A request through a reverse proxy is not localhost, even when the proxy runs on the server machine, and neither is a request with no remote address.
 - Requests from other devices require valid pairing/session when auth is enabled.
 
@@ -182,7 +169,7 @@ Reconnect/resync behavior:
   - `library_damaged` (the catalog is not a database, is corrupt, or has another schema, and was moved aside to `library.db.refused`, or a refused file from an earlier start is still there).
   - `library_missing` (there is no catalog, but catalog backups exist).
   - `library_unreadable` (a catalog file could not be opened or read at the moment, for example because another program has it locked, and it was left unchanged).
-- Routes that work without a library stay open: `/api/version`, `/api/capabilities`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
+- Routes that work without a library stay open: `/api/version`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
 - Events, sources, and presets are refused too.
 - A caller that is not paired still gets **401** first.
 - `GET /api/version` and `GET /control/status` report the same state, and `/control/*` routes, including restart, stop, and update, keep working.
@@ -195,10 +182,9 @@ Reconnect/resync behavior:
 - `GET /api/pair`
 - `POST /api/pair`
 
-### Compatibility and capability
+### Version
 
 - `GET /api/version`
-- `GET /api/capabilities`
 
 ### Library, playback, presets, sources
 
@@ -293,7 +279,7 @@ Reconnect/resync behavior:
 
 #### Random playback filter payload
 
-- `POST /api/random` accepts optional `presetId` (matches a filter preset's **id**, exactly) and optional inline `filterState` (JSON object).
+- `POST /api/random` accepts an optional inline `filterState` (JSON object). Omitted or null, it is the built-in default filter, not the profile's own.
 - A filter state has the same fields in random requests, library queries, and presets, and OpenAPI's `FilterState` schema names them with their defaults.
 - Fields the schema doesn't name, such as the retired `tagMatchMode` in old presets, are accepted and ignored by filtering and by the WebUI's preset matching.
 - The server also ignores the older `favoritesOnly` and `excludeBlacklisted`, which the catalog's upgrade to schema version 5 rewrote into the modes in every stored preset, so each stored preset filters as it did.
@@ -305,15 +291,11 @@ Reconnect/resync behavior:
 - `audioFilter`, `mediaTypeFilter`, and the values of `categoryLocalMatchModes` are an integer or a name in any case, and the server and the WebUI read them alike: an unknown name or null reads as the default, and a category entry with one is dropped.
 - `shared/fixtures/filter-enum-values.json` locks that reading, and the server's and the WebUI's reading of the modes.
 - An item is never both favorite and blacklisted, so `only` for both matches nothing; the server accepts that pairing rather than rejecting it.
-- When both are supplied, the server resolves eligibility from **`filterState` first** (inline wins).
-- A `presetId` of `all-media`, which is never a preset's id, picks with the default filter.
-- Without a `filterState`, any other non-blank `presetId` that is no preset's id, a preset's name included, returns **404**.
-- A request with neither a `filterState` nor a `presetId` returns **400**.
+- A `filterState` that isn't an object returns **400**.
 - Eligibility is the library list filter for enabled sources and the sources of the request's `profileId`, plus the request's video and photo options.
 - When nothing is eligible, the answer's `item` is null and its cycle numbers are all 0.
 - A library with no items returns **503**, as does one the server can't read, each without a `code`.
 - Clients send a full `filterState` on every random request.
-- `presetId` is included only when the applied filter still equals that preset's filter.
 - For `minDuration` / `maxDuration`, a JSON number is seconds and a string is .NET `TimeSpan` text, such as **`HH:MM:SS`** or `d.HH:MM:SS.fffffff`, so the string `"90"` is 90 days, not 90 seconds, and two-part `H:MM` strings are hours and minutes, not minutes and seconds.
 - The WebUI decides which saved preset the applied filter equals, and Core's `FilterStateComparison` compares filters by the same rule.
 - It compares the Favorites and Blacklisted modes, treats a missing or `null` `globalMatchMode` as `true` (AND) the same as filtering does, compares included and excluded tags as case-insensitive sets and `includedSourceIds` as sets, compares `categoryLocalMatchModes` by key in any order, treats a missing tag or source list as empty, ignores empty tag and source names, and treats an empty `categoryLocalMatchModes`, or a category's AND entry, as none.
@@ -342,7 +324,7 @@ Reconnect/resync behavior:
   - A pick the catalog doesn't save still plays, with a `last.log` warning, and isn't kept.
 - Each pick publishes `randomCycleChanged`, and a pick that finds nothing publishes nothing.
 - The answer's `cycle` holds the profile's Shuffle cycle numbers after the pick: `picked`, the eligible items picked within the window, `eligible`, and `remaining`, which with `picked` adds up to `eligible`.
-- `POST /api/random/cycle` takes the same body and answers those numbers as they stand, without picking or changing anything, with the same 400, unknown-preset 404, and 503 answers as a pick.
+- `POST /api/random/cycle` takes the same body and answers those numbers as they stand, without picking or changing anything, with the same 400 and 503 answers as a pick.
 - `POST /api/random/reset` (`{ "profileId"? }`) starts that profile's cycle over, publishes `randomCycleChanged`, and answers **`204`**, or **`500`** with the server's reason when the catalog doesn't take it; the last 16 picks that Spread by folder and Spread by tags look at stay, so the next pick still skips recent folders.
 - A pick whose item a refresh removes before the server reads it isn't kept, and answers **`404`** with "The picked file is no longer in the library."
 - Each pick writes one `last.log` line naming the options that are on and the window, such as `Random pick options=shuffle,spreadByFolder remember=30d eligible=812 elapsedMs=41.`, without ids or paths.
@@ -395,6 +377,9 @@ Reconnect/resync behavior:
   - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
   - No `profileId`, the default profile's, or one the library doesn't have stores the filter as posted.
 - Tag rename and delete update the filter presets that hold the tag, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
+  - Names compare trimmed and ignoring case. Each tag list a rename changes keeps one entry for the new name, where the first entry with either name was, so a merge never leaves it twice.
+  - A rename to the same name, as a move to another category sends, changes no filter.
+  - `shared/fixtures/filter-tag-retarget.json`, which the server and the WebUI both read, locks this rule.
 - When their preset write fails, the presets the server holds still change, and `last.log` gets a warning.
 - Presets live in a catalog table, and core settings stay in `core-settings.json`.
 
@@ -592,7 +577,7 @@ Reconnect/resync behavior:
 - `POST /api/backup/settings`
 - Backup snapshot fields are `enabled` (default `true`), `minimumBackupGapMinutes` (default 360, clamped to 1–10080), `numberOfBackups` (default 8, clamped to 1–100), and `dailyBackupDays` (default 0, clamped to 0–365).
   - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
-  - Settings persist in `core-settings.json`.
+  - Settings persist in `core-settings.json`. A change posted here applies at the next backup check, and a hand edit to the file needs a restart.
   - The same settings govern both catalog backups (`library.db.backup.*`) and settings backups (`core-settings.json.backup.*`), each kept in `backups/` with its own gap and count.
   - Catalog backup rotation counts and trims only valid backups at the current catalog schema version, oldest first.
   - Backups at another schema version and files it does not recognize stay in `backups/` and count toward neither the limit nor the gap.
@@ -745,10 +730,10 @@ Reconnect/resync behavior:
 - `GET /control/update/status` — current Velopack self-update phase (`notInstalled`, `idle`, `noReleases`, `checkFailed`, `upToDate`, `updateAvailable`, `downloading`, `updateReady`, `restarting`), running/target versions when relevant, and `velopackInstalled`.
 - `POST /control/update/check` — query the configured feed; does not download or apply.
 - `POST /control/update/download` — download the update from the last successful check; does not apply.
-- `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section and the recovery page disconnect).
-- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which admin's Log Viewer and the recovery page's show.
+- `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section disconnects).
+- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which admin's Log Viewer shows.
 
-- `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The WebUI's admin section names the state on its Library line, with that message as its tooltip, as the recovery page does. `isHealthy` does not change with the library state.
+- `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The WebUI's admin section names the state on its Library line, with that message as its tooltip. `isHealthy` does not change with the library state.
   - `startedUtc` is when the server process started, which the admin section shows as Running for; a restart, including one that applies an update, starts a new process.
 - `GET /control/settings`
 - `POST /control/settings`
@@ -772,7 +757,6 @@ Update this file when:
 
 - endpoint surfaces change,
 - request/response semantics change,
-- compatibility/capability policy changes,
 - runtime auth/config expectations change.
 
 Keep this document concise and current-state only.

@@ -12,9 +12,10 @@ import type { Dialogs } from "../dialogs/dialogs";
 import type { FilterSource } from "../filter/filterDialogModel";
 import { filterSummaryParts } from "../filter/filterSummaryModel";
 import { randomLineText, spreadCategories } from "../random/randomOptions";
-import { failureLine, playbackTraceLine } from "../logging/relayLogLines";
+import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
+import { createPlaybackTrace } from "../playback/playbackTrace";
 import type { Player } from "../playback/player";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { profileSources, showsSource } from "../profiles/profileModel";
@@ -49,12 +50,12 @@ import {
   type LibraryGridOptions
 } from "./libraryGridController";
 import { DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight } from "./libraryGridLayout";
+import { readLibraryItem } from "./libraryItemRead";
 import { libraryOverlayMessage, type LibraryOverlayMessage } from "./libraryOverlayModel";
 import { playRefusalFailure } from "./libraryPlayModel";
 import {
   parseItemSummary,
   parseLibraryIds,
-  parseLibraryItem,
   parseLibraryQueryPage,
   type LibraryProjectionItem
 } from "./libraryProjectionModel";
@@ -162,17 +163,16 @@ export interface Library {
   attachGrid(host: HTMLElement): () => void;
   isOpen(): boolean;
   /**
-   * The tab shows, its page already shown, and loads the first page when there is none. While the server fails the
-   * compatibility check or runs without a library, the body shows why, in place of the grid, and before the server is
-   * ready the first page waits for it.
+   * The tab shows, its page already shown, and loads the first page when there is none. While the server runs
+   * without a library, the body shows why, in place of the grid, and before the server is ready the first page waits
+   * for it.
    */
   open(): void;
   /** The tab hides. */
   close(): void;
   /**
    * Starts over from the first page with the applied filter and the current search and sort. Before the server is
-   * ready, while it fails the compatibility check, or while it runs without a library, nothing is sent: the first page
-   * loads with them once it is ready.
+   * ready, or while it runs without a library, nothing is sent: the first page loads with them once it is ready.
    */
   commitQuery(): Promise<void>;
   /** Takes the search box's text, and starts over once typing stops. */
@@ -264,6 +264,7 @@ export interface LibraryOptions {
 
 export function createLibrary(options: LibraryOptions): Library {
   const { store, api, connection, profileLoader, sources, player, panel, device, dialogs, notifications, controlAccess, tagCatalog, contextMenu } = options;
+  const trace = createPlaybackTrace(store, api);
   const apiBaseUrl = String(options.config.apiBaseUrl || "").replace(/\/+$/, "");
   const createGrid: CreateLibraryGrid =
     options.createGrid ?? ((host, gridOptions) => createLibraryGridController(host, apiBaseUrl, gridOptions));
@@ -334,7 +335,7 @@ export function createLibrary(options: LibraryOptions): Library {
   let pendingScrollTop = false;
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let playInFlight = false;
-  /** The server passed the compatibility check with a library, so the library can load. */
+  /** The server has a library, so the library can load. */
   let serverReady = false;
   /** The folders a kept-source notice has named, which no later notice names again. */
   const namedKeptFolders = new Set<string>();
@@ -393,10 +394,6 @@ export function createLibrary(options: LibraryOptions): Library {
     return parseLibraryQueryPage(raw);
   }
 
-  function trace(level: string, message: string, context: Record<string, unknown> = {}): void {
-    void api.relayLog(level, playbackTraceLine(message, store.current.peek(), store.playAttemptId.peek(), context));
-  }
-
   function showChrome(snap: LibraryQuerySessionSnapshot): void {
     if (snap.phase !== "ready") {
       return;
@@ -418,8 +415,8 @@ export function createLibrary(options: LibraryOptions): Library {
 
   /**
    * While hidden, only a grid already shown is updated, and its layout waits until the tab shows. While shown, a
-   * window without a result shows its message in place of the grid, and so does a server that failed the
-   * compatibility check or runs without a library, and a profile whose values couldn't be read.
+   * window without a result shows its message in place of the grid, and so does a server that runs without a
+   * library, and a profile whose values couldn't be read.
    */
   function renderWindow(scroll: "top" | "keep"): void {
     const snap = session.snapshot();
@@ -483,7 +480,7 @@ export function createLibrary(options: LibraryOptions): Library {
 
   /** The server is ready, and the page holds the active profile's values, so a query has its filter. */
   function canLoad(): boolean {
-    return serverReady && store.profileReady.peek() && !store.heldBack.peek();
+    return serverReady && store.profileReady.peek() && !store.noLibrary.peek();
   }
 
   function commitQuery(): Promise<void> {
@@ -791,7 +788,11 @@ export function createLibrary(options: LibraryOptions): Library {
       return loaded;
     }
     try {
-      return parseLibraryItem(await api.postJson("/api/library/item", { id: itemId }, { signal: abort }));
+      const item = await readLibraryItem(api, itemId, { signal: abort });
+      if (!item && !abort.aborted) {
+        void api.relayLog("warn", "library=item-read-failed status=404");
+      }
+      return item;
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         return "unauthorized";
@@ -988,7 +989,7 @@ export function createLibrary(options: LibraryOptions): Library {
   });
   // Server events reload the loaded window keeping its scroll, one reload at a time, a burst of them sharing one, as a
   // source's removal sends its items' removal and the source's together.
-  const eventReloads = createCoalescedRefresh(() => session.reloadLoaded());
+  const eventReloads = createCoalescedRefresh(connection, () => session.reloadLoaded());
   const requestEventReload = () => void eventReloads.request();
   // A finished refresh can add items and rewrite thumbnails.
   connection.on("refreshCompleted", () => requestEventReload());
@@ -1013,15 +1014,14 @@ export function createLibrary(options: LibraryOptions): Library {
   connection.on("refreshKeptSources", (keptSources) => {
     keptSourcesQueue = keptSourcesQueue.then(() => noticeKeptSources(keptSources));
   });
-  // The tab says why while the server fails the compatibility check or runs without a library, or the profile's values
-  // couldn't be read, and shows the library again once it can load, which `serverReady` or `profileRead` then starts.
+  // The tab says why while the server runs without a library or the profile's values couldn't be read, and shows the
+  // library again once it can load, which `serverReady` or `profileRead` then starts.
   const rerenderShown = () => {
     if (open) {
       renderWindow("keep");
       closeTileMenuIfGone();
     }
   };
-  store.compatibilityBlocked.subscribe(rerenderShown);
   store.noLibrary.subscribe(rerenderShown);
   store.libraryMessage.subscribe(rerenderShown);
   store.profileFailure.subscribe(rerenderShown);
@@ -1099,7 +1099,7 @@ export function createLibrary(options: LibraryOptions): Library {
 
       open = true;
       session.setOverlayVisible(true);
-      if (store.heldBack.peek()) {
+      if (store.noLibrary.peek()) {
         renderWindow("keep");
         return;
       }

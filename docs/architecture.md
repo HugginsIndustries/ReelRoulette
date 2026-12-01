@@ -16,14 +16,12 @@ ReelRoulette is an API-first, thin-client system:
 ```mermaid
 flowchart LR
     web[WebUI Client]
-    recovery[Recovery page]
     host[ServerApp Host]
     transport[Server Transport Layer]
     domain[Core Domain Services]
     data[Storage and Media Services]
 
     web --> host
-    recovery --> host
 
     host --> transport
     transport --> domain
@@ -37,7 +35,7 @@ flowchart LR
 `src/core/ReelRoulette.ServerApp` is the default runtime entrypoint.
 
 - Hosts API, SSE, media, and static WebUI surfaces on a consolidated runtime path.
-- Serves the recovery page and control-plane endpoints.
+- Serves the control-plane endpoints.
 - Owns runtime lifecycle and settings apply/restart orchestration.
 - Uses a thin host-UI abstraction:
   - An Avalonia tray provides shortcuts, Open ReelRoulette among them, on Windows and on Linux desktop sessions.
@@ -106,11 +104,11 @@ flowchart LR
   - Nothing reads the catalog during the renames: requests pass `LibraryCatalogGate`, which the import holds while new requests wait, refreshes are held back, and backups are deferred. Catalog connections are unpooled and last one call, so none is then open, as Windows needs to rename the file.
   - The catalog host then holds a new session on the new file, the presets are read again, and `resyncRequired` makes every client read the library again.
 
-## Contracts and Compatibility
+## Contracts
 
 - OpenAPI (`shared/api/openapi.yaml`) is the source of truth for endpoint and schema contracts.
-- `/api/version` and `/api/capabilities` provide compatibility and capability metadata used for client gating.
-- Capabilities are worked out per request: `api.showInFileManager` is listed only for a direct request from the server machine while the server has a desktop session, so neither route's list can be cached or shared between callers.
+- `/api/version` gives the server's version, its library state, and its capabilities. The WebUI doesn't compare versions, since the server always serves the WebUI that talks to it, and the update notice covers a page left open while the server is updated.
+- Capabilities are worked out per request: `api.showInFileManager`, the only one, is listed only for a direct request from the server machine while the server has a desktop session, so the list can't be cached or shared between callers.
 - Generated client contracts should stay in sync with OpenAPI and be verified in normal gates.
 
 ## Eventing and Projection
@@ -145,7 +143,7 @@ Reconnect and recovery:
 - Localhost-friendly development access is supported by policy; other devices are served only with **Allow remote connections** on, and then need pairing for `/api` routes when authentication is on.
 - One check decides what counts as localhost: a direct connection from the server machine. A request through a reverse proxy never counts, even from a proxy on the server machine, and the server takes the client's address, scheme, and host only from a proxy that connects from loopback.
 - Pairing covers `/api` routes only, so the WebUI's files and runtime config load before a device is paired.
-- The control plane trusts localhost and requires the control token from every other address. The token is generated on first start and kept in `core-settings.json`. A control session also authorizes API requests, so the WebUI's admin section and the recovery page work from another machine once the token is entered.
+- The control plane trusts localhost and requires the control token from every other address. The token is generated on first start and kept in `core-settings.json`. A control session also authorizes API requests, so the WebUI's admin section works from another machine once the token is entered.
 - The `/api` routes for admin actions also take the control plane's check, after pairing: the two that delete files (`POST /api/library/delete-files` and `POST /api/duplicates/apply`), every source route but `GET /api/sources`, the library export (`GET /api/library/catalog-checkpoint`), the import routes under `/api/library/import`, and the backup list (`GET /api/library/backups`). A caller it refuses gets 403 with `control_token_required`, not 401, since the WebUI reads every 401 as a device that needs pairing.
 - `GET /control/access` answers 204 to a caller the control check accepts, so the WebUI asks for the control token, in its control-token prompt on `POST /control/pair`, only when the server wants it, before an admin action such as Delete files…. Its requests to `/control` routes, and pairing's, go around the reading of a 401 as pairing (`requestAroundPairing` in `appApi.ts`).
 
@@ -159,9 +157,6 @@ Control-plane endpoints under `/control/*` provide:
 
 - The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, and settings, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, the source routes and `POST /api/refresh/start` for its Sources card, the refresh status and settings and `POST /api/playback/clear-stats` for Library refresh, the library export and import routes for Library transfer, the backup settings, the backup list, and `POST /api/library/import`, which restores a backup, for Backups, and the duplicate scan and apply for Duplicates, and also owns no domain logic.
   - It opens behind `GET /control/access`, asking for the control token from another machine, and reads the server's status while it shows.
-- The server's built-in recovery page, `/recovery`, restarts and stops the server, shows the newest lines of `last.log`, and applies updates through the same control routes when the WebUI's files are missing or broken, and also owns no domain logic.
-  - It loads none of the WebUI's files: the server builds the WebUI's stylesheet and the logo into it.
-  - It asks for the control token from another machine, as admin does.
 
 ## Media, Playback, and Missing Media Behavior
 
@@ -197,7 +192,7 @@ Control-plane endpoints under `/control/*` provide:
   - Update channels are named `{os}-server` for stable (`win-server`, `linux-server`) and `{os}-server-dev` for dev builds; each prefix holds the feeds for its tier.
   - On Windows, Velopack produces a per-user `Setup.exe` (install under `%LocalAppData%`, no MSI, no elevation, no portable zip). Linux legs produce AppImage-style Velopack bundles.
   - Stable tag releases mirror those installers (`Setup.exe` / `.AppImage`) onto the existing GitHub release; update packages and feed JSON stay on B2; dev releases publish to B2 only.
-  - **Velopack-installed** ServerApp runs `VelopackApp` hooks at startup and checks feeds in normal use: background **check-only** polling, with download and apply as confirmed actions in the WebUI's admin section or the recovery page (never auto-restart).
+  - **Velopack-installed** ServerApp runs `VelopackApp` hooks at startup and checks feeds in normal use: background **check-only** polling, with download and apply as confirmed actions in the WebUI's admin section (never auto-restart).
 - **Linux AppImage hosts:** When the `APPIMAGE` environment variable is set, ServerApp reconciles its Freedesktop menu entry and hicolor icons under the user’s XDG data home on each launch (silent self-registration; `Exec=` tracks the current AppImage path). Dev/`dotnet run` sessions skip this path.
 - ServerApp runtime uses an Avalonia-hosted tray when a compatible desktop session is available; otherwise it runs deterministically in a headless mode.
 - CI workflow **`ci.yml`** validates build/test/contract/web checks. **`release.yml`** is the packaging and publish gate on tag / manual dispatch. Local **`verify-linux-packaged-server-smoke.sh`** exercises a Velopack Linux server AppImage headlessly.
@@ -207,7 +202,7 @@ Control-plane endpoints under `/control/*` provide:
 
 - `src/core/ReelRoulette.Core`: domain logic and the library catalog store.
 - `src/core/ReelRoulette.Server`: transport/composition layer.
-- `src/core/ReelRoulette.ServerApp`: default runtime host, tray, and recovery page.
+- `src/core/ReelRoulette.ServerApp`: default runtime host and tray.
 - `src/clients/web/ReelRoulette.WebUI`: the client, orchestration and rendering.
 - `shared/api/openapi.yaml`: canonical API contract source.
 

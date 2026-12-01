@@ -22,11 +22,14 @@ internal static class CatalogOpen
 
     /// <summary>
     /// Opens the catalog in a server data folder the way the server does at startup, with the catalog backup
-    /// attached.
+    /// attached, which follows <paramref name="coreSettings"/>, or else the settings saved in the folder.
     /// </summary>
-    public static LibraryCatalogHost ServerHost(string directory)
+    public static LibraryCatalogHost ServerHost(string directory, CoreSettingsService? coreSettings = null)
     {
-        return ServerHostComposition.OpenLibraryCatalog(directory, NullLogger.Instance);
+        return ServerHostComposition.OpenLibraryCatalog(
+            directory,
+            coreSettings ?? new CoreSettingsService(new ServerRuntimeOptions(), directory),
+            NullLogger.Instance);
     }
 
     /// <summary>

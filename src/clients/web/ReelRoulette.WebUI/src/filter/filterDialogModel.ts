@@ -18,11 +18,8 @@ import {
   MEDIA_TYPE_FILTER,
   TAG_MATCH_MODE,
   cloneFilterState,
-  filterStateFromApiObject,
   formatDurationForDisplay,
   parseTypedDuration,
-  withoutAndLocalModes,
-  type ApiFilterState,
   type AudioFilterMode,
   type FilterState,
   type FlagFilterMode,
@@ -606,17 +603,4 @@ export function filterTagCategories(
     });
   }
   return blocks;
-}
-
-/** The dialog's preset rows, by id, from the presets `GET /api/presets` returned. */
-export function presetRowsFromApi(
-  presets: readonly { id?: string; name?: string; filterState?: ApiFilterState | null }[]
-): PresetRow[] {
-  return (Array.isArray(presets) ? presets : [])
-    .map((preset) => ({
-      id: String(preset.id || ""),
-      name: String(preset.name || preset.id || "").trim() || String(preset.id || ""),
-      filterState: withoutAndLocalModes(filterStateFromApiObject(preset.filterState))
-    }))
-    .filter((row) => row.id && row.name);
 }

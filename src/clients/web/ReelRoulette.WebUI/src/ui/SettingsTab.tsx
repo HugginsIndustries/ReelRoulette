@@ -22,7 +22,6 @@ import {
 import type { ThemeChoice } from "../settings/theme";
 import type { AutoplayMode, PlayBehavior } from "../state/appStore";
 import { profileHeldText } from "../state/lastingStates";
-import { WEBUI_API_VERSION } from "../state/serverCompatibility";
 import type { EventStreamState } from "../state/serverConnection";
 import type { FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
@@ -803,8 +802,7 @@ function KeyboardShortcuts() {
 const EVENT_STREAM_STATE_LABELS: Record<EventStreamState, string> = {
   connecting: "Connecting",
   open: "Open",
-  reconnecting: "Reconnecting",
-  stopped: "Stopped"
+  reconnecting: "Reconnecting"
 };
 
 /**
@@ -814,7 +812,6 @@ const EVENT_STREAM_STATE_LABELS: Record<EventStreamState, string> = {
 function Diagnostics() {
   const { store, config, connection } = useApp();
   const { identity } = store;
-  const server = store.serverVersion.value;
   const lastEvent = connection.lastEventRevision.value;
   // Each row's term, what its Copy names its value, and the value.
   const rows: [string, string, string][] = [
@@ -822,9 +819,9 @@ function Diagnostics() {
     ["Session", "session ID", identity.sessionId],
     ["Client type", "client type", identity.clientType],
     ["Device name", "device name", identity.deviceName],
-    ["Server", "server version", server ? `${server.version || "Unknown"} (API ${server.apiVersion || "unknown"})` : "Unknown"],
+    ["Server", "server version", store.serverVersion.value || "Unknown"],
     ["Server address", "server address", config.apiBaseUrl],
-    ["ReelRoulette", "ReelRoulette version", `${APP_VERSION} (API ${WEBUI_API_VERSION})`],
+    ["ReelRoulette", "ReelRoulette version", APP_VERSION],
     ["Event stream", "event stream state", EVENT_STREAM_STATE_LABELS[connection.streamState.value]],
     ["Last event", "last event number", lastEvent === null ? "None" : String(lastEvent)],
     ["Resyncs", "resync count", String(connection.resyncs.value)]

@@ -1,6 +1,6 @@
 import { compareTagNames } from "../library/tagNameOrder";
 import type { AutoTagSaveAssignment } from "../library/tagSave";
-import { normalizeTagKey } from "./tagEditorModel";
+import { tagFold } from "../profiles/profileVisibility";
 
 export const AUTO_TAG_SCANNING = "Scanning…";
 export const AUTO_TAG_NO_MATCHES = "Scan complete: no matching tags found.";
@@ -255,6 +255,6 @@ export function autoTagRowsAfterRefusal(rows: readonly AutoTagRow[], sent: reado
  * or deletes it, so Apply would create it again.
  */
 export function autoTagRowsLeftCatalog(rows: readonly AutoTagRow[], catalogTags: readonly unknown[]): boolean {
-  const catalog = new Set(catalogTags.map(normalizeTagKey));
-  return rows.some((row) => !catalog.has(normalizeTagKey(row.tagName)));
+  const catalog = new Set(catalogTags.map(tagFold));
+  return rows.some((row) => !catalog.has(tagFold(row.tagName)));
 }

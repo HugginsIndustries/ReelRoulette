@@ -16,7 +16,6 @@ public static class LibraryRouteGate
     private static readonly PathString[] RoutesWithoutLibrary =
     [
         "/api/version",
-        "/api/capabilities",
         "/api/pair",
         "/api/web-runtime/settings",
         "/api/backup/settings",

@@ -43,7 +43,6 @@ import {
   sourceChecksForLoaded,
   containsIgnoringCase,
   filterTagCategories,
-  presetRowsFromApi,
   sharedFilterReason,
   toggleFilterTag,
   type DateRangeChoice,
@@ -64,6 +63,7 @@ import {
   filterStatesEqualForPresetMatch,
   isDefaultFilter,
   presetAnchorForFilter,
+  presetRows,
   sameFilterSeen,
   serializeFilterStateForApi,
   withoutAndLocalModes,
@@ -164,8 +164,8 @@ export interface FilterDialog extends PresetActions {
    * The tab shows, on the section it was left on, General the first time. Without unsaved changes it starts over from
    * the applied filter and the saved presets. It then loads the sources, tags, and presets, keeping the working copy,
    * and takes the loaded presets by the merge, which keeps the tab's preset changes and takes the server's version of
-   * every other preset. Nothing loads while the server fails the compatibility check or runs without a library; a tab
-   * that shows then loads once the server is ready. Showing on the Presets section starts Choose Preset over.
+   * every other preset. Nothing loads while the server runs without a library; a tab that shows then loads
+   * once the server is ready. Showing on the Presets section starts Choose Preset over.
    *
    * While it shows, a tag catalog change, a source enabled or disabled, or a resync loads them again the same way,
    * once for a burst of them, without starting over, so the working copy, a typed new preset name, Choose Preset's
@@ -282,7 +282,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     notifications,
     kind: {
       kind: "filter",
-      saved: () => presetRowsFromApi(store.filterPresets.peek()),
+      saved: () => presetRows(store.filterPresets.peek()),
       holding: () => filterHolding(store.filterView.peek()),
       created: ({ filterState }) => ({ filterState: serializeFilterStateForApi(filterState) }),
       updated({ filterState }) {
@@ -419,15 +419,18 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   }
 
   async function loadRemote(): Promise<{ sources: FilterSource[]; tagModel: FilterTagModel | null; presets: PresetRow[] }> {
-    // The store takes every source, which the Library tab's Filters line counts as the tab lists them, the profile's.
-    const sourceList = await options.sources.load();
-    // The shared catalog's load, which another one already on its way serves too.
-    const tagModel = (await options.tagCatalog.load()) as FilterTagModel | null;
+    const [sourceList, tagModel] = await Promise.all([
+      // The store takes every source, which the Library tab's Filters line counts as the tab lists them, the profile's.
+      options.sources.load(),
+      // The shared catalog's load, which another one already on its way serves too.
+      options.tagCatalog.load()
+    ]);
+    // After them, so when either fails the preset dropdown keeps what it shows.
     await connection.loadPresets();
     return {
       sources: profileSourcesOf(sourceList),
-      tagModel,
-      presets: presetRowsFromApi(store.filterPresets.peek())
+      tagModel: tagModel as FilterTagModel | null,
+      presets: presetRows(store.filterPresets.peek())
     };
   }
 
@@ -564,11 +567,11 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
    * Loads the sources, tags, and presets. The first time, it starts the working copy from the applied filter, on
    * General; after that it keeps the working copy and only takes what loaded, as a load for a server event does. Says
    * whether it loaded; a failure shows in the in-app notice as `failure`, with the server's reason when it gives one,
-   * except a 401, whose pairing prompt is the thing to act on. Nothing loads while the server fails the compatibility
-   * check or runs without a library, or before the page holds the profile's filter.
+   * except a 401, whose pairing prompt is the thing to act on. Nothing loads while the server runs without a library,
+   * or before the page holds the profile's filter.
    */
   async function start(failure: string): Promise<boolean> {
-    if (store.heldBack.peek() || !store.profileReady.peek()) {
+    if (store.noLibrary.peek() || !store.profileReady.peek()) {
       return false;
     }
     let remote: Awaited<ReturnType<typeof loadRemote>>;
@@ -612,7 +615,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     const begin = workingFromHeader();
     update({
       ...begin,
-      ...drafts.start(presetRowsFromApi(store.filterPresets.peek())),
+      ...drafts.start(presetRows(store.filterPresets.peek())),
       general: generalDraftFromFilter(begin.working, current.sources)
     });
     drafts.startChoiceOver();
@@ -636,7 +639,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
 
   /** Whether a load for a server event can go: the tab shows, has loaded once, and nothing holds the load back. */
   function eventLoadCanGo(): boolean {
-    return isOpen.peek() && view.peek() !== null && !store.heldBack.peek() && !drafts.saving();
+    return isOpen.peek() && view.peek() !== null && !store.noLibrary.peek() && !drafts.saving();
   }
 
   /**
@@ -665,7 +668,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   }
 
   /** Loads the tab again once for a burst of server events. */
-  const eventLoads = createCoalescedRefresh(loadForEvents);
+  const eventLoads = createCoalescedRefresh(connection, loadForEvents);
 
   function requestEventLoad(): void {
     if (eventLoadCanGo()) {
@@ -769,7 +772,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
 
     async apply() {
       const before = view.peek();
-      const canStart = !applying.peek() && !store.switchingProfile.peek() && !store.heldBack.peek() && store.profileReady.peek();
+      const canStart = !applying.peek() && !store.switchingProfile.peek() && !store.noLibrary.peek() && store.profileReady.peek();
       if (!before || !canStart || blocked("apply")) {
         return;
       }

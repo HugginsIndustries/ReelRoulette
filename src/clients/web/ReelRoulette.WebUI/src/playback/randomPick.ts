@@ -1,12 +1,4 @@
-import {
-  filterStateFromApiObject,
-  filterStatesEqualForPresetMatch,
-  headerPresetPick,
-  serializeFilterStateForApi,
-  withoutAndLocalModes,
-  type ApiFilterState,
-  type FilterState
-} from "../filter/filterStateModel";
+import { serializeFilterStateForApi, type FilterState } from "../filter/filterStateModel";
 import { PLAYBACK_REQUEST_TIMEOUT_MS, readJson, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import { randomPickOptionsRequest, type RandomOptions } from "../random/randomOptions";
 import type { AppStore, RandomCycle } from "../state/appStore";
@@ -18,57 +10,32 @@ export type RandomPickRequest = components["schemas"]["RandomRequest"];
 
 export interface RandomPickInputs {
   appliedFilter: FilterState;
-  presets: readonly { id: string; filterState?: ApiFilterState | null }[];
-  /** The preset dropdown's value: a preset id, empty for Default, or the starred row. */
-  selectedPresetValue: string;
   /** The Randomization tab's options. */
   options: RandomOptions;
   /** The active profile, whose sources the pick keeps to and whose cycle it uses, or null for the default profile. */
   profileId: string | null;
 }
 
-/**
- * The body of `POST /api/random`, which `POST /api/random/cycle` takes too, with the Randomization tab's options. It
- * names the preset dropdown's preset only while that preset's filter still equals the applied filter.
- */
+/** The body of `POST /api/random`, which `POST /api/random/cycle` takes too, with the Randomization tab's options. */
 export function randomPickRequest(inputs: RandomPickInputs): RandomPickRequest {
-  const selectedPreset =
-    headerPresetPick(inputs.selectedPresetValue) === "named"
-      ? inputs.presets.find((preset) => preset.id === inputs.selectedPresetValue)
-      : undefined;
-  const presetStillMatches = selectedPreset
-    ? filterStatesEqualForPresetMatch(
-        withoutAndLocalModes(filterStateFromApiObject(selectedPreset.filterState)),
-        inputs.appliedFilter
-      )
-    : false;
-  const presetId = presetStillMatches ? String(selectedPreset?.id || "").trim() : "";
   const body: RandomPickRequest = {
     includeVideos: true,
     includePhotos: true,
     filterState: serializeFilterStateForApi(inputs.appliedFilter),
     options: randomPickOptionsRequest(inputs.options)
   };
-  if (presetId) {
-    body.presetId = presetId;
-  }
   if (inputs.profileId !== null) {
     body.profileId = inputs.profileId;
   }
   return body;
 }
 
-/**
- * The pick body for the applied filter, the preset dropdown's preset, the Randomization tab's options, and the active
- * profile as they are now.
- */
+/** The pick body for the applied filter, the Randomization tab's options, and the active profile as they are now. */
 export function currentRandomPickRequest(
-  store: Pick<AppStore, "appliedFilter" | "filterPresets" | "selectedPresetValue" | "randomOptions" | "activeProfileId">
+  store: Pick<AppStore, "appliedFilter" | "randomOptions" | "activeProfileId">
 ): RandomPickRequest {
   return randomPickRequest({
     appliedFilter: store.appliedFilter.peek(),
-    presets: store.filterPresets.peek(),
-    selectedPresetValue: store.selectedPresetValue(),
     options: store.randomOptions.peek(),
     profileId: store.activeProfileId.peek()
   });

@@ -7,7 +7,6 @@ import {
   chooseProfile,
   click,
   closeNotices,
-  COMPATIBLE_VERSION,
   contextMenuShown,
   copiedBy,
   dialogWith,
@@ -39,6 +38,7 @@ import {
   settle,
   stubRowLayout,
   tapPage,
+  VERSION_ANSWER,
   type MountedPage
 } from "./pageHarness";
 
@@ -475,7 +475,7 @@ describe.each(TABS)("the $name tab", (tab) => {
 
 describe("Settings applied.", () => {
   it("leaves the server's default-settings warning up", async () => {
-    const server = serverWith((fake) => fake.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, settingsMessage: "The server couldn't read core-settings.json." })));
+    const server = serverWith((fake) => fake.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, settingsMessage: "The server couldn't read core-settings.json." })));
     await mount(server);
     const warning = expect.stringContaining("Running with default settings");
     expect(popupsShown()).toEqual([warning]);

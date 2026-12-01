@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoalescedRefresh, REFRESH_GATHER_MS } from "../state/coalescedRefresh";
+import type { ServerConnection } from "../state/serverConnection";
 
 /** A refresh whose runs finish only when the test says, counting them. */
 function heldRuns() {
@@ -14,6 +15,14 @@ function heldRuns() {
 }
 
 describe("coalesced refresh", () => {
+  /** Stops the connection, as when the app unmounts. */
+  let stop: () => void;
+  const connection: Pick<ServerConnection, "on"> = {
+    on: (event, listener) => {
+      if (event === "stopped") stop = listener as () => void;
+    }
+  };
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -24,7 +33,7 @@ describe("coalesced refresh", () => {
 
   it("waits a moment, so a burst of requests shares one run", async () => {
     const runs = heldRuns();
-    const refresh = createCoalescedRefresh(runs.run);
+    const refresh = createCoalescedRefresh(connection, runs.run);
 
     refresh.request();
     refresh.request();
@@ -38,7 +47,7 @@ describe("coalesced refresh", () => {
 
   it("runs once more, and only once, for requests made while a run goes", async () => {
     const runs = heldRuns();
-    const refresh = createCoalescedRefresh(runs.run);
+    const refresh = createCoalescedRefresh(connection, runs.run);
 
     refresh.request();
     await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
@@ -59,7 +68,7 @@ describe("coalesced refresh", () => {
 
   it("settles a request once a run that started after it has finished", async () => {
     const runs = heldRuns();
-    const refresh = createCoalescedRefresh(runs.run);
+    const refresh = createCoalescedRefresh(connection, runs.run);
     const settled: string[] = [];
 
     void refresh.request().then(() => settled.push("first"));
@@ -77,10 +86,24 @@ describe("coalesced refresh", () => {
 
   it("goes on after a run that fails", async () => {
     const run = vi.fn().mockRejectedValueOnce(new Error("HTTP 500")).mockResolvedValue(undefined);
-    const refresh = createCoalescedRefresh(run);
+    const refresh = createCoalescedRefresh(connection, run);
 
     await Promise.all([refresh.request(), vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS)]);
     await Promise.all([refresh.request(), vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS)]);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs nothing once the connection stops, and settles what was waiting", async () => {
+    const run = vi.fn(async () => {});
+    const refresh = createCoalescedRefresh(connection, run);
+
+    const waiting = refresh.request();
+    stop();
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    await waiting;
+    const later = refresh.request();
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    await later;
+    expect(run).not.toHaveBeenCalled();
   });
 });

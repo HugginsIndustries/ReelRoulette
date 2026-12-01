@@ -8,7 +8,7 @@ const stats = (baselineLoudnessLufs: unknown) => ({ global: { baselineLoudnessLu
 /** A baseline over a fake stats route and a fake connection whose events the test sends. */
 function setup(answer: () => Promise<unknown> = async () => stats(-27.8)) {
   const handlers = new Map<string, () => void>();
-  const store = { heldBack: signal(false), pairingRequired: signal(false) };
+  const store = { noLibrary: signal(false), pairingRequired: signal(false) };
   const getJson = vi.fn(answer);
   const relayed: string[] = [];
   const baseline = createLibraryBaseline({
@@ -61,12 +61,12 @@ describe("library baseline", () => {
     expect(getJson).toHaveBeenCalledTimes(5);
   });
 
-  it("loads nothing while the server holds back or asks for pairing", async () => {
+  it("loads nothing while the server runs without a library or asks for pairing", async () => {
     vi.useFakeTimers();
     const { getJson, store, send } = setup();
-    store.heldBack.value = true;
+    store.noLibrary.value = true;
     await send("serverReady");
-    store.heldBack.value = false;
+    store.noLibrary.value = false;
     store.pairingRequired.value = true;
     await send("refreshCompleted");
     expect(getJson).not.toHaveBeenCalled();
@@ -147,24 +147,24 @@ describe("library baseline", () => {
     expect(getJson).toHaveBeenCalledTimes(3);
   });
 
-  it("stops trying again while the server holds back, until it is ready again", async () => {
+  it("stops trying again while the server runs without a library, until it is ready again", async () => {
     vi.useFakeTimers();
     const { getJson, store, send } = setup(async () => {
       throw new HttpStatusError(500);
     });
     await send("serverReady");
-    store.heldBack.value = true;
+    store.noLibrary.value = true;
     await vi.advanceTimersByTimeAsync(BASELINE_RETRY_MS * 3);
     expect(getJson).toHaveBeenCalledTimes(1);
 
-    store.heldBack.value = false;
+    store.noLibrary.value = false;
     await vi.advanceTimersByTimeAsync(BASELINE_RETRY_MS * 3);
     expect(getJson).toHaveBeenCalledTimes(1);
     await send("serverReady");
     expect(getJson).toHaveBeenCalledTimes(2);
   });
 
-  it("stops trying again once the connection stops, as when the page closes", async () => {
+  it("stops trying again once the connection stops, as when the app unmounts", async () => {
     vi.useFakeTimers();
     const { getJson, send } = setup(async () => {
       throw new HttpStatusError(500);

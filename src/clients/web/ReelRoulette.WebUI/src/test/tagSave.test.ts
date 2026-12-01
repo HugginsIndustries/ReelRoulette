@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HttpStatusError, UnauthorizedError } from "../api/serverRequest";
 import {
@@ -535,6 +536,13 @@ describe("tag save apply", () => {
     expect(session.fail(handle, items, [])).toBe(true);
     expect(items[0]?.tags).toEqual(["Day"]);
   });
+
+  it("takes a rename that only changes capitals", () => {
+    const rename: TagSaveStep = { kind: "rename-tag", oldName: "Day", newName: "DAY", newCategoryId: null };
+    const items = [item("a", ["Day", "Night"])];
+    applyTagSaveLocally(items, [rename]);
+    expect(items[0]?.tags).toEqual(["Night", "DAY"]);
+  });
 });
 
 describe("handleIncomingItemTags", () => {
@@ -598,31 +606,25 @@ describe("handleIncomingItemTags", () => {
   });
 });
 
+interface RetargetCase {
+  name: string;
+  tags: string[];
+  rename?: { oldName: string; newName: string };
+  delete?: string;
+  expected: string[];
+}
+
+const retargetCases = JSON.parse(
+  readFileSync(new URL("../../../../../../shared/fixtures/filter-tag-retarget.json", import.meta.url), "utf8")
+) as RetargetCase[];
+
 describe("retargetTagFilter", () => {
-  it("renames and deletes include and exclude tags", () => {
-    const selected = ["Day", "Night"];
-    const excluded = ["day"];
-    const rename: TagSaveStep = { kind: "rename-tag", oldName: "Day", newName: "Evening", newCategoryId: null };
-    expect(retargetTagFilter(selected, excluded, rename)).toBe(true);
-    expect(selected).toEqual(["Evening", "Night"]);
-    expect(excluded).toEqual(["Evening"]);
-
-    const remove: TagSaveStep = { kind: "delete-tag", name: "Night" };
-    expect(retargetTagFilter(selected, excluded, remove)).toBe(true);
-    expect(selected).toEqual(["Evening"]);
-    expect(excluded).toEqual(["Evening"]);
-  });
-
-  it("takes a rename that only changes capitals, in the filter and on tiles", () => {
-    const selected = ["Day"];
-    const excluded: string[] = [];
-    const rename: TagSaveStep = { kind: "rename-tag", oldName: "Day", newName: "DAY", newCategoryId: null };
-    expect(retargetTagFilter(selected, excluded, rename)).toBe(true);
-    expect(selected).toEqual(["DAY"]);
-
-    const items = [item("a", ["Day", "Night"])];
-    applyTagSaveLocally(items, [rename]);
-    expect(items[0]?.tags).toEqual(["Night", "DAY"]);
+  it.each(retargetCases)("$name, in the included and excluded tags", ({ tags, rename, delete: deleted, expected }) => {
+    const selected = [...tags];
+    const excluded = [...tags];
+    const step: TagSaveStep = rename ? { kind: "rename-tag", ...rename, newCategoryId: null } : { kind: "delete-tag", name: deleted! };
+    expect(retargetTagFilter(selected, excluded, step)).toBe(JSON.stringify(tags) !== JSON.stringify(expected));
+    expect({ selected, excluded }).toEqual({ selected: expected, excluded: expected });
   });
 });
 

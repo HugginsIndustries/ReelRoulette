@@ -5,7 +5,6 @@ import { refreshStatus } from "../refreshStatus";
 import {
   chooseProfile,
   CLEAR_EDGE_X,
-  COMPATIBLE_VERSION,
   contextMenuShown,
   copiedBy,
   currentStyle,
@@ -27,7 +26,6 @@ import {
   ratingAnswer,
   ratingRequests,
   releasePointer,
-  REQUIRED_CAPABILITIES,
   removeClipboard,
   resetPage,
   stubClipboard,
@@ -42,6 +40,7 @@ import {
   tapStars,
   TRAVEL_PROFILE,
   useStylesheet,
+  VERSION_ANSWER,
   xFor,
   type FetchCall,
   type MountedPage
@@ -587,7 +586,7 @@ describe("Info tab", () => {
     expect(loads()).toBe(BASELINE_LOADS + 7);
   });
 
-  it("loads nothing once the page closes, not even the load it was waiting to make", async () => {
+  it("loads nothing once the app unmounts, not even the load it was waiting to make", async () => {
     const { page, server } = await mountInfo();
     fireEvent.click(document.getElementById("now-playing-name")!);
     await settle();
@@ -643,7 +642,7 @@ describe("Info tab", () => {
   it("shows the server's message while it runs without a library, and loads nothing", async () => {
     const message = "The catalog was saved by a newer version of ReelRoulette and was left unchanged.";
     const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: message }));
+    server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, libraryState: "newer", libraryMessage: message }));
     server.on("GET", "/api/library/stats", () => json(STATS));
     mountPage({ server });
     await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
@@ -651,22 +650,6 @@ describe("Info tab", () => {
     await openInfoTab();
 
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe(`Running without a library. ${message}`));
-    expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(server.requests("GET", "/api/library/stats")).toHaveLength(0);
-    expect(document.querySelectorAll(".stat-card")).toHaveLength(0);
-  });
-
-  it("shows the server's message while it fails the compatibility check, and loads nothing", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, minimumCompatibleApiVersion: "3" }));
-    server.on("GET", "/api/library/stats", () => json(STATS));
-    mountPage({ server });
-    await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
-    await settle();
-    await openInfoTab();
-
-    await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe("Server requires client API version 3 or newer."));
     expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(server.requests("GET", "/api/library/stats")).toHaveLength(0);
@@ -700,7 +683,7 @@ describe("Info tab", () => {
     await waitFor(() => expect(ratingStars()).not.toBeNull());
 
     const message = "The catalog was saved by a newer version of ReelRoulette and was left unchanged.";
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: message }));
+    server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, libraryState: "newer", libraryMessage: message }));
     // The stream failing checks the version again.
     page.stream().fail();
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe(`Running without a library. ${message}`));
@@ -729,7 +712,7 @@ const SHOW_IN_FILE_MANAGER_ROUTE = "/api/show-in-file-manager/item%207%2Fa";
 
 /** The server's version for a browser on the server machine, while it has a desktop to open its file manager in. */
 function offerFileManager(server: FakeServer): void {
-  server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...REQUIRED_CAPABILITIES, "api.showInFileManager"] }));
+  server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));
 }
 
 /** Plays the video and opens the Info tab on it, with or without the server offering Show in File Manager. */

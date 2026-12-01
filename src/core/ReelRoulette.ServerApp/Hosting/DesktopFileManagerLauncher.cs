@@ -51,11 +51,10 @@ internal sealed class DesktopFileManagerLauncher : IFileManagerLauncher
             CallShowItemsAsync);
     }
 
-    // A session bus alone doesn't mean a desktop: an SSH login has one too.
     public bool IsAvailable => _platform switch
     {
         FileManagerPlatform.Windows => true,
-        FileManagerPlatform.Linux => HasValue("DISPLAY") || HasValue("WAYLAND_DISPLAY"),
+        FileManagerPlatform.Linux => LinuxDesktop.IsPresent(_getEnvironmentVariable),
         _ => false
     };
 

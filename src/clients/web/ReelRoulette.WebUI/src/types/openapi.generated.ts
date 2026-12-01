@@ -50,25 +50,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get API and app version */
+        /** Get the server's version, library state, and settings message */
         get: operations["getVersion"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/capabilities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get server capability list */
-        get: operations["getCapabilities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -118,7 +101,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get server Velopack self-update state (check, download, and apply run only when started from admin or the recovery page) */
+        /** Get server Velopack self-update state (check, download, and apply run only when started from admin) */
         get: operations["getControlUpdateStatus"];
         put?: never;
         post?: never;
@@ -1718,25 +1701,18 @@ export interface components {
         };
         VersionResponse: {
             appVersion: string;
-            apiVersion: string;
-            assetsVersion?: string | null;
-            minimumCompatibleApiVersion: string;
-            supportedApiVersions: string[];
-            /** @description The server's capabilities. `api.showInFileManager` depends on the caller: it is listed only for a direct request from the server machine, while the server has a desktop session to open a file manager in, so `POST /api/show-in-file-manager/{itemId}` would be accepted from it. */
+            assetsVersion: string;
+            /** @description What the caller may do: only `api.showInFileManager`, for a direct request from the server machine, while the server has a desktop session to open a file manager in, so `POST /api/show-in-file-manager/{itemId}` would be accepted from it. */
             capabilities: string[];
             /**
              * @description Whether the server has a library, as `ControlStatusResponse.libraryState` reports it. This route answers without a library, so a client learns the state here while library routes and the event stream answer 503.
              * @enum {string}
              */
-            libraryState?: "ready" | "newer" | "damaged" | "missing" | "unreadable";
+            libraryState: "ready" | "newer" | "damaged" | "missing" | "unreadable";
             /** @description Why there is no library and what to do about it, or null when `libraryState` is `ready`. */
             libraryMessage?: string | null;
             /** @description Why the server runs with default settings and how to get the saved ones back, while it couldn't read its settings file as it started and kept it aside, or null while it runs with its saved settings. It lasts for that server run. */
             settingsMessage?: string | null;
-        };
-        CapabilitiesResponse: {
-            /** @description The same list as `VersionResponse.capabilities`, including its caller-dependent entry. */
-            capabilities: string[];
         };
         RestartResponse: {
             accepted: boolean;
@@ -2257,13 +2233,8 @@ export interface components {
         };
         RandomRequest: {
             /**
-             * @description A filter preset's id, exactly, used only when `filterState` is omitted or null. A preset's name finds no
-             *     preset. `all-media`, which is never a preset's id, picks with the default filter.
-             */
-            presetId?: string;
-            /**
-             * @description The filter to pick with. Omitted or null falls back to `presetId`, whose filter uses the same field
-             *     defaults, so blacklisted items are left out unless it says otherwise.
+             * @description The filter to pick with. Omitted or null, it is the built-in default filter, not the profile's own, so
+             *     blacklisted items are left out.
              */
             filterState?: components["schemas"]["FilterState"] | null;
             /** @default true */
@@ -3548,35 +3519,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionResponse"];
-                };
-            };
-            /** @description Unauthorized when auth is required and localhost trust is disabled */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getCapabilities: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Capability response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CapabilitiesResponse"];
                 };
             };
             /** @description Unauthorized when auth is required and localhost trust is disabled */
@@ -5734,9 +5676,8 @@ export interface operations {
                 };
             };
             /**
-             * @description `filterState` is omitted or null and no preset has the `presetId` id. `all-media` never returns 404.
-             *     Also returned when the picked item leaves the library before the server reads it, such as when a
-             *     refresh removes it during the pick.
+             * @description The picked item left the library before the server read it, such as when a refresh removes it during
+             *     the pick.
              */
             404: {
                 headers: {
@@ -5790,15 +5731,6 @@ export interface operations {
             };
             /** @description Unauthorized when auth is required and request is not paired */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description `filterState` is omitted or null and no preset has the `presetId` id. `all-media` never returns 404. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

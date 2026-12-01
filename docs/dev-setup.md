@@ -34,7 +34,7 @@ This guide covers local setup, run paths, verification gates, packaging, and rel
 Runtime notes:
 
 - API, SSE, media, and WebUI are served from the same host.
-- The recovery page, built into the server, is at `/recovery`. When the WebUI's files are missing, other pages redirect to it and `last.log` gets a warning saying which.
+- When the WebUI's folder or its `index.html` is missing, opening the app gets a plain 404, and `last.log` gets a warning saying which.
 - The server always serves the WebUI, and its runtime config at `/runtime-config.json`.
 - Default listen URL/port is `http://localhost:45123` unless overridden by runtime settings or script parameters.
 - Windows runtime uses tray-hosted ServerApp behavior (no visible command prompt when launched as app binary). On Linux, tray appears when a status notifier/tray is available; otherwise the host runs headless deterministically.
@@ -43,14 +43,12 @@ Runtime notes:
 
 ## API and Control Surfaces (High-Signal)
 
-- Metadata and compatibility:
+- Health and version:
   - `/health`
   - `/api/version`
-  - `/api/capabilities`
 - Core events:
   - `/api/events`
-- Recovery page and control plane:
-  - `/recovery`
+- Control plane:
   - `/control/status`
   - `/control/settings`
   - `/control/startup`
@@ -188,6 +186,7 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 ### Server settings
 
 - The server keeps its settings in `core-settings.json` in the data folder, and its settings backups are `core-settings.json.backup.*` files in `backups/`.
+- It reads the file only as it starts, and each save writes every setting it holds, so stop the server before you edit the file by hand.
 - Each save writes a temporary file beside it and renames it over `core-settings.json`, so a crash or power loss during a save leaves the previous file or the new one.
 - A `core-settings.json` the server can't read when it starts, such as one cut short or edited into invalid JSON, is moved aside to `core-settings.json.unreadable` (or `core-settings.json.unreadable.1`, and so on) before anything is written, `last.log` gets a warning naming it, and the server starts with default settings.
 - Default settings turn Allow remote connections off and give the server a new control token, so other devices can't connect until the settings are restored on the server machine.
@@ -217,7 +216,7 @@ Without a library:
 
 - `last.log` has a warning with the reason.
 - When an upgrade or the read of the schema version failed, a second warning follows with the error.
-- The WebUI's admin section and the recovery page show the reason.
+- The WebUI's admin section shows the reason.
 - `/api/version` and `/control/status` report it in `libraryState` and `libraryMessage`.
 - Library API routes answer 503 with that message.
 - Catalog backups and refresh do not run.
@@ -238,7 +237,7 @@ Admin's Backups card restores a backup while the server runs, with or without a 
 1. Stop the server.
 2. In the data folder, move `library.db`, `library.db.previous`, and `library.db.incoming`, each with any `-wal` and `-shm` file beside it, and any `library.db.refused*` files somewhere outside the data folder. Keep them until the restored library looks right.
 3. Copy the backup you want from `backups/`, usually the newest `library.db.backup.*` file, into the data folder as `library.db`. A backup saved by a newer version opens only in that version or later. A backup at an older schema version, from 2, is upgraded when the server starts.
-4. Start the server. If the WebUI's admin section or the recovery page still shows that there is no library, read the message there and in `last.log`.
+4. Start the server. If the WebUI's admin section still shows that there is no library, read the message there and in `last.log`.
 
 To start over with an empty library instead, move `library.db`, `library.db.previous`, and `library.db.incoming` with their `-wal` and `-shm` files, every `library.db.refused*` file, and every `library.db.backup.*` file out of the data folder and `backups/`, then start the server.
 
@@ -263,7 +262,7 @@ Windows output is a per-user **`Setup.exe`** (no MSI, no portable zip). Linux ou
 ### Installed runtime
 
 - ServerApp calls **`VelopackApp.Build().Run()`** at startup so Velopack **install/update/uninstall hook** invocations work.
-- **Velopack-installed** builds also check the B2 feed: a background loop is **check-only**; download and apply are confirmed actions in the WebUI's admin section or the recovery page (`/control/update/*`), stable or preview/dev via the dev-channel toggle.
+- **Velopack-installed** builds also check the B2 feed: a background loop is **check-only**; download and apply are confirmed actions in the WebUI's admin section (`/control/update/*`), stable or preview/dev via the dev-channel toggle.
 - Unpackaged `dotnet run` sessions report not-installed and skip apply.
 
 ### Packaged-server smoke (Linux)
@@ -275,8 +274,8 @@ After local changes that affect server packaging, run:
 ```
 
 - With no argument, the script publishes and `vpk pack`s a server AppImage (matching the workflow shape), using the workflow's `vpk` version, which it installs once under `artifacts/velopack-smoke/tools/` without touching a global `vpk` (override with `VPK_VERSION`).
-- It always runs the AppImage headlessly with `--appimage-extract-and-run`, which extracts it to a temporary folder, so it needs no FUSE.
-- It checks `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`, that a library import's upload over 30 MB isn't refused for its size, and the menu entry and icons.
+- It always runs the AppImage headlessly with `--appimage-extract-and-run`, which extracts it into the script's temporary folder, so it needs no FUSE. The script deletes that folder when it ends.
+- It checks `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access`, that a library import's upload over 30 MB isn't refused for its size, and the menu entry and icons.
 - It sets `REELROULETTE_DATA_DIR`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` to temporary folders, so menu registration and settings do not touch your real `~/.config` or `~/.local/share` tree.
 
 ## Release Versioning
@@ -319,8 +318,6 @@ Check `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance ru
 
 - WebUI changes not appearing:
   - `run-server.ps1` rebuilds the WebUI on every run, so stop it and run it again. A server started with `dotnet run` serves the WebUI only when `ServerApp__WebUiStaticRootPath` points at a WebUI build, such as the WebUI's `dist` or the copy `run-server.ps1` makes.
-- Version/capability startup blocks:
-  - check `/api/version` and `/api/capabilities` output against expected client requirements.
 - Velopack release workflow failures:
   - confirm `.version` matches the tag; inspect the failing matrix leg log (Windows ffprobe gate, FFmpeg license gate, or pack/upload steps).
 - Packaged Linux server smoke failures:

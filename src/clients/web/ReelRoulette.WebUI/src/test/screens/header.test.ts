@@ -6,7 +6,6 @@ import type { Window as HappyDomWindow } from "happy-dom";
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  COMPATIBLE_VERSION,
   FakeServer,
   contextMenuShown,
   json,
@@ -22,7 +21,8 @@ import {
   rightClick,
   flush,
   settle,
-  status
+  status,
+  VERSION_ANSWER
 } from "./pageHarness";
 
 /** The app's stylesheet, which decides which of the header's logo images shows. */
@@ -117,7 +117,7 @@ describe("the now-playing name's menu", () => {
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(ITEM));
     if (fileManager) {
-      server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...COMPATIBLE_VERSION.capabilities, "api.showInFileManager"] }));
+      server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));
     }
     mountPage({ server });
     await pageReady(server);

@@ -48,9 +48,8 @@ export function LibraryOverlay() {
   const collapsed = library.controlsCollapsed.value;
   const summary = library.summary.value;
   const body = library.body.value;
-  // Nothing loads while the server fails the compatibility check or runs without a library, so search and sort have
-  // nothing to change.
-  const blocked = store.heldBack.value;
+  // Nothing loads while the server runs without a library, so search and sort have nothing to change.
+  const blocked = store.noLibrary.value;
   // The tiles show their file names only with the Settings tab's option, and their check icons while selecting, which
   // the stylesheet reads from these classes, so the grid's tiles aren't rendered again.
   const classes = ["library-overlay", settings.tileNames.value ? "show-tile-names" : null, selecting ? "is-selecting" : null];
@@ -263,7 +262,7 @@ function RandomLine({ collapsed }: { collapsed: boolean }) {
  * The preset dropdown, which reads "Preset: {name}" while closed, its options keeping their plain names. "Preset:" sits
  * in its left padding, which makes room for it by its measured width, since the font decides it, measured again
  * whenever its size changes, as when the panel first shows it. While it shows a message in place of the presets
- * (loading, failed, the compatibility check, or running without a library), it is disabled.
+ * (loading, failed, or running without a library), it is disabled.
  */
 function PresetSelect() {
   const { store } = useApp();

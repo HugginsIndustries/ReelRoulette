@@ -118,7 +118,6 @@ version_url="${listen_url}/api/version"
 status_url="${listen_url}/control/status"
 webui_url="${listen_url}/"
 access_url="${listen_url}/control/access"
-recovery_url="${listen_url}/recovery"
 
 work="$(mktemp -d)"
 out_log="$work/server.out"
@@ -197,8 +196,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The AppImage extracts itself into TMPDIR, so cleanup deletes its files with $work even if the AppImage leaves them.
 (
   exec env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
+    TMPDIR="$work" \
     REELROULETTE_DATA_DIR="$isolated_data_dir" \
     XDG_CONFIG_HOME="$isolated_config_home" \
     XDG_DATA_HOME="$isolated_data_home" \
@@ -251,12 +252,6 @@ fi
 access_status="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$access_url" || true)"
 if [[ "$access_status" != "204" ]]; then
   echo "Expected GET $access_url to answer 204 for this machine, got $access_status." >&2
-  exit 1
-fi
-
-recovery_page="$(curl -sfS --max-time 5 "$recovery_url" || true)"
-if [[ "$recovery_page" != *'<title>ReelRoulette Recovery</title>'* ]]; then
-  echo "Expected GET $recovery_url to serve the recovery page." >&2
   exit 1
 fi
 

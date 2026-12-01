@@ -34,8 +34,7 @@ public sealed class ItemIdContractTests : IDisposable
         var playback = CreatePlayback(CatalogOpen.Host(_tempDir));
 
         Assert.True(playback.TrySelectRandom(
-            new RandomRequest { PresetId = "all-media" },
-            [],
+            new RandomRequest(),
             out var random,
             out _,
             out _));
@@ -60,10 +59,10 @@ public sealed class ItemIdContractTests : IDisposable
             sources: [new SeedSource("s1", _tempDir)],
             items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4")) { SourceId = "s1", IsBlacklisted = true }]);
         var playback = CreatePlayback(CatalogOpen.Host(_tempDir));
-        var request = new RandomRequest { PresetId = "all-media" };
+        var request = new RandomRequest();
 
-        Assert.True(playback.TrySelectRandom(request, [], out var empty, out _, out _));
-        Assert.True(playback.TryGetRandomCycle(request, [], out var cycle, out _, out _));
+        Assert.True(playback.TrySelectRandom(request, out var empty, out _, out _));
+        Assert.True(playback.TryGetRandomCycle(request, out var cycle, out _, out _));
 
         var json = OpenApiSpec.SerializeAsServer(empty);
         OpenApiSpec.AssertMatchesSchema(json, "RandomPickResponse");
@@ -75,7 +74,7 @@ public sealed class ItemIdContractTests : IDisposable
     [Fact]
     public void RandomRequests_MatchTheirSchemas()
     {
-        var request = new RandomRequest { PresetId = "all-media", Options = new RandomPickOptionsRequest() };
+        var request = new RandomRequest { Options = new RandomPickOptionsRequest() };
 
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "RandomRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request.Options), "RandomPickOptionsRequest");

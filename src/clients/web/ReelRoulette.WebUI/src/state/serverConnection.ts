@@ -1,6 +1,6 @@
 import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import { newRefreshCompletionRunId, refreshOutcome, refreshProgress, settledKeptSources } from "../events/refreshStatusProjection";
-import { errorText, noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
+import { errorText, noticeRequestFailure, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import { findPresetById } from "../presets/presetNames";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
@@ -18,10 +18,10 @@ import type {
   RefreshStatusSnapshot
 } from "../types/serverContracts";
 import type { AppApi } from "./appApi";
-import { PRESET_MENU_BLOCKED, PRESET_MENU_LOAD_FAILED, PRESET_MENU_NO_LIBRARY, type ApiPreset, type AppStore } from "./appStore";
+import { PRESET_MENU_LOAD_FAILED, PRESET_MENU_NO_LIBRARY, type ApiPreset, type AppStore } from "./appStore";
 import { createCoalescedRefresh } from "./coalescedRefresh";
 import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
-import { serverCapabilitiesOf, serverCompatibilityError, serverVersionOf } from "./serverCompatibility";
+import { serverCapabilitiesOf, serverVersionOf } from "./serverVersion";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";
 
 type RandomCycleChangedPayload = components["schemas"]["RandomCycleChangedPayload"];
@@ -40,17 +40,17 @@ export const VERSION_RECHECK_MS = 3_000;
 
 /**
  * The event stream's state, which Diagnostics shows: connecting until it first opens or fails, open, reconnecting from
- * an error until it opens again, or stopped, once the server fails the compatibility check or the connection stops.
+ * an error until it opens again.
  */
-export type EventStreamState = "connecting" | "open" | "reconnecting" | "stopped";
+export type EventStreamState = "connecting" | "open" | "reconnecting";
 
 /** What the last version check found. */
-type VersionCheckResult = "none" | "reached" | "unreachable" | "unauthorized" | "incompatible";
+type VersionCheckResult = "none" | "reached" | "unreachable" | "unauthorized";
 
 /** Server events and connection changes that the screens act on. */
 export interface ServerConnectionEvents {
   /**
-   * The server passed the version check and has a library, so the library can load. Sent when the server goes from
+   * The server answered the version check and has a library, so the library can load. Sent when the server goes from
    * not ready to ready, so a later check that finds it still ready sends nothing, while one that finds no library, or
    * is answered with 401, makes it not ready again until a check finds it ready.
    */
@@ -97,7 +97,7 @@ export interface ServerConnectionEvents {
    * filter included when the store followed it.
    */
   presetsReloaded: () => void;
-  /** The connection stopped, as when the page closes, so nothing waiting to load again should go on. */
+  /** The connection stopped, as when the app unmounts, so nothing waiting to load again should go on. */
   stopped: () => void;
 }
 
@@ -123,7 +123,7 @@ export interface ServerConnection {
   /**
    * Pairs with the header's token, saying so in a popup, then checks the version, which loads the presets when it finds
    * the server newly ready, and reconnects the event stream. A pairing that fails, one that couldn't reach the server
-   * among them, or that the server's compatibility check blocks, shows in a notice.
+   * among them, shows in a notice.
    */
   pair(token: string): Promise<void>;
   on<K extends keyof ServerConnectionEvents>(event: K, listener: ServerConnectionEvents[K]): void;
@@ -134,7 +134,7 @@ export interface ServerConnectionOptions {
   pairToken?: string;
   store: AppStore;
   api: AppApi;
-  /** The in-app dialogs, for a pairing that fails or that the server's compatibility check blocks. */
+  /** The in-app dialogs, for a pairing that fails. */
   dialogs: Pick<Dialogs, "notice">;
   /**
    * The one-off messages: Paired., Reconnected., how a library refresh ended, preset changes from another device, and the
@@ -181,7 +181,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   let lastAppliedRefreshRunId: string | null = null;
   /** The run and source ids last sent as kept, since every later status of a run repeats them. */
   let lastKeptSourcesKey: string | null = null;
-  /** The server has passed the version check and has a library. */
+  /** The server has answered the version check and has a library. */
   let serverReady = false;
   /** The version checks under way, one at a time, until none is asked for. */
   let versionChecks: Promise<void> | null = null;
@@ -190,6 +190,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   let lastCheck: VersionCheckResult = "none";
   /** The event stream has failed since it last opened. */
   let streamFailed = false;
+  /** The connection has stopped, as when the app unmounts, so a failed check asks for no other. */
+  let stopped = false;
   const streamState = signal<EventStreamState>("connecting");
   const lastEventRevision = signal<number | null>(null);
   const resyncs = signal(0);
@@ -200,7 +202,11 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   /** A resync asked for the next reload. */
   let resyncAsked = false;
   /** Reloads the presets once for a burst of preset events and resyncs. */
-  const presetReloads = createCoalescedRefresh(reloadPresetsForEvents);
+  const presetReloads = createCoalescedRefresh({ on }, reloadPresetsForEvents);
+
+  function on<K extends keyof ServerConnectionEvents>(event: K, listener: ServerConnectionEvents[K]): void {
+    listeners[event].push(listener);
+  }
 
   function emit<K extends keyof ServerConnectionEvents>(event: K, ...args: Parameters<ServerConnectionEvents[K]>): void {
     for (const listener of listeners[event]) {
@@ -211,17 +217,14 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   /**
    * The server can't be reached: the last version check didn't reach it, or the event stream failed and hasn't opened
    * again, unless the last check found no library or asked for pairing, since the server then refuses the stream. A
-   * stream that fails before any check has answered waits for it, since the library state isn't known yet. Never while
-   * the server fails the compatibility check, whose stream is stopped.
+   * stream that fails before any check has answered waits for it, since the library state isn't known yet.
    */
   function updateReconnecting(): void {
     const wasReconnecting = store.reconnecting.peek();
     store.reconnecting.value =
-      !store.compatibilityBlocked.peek() &&
-      (lastCheck === "unreachable" ||
-        (streamFailed && lastCheck !== "none" && lastCheck !== "unauthorized" && store.libraryState.peek() === "ready"));
-    // Reconnecting… showed, and has ended. `stop()` and a server that fails the compatibility check end it without
-    // reconnecting, so they say nothing.
+      lastCheck === "unreachable" ||
+      (streamFailed && lastCheck !== "none" && lastCheck !== "unauthorized" && store.libraryState.peek() === "ready");
+    // Reconnecting… showed, and has ended. `stop()` ends it without reconnecting, so it says nothing.
     if (wasReconnecting && !store.reconnecting.peek()) {
       notifications.notify({ kind: "connection", text: "Reconnected.", key: "connection" });
     }
@@ -270,7 +273,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
    */
   function scheduleRecheck(): void {
     cancelRecheck();
-    if (streamState.peek() !== "open" || lastCheck !== "unreachable") {
+    if (stopped || streamState.peek() !== "open" || lastCheck !== "unreachable") {
       return;
     }
     recheckTimer = setTimeout(() => {
@@ -279,28 +282,12 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     }, VERSION_RECHECK_MS);
   }
 
-  function blockForCompatibility(message: string): void {
-    lastCheck = "incompatible";
-    serverReady = false;
-    store.compatibilityMessage.value = message;
-    store.compatibilityBlocked.value = true;
-    // Nothing a preset picks can load, so the preset dropdown says why in place of the presets.
-    store.showPresetMenuMessage(PRESET_MENU_BLOCKED);
-    eventStream?.stop();
-    streamState.value = "stopped";
-    cancelRecheck();
-    // Reconnecting… ends without "Reconnected.", since the page turns to Server not compatible.
-    store.reconnecting.value = false;
-    // The player's indicator and the Library tab show it; the log keeps the full message.
-    store.relayStatus(message);
-  }
-
   /** Shows why no presets load in place of them, or returns false when they can load. */
   function presetsHeldBack(): boolean {
-    if (!store.heldBack.peek()) {
+    if (!store.noLibrary.peek()) {
       return false;
     }
-    store.showPresetMenuMessage(store.compatibilityBlocked.peek() ? PRESET_MENU_BLOCKED : PRESET_MENU_NO_LIBRARY);
+    store.showPresetMenuMessage(PRESET_MENU_NO_LIBRARY);
     return true;
   }
 
@@ -319,9 +306,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     try {
       const presets = await api.getJson("/api/presets");
       const list: ApiPreset[] = Array.isArray(presets) ? presets : [];
-      // The server failed the compatibility check, or turned out to have no library, while they loaded; the check
-      // that finds it ready again loads them again.
-      if (store.heldBack.peek()) {
+      // The server turned out to have no library while they loaded; the check that finds it ready again loads them
+      // again.
+      if (store.noLibrary.peek()) {
         store.presets.value = list;
         presetsHeldBack();
         return false;
@@ -400,33 +387,14 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     emit("presetsReloaded");
   }
 
-  /** Reads `/api/version`, failing after `VERSION_CHECK_TIMEOUT_MS` without an answer. */
-  async function requestVersion(): Promise<any> {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error("The version check got no answer."));
-      }, VERSION_CHECK_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([api.getJson("/api/version", { signal: controller.signal }), timedOut]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** One version check, which updates the compatibility, library state, and readiness it finds. */
+  /** One version check, which updates the server's version, library state, and readiness it finds. */
   async function checkVersionOnce(): Promise<void> {
-    let version: any;
-    try {
-      version = await requestVersion();
-    } catch (error) {
+    const outcome = await withTimeout((signal) => api.getJson("/api/version", { signal }), VERSION_CHECK_TIMEOUT_MS);
+    if (outcome.kind !== "answered") {
       // A 401 shows only the pairing prompt, which the request has asked for: the server answered, so it is reachable.
       // It isn't ready until the device pairs, so the check after pairing loads again what the 401s refused.
       // Otherwise the server wasn't reached, and the library state stays as last known.
-      if (error instanceof UnauthorizedError) {
+      if (outcome.kind === "failed" && outcome.error instanceof UnauthorizedError) {
         lastCheck = "unauthorized";
         serverReady = false;
       } else {
@@ -435,27 +403,16 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       updateReconnecting();
       return;
     }
-    // Before the compatibility check, so Diagnostics shows the version of a server that fails it.
-    batch(() => {
-      store.serverVersion.value = serverVersionOf(version);
-      store.serverCapabilities.value = serverCapabilitiesOf(version);
-    });
-    const compatibilityError = serverCompatibilityError(version);
-    if (compatibilityError) {
-      blockForCompatibility(compatibilityError);
-      return;
-    }
-    // An older server reports no library state, and always has a library.
-    const reported = typeof version?.libraryState === "string" ? version.libraryState.trim() : "";
-    const libraryState = reported || "ready";
+    const version = outcome.value;
+    const libraryState = typeof version?.libraryState === "string" ? version.libraryState.trim() : "";
     const libraryReady = libraryState === "ready";
     const settingsMessage = typeof version?.settingsMessage === "string" && version.settingsMessage ? version.settingsMessage : null;
     // It pops up as the page first finds the server running with default settings, not on each check of that run.
     const newlyDefaultSettings = settingsMessage !== null && store.settingsMessage.peek() === null;
     lastCheck = "reached";
     batch(() => {
-      store.compatibilityBlocked.value = false;
-      store.compatibilityMessage.value = null;
+      store.serverVersion.value = serverVersionOf(version);
+      store.serverCapabilities.value = serverCapabilitiesOf(version);
       store.pairingRequired.value = false;
       store.libraryState.value = libraryState;
       store.libraryMessage.value = libraryReady ? null : typeof version?.libraryMessage === "string" ? version.libraryMessage : null;
@@ -472,7 +429,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     }
     if (!serverReady) {
       serverReady = true;
-      store.relayStatus(`Ready (API ${version.apiVersion || "unknown"})`);
+      store.relayStatus("Server ready");
       emit("serverReady");
       void loadPresets();
     }
@@ -509,13 +466,10 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   /**
    * Checks the server version, one check at a time: asked while one runs, it runs one more after it. Resolves once
    * no more is asked for, having asked for the next one when the last didn't reach the server while the stream is open.
-   * Nothing is checked once the server fails the compatibility check. After each check the server answers, beside the
-   * checks rather than inside them, the build check compares the page's build with the server's.
+   * After each check the server answers, beside the checks rather than inside them, the build check compares the page's
+   * build with the server's.
    */
   function checkVersion(): Promise<void> {
-    if (store.compatibilityBlocked.peek()) {
-      return Promise.resolve();
-    }
     if (versionChecks) {
       checkAgain = true;
       return versionChecks;
@@ -528,7 +482,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
           if (lastCheck !== "unreachable") {
             void checkBuild();
           }
-        } while (checkAgain && !store.compatibilityBlocked.peek());
+        } while (checkAgain);
       } finally {
         versionChecks = null;
       }
@@ -647,10 +601,6 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   }
 
   function connectEvents(): void {
-    if (store.compatibilityBlocked.peek()) {
-      return;
-    }
-
     eventStream ??= createEventStream();
     eventStream.connect();
   }
@@ -660,11 +610,6 @@ export function createServerConnection(options: ServerConnectionOptions): Server
    * device it already accepts, isn't the user's action, so it only relays it.
    */
   async function pair(token: string, fromPairButton: boolean): Promise<void> {
-    if (store.compatibilityBlocked.peek()) {
-      void dialogs.notice("Pairing blocked by server compatibility check.");
-      return;
-    }
-
     // Pair is disabled while the token is empty, so this sends nothing and says nothing.
     const trimmed = String(token || "").trim();
     if (!trimmed) {
@@ -737,15 +682,13 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     stop() {
       removeReconnectListeners();
       eventStream?.stop();
-      streamState.value = "stopped";
+      stopped = true;
       cancelRecheck();
       store.reconnecting.value = false;
       emit("stopped");
     },
     loadPresets: () => loadPresets(),
     pair: (token) => pair(token, true),
-    on(event, listener) {
-      listeners[event].push(listener);
-    }
+    on
   };
 }

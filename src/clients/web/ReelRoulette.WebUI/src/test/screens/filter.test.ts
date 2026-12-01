@@ -11,7 +11,6 @@ import {
   click,
   CLEAR_EDGE_X,
   closeNotices,
-  COMPATIBLE_VERSION,
   contextMenuShown,
   copiedBy,
   DEFAULT_VIEWPORT,
@@ -38,6 +37,7 @@ import {
   resetPage,
   rightClick,
   currentStyle,
+  presetSelect,
   selectedPresetLabel,
   setViewport,
   settle,
@@ -51,6 +51,7 @@ import {
   TRAVEL_PROFILE,
   unauthorizedLogLine,
   useStylesheet,
+  VERSION_ANSWER,
   xFor,
   type MountedPage
 } from "./pageHarness";
@@ -773,30 +774,12 @@ describe("opening and closing", () => {
     expect(presetRows()).toEqual(presets.list.map((preset) => preset.name));
   });
 
-  it("shows but loads nothing while the server is incompatible", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () =>
-      json({ ...COMPATIBLE_VERSION, capabilities: COMPATIBLE_VERSION.capabilities.filter((c) => c !== "api.presets.byId") })
-    );
-    mountPage({ server });
-    await waitFor(() => expect(selectedPresetLabel()).toBe("Server compatibility check failed"));
-
-    await chooseFilterTab();
-    expect(isOpen()).toBe(true);
-    expect(server.requests("GET", "/api/sources")).toHaveLength(0);
-    expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(0);
-    expect(dialog().querySelector("input")).toBeNull();
-    // Before the tab first loads, its footer has nothing to act on.
-    expect([clearAllButton(), discardButton(), applyButton()].map((button) => button.disabled)).toEqual([true, true, true]);
-    expect(applyDot().hidden).toBe(true);
-  });
-
   it("shows but loads nothing while the server runs without a library, nor on a server event, with no notice", async () => {
     const server = new FakeServer();
     server.on("GET", "/api/sources", () => json(SOURCES));
     server.on("POST", "/api/tag-editor/model", () => json(TAG_MODEL));
     server.on("GET", "/api/version", () =>
-      json({ ...COMPATIBLE_VERSION, libraryState: "missing", libraryMessage: "The library file is missing." })
+      json({ ...VERSION_ANSWER, libraryState: "missing", libraryMessage: "The library file is missing." })
     );
     const page = mountPage({ server });
     await waitFor(() => expect(selectedPresetLabel()).toBe("Running without a library"));
@@ -811,6 +794,9 @@ describe("opening and closing", () => {
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(0);
     expect(server.requests("GET", "/api/presets")).toHaveLength(0);
     expect(dialog().querySelector("input")).toBeNull();
+    // Before the tab first loads, its footer has nothing to act on.
+    expect([clearAllButton(), discardButton(), applyButton()].map((button) => button.disabled)).toEqual([true, true, true]);
+    expect(applyDot().hidden).toBe(true);
     expect(openNotices()).toEqual([]);
   });
 
@@ -848,6 +834,20 @@ describe("opening and closing", () => {
     await waitFor(() => expect(server.logLines()).toContain("filter=event-load-failed status=503"));
     expect(openNotices()).toEqual([]);
     expect(box("Movies (C:\\media\\movies)").checked).toBe(true);
+  });
+
+  it("leaves the preset dropdown as it was when the server can't be reached", async () => {
+    const { server } = await mountFilter([BEACH_PRESET]);
+    const presetLabels = () => Array.from(presetSelect().options, (option) => option.textContent);
+    expect(presetLabels()).toEqual(["Default", "Beach days"]);
+    const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+    server.on("GET", "/api/sources", unreachable);
+    server.on("POST", "/api/tag-editor/model", unreachable);
+    server.on("GET", "/api/presets", unreachable);
+
+    await chooseFilterTab();
+    await expectNotice(server, "Filter load failed: Couldn't reach the server.", "Filter load failed: Couldn't reach the server.");
+    expect(presetLabels()).toEqual(["Default", "Beach days"]);
   });
 
   it("says a tag model that isn't JSON, such as a proxy's page, is an unexpected response, naming its content type only in the log", async () => {
@@ -948,7 +948,6 @@ describe("General tab", () => {
     expect(libraryQueries(server).at(-1)).toMatchObject({ offset: 0, search: "" });
     const pick = await nextPick(server);
     expect(pick.filterState).toMatchObject(expected);
-    expect(pick.presetId).toBeUndefined();
     expect(selectedPresetLabel()).toBe("Default*");
   });
 
@@ -2164,7 +2163,7 @@ describe("Presets tab", () => {
     const applied = await applyAndWait(server);
     expect(applied.selectedTags).toEqual(["Beach"]);
     expect(selectedPresetLabel()).toBe("Beach days");
-    expect((await nextPick(server)).presetId).toBe("preset-beach");
+    expect((await nextPick(server)).filterState.selectedTags).toEqual(["Beach"]);
   });
 
   it("Add Preset needs a new name, adds the working filter, and Apply creates it", async () => {
@@ -2239,7 +2238,7 @@ describe("Presets tab", () => {
     expect(presets.list.map((preset) => preset.name)).toEqual(["Favorites", "Beach days", "Unplayed"]);
     await waitFor(() => expect(selectedPresetLabel()).toBe("Unplayed"));
     // The new preset goes by the id the server gave it.
-    expect((await nextPick(server)).presetId).toBe("preset-3");
+    expect(presetSelect().value).toBe("preset-3");
   });
 
   it("Update saves the working filter into the chosen preset", async () => {
@@ -2884,7 +2883,6 @@ describe("unsaved state", () => {
     const { server } = await mountFilter([BEACH_LEFTOVER_PRESET]);
     await pickPreset("preset-beach");
     expect(selectedPresetLabel()).toBe("Beach days");
-    expect((await nextPick(server)).presetId).toBe("preset-beach");
     await openDialog();
     await showTab("Tags");
     expect(marks()).toEqual({ heading: "Preset: Beach days", apply: false, dot: false, panelDot: false });
@@ -2902,7 +2900,6 @@ describe("unsaved state", () => {
     expect((await applyAndWait(server)).categoryLocalMatchModes).toBeUndefined();
     await waitFor(() => expect(selectedPresetLabel()).toBe("Beach days"));
     expect(marks()).toEqual({ heading: "Preset: Beach days", apply: false, dot: false, panelDot: false });
-    expect((await nextPick(server)).presetId).toBe("preset-beach");
   });
 
   it("sources checked back as they were match a preset that names every source again, and once applied too", async () => {

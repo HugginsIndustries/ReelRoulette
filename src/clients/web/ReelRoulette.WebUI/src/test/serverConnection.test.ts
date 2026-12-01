@@ -14,18 +14,7 @@ import type { RefreshKeptSource } from "../types/serverContracts";
 import { refreshStatus } from "./refreshStatus";
 import { enterProfile, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { PAIRING_TOKEN_WRONG } from "./serverReasons";
-
-const COMPATIBLE_VERSION = {
-  apiVersion: "2",
-  capabilities: [
-    "auth.sessionCookie",
-    "identity.sessionId",
-    "events.refreshStatusChanged",
-    "events.resyncRequired",
-    "api.random.filterState",
-    "api.presets.byId"
-  ]
-};
+import { VERSION_ANSWER } from "./versionAnswer";
 
 class FakeSource {
   onopen: ((ev: Event) => unknown) | null = null;
@@ -71,7 +60,7 @@ const NO_LIBRARY_MESSAGE = "The library was made by a newer version of ReelRoule
 function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild?: WebUiBuild | null) {
   const requests: string[] = [];
   const replies: Record<string, Route> = {
-    "GET /api/version": () => json(COMPATIBLE_VERSION),
+    "GET /api/version": () => json(VERSION_ANSWER),
     "GET /api/presets": () => json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]),
     "POST /api/logs/client": () => new Response(null, { status: 204 }),
     ...routes
@@ -160,9 +149,9 @@ describe("createServerConnection", () => {
     expect(sources[0]!.url).toContain("clientId=client-1");
     await settle();
 
-    // The presets wait for the check, since a server that fails it, or has no library, can't give them.
+    // The presets wait for the check, since a server without a library can't give them.
     expect(requests.filter((request) => request !== "POST /api/logs/client")).toEqual(["GET /api/version", "GET /api/presets"]);
-    expect(statuses).toEqual(["Ready", "Ready (API 2)"]);
+    expect(statuses).toEqual(["Ready", "Server ready"]);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
@@ -273,56 +262,23 @@ describe("createServerConnection", () => {
     expect(steps).toEqual(["resyncRequired gap presets=1", "presetsReloaded presets=2"]);
   });
 
-  it("blocks an incompatible server: stops the stream, and preset loads and pairing say so, with no popup", async () => {
-    const { store, connection, sources, statuses, notified, notices, requests, relayed } = setup({
-      "GET /api/version": () => json({ ...COMPATIBLE_VERSION, apiVersion: "7" })
+  it("keeps saying the server has no library when presets arrive after a check that found none", async () => {
+    let version: object = VERSION_ANSWER;
+    const presets = deferredReply();
+    const { store, connection, sources } = setup({
+      "GET /api/version": () => json(version),
+      "GET /api/presets": presets.reply
     });
     connection.start();
     await settle();
+    expect(presets.pending()).toBe(1);
 
-    expect(store.compatibilityBlocked.value).toBe(true);
-    expect(sources[0]!.closed).toBe(true);
-    expect(store.compatibilityMessage.value).toBe("Unsupported server API version: 7.");
-    // The player's indicator and the Library tab show it, and the log keeps it.
-    expect(statuses).toEqual(["Ready", "Unsupported server API version: 7."]);
-    expect(notified).toEqual([]);
-    expect(relayed.some((line) => line.includes("Unsupported server API version: 7."))).toBe(true);
-    expect(requests).not.toContain("GET /api/presets");
-    expect(store.presetMenu.value.entries).toEqual([{ label: "Server compatibility check failed", value: "" }]);
-
-    await connection.loadPresets();
-    expect(store.presetMenu.value.entries).toEqual([{ label: "Server compatibility check failed", value: "" }]);
-    const statusCount = statuses.length;
-    await connection.pair("token");
-    expect(notices).toEqual(["Pairing blocked by server compatibility check."]);
-    expect(statuses).toHaveLength(statusCount);
-    expect(notified).toEqual([]);
-    expect(requests).not.toContain("POST /api/pair");
-  });
-
-  it("keeps saying the server failed the compatibility check, or has no library, when presets arrive after it", async () => {
-    for (const [after, menu] of [
-      [{ ...COMPATIBLE_VERSION, apiVersion: "7" }, "Server compatibility check failed"],
-      [{ ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: NO_LIBRARY_MESSAGE }, "Running without a library"]
-    ] as const) {
-      let version: object = COMPATIBLE_VERSION;
-      const presets = deferredReply();
-      const { store, connection, sources } = setup({
-        "GET /api/version": () => json(version),
-        "GET /api/presets": presets.reply
-      });
-      connection.start();
-      await settle();
-      expect(presets.pending()).toBe(1);
-
-      version = after;
-      sources[0]!.onopen?.(new Event("open"));
-      await settle();
-      presets.answer(json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]));
-      await settle();
-      expect(store.presetMenu.value).toEqual({ entries: [{ label: menu, value: "" }], selectedValue: "", message: true });
-      connection.stop();
-    }
+    version = { ...VERSION_ANSWER, libraryState: "newer", libraryMessage: NO_LIBRARY_MESSAGE };
+    sources[0]!.onopen?.(new Event("open"));
+    await settle();
+    presets.answer(json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]));
+    await settle();
+    expect(store.presetMenu.value).toEqual({ entries: [{ label: "Running without a library", value: "" }], selectedValue: "", message: true });
   });
 
   it("says the server can't be reached from a lost event stream until it opens again, or stops", async () => {
@@ -369,7 +325,7 @@ describe("createServerConnection", () => {
         if (serverDown) {
           throw new TypeError("Failed to fetch");
         }
-        return json(COMPATIBLE_VERSION);
+        return json(VERSION_ANSWER);
       }
     });
     connection.start();
@@ -417,7 +373,7 @@ describe("createServerConnection", () => {
     await settle();
     expect(store.reconnecting.value).toBe(false);
 
-    const noLibrary = { ...COMPATIBLE_VERSION, libraryState: "damaged", libraryMessage: NO_LIBRARY_MESSAGE };
+    const noLibrary = { ...VERSION_ANSWER, libraryState: "damaged", libraryMessage: NO_LIBRARY_MESSAGE };
     version.answer(json(noLibrary));
     await settle();
     expect(store.noLibrary.value).toBe(true);
@@ -435,7 +391,7 @@ describe("createServerConnection", () => {
         if (serverDown) {
           throw new TypeError("Failed to fetch");
         }
-        return json({ ...COMPATIBLE_VERSION, libraryState: "damaged", libraryMessage: NO_LIBRARY_MESSAGE });
+        return json({ ...VERSION_ANSWER, libraryState: "damaged", libraryMessage: NO_LIBRARY_MESSAGE });
       }
     });
     connection.start();
@@ -498,17 +454,17 @@ describe("createServerConnection", () => {
     await settle();
     expect(count("GET /api/version")).toBe(1);
 
-    version.answer(json(COMPATIBLE_VERSION));
+    version.answer(json(VERSION_ANSWER));
     await settle();
     expect(count("GET /api/version")).toBe(2);
-    version.answer(json(COMPATIBLE_VERSION));
+    version.answer(json(VERSION_ANSWER));
     await settle();
     expect(count("GET /api/version")).toBe(2);
 
     sources[0]!.onopen?.(new Event("open"));
     await settle();
     expect(count("GET /api/version")).toBe(3);
-    version.answer(json(COMPATIBLE_VERSION));
+    version.answer(json(VERSION_ANSWER));
     await settle();
   });
 
@@ -519,7 +475,7 @@ describe("createServerConnection", () => {
     const { store, connection, sources, count } = setup({
       "GET /api/version": (init) => {
         signals.push(init!.signal!);
-        return hang ? new Promise<Response>(() => {}) : json(COMPATIBLE_VERSION);
+        return hang ? new Promise<Response>(() => {}) : json(VERSION_ANSWER);
       }
     });
     const ready = vi.fn();
@@ -552,7 +508,7 @@ describe("createServerConnection", () => {
         if (!reachable) {
           throw new TypeError("Failed to fetch");
         }
-        return json(COMPATIBLE_VERSION);
+        return json(VERSION_ANSWER);
       }
     });
     connection.start();
@@ -593,7 +549,7 @@ describe("createServerConnection", () => {
         if (!reachable) {
           throw new TypeError("Failed to fetch");
         }
-        return json(COMPATIBLE_VERSION);
+        return json(VERSION_ANSWER);
       }
     });
     connection.start();
@@ -618,24 +574,23 @@ describe("createServerConnection", () => {
     second.connection.stop();
     await vi.advanceTimersByTimeAsync(VERSION_RECHECK_MS * 3);
     expect(second.count("GET /api/version")).toBe(secondChecked);
-  });
 
-  it("stops saying the event stream is reconnecting when the server fails the compatibility check, with no popup", async () => {
-    let version: object = COMPATIBLE_VERSION;
-    const { store, connection, sources, notified } = setup({ "GET /api/version": () => json(version) });
-    connection.start();
-    await settle();
-
-    // The server comes back from an update that it no longer passes.
-    version = { ...COMPATIBLE_VERSION, apiVersion: "7" };
-    sources[0]!.onerror?.(new Event("error"));
-    expect(store.reconnecting.value).toBe(true);
-    await settle();
-
-    expect(store.compatibilityBlocked.value).toBe(true);
-    expect(store.reconnecting.value).toBe(false);
-    // Reconnecting… ends without "Reconnected.", since the page turns to Server not compatible.
-    expect(notified).toEqual([]);
+    // Checks still on their way as it stops, the second one asked for as the stream opened, ask for no next one once
+    // they fail.
+    const failures: Array<() => void> = [];
+    const third = setup({
+      "GET /api/version": () => new Promise<Response>((_, reject) => failures.push(() => reject(new TypeError("Failed to fetch"))))
+    });
+    third.connection.start();
+    third.sources[0]!.onopen?.(new Event("open"));
+    await vi.advanceTimersByTimeAsync(0);
+    third.connection.stop();
+    for (let check = 0; check < 2; check++) {
+      failures[check]!();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await vi.advanceTimersByTimeAsync(VERSION_RECHECK_MS * 3);
+    expect(third.count("GET /api/version")).toBe(2);
   });
 
   it("checks the version again when the event stream opens while a failed check left the server not ready", async () => {
@@ -645,7 +600,7 @@ describe("createServerConnection", () => {
         if (versionFails) {
           throw new TypeError("Failed to fetch");
         }
-        return json(COMPATIBLE_VERSION);
+        return json(VERSION_ANSWER);
       }
     });
     const ready = vi.fn();
@@ -670,7 +625,7 @@ describe("createServerConnection", () => {
     expect(count("GET /api/version")).toBe(4);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
-    expect(statuses.filter((status) => status === "Ready (API 2)")).toHaveLength(1);
+    expect(statuses.filter((status) => status === "Server ready")).toHaveLength(1);
   });
 
   it("loads presets when the version check passes on the event stream opening after it failed at start", async () => {
@@ -682,7 +637,7 @@ describe("createServerConnection", () => {
       return reply();
     };
     const { store, connection, sources } = setup({
-      "GET /api/version": offline(() => json(COMPATIBLE_VERSION)),
+      "GET /api/version": offline(() => json(VERSION_ANSWER)),
       "GET /api/presets": offline(() => json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]))
     });
     connection.start();
@@ -696,8 +651,8 @@ describe("createServerConnection", () => {
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
 
-  it("reads the library state and its message from the version check, and none as ready from an older server", async () => {
-    let version: object = { ...COMPATIBLE_VERSION, libraryState: "missing", libraryMessage: NO_LIBRARY_MESSAGE };
+  it("reads the library state and its message from the version check", async () => {
+    let version: object = { ...VERSION_ANSWER, libraryState: "missing", libraryMessage: NO_LIBRARY_MESSAGE };
     const { store, connection, sources } = setup({ "GET /api/version": () => json(version) });
     connection.start();
     await settle();
@@ -705,7 +660,7 @@ describe("createServerConnection", () => {
     expect(store.libraryMessage.value).toBe(NO_LIBRARY_MESSAGE);
     expect(store.noLibrary.value).toBe(true);
 
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     sources[0]!.onopen?.(new Event("open"));
     await settle();
     expect(store.libraryState.value).toBe("ready");
@@ -714,7 +669,7 @@ describe("createServerConnection", () => {
   });
 
   it("holds back serverReady and the presets while the server has no library, and sends them once it has one", async () => {
-    let version: object = { ...COMPATIBLE_VERSION, libraryState: "unreadable", libraryMessage: NO_LIBRARY_MESSAGE };
+    let version: object = { ...VERSION_ANSWER, libraryState: "unreadable", libraryMessage: NO_LIBRARY_MESSAGE };
     const { store, connection, sources, statuses, count } = setup({ "GET /api/version": () => json(version) });
     const ready = vi.fn();
     connection.on("serverReady", ready);
@@ -731,17 +686,17 @@ describe("createServerConnection", () => {
     expect(count("GET /api/presets")).toBe(0);
     expect(store.presetMenu.value.entries).toEqual([{ label: "Running without a library", value: "" }]);
 
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     sources[0]!.onopen?.(new Event("open"));
     await settle();
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
     expect(store.presetMenu.value.message).toBe(false);
-    expect(statuses).toContain("Ready (API 2)");
+    expect(statuses).toContain("Server ready");
   });
 
   it("is not ready again after a check finds no library, until one finds the library ready", async () => {
-    let version: object = COMPATIBLE_VERSION;
+    let version: object = VERSION_ANSWER;
     const { store, connection, sources, statuses, count } = setup({ "GET /api/version": () => json(version) });
     const ready = vi.fn();
     connection.on("serverReady", ready);
@@ -750,18 +705,18 @@ describe("createServerConnection", () => {
     expect(ready).toHaveBeenCalledTimes(1);
 
     // The server restarted with a broken library.
-    version = { ...COMPATIBLE_VERSION, libraryState: "damaged", libraryMessage: NO_LIBRARY_MESSAGE };
+    version = { ...VERSION_ANSWER, libraryState: "damaged", libraryMessage: NO_LIBRARY_MESSAGE };
     sources[0]!.onerror?.(new Event("error"));
     await settle();
     expect(store.noLibrary.value).toBe(true);
     expect(store.presetMenu.value.entries).toEqual([{ label: "Running without a library", value: "" }]);
 
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     sources[0]!.onopen?.(new Event("open"));
     await settle();
     expect(ready).toHaveBeenCalledTimes(2);
     expect(count("GET /api/presets")).toBe(2);
-    expect(statuses.filter((status) => status === "Ready (API 2)")).toHaveLength(2);
+    expect(statuses.filter((status) => status === "Server ready")).toHaveLength(2);
   });
 
   it("pairs with the config token on start, only relaying Paired., then checks the version and reconnects, without the server ready again", async () => {
@@ -789,7 +744,7 @@ describe("createServerConnection", () => {
   it("sends serverReady and loads presets once when pairing makes the server ready, and not on pairing again, and Pair pops up Paired.", async () => {
     let paired = false;
     const { connection, statuses, notified, count } = setup({
-      "GET /api/version": () => (paired ? json(COMPATIBLE_VERSION) : json({}, 401)),
+      "GET /api/version": () => (paired ? json(VERSION_ANSWER) : json({}, 401)),
       "POST /api/pair": () => {
         paired = true;
         return json({ paired: true });
@@ -811,13 +766,13 @@ describe("createServerConnection", () => {
     await settle();
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
-    expect(statuses.filter((status) => status === "Ready (API 2)")).toHaveLength(1);
+    expect(statuses.filter((status) => status === "Server ready")).toHaveLength(1);
   });
 
   it("sends serverReady and loads presets again once when pairing follows a version check answered with 401", async () => {
     let paired = true;
     const { connection, sources, count } = setup({
-      "GET /api/version": () => (paired ? json(COMPATIBLE_VERSION) : json({}, 401)),
+      "GET /api/version": () => (paired ? json(VERSION_ANSWER) : json({}, 401)),
       "POST /api/pair": () => {
         paired = true;
         return json({ paired: true });
@@ -845,7 +800,7 @@ describe("createServerConnection", () => {
   it("shows and relays no Reconnecting… when a device the server refuses for pairing pairs", async () => {
     let paired = false;
     const { store, connection, sources, relayed } = setup({
-      "GET /api/version": () => (paired ? json(COMPATIBLE_VERSION) : json({}, 401)),
+      "GET /api/version": () => (paired ? json(VERSION_ANSWER) : json({}, 401)),
       "POST /api/pair": () => {
         paired = true;
         return json({ paired: true });
@@ -1077,7 +1032,7 @@ describe("build check", () => {
     await settle();
 
     expect(store.differentBuild.value).toBe(true);
-    expect(statuses).toEqual(["Ready", "Ready (API 2)", OTHER_BUILD_LINE]);
+    expect(statuses).toEqual(["Ready", "Server ready", OTHER_BUILD_LINE]);
     expect(count("GET /index.html")).toBe(1);
     expect(notified).toEqual([]);
 
@@ -1106,7 +1061,7 @@ describe("build check", () => {
           if (serverDown) {
             throw new TypeError("Failed to fetch");
           }
-          return json(COMPATIBLE_VERSION);
+          return json(VERSION_ANSWER);
         },
         "GET /index.html": () => html(served)
       },
@@ -1145,22 +1100,12 @@ describe("build check", () => {
     expect(returning.store.differentBuild.value).toBe(true);
   });
 
-  it("finds a different build after a check that fails the compatibility check or is answered with 401", async () => {
-    const incompatible = setup(
-      { "GET /api/version": () => json({ ...COMPATIBLE_VERSION, apiVersion: "7" }), "GET /index.html": () => html(OTHER_BUILD) },
-      undefined,
-      PAGE_BUILD
-    );
-    incompatible.connection.start();
+  it("finds a different build after a check answered with 401", async () => {
+    const { store, connection } = setup({ "GET /api/version": () => json({}, 401), "GET /index.html": () => html(OTHER_BUILD) }, undefined, PAGE_BUILD);
+    connection.start();
     await settle();
-    expect(incompatible.store.compatibilityBlocked.value).toBe(true);
-    expect(incompatible.store.differentBuild.value).toBe(true);
-
-    const unpaired = setup({ "GET /api/version": () => json({}, 401), "GET /index.html": () => html(OTHER_BUILD) }, undefined, PAGE_BUILD);
-    unpaired.connection.start();
-    await settle();
-    expect(unpaired.store.pairingRequired.value).toBe(true);
-    expect(unpaired.store.differentBuild.value).toBe(true);
+    expect(store.pairingRequired.value).toBe(true);
+    expect(store.differentBuild.value).toBe(true);
   });
 
   it.each<[string, Route]>([
@@ -1180,7 +1125,7 @@ describe("build check", () => {
 
     expect(count("GET /index.html")).toBe(1);
     expect(store.differentBuild.value).toBe(false);
-    expect(statuses).toEqual(["Ready", "Ready (API 2)"]);
+    expect(statuses).toEqual(["Ready", "Server ready"]);
   });
 
   it("fetches nothing for a page without a build of its own, or after a check that doesn't reach the server", async () => {

@@ -393,8 +393,8 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
     }
 
     /// <summary>
-    /// Logs a failed update step to the console and to <c>last.log</c>, which admin's Log Viewer and the recovery page show
-    /// and the failure's message points to.
+    /// Logs a failed update step to the console and to <c>last.log</c>, which admin's Log Viewer shows and the failure's
+    /// message points to.
     /// </summary>
     private void LogFailure(LogLevel level, string message, Exception ex)
     {

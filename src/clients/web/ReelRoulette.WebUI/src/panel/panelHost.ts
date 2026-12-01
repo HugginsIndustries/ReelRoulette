@@ -103,9 +103,8 @@ export interface PanelHost {
   /** Takes the rendered elements and shows a panel remembered open. Its tab waits for `startRememberedTab`. */
   attach(elements: PanelElements): void;
   /**
-   * Starts the tab of a panel remembered open, once the server has passed or failed the compatibility check or found no
-   * library, so the tab loads nothing before then. Does nothing once the panel has been opened or closed since the page
-   * loaded.
+   * Starts the tab of a panel remembered open, once the server is ready or turns out to have no library, so the tab
+   * loads nothing before then. Does nothing once the panel has been opened or closed since the page loaded.
    */
   startRememberedTab(): void;
   detach(): void;
@@ -200,7 +199,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   let playerObserver: ResizeObserver | null = null;
   /** A tab is deciding whether it can be left. */
   let leaving = false;
-  /** The panel was remembered open, and its tab waits for the server's compatibility check or its library state. */
+  /** The panel was remembered open, and its tab waits for the server to be ready or have no library. */
   let rememberedTabWaits = false;
 
   /**

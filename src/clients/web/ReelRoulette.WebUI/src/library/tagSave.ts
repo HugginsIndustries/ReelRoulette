@@ -1,5 +1,5 @@
 import { requestFailure, UnauthorizedError, type RequestFailure } from "../api/serverRequest";
-import type { SetVisibilityRequest } from "../profiles/profileVisibility";
+import { tagFold, type SetVisibilityRequest } from "../profiles/profileVisibility";
 import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID } from "../tags/uncategorized";
 import { mergeLibraryItemTags } from "./libraryQuerySession";
 
@@ -208,8 +208,8 @@ function idSet(ids: readonly string[]): Set<string> {
 }
 
 function hasTag(tags: readonly string[], name: string): boolean {
-  const key = name.trim().toLowerCase();
-  return tags.some((tag) => tag.trim().toLowerCase() === key);
+  const key = tagFold(name);
+  return tags.some((tag) => tagFold(tag) === key);
 }
 
 export type TagUndo = {
@@ -347,6 +347,13 @@ function catalogRetargetStep(payload: IncomingItemTags): TagSaveStep | null {
   return { kind: "rename-tag", oldName, newName, newCategoryId: null };
 }
 
+/**
+ * Renames or removes a renamed or deleted tag in a filter's included and excluded tags, in place, and says whether it
+ * changed either. Names compare trimmed and folded, as the catalog does. Each list that held a renamed tag keeps one
+ * entry for the new name, where the first entry with either name was. A rename to the same name, as a move to another
+ * category sends, changes nothing, while one that only changes the case rewrites the entry. Its counterpart is the
+ * server's FilterTagRevision, and both are locked to shared/fixtures/filter-tag-retarget.json.
+ */
 export function retargetTagFilter(selected: string[], excluded: string[], step: TagSaveStep): boolean {
   if (step.kind === "rename-tag") {
     const selectedChanged = replaceFilterTag(selected, step.oldName, step.newName);
@@ -363,34 +370,24 @@ export function retargetTagFilter(selected: string[], excluded: string[], step: 
 
 function replaceFilterTag(tags: string[], oldName: string, newName: string): boolean {
   const next = newName.trim();
-  if (!oldName.trim() || !next) {
+  const oldKey = tagFold(oldName);
+  const newKey = tagFold(newName);
+  if (oldName.trim() === next || !tags.some((tag) => tagFold(tag) === oldKey && tag !== next)) {
     return false;
   }
-  let changed = false;
-  for (let i = 0; i < tags.length; i += 1) {
-    const tag = tags[i] ?? "";
-    if (tag.trim().toLowerCase() !== oldName.trim().toLowerCase() || tag === next) {
-      continue;
-    }
-    tags[i] = next;
-    changed = true;
-  }
-  return changed;
+  const hasEitherName = (tag: string) => [oldKey, newKey].includes(tagFold(tag));
+  const first = tags.findIndex(hasEitherName);
+  const kept = tags.filter((tag) => !hasEitherName(tag));
+  kept.splice(first, 0, next);
+  tags.splice(0, tags.length, ...kept);
+  return true;
 }
 
 function removeFilterTag(tags: string[], name: string): boolean {
-  const key = name.trim().toLowerCase();
-  if (!key) {
-    return false;
-  }
-  let changed = false;
-  for (let i = tags.length - 1; i >= 0; i -= 1) {
-    if ((tags[i] ?? "").trim().toLowerCase() !== key) {
-      continue;
-    }
-    tags.splice(i, 1);
-    changed = true;
-  }
+  const key = tagFold(name);
+  const kept = tags.filter((tag) => tagFold(tag) !== key);
+  const changed = kept.length < tags.length;
+  tags.splice(0, tags.length, ...kept);
   return changed;
 }
 
@@ -716,7 +713,7 @@ function buildPendingEchoes(steps: readonly TagSaveStep[], undos: TagUndo[][]): 
         const mine: TagUndo[] = [];
         for (let index = pool.length - 1; index >= 0; index -= 1) {
           const undo = pool[index];
-          if (undo && undo.remove.some((tag) => tag.trim().toLowerCase() === tagName.toLowerCase())) {
+          if (undo && hasTag(undo.remove, tagName)) {
             mine.push(undo);
             pool.splice(index, 1);
           }

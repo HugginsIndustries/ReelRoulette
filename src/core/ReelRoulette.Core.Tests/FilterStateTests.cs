@@ -135,14 +135,11 @@ public sealed class FilterStateTests : IDisposable
         }
     }
 
-    // Each route that takes a filter state, with its body read as the server binds it: the library query, and the
-    // random pick, which also reads a preset's filter state by its id.
+    // Each route that takes a filter state, with its body read as the server binds it.
     [Fact]
     public void MissingOrNullFilterState_KeepsEachRoutesMeaning()
     {
-        // A stored preset without a filter state, or with null, picks with the default filter.
-        var host = SeedPlainFavoriteAndBlacklisted(
-            [new SeedPreset("Night", """{"favoritesMode":"only"}"""), new SeedPreset("Bare"), new SeedPreset("Empty", "null")]);
+        var host = SeedPlainFavoriteAndBlacklisted();
         var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
         var playback = Playback(host);
 
@@ -151,23 +148,10 @@ public sealed class FilterStateTests : IDisposable
         Assert.Equal(["blacklisted", "favorite", "plain"], QueryIds(operations, """{"filterState":null}"""));
         Assert.Equal(["favorite", "plain"], QueryIds(operations, """{"filterState":{}}"""));
 
-        var presets = FilterPresets(host);
-        var ids = presets.ToDictionary(preset => preset.Name, preset => preset.Id);
-
-        // A random pick falls back to presetId, a preset's id. all-media, which is never a preset's id, is the default filter.
-        Assert.Equal(["favorite"], PickIds(playback, presets, $$"""{"presetId":"{{ids["Night"]}}"}"""));
-        Assert.Equal(["favorite"], PickIds(playback, presets, $$"""{"presetId":"{{ids["Night"]}}","filterState":null}"""));
-        Assert.Equal(["favorite", "plain"], PickIds(playback, presets, """{"presetId":"all-media"}"""));
-        Assert.Equal(["favorite", "plain"], PickIds(playback, presets, """{"presetId":"all-media","filterState":null}"""));
-        Assert.Equal(["favorite", "plain"], PickIds(playback, presets, $$"""{"presetId":"{{ids["Bare"]}}"}"""));
-        Assert.Equal(["favorite", "plain"], PickIds(playback, presets, $$"""{"presetId":"{{ids["Empty"]}}"}"""));
-
-        Assert.Equal(StatusCodes.Status400BadRequest, PickStatus(playback, presets, "{}"));
-        Assert.Equal(StatusCodes.Status400BadRequest, PickStatus(playback, presets, """{"filterState":null}"""));
-        Assert.Equal(StatusCodes.Status404NotFound, PickStatus(playback, presets, """{"presetId":"Unknown"}"""));
-        Assert.Equal(StatusCodes.Status404NotFound, PickStatus(playback, presets, """{"presetId":"Unknown","filterState":null}"""));
-        // A preset's name finds no preset.
-        Assert.Equal(StatusCodes.Status404NotFound, PickStatus(playback, presets, """{"presetId":"Night"}"""));
+        // A random pick uses the default filter.
+        Assert.Equal(["favorite", "plain"], PickIds(playback, "{}"));
+        Assert.Equal(["favorite", "plain"], PickIds(playback, """{"filterState":null}"""));
+        Assert.Equal(["favorite", "plain"], PickIds(playback, """{"filterState":{}}"""));
     }
 
     [Fact]
@@ -186,7 +170,7 @@ public sealed class FilterStateTests : IDisposable
         foreach (var (filter, ids) in cases)
         {
             Assert.Equal(ids, QueryIds(operations, $$"""{"filterState":{{filter}}}"""));
-            Assert.Equal(ids, PickIds(playback, [], $$"""{"filterState":{{filter}}}"""));
+            Assert.Equal(ids, PickIds(playback, $$"""{"filterState":{{filter}}}"""));
         }
     }
 
@@ -200,20 +184,9 @@ public sealed class FilterStateTests : IDisposable
         var playback = Playback(host);
 
         Assert.Equal(["clip", "photo"], QueryIds(operations, """{"filterState":{"onlyBrowserPlayable":true}}"""));
-        Assert.Equal(["clip", "photo"], PickIds(playback, [], """{"filterState":{"onlyBrowserPlayable":true}}"""));
+        Assert.Equal(["clip", "photo"], PickIds(playback, """{"filterState":{"onlyBrowserPlayable":true}}"""));
         Assert.Equal(["clip", "film", "old", "photo"], QueryIds(operations, """{"filterState":{"onlyBrowserPlayable":false}}"""));
-        Assert.Equal(["clip", "film", "old", "photo"], PickIds(playback, [], """{"filterState":{}}"""));
-    }
-
-    // A preset stored before the option has no field for it, and picks with the option off.
-    [Fact]
-    public void StoredPresetWithoutBrowserPlayable_PicksWithTheOptionOff()
-    {
-        var host = SeedBrowserPlayableItems([new SeedPreset("Old", """{"favoritesMode":"off","blacklistedMode":"excluded","onlyNeverPlayed":false}""")]);
-        var playback = Playback(host);
-        var presets = FilterPresets(host);
-        var preset = Assert.Single(presets);
-        Assert.Equal(["clip", "film", "old", "photo"], PickIds(playback, presets, $$"""{"presetId":"{{preset.Id}}"}"""));
+        Assert.Equal(["clip", "film", "old", "photo"], PickIds(playback, """{"filterState":{}}"""));
     }
 
     [Fact]
@@ -252,6 +225,7 @@ public sealed class FilterStateTests : IDisposable
         var playback = Playback(host);
         (string Filter, string[] Ids)[] cases =
         [
+            ("""{}""", ["high", "low", "unrated"]),
             ("""{"minRating":3}""", ["high"]),
             ("""{"minRating":0.5}""", ["high", "low"]),
             ("""{"onlyUnrated":true}""", ["unrated"]),
@@ -261,24 +235,13 @@ public sealed class FilterStateTests : IDisposable
         foreach (var (filter, ids) in cases)
         {
             Assert.Equal(ids, QueryIds(operations, $$"""{"filterState":{{filter}}}"""));
-            Assert.Equal(ids, PickIds(playback, [], $$"""{"filterState":{{filter}}}"""));
+            Assert.Equal(ids, PickIds(playback, $$"""{"filterState":{{filter}}}"""));
         }
 
         const string both = """{"filterState":{"onlyUnrated":true,"minRating":0.5}}""";
         Assert.Empty(QueryIds(operations, both));
-        Assert.True(playback.TrySelectRandom(Body<RandomRequest>(both), [], out var response, out var statusCode, out var error), $"{statusCode} {error}");
+        Assert.True(playback.TrySelectRandom(Body<RandomRequest>(both), out var response, out var statusCode, out var error), $"{statusCode} {error}");
         Assert.Null(response!.Item);
-    }
-
-    // A preset stored before the rating filter has no fields for it, and picks with no minimum and Only unrated off.
-    [Fact]
-    public void StoredPresetWithoutRatingFields_PicksWithNoMinimumAndOnlyUnratedOff()
-    {
-        var host = SeedRatedItems([new SeedPreset("Old", """{"favoritesMode":"off","blacklistedMode":"excluded","onlyBrowserPlayable":false}""")]);
-        var playback = Playback(host);
-        var presets = FilterPresets(host);
-        var preset = Assert.Single(presets);
-        Assert.Equal(["high", "low", "unrated"], PickIds(playback, presets, $$"""{"presetId":"{{preset.Id}}"}"""));
     }
 
     [Fact]
@@ -335,25 +298,8 @@ public sealed class FilterStateTests : IDisposable
         foreach (var (filter, ids) in cases)
         {
             Assert.Equal(ids, QueryIds(operations, $$"""{"filterState":{{filter}}}"""));
-            Assert.Equal(ids, PickIds(playback, [], $$"""{"filterState":{{filter}}}"""));
+            Assert.Equal(ids, PickIds(playback, $$"""{"filterState":{{filter}}}"""));
         }
-    }
-
-    // A preset stored before the date filters has no fields for them and picks with no date limit, and one holding a
-    // preset range picks the days up to the server's today.
-    [Fact]
-    public void StoredPresets_PickWithNoDateLimitWithoutTheFields_AndTheirRangesDaysWithThem()
-    {
-        var host = SeedDatedItems(
-        [
-            new SeedPreset("Old", """{"favoritesMode":"off","blacklistedMode":"excluded","onlyBrowserPlayable":false}""", "old-id"),
-            new SeedPreset("Recent", """{"addedRange":"last7Days"}""", "recent-id")
-        ]);
-        var playback = Playback(host);
-        var presets = FilterPresets(host);
-
-        Assert.Equal(["month", "old", "quarter", "undated", "week"], PickIds(playback, presets, """{"presetId":"old-id"}"""));
-        Assert.Equal(["week"], PickIds(playback, presets, """{"presetId":"recent-id"}"""));
     }
 
     [Fact]
@@ -384,7 +330,7 @@ public sealed class FilterStateTests : IDisposable
         }
     }
 
-    private LibraryCatalogHost SeedPlainFavoriteAndBlacklisted(IEnumerable<SeedPreset>? presets = null)
+    private LibraryCatalogHost SeedPlainFavoriteAndBlacklisted()
     {
         Directory.CreateDirectory(_tempDir);
         var items = new List<SeedItem>();
@@ -402,13 +348,13 @@ public sealed class FilterStateTests : IDisposable
             });
         }
 
-        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items, presets: presets);
+        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items);
         return CatalogOpen.Host(_tempDir);
     }
 
     // A video in each of a playable and three unplayable containers, and a photo, with names that agree with their
     // media types.
-    private LibraryCatalogHost SeedBrowserPlayableItems(IEnumerable<SeedPreset>? presets = null)
+    private LibraryCatalogHost SeedBrowserPlayableItems()
     {
         Directory.CreateDirectory(_tempDir);
         var items = new List<SeedItem>();
@@ -425,12 +371,12 @@ public sealed class FilterStateTests : IDisposable
             });
         }
 
-        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items, presets: presets);
+        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items);
         return CatalogOpen.Host(_tempDir);
     }
 
     // An unrated item, one rated 1 star, and one rated 4 stars.
-    private LibraryCatalogHost SeedRatedItems(IEnumerable<SeedPreset>? presets = null)
+    private LibraryCatalogHost SeedRatedItems()
     {
         Directory.CreateDirectory(_tempDir);
         var items = new List<SeedItem>();
@@ -447,13 +393,13 @@ public sealed class FilterStateTests : IDisposable
             });
         }
 
-        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items, presets: presets);
+        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items);
         return CatalogOpen.Host(_tempDir);
     }
 
     // Items whose dates added and created, written as the local time five hours behind UTC, sit near the ranges' edges
     // on 21 October 2030, and an item with neither date. The catalog's clock stops at 22:00 that day in that zone.
-    private LibraryCatalogHost SeedDatedItems(IEnumerable<SeedPreset>? presets = null)
+    private LibraryCatalogHost SeedDatedItems()
     {
         Directory.CreateDirectory(_tempDir);
         static DateTime Local(int year, int month, int day, int hour, int minute) =>
@@ -480,7 +426,7 @@ public sealed class FilterStateTests : IDisposable
             });
         }
 
-        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items, presets: presets);
+        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items);
         var host = CatalogOpen.Host(_tempDir);
         host.Session.Time = new TestClock(new DateTimeOffset(2030, 10, 22, 3, 0, 0, TimeSpan.Zero), TestClock.FiveHoursBehindUtc);
         return host;
@@ -516,35 +462,24 @@ public sealed class FilterStateTests : IDisposable
 
     // Shuffle, on by default, picks every eligible item once before any again, so six picks of a new cycle cover each
     // set these tests pick from, of up to five items.
-    private static string[] PickIds(LibraryPlaybackService playback, IReadOnlyList<StoredPreset> presets, string body)
+    private static string[] PickIds(LibraryPlaybackService playback, string body)
     {
         var request = Body<RandomRequest>(body);
         Assert.True(playback.TryResetRandom());
         var picked = new SortedSet<string>(StringComparer.Ordinal);
         for (var attempt = 0; attempt < 6; attempt++)
         {
-            Assert.True(playback.TrySelectRandom(request, presets, out var response, out var statusCode, out var error), $"{body}: {statusCode} {error}");
+            Assert.True(playback.TrySelectRandom(request, out var response, out var statusCode, out var error), $"{body}: {statusCode} {error}");
             picked.Add(response!.Item!.ItemId);
         }
 
         return [.. picked];
     }
 
-    private static IReadOnlyList<StoredPreset> FilterPresets(LibraryCatalogHost host)
-    {
-        return new LibraryPresetService(new ServerStateService(), host).GetPresets(LibraryPresetKind.Filter);
-    }
-
     // Seeded, so every run picks the same items.
     private static LibraryPlaybackService Playback(LibraryCatalogHost host)
     {
         return new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
-    }
-
-    private static int PickStatus(LibraryPlaybackService playback, IReadOnlyList<StoredPreset> presets, string body)
-    {
-        Assert.False(playback.TrySelectRandom(Body<RandomRequest>(body), presets, out _, out var statusCode, out _));
-        return statusCode;
     }
 
     private static T Body<T>(string json)

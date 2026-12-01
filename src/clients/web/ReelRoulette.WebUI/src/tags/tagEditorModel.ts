@@ -141,7 +141,7 @@ const FREE_ONCE_SAVED: FieldProblem = { message: "This name is free once you sav
  * merges the two tags, and so is a renamed tag's old one, which undoes its rename.
  */
 export function editTagNameProblem(name: string, held: Pick<PendingTagEdits, "deleteTags">): FieldProblem | null {
-  const key = normalizeTagKey(name);
+  const key = tagFold(name);
   if (!key) {
     return EMPTY_FIELD;
   }
@@ -188,22 +188,17 @@ export function newTagNameProblem(
   held: Pick<PendingTagEdits, "renameTags" | "deleteTags">,
   shows: (name: string, categoryId: string) => boolean = () => true
 ): FieldProblem | null {
-  const key = normalizeTagKey(name);
+  const key = tagFold(name);
   if (!key) {
     return EMPTY_FIELD;
   }
-  const taken = tags.find((tag) => normalizeTagKey(tag.name) === key);
+  const taken = tags.find((tag) => tagFold(tag.name) === key);
   if (!taken) {
-    const freed = held.deleteTags.has(key) || held.renameTags.some((rename) => normalizeTagKey(rename.oldName) === key);
+    const freed = held.deleteTags.has(key) || held.renameTags.some((rename) => tagFold(rename.oldName) === key);
     return freed ? FREE_ONCE_SAVED : null;
   }
   return { message: shows(taken.name, taken.categoryId) ? "Use a name no other tag has." : "Use a name no other tag has. A tag this profile hides has it." };
 }
-
-export function normalizeTagKey(tagName: unknown): string {
-  return String(tagName || "").trim().toLowerCase();
-}
-
 
 /** Whether a category name is Uncategorized's, ignoring case and spaces. */
 function isUncategorizedName(name: unknown): boolean {
@@ -268,18 +263,18 @@ export function retargetHeldTag(
   pending: PendingTagEdits,
   step: Extract<TagSaveStep, { kind: "rename-tag" | "delete-tag" }>
 ): { itemTagChanges: ReadonlyMap<string, ItemTagChange>; pending: PendingTagEdits } {
-  const oldKey = normalizeTagKey(step.kind === "rename-tag" ? step.oldName : step.name);
+  const oldKey = tagFold(step.kind === "rename-tag" ? step.oldName : step.name);
   const newName = step.kind === "rename-tag" ? step.newName.trim() : "";
-  const newKey = newName ? normalizeTagKey(newName) : null;
+  const newKey = newName ? tagFold(newName) : null;
   const upsertTags = moveHeld(pending.upsertTags, oldKey, newKey, (tag) => ({ ...tag, name: newName }));
-  const renames = pending.renameTags.filter((rename) => normalizeTagKey(rename.oldName) === oldKey);
+  const renames = pending.renameTags.filter((rename) => tagFold(rename.oldName) === oldKey);
   const renameTags = pending.renameTags.flatMap((rename) => {
     if (!renames.includes(rename)) {
       return rename;
     }
-    return newKey === null ? [] : { ...rename, oldName: newName, newName: normalizeTagKey(rename.newName) === oldKey ? newName : rename.newName };
+    return newKey === null ? [] : { ...rename, oldName: newName, newName: tagFold(rename.newName) === oldKey ? newName : rename.newName };
   });
-  const heldKey = newKey === null ? normalizeTagKey(renames.at(-1)?.newName ?? oldKey) : oldKey;
+  const heldKey = newKey === null ? tagFold(renames.at(-1)?.newName ?? oldKey) : oldKey;
   const deleteTags = moveHeld(pending.deleteTags, oldKey, newKey, () => ({ name: newName }));
   const tagShowIn = moveHeld(pending.tagShowIn, heldKey, newKey, (held) => ({ ...held, name: newName }));
   const changed = upsertTags !== pending.upsertTags || renames.length > 0 || deleteTags !== pending.deleteTags || tagShowIn !== pending.tagShowIn;
@@ -402,7 +397,7 @@ export function editedTags(model: TagEditorModel | null, pending: Pick<PendingTa
     return name ? [{ name, categoryId: String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID), savedName: name, newTag: null, renames: [] }] : [];
   });
   pending.upsertTags.forEach((newTag, key) => {
-    const existing = tags.find((tag) => normalizeTagKey(tag.name) === key);
+    const existing = tags.find((tag) => tagFold(tag.name) === key);
     if (existing) {
       existing.categoryId = newTag.categoryId;
     } else {
@@ -410,9 +405,9 @@ export function editedTags(model: TagEditorModel | null, pending: Pick<PendingTa
     }
   });
   for (const rename of pending.renameTags) {
-    const renamed = tags.find((tag) => normalizeTagKey(tag.name) === normalizeTagKey(rename.oldName));
+    const renamed = tags.find((tag) => tagFold(tag.name) === tagFold(rename.oldName));
     if (renamed) {
-      const kept = tags.filter((tag) => tag === renamed || normalizeTagKey(tag.name) !== normalizeTagKey(rename.newName));
+      const kept = tags.filter((tag) => tag === renamed || tagFold(tag.name) !== tagFold(rename.newName));
       if (kept.length < tags.length) {
         renamed.savedName = null;
         renamed.newTag = null;
@@ -450,7 +445,7 @@ export function tagEditorDisplay(model: TagEditorModel | null, pending: PendingT
 
   const counts = new Map<string, number>();
   for (const row of source.tagCounts ?? []) {
-    const key = normalizeTagKey(row?.name);
+    const key = tagFold(row?.name);
     const count = Number(row?.itemCount ?? 0);
     if (key && count > 0) {
       counts.set(key, Math.max(count, counts.get(key) ?? 0));
@@ -459,8 +454,8 @@ export function tagEditorDisplay(model: TagEditorModel | null, pending: PendingT
   // A renamed tag's count moves to its new name. Merged into a tag the items already hold, the union can't be known
   // from counts, so it takes the larger of the two, as many as surely hold it.
   pending.renameTags.forEach((rename) => {
-    const oldKey = normalizeTagKey(rename.oldName);
-    const newKey = normalizeTagKey(rename.newName || rename.oldName);
+    const oldKey = tagFold(rename.oldName);
+    const newKey = tagFold(rename.newName || rename.oldName);
     const moved = counts.get(oldKey);
     if (moved === undefined) {
       return;
@@ -470,7 +465,7 @@ export function tagEditorDisplay(model: TagEditorModel | null, pending: PendingT
   });
 
   pending.deleteTags.forEach((_, key) => {
-    tags = tags.filter((tag) => normalizeTagKey(tag.name) !== key);
+    tags = tags.filter((tag) => tagFold(tag.name) !== key);
   });
   const categoryIds = new Set(categories.map((category) => category.id));
   for (const tag of tags) {
@@ -509,9 +504,9 @@ export function savedTagModel(
   const counts = new Map(display.counts);
   pending.deleteTags.forEach((_, key) => counts.delete(key));
   for (const change of itemTagChanges.values()) {
-    counts.set(normalizeTagKey(change.name), change.action === "add" ? display.itemCount : 0);
+    counts.set(tagFold(change.name), change.action === "add" ? display.itemCount : 0);
   }
-  const names = new Map(display.tags.map((tag) => [normalizeTagKey(tag.name), tag.name]));
+  const names = new Map(display.tags.map((tag) => [tagFold(tag.name), tag.name]));
   const tagCounts = [...counts]
     .filter(([, count]) => count > 0)
     .map(([key, count]) => ({ name: names.get(key) ?? key, itemCount: count }));
@@ -562,7 +557,7 @@ export function tagRowsShown(
   return {
     category,
     tag(name, categoryId) {
-      const choice = held.tagShowIn.get(normalizeTagKey(name))?.choice;
+      const choice = held.tagShowIn.get(tagFold(name))?.choice;
       return category(categoryId) && shownWithHeld(choice, profile, !hidden?.ownTags.has(tagFold(name)));
     }
   };
@@ -584,7 +579,7 @@ export function tagCategoryRows(
   const shown = view.shown ?? EVERY_ROW;
   const saved = tagEditorDisplay(model, createPendingTagEdits(), []);
   const savedShapes = new Map(saved.categories.map((category) => [category.id, categoryShape(category, saved.tags)]));
-  const savedNames = new Set(saved.tags.map((tag) => normalizeTagKey(tag.name)));
+  const savedNames = new Set(saved.tags.map((tag) => tagFold(tag.name)));
   return display.categories.flatMap((category) => {
     if (!shown.category(category.id)) {
       return [];
@@ -596,7 +591,7 @@ export function tagCategoryRows(
     const chips = tags
       .filter((tag) => shown.tag(tag.name, tag.categoryId))
       .map((tag): TagChipRow => {
-        const key = normalizeTagKey(tag.name);
+        const key = tagFold(tag.name);
         const state = chipState(display.counts.get(key) ?? 0, display.itemCount);
         const pending = itemTagChanges.get(key)?.action ?? null;
         // Only what would change something shows: with no item being edited, Add and Remove change nothing, nor does
@@ -616,7 +611,7 @@ export function tagCategoryRows(
     }
     const showInHeld =
       view.held !== undefined &&
-      (view.held.categoryShowIn.has(category.id) || tags.some((tag) => view.held!.tagShowIn.has(normalizeTagKey(tag.name))));
+      (view.held.categoryShowIn.has(category.id) || tags.some((tag) => view.held!.tagShowIn.has(tagFold(tag.name))));
     return [
       {
         id: category.id,
@@ -671,7 +666,7 @@ export function toggleItemTagChange(
   action: TagAction
 ): Map<string, ItemTagChange> {
   const next = new Map(itemTagChanges);
-  const key = normalizeTagKey(tagName);
+  const key = tagFold(tagName);
   if (next.get(key)?.action === action) {
     next.delete(key);
   } else {
@@ -692,7 +687,7 @@ export function tagShowInBase(
   profiles: readonly Profile[],
   newProfiles: NewProfiles | null
 ): ShowInChoice {
-  const tag = editedTags(model, pending).find((candidate) => normalizeTagKey(candidate.name) === normalizeTagKey(name));
+  const tag = editedTags(model, pending).find((candidate) => tagFold(candidate.name) === tagFold(name));
   return startingShowIn("tag", tag?.savedName ? { id: tag.savedName } : null, tag?.newTag?.onlyProfileId ?? null, profiles, newProfiles);
 }
 
@@ -724,12 +719,12 @@ export function withTagEdit(
   newProfiles: NewProfiles | null
 ): PendingTagEdits {
   const name = edit.name.trim();
-  const key = normalizeTagKey(edit.oldName);
+  const key = tagFold(edit.oldName);
   // The Show in is held under the tag's new name, and a choice put back as it was saved holds nothing.
   const tagShowIn = new Map(pending.tagShowIn);
   tagShowIn.delete(key);
   if (!sameShowIn(edit.showIn, tagShowInBase(model, pending, edit.oldName, profiles, newProfiles))) {
-    tagShowIn.set(normalizeTagKey(name), { name, choice: edit.showIn });
+    tagShowIn.set(tagFold(name), { name, choice: edit.showIn });
   }
   const moved = edit.categoryId !== edit.oldCategoryId;
   // A change of capitals alone is a rename too.
@@ -766,7 +761,7 @@ function heldVisibility(state: TagSavePlanState, display: TagEditorDisplay): Set
     }
   });
   state.pending.tagShowIn.forEach((held, key) => {
-    const tag = display.tags.find((candidate) => normalizeTagKey(candidate.name) === key);
+    const tag = display.tags.find((candidate) => tagFold(candidate.name) === key);
     if (tag && !sameShowIn(held.choice, tagShowInBase(state.model, state.pending, tag.name, state.profiles, state.newProfiles))) {
       changes.push(visibilityChange("tag", tag.name, held.choice));
     }
@@ -789,7 +784,7 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   const shownCategoryId = (categoryId: string) =>
     display.categories.some((category) => category.id === categoryId) ? categoryId : UNCATEGORIZED_CATEGORY_ID;
   const savedCategories = new Set((state.model?.categories ?? []).map((category) => String(category.id || "")));
-  const savedTags = new Set((state.model?.tags ?? []).map((tag) => normalizeTagKey(tag.name)));
+  const savedTags = new Set((state.model?.tags ?? []).map((tag) => tagFold(tag.name)));
   const addTags: string[] = [];
   const removeTags: string[] = [];
   for (const change of state.itemTagChanges.values()) {
@@ -805,7 +800,7 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
     upsertTags: [...state.pending.upsertTags.values()].map((tag) => ({
       name: tag.name,
       categoryId: shownCategoryId(tag.categoryId),
-      onlyProfileId: savedTags.has(normalizeTagKey(tag.name)) ? null : (tag.onlyProfileId ?? null)
+      onlyProfileId: savedTags.has(tagFold(tag.name)) ? null : (tag.onlyProfileId ?? null)
     })),
     renameTags: state.pending.renameTags.map((rename) => ({
       ...rename,

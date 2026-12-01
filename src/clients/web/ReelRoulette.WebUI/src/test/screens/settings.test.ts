@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   click,
   API_BASE_URL,
-  COMPATIBLE_VERSION,
   contextMenuShown,
   copiedBy,
   currentStyle,
@@ -20,7 +19,6 @@ import {
   keepSetting,
   keptSetting,
   keptState,
-  menuItemIn,
   menuLabels,
   mountPage,
   pageReady,
@@ -31,13 +29,13 @@ import {
   setViewport,
   settle,
   stubCanvas,
-  stubClipboard,
   stubColorScheme,
   stubElementProperty,
   stubLayoutSize,
   stubReducedMotion,
   tapPage,
   useStylesheet,
+  VERSION_ANSWER,
   type FakeGain,
   type MountedPage
 } from "./pageHarness";
@@ -1298,7 +1296,7 @@ describe("Diagnostics", () => {
     it(`shows the ids, the client type, the device name, the versions, the server's address, and the event stream on ${browser}`, async () => {
       resetPage(userAgent);
       const server = new FakeServer();
-      server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, appVersion: "0.15.0.0", assetsVersion: "0.15.0-dev.1" }));
+      server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, assetsVersion: "0.15.0-dev.1" }));
       const page = await mount(server);
       await openSettings();
 
@@ -1307,9 +1305,9 @@ describe("Diagnostics", () => {
         Session: page.sessionId(),
         "Client type": clientType,
         "Device name": `${prefix} (${navigator.platform}; ${userAgent.slice(0, 40)})`,
-        Server: "0.15.0-dev.1 (API 2)",
+        Server: "0.15.0-dev.1",
         "Server address": API_BASE_URL,
-        ReelRoulette: `${RELEASE_VERSION} (API 2)`,
+        ReelRoulette: RELEASE_VERSION,
         "Event stream": "Connecting",
         "Last event": "None",
         Resyncs: "0"
@@ -1319,23 +1317,6 @@ describe("Diagnostics", () => {
     });
   }
 
-  it("shows the server's appVersion when it sends no assetsVersion, and the version of a server that fails the check", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, appVersion: "0.14.2.0" }));
-    await mount(server);
-    await openSettings();
-    expect(diagnostics().Server).toBe("0.14.2.0 (API 2)");
-
-    resetPage();
-    const incompatible = new FakeServer();
-    incompatible.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, apiVersion: "3", assetsVersion: "0.16.0" }));
-    mountPage({ server: incompatible });
-    await waitFor(() => expect(incompatible.requests("GET", "/api/version").length).toBeGreaterThan(0));
-    await settle();
-    await openSettings();
-    expect(diagnostics().Server).toBe("0.16.0 (API 3)");
-  });
-
   it("says the server's version is unknown until a version check answers", async () => {
     const server = new FakeServer();
     server.on("GET", "/api/version", () => new Promise<Response>(() => {}));
@@ -1343,7 +1324,7 @@ describe("Diagnostics", () => {
     await settle();
     await openSettings();
     expect(diagnostics().Server).toBe("Unknown");
-    expect(diagnostics().ReelRoulette).toBe(`${RELEASE_VERSION} (API 2)`);
+    expect(diagnostics().ReelRoulette).toBe(RELEASE_VERSION);
   });
 
   it("shows the event stream connecting until it opens, then open, reconnecting after it fails, and open again", async () => {
@@ -1368,17 +1349,6 @@ describe("Diagnostics", () => {
     page.stream().open();
     await settle();
     expect(diagnostics()["Event stream"]).toBe("Open");
-  });
-
-  it("shows the event stream stopped once the server fails the compatibility check", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, apiVersion: "3" }));
-    const page = mountPage({ server });
-    page.stream().open();
-    await waitFor(() => expect(server.requests("GET", "/api/version").length).toBeGreaterThan(0));
-    await settle();
-    await openSettings();
-    expect(diagnostics()["Event stream"]).toBe("Stopped");
   });
 
   it("follows the last event number through events and resyncs, and counts the resyncs since the page loaded", async () => {

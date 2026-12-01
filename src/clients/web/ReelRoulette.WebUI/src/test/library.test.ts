@@ -684,7 +684,7 @@ describe("fill", () => {
     expect(t.queries()).toHaveLength(2);
   });
 
-  it("sends nothing before the server passes the compatibility check, nor while it fails it, and loads with the filter applied meanwhile", async () => {
+  it("sends nothing before the server is ready, and loads with the filter applied meanwhile", async () => {
     const t = setup();
     t.store.appliedFilter.value = { ...createDefaultFilterState(), favoritesMode: "only" };
     await t.library.commitQuery();
@@ -695,10 +695,6 @@ describe("fill", () => {
     t.emit("serverReady");
     await settle();
     expect(t.queries()).toEqual([expect.objectContaining({ filterState: expect.objectContaining({ favoritesMode: "only" }), sortMode: "Duration" })]);
-
-    t.store.compatibilityBlocked.value = true;
-    await t.library.commitQuery();
-    expect(t.queries()).toHaveLength(1);
   });
 
   it("loads the first page once the page holds the profile's filter too, whether the server is ready before it or after", async () => {
@@ -751,7 +747,7 @@ describe("fill", () => {
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
   });
 
-  it("opening before the server passes the compatibility check sends nothing, and the first page loads once it does", async () => {
+  it("opening before the server is ready sends nothing, and the first page loads once it is", async () => {
     const t = setup();
     t.showTab();
     await settle();
@@ -1029,28 +1025,6 @@ describe("play", () => {
       "status=Unauthorized. Pair first. (POST /api/play/{itemId}) hasCurrent=false attempt=0"
     ]);
   });
-
-  it("shows why in place of the library, and neither loads nor plays, while the server is incompatible", async () => {
-    const t = setup();
-    t.store.compatibilityMessage.value = "Server API version 0 is not supported.";
-    t.store.compatibilityBlocked.value = true;
-
-    t.showTab();
-    await t.library.clickTile("item-1", PLAIN);
-    await settle();
-
-    expect(t.library.isOpen()).toBe(true);
-    expect(t.library.body.peek()).toEqual({
-      kind: "message",
-      message: { text: "Server API version 0 is not supported.", error: true }
-    });
-    expect(t.library.summary.peek()).toBeNull();
-    expect(t.panel.closeIfOverlay).not.toHaveBeenCalled();
-    expect(t.player.playCurrent).not.toHaveBeenCalled();
-    expect(t.notices).toEqual(["Cannot play: server compatibility check failed."]);
-    expect(t.requests("/api/play/item-1")).toHaveLength(0);
-    expect(t.queries()).toHaveLength(0);
-  });
 });
 
 describe("without a library", () => {
@@ -1069,25 +1043,15 @@ describe("without a library", () => {
     t.store.pickHeaderPreset("fav");
     await settle();
 
+    expect(t.library.isOpen()).toBe(true);
     expect(t.library.body.peek()).toEqual({ kind: "message", message: { text: noLibraryText(MESSAGE), error: true } });
     expect(t.library.summary.peek()).toBeNull();
+    expect(t.panel.closeIfOverlay).not.toHaveBeenCalled();
     expect(t.notices).toEqual([NO_LIBRARY_PLAY_NOTICE]);
     expect(t.requests("/api/play/item-1")).toHaveLength(0);
     expect(t.requests("/api/sources")).toHaveLength(0);
     expect(t.queries()).toHaveLength(0);
     expect(t.player.playCurrent).not.toHaveBeenCalled();
-  });
-
-  it("shows the compatibility check's notice first while both hold", async () => {
-    const t = setup();
-    t.store.libraryState.value = "missing";
-    t.store.compatibilityMessage.value = "Server API version 0 is not supported.";
-    t.store.compatibilityBlocked.value = true;
-
-    t.showTab();
-    await t.library.clickTile("item-1", PLAIN);
-    expect(t.notices).toEqual(["Cannot play: server compatibility check failed."]);
-    expect(t.library.body.peek()).toMatchObject({ message: { text: "Server API version 0 is not supported." } });
   });
 
   it("follows the server's message while open, and loads once the library is ready and the server says so", async () => {
@@ -1754,8 +1718,7 @@ describe("menus", () => {
     expect([t.contextMenu.isOpen.peek(), t.grid.ringed.at(-1)]).toEqual([false, null]);
 
     await t.library.openTileMenu("item-1", POINT);
-    t.store.compatibilityMessage.value = "Server API version 0 is not supported.";
-    t.store.compatibilityBlocked.value = true;
+    t.store.libraryState.value = "damaged";
     expect(t.library.body.peek().kind).toBe("message");
     expect(t.contextMenu.isOpen.peek()).toBe(false);
   });

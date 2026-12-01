@@ -8,7 +8,6 @@ import {
   chooseProfile,
   click,
   closeNotices,
-  COMPATIBLE_VERSION,
   dialogWith,
   FakeServer,
   json,
@@ -28,6 +27,7 @@ import {
   selectedPresetLabel,
   settle,
   status,
+  VERSION_ANSWER,
   type FetchCall,
   type MountedPage
 } from "./pageHarness";
@@ -241,10 +241,9 @@ describe("the tabs, while the profile's values can't be read", () => {
 
   it.each<[string, (fake: FakeServer) => unknown, RegExp]>([
     ["the read fails", (fake) => fake.on("GET", STATE, () => json({ error: NOT_OPEN }, 503)), /^Profile load failed: The library isn't open\.$/],
-    ["the server is incompatible", (fake) => fake.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, apiVersion: "3" })), /API version/],
     [
       "the server has no library",
-      (fake) => fake.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: NOT_OPEN })),
+      (fake) => fake.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, libraryState: "newer", libraryMessage: NOT_OPEN })),
       /^Running without a library\. The library isn't open\.$/
     ]
   ])("Settings still shows the keyboard shortcuts and Diagnostics, with the reason, when %s", async (_why, setup, reason) => {

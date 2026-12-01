@@ -36,13 +36,17 @@ public sealed class WebUiStaticServingTests : IDisposable
         Assert.Equal(IndexHtml, body);
     }
 
-    [Fact]
-    public async Task WithoutTheWebUiFolder_ReelRouletteOpensOnTheRecoveryPage()
+    [Theory]
+    [InlineData("without-index")]
+    [InlineData("missing")]
+    public async Task WithoutIndexHtml_OpeningTheApp_IsNotFound(string folder)
     {
-        var (context, _) = await FallbackAsync("/", Path.Combine(_tempDir, "missing"));
+        Directory.CreateDirectory(Path.Combine(_tempDir, "without-index"));
 
-        Assert.Equal(StatusCodes.Status302Found, context.Response.StatusCode);
-        Assert.Equal("/recovery", context.Response.Headers.Location.ToString());
+        var (context, body) = await FallbackAsync("/", Path.Combine(_tempDir, folder));
+
+        Assert.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
+        Assert.Empty(body);
     }
 
     [Fact]
@@ -65,10 +69,10 @@ public sealed class WebUiStaticServingTests : IDisposable
 
         Assert.Empty(WarningsFor(withFiles));
         Assert.Equal(
-            [$"[server] [warn] The WebUI's files are missing: there is no index.html in {withoutIndex}. ReelRoulette opens on the recovery page."],
+            [$"[server] [warn] The WebUI's files are missing: there is no index.html in {withoutIndex}."],
             WarningsFor(withoutIndex));
         Assert.Equal(
-            [$"[server] [warn] The WebUI's files are missing: there is no folder at {missing}. ReelRoulette opens on the recovery page."],
+            [$"[server] [warn] The WebUI's files are missing: there is no folder at {missing}."],
             WarningsFor(missing));
     }
 

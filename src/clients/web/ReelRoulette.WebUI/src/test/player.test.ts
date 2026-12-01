@@ -284,7 +284,7 @@ function setup(
     activation: new EventTarget()
   });
   const ratings = { takeRead: () => {} };
-  const player = createPlayer({ apiBaseUrl: "http://server/", store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, frames });
+  const player = createPlayer({ store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, frames });
   const elements = {
     video: options.frameTimings ? withFrameTimings(fakeVideo()) : fakeVideo(),
     photo: fakePhoto(),
@@ -430,7 +430,7 @@ describe("createPlayer", () => {
     expect(page.store.playAttemptId.value).toBe(4);
   });
 
-  it("sends the pick request, and reports a pick the server refuses or cannot fill", async () => {
+  it("sends the pick request, and reports a pick that finds nothing", async () => {
     const page = setup();
     await page.player.pickRandom();
     expect(page.requests("/api/random")[0]!.body).toMatchObject({
@@ -441,11 +441,6 @@ describe("createPlayer", () => {
     expect(page.statuses).toEqual([]);
     expect(page.notified).toEqual([]);
     expect(page.store.current.value).toBeNull();
-
-    page.store.compatibilityBlocked.value = true;
-    await page.player.pickRandom();
-    expect(page.notices).toEqual(["No eligible media for current filters.", "Cannot play: server compatibility check failed."]);
-    expect(page.requests("/api/random")).toHaveLength(1);
   });
 
   it("sends the random pick options the profile keeps with each pick, and keeps the cycle numbers each answer brings, one that finds nothing included", async () => {
@@ -3567,7 +3562,7 @@ describe("recovering a video that had played", () => {
 });
 
 describe("without a library", () => {
-  it("Play and Next at the end of history show the notice and send nothing, after the compatibility check's notice", async () => {
+  it("Play and Next at the end of history show the notice and send nothing", async () => {
     const page = setup();
     page.store.libraryState.value = "missing";
 
@@ -3578,10 +3573,6 @@ describe("without a library", () => {
     expect(page.notices).toEqual([NO_LIBRARY_PLAY_NOTICE, NO_LIBRARY_PLAY_NOTICE, NO_LIBRARY_PLAY_NOTICE]);
     expect(page.requests("/api/random")).toHaveLength(0);
     expect(page.store.loading.shown.value).toBe(false);
-
-    page.store.compatibilityBlocked.value = true;
-    await page.player.pickRandom();
-    expect(page.notices.at(-1)).toBe("Cannot play: server compatibility check failed.");
   });
 
   it("records no play", async () => {

@@ -243,12 +243,31 @@ public sealed class ProfileRouteTests : IDisposable
         Assert.Equal((1, 1, 2), (stats.Global.TotalVideos, stats.Global.TotalPhotos, stats.Global.TotalMedia));
         Assert.Equal("a-video", ScannedBeach(onlyA));
 
-        var request = new RandomRequest { PresetId = "all-media", ProfileId = onlyA };
-        var pick = Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(request, _state, new LibraryPresetService(_state), _playback, _profiles)));
+        var request = new RandomRequest { ProfileId = onlyA };
+        var pick = Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(request, _state, _playback, _profiles)));
         Assert.Contains(pick.Item!.ItemId, new[] { "a-video", "a-photo" });
         Assert.Equal(2, pick.Cycle.Eligible);
-        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, new LibraryPresetService(_state), _playback, _profiles)));
+        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, _playback, _profiles)));
         Assert.Equal(2, cycle.Eligible);
+    }
+
+    // The profile's own default filter would find nothing, and no filter at all would find the blacklisted photo too.
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"filterState":null}""")]
+    public void ARandomPickAndItsCycle_WithoutAFilter_UseTheBuiltInDefaultFilter_InTheProfilesSources(string body)
+    {
+        var request = Request<RandomRequest>(body);
+        request.ProfileId = OnlyA();
+        Assert.Equal(
+            ProfileWriteStatus.Done,
+            _profiles.UpdateProfile(request.ProfileId, new ProfileUpdate { DefaultFilter = Filter("""{"favoritesMode":"only"}""") }, null).Status);
+        Assert.Equal(200, Status(ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = "a-photo", IsBlacklisted = true }, _state, _operations)));
+
+        var pick = Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(request, _state, _playback, _profiles)));
+        Assert.Equal(("a-video", 1), (pick.Item!.ItemId, pick.Cycle.Eligible));
+        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, _playback, _profiles)));
+        Assert.Equal((1, 1), (cycle.Picked, cycle.Eligible));
     }
 
     [Theory]
@@ -262,8 +281,8 @@ public sealed class ProfileRouteTests : IDisposable
         var stats = Assert.IsType<LibraryStatsResponse>(Value(ServerHostComposition.GetLibraryStats(profileId, _operations, _profiles)));
         Assert.Equal(3, stats.Global.TotalMedia);
         Assert.Equal("a-video,b-video", ScannedBeach(profileId));
-        var request = new RandomRequest { PresetId = "all-media", ProfileId = profileId };
-        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, new LibraryPresetService(_state), _playback, _profiles)));
+        var request = new RandomRequest { ProfileId = profileId };
+        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(request, _playback, _profiles)));
         Assert.Equal(3, cycle.Eligible);
     }
 
@@ -272,12 +291,10 @@ public sealed class ProfileRouteTests : IDisposable
     public void RandomPicksAndResets_PublishWhichProfilesCycleChanged_AndACycleReadOrAnEmptyPickPublishesNothing()
     {
         var onlyA = OnlyA();
-        var presets = new LibraryPresetService(_state);
         var revision = _state.GetCurrentRevision();
         void Select(string? profileId, bool includeVideos = true) => Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(
-            new RandomRequest { PresetId = "all-media", ProfileId = profileId, IncludeVideos = includeVideos, IncludePhotos = false },
+            new RandomRequest { ProfileId = profileId, IncludeVideos = includeVideos, IncludePhotos = false },
             _state,
-            presets,
             _playback,
             _profiles)));
 
@@ -285,7 +302,7 @@ public sealed class ProfileRouteTests : IDisposable
         Select(null);
         Select("gone");
         Select(onlyA, includeVideos: false);
-        _ = ServerHostComposition.GetRandomCycle(new RandomRequest { PresetId = "all-media", ProfileId = onlyA }, presets, _playback, _profiles);
+        _ = ServerHostComposition.GetRandomCycle(new RandomRequest { ProfileId = onlyA }, _playback, _profiles);
         // The default profile's cycle has the pick without a profile and the one with a profile that is gone.
         Assert.Equal([1, 2], new[] { onlyA, null }.Select(CyclePicked));
         Reset(new RandomResetRequest { ProfileId = onlyA });
@@ -304,8 +321,7 @@ public sealed class ProfileRouteTests : IDisposable
             Assert.Equal(StatusCodes.Status204NoContent, Status(ServerHostComposition.ResetRandom(request, _state, _playback, _profiles)));
 
         int CyclePicked(string? profileId) => Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.GetRandomCycle(
-            new RandomRequest { PresetId = "all-media", ProfileId = profileId, IncludePhotos = false },
-            presets,
+            new RandomRequest { ProfileId = profileId, IncludePhotos = false },
             _playback,
             _profiles))).Picked;
     }

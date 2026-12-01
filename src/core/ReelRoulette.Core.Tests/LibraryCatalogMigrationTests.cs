@@ -121,10 +121,10 @@ public sealed class LibraryCatalogMigrationTests
         var host = CatalogOpen.Host(dir.Path);
         var log = new ServerLogService(dir.Path);
         var state = new ServerStateService(log);
-        var refresh = new RefreshPipelineService(
-            state, NullLogger<RefreshPipelineService>.Instance, new CoreSettingsService(new ServerRuntimeOptions(), dir.Path), host, dir.Path);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), dir.Path);
+        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, dir.Path);
         var transfer = new LibraryCatalogTransferService(
-            host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), log, TimeProvider.System);
+            host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), coreSettings, log, TimeProvider.System);
 
         var restored = await transfer.ImportAsync(new LibraryImportRequest { Backup = backup });
 

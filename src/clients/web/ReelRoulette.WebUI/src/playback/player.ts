@@ -1,7 +1,6 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { requestPlayItem, type PlayItemFailure } from "../api/coreApi";
 import {
-  HttpStatusError,
   noAnswerFailure,
   noticeRequestFailure,
   PLAYBACK_REQUEST_TIMEOUT_MS,
@@ -10,9 +9,10 @@ import {
 } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import { applyItemStateToCurrent, type ItemFlags } from "../library/currentItemState";
-import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
+import { readLibraryItem } from "../library/libraryItemRead";
+import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { playRefusalFailure } from "../library/libraryPlayModel";
-import { errorType, playbackTraceLine } from "../logging/relayLogLines";
+import { errorType } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
@@ -38,6 +38,7 @@ import {
 import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
 import { basenameFromPath, formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
+import { createPlaybackTrace } from "./playbackTrace";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { showsSource, shownChangeCount } from "../profiles/profileModel";
 import { currentRandomPickRequest, sendRandomPick, type RandomPickSend } from "./randomPick";
@@ -309,7 +310,6 @@ export interface Player {
 }
 
 export interface PlayerOptions {
-  apiBaseUrl: string;
   store: AppStore;
   /** Plays and pauses the video, so its sound fades in and out, and sets its volume and mute. */
   audio: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause">;
@@ -362,21 +362,9 @@ function bulkItemStateText(payload: BulkItemStateChangedPayload, count: number):
     : `Removed ${items} from the blacklist on another device`;
 }
 
-function absolutizeMediaUrl(apiBaseUrl: string, mediaUrl: string): string {
-  if (!mediaUrl) {
-    return "";
-  }
-
-  try {
-    return new URL(mediaUrl, `${apiBaseUrl}/`).toString();
-  } catch {
-    return mediaUrl;
-  }
-}
-
 export function createPlayer(options: PlayerOptions): Player {
   const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings } = options;
-  const apiBaseUrl = String(options.apiBaseUrl || "").replace(/\/+$/, "");
+  const trace = createPlaybackTrace(store, api);
   const frames: FrameScheduler = options.frames ?? {
     request: (callback) => requestAnimationFrame(callback),
     cancel: (id) => cancelAnimationFrame(id)
@@ -473,16 +461,12 @@ export function createPlayer(options: PlayerOptions): Player {
   /** Where the video was, and whether it played, when a new element was asked for. */
   let renewal: { position: number; playing: boolean } | null = null;
 
-  function trace(level: string, message: string, context: Record<string, unknown> = {}): void {
-    void api.relayLog(level, playbackTraceLine(message, store.current.peek(), store.playAttemptId.peek(), context));
-  }
-
   /**
    * Records the play on start, so random picks and filters use fresh play counts. Nothing is recorded while the server
-   * fails the compatibility check or runs without a library, or while plays don't count.
+   * runs without a library, or while plays don't count.
    */
   function notifyPlaybackStarted(item: PlayingItem): void {
-    if (!item?.itemId || store.heldBack.peek() || !store.recordsPlays.peek()) return;
+    if (!item?.itemId || store.noLibrary.peek() || !store.recordsPlays.peek()) return;
     void api
       .post("/api/record-playback", {
         itemId: item.itemId,
@@ -1032,7 +1016,7 @@ export function createPlayer(options: PlayerOptions): Player {
    */
   function loadMedia(item: PlayingItem, attemptId: number): void {
     const { video, photo } = elements!;
-    const mediaUrl = absolutizeMediaUrl(apiBaseUrl, item.mediaUrl);
+    const mediaUrl = api.url(item.mediaUrl);
 
     if (item.mediaType === "photo") {
       armed = { mediaType: "photo", id: item.id, attemptId };
@@ -1084,15 +1068,14 @@ export function createPlayer(options: PlayerOptions): Player {
   /**
    * Steps through the history, forward or back, and plays the entry with a fresh media URL from the server, which
    * counts its one play unless Don't record plays is on. Returns false at either end of the history. While the server
-   * fails the compatibility check or runs without a library, it plays nothing, so the entry plays with the URL it has
-   * and nothing is recorded.
+   * runs without a library, it plays nothing, so the entry plays with the URL it has and nothing is recorded.
    */
   function stepHistory(step: -1 | 1): boolean {
     if (!store.stepHistory(step)) return false;
     if (!elements) return true;
     const item = store.current.peek()!;
     const attemptId = beginAttempt(item, step < 0 ? "back" : "forward", false);
-    if (store.heldBack.peek()) {
+    if (store.noLibrary.peek()) {
       loadMedia(item, attemptId);
     } else {
       stepWaiting = true;
@@ -1308,7 +1291,7 @@ export function createPlayer(options: PlayerOptions): Player {
     // A new source pauses the video, so playing it again plays it on.
     audio.cancelPause();
     video.pause();
-    videoSource = absolutizeMediaUrl(apiBaseUrl, item.mediaUrl);
+    videoSource = api.url(item.mediaUrl);
     video.src = videoSource;
     // Its metadata seeks it to where it was.
     resumeAt = position;
@@ -1331,7 +1314,7 @@ export function createPlayer(options: PlayerOptions): Player {
     const item = store.current.peek()!;
     failurePhase = "failing";
     store.loading.hold("media");
-    const result = await probeMedia(api.request, absolutizeMediaUrl(apiBaseUrl, item.mediaUrl));
+    const result = await probeMedia(api.request, api.url(item.mediaUrl));
     if (!elements || isStale(attempt)) {
       trace("info", "media-probe-stale", { expectedPlayAttemptId: attempt.attemptId });
       return;
@@ -1614,10 +1597,10 @@ export function createPlayer(options: PlayerOptions): Player {
     if (!itemId) return;
     let read: LibraryProjectionItem | null;
     try {
-      read = parseLibraryItem(await api.postJson("/api/library/item", { id: itemId }));
+      read = await readLibraryItem(api, itemId);
     } catch (error) {
-      // A 401's pairing prompt says why, and a 404 means the item has left the library.
-      if (!(error instanceof UnauthorizedError) && !(error instanceof HttpStatusError && error.status === 404)) {
+      // A 401's pairing prompt says why.
+      if (!(error instanceof UnauthorizedError)) {
         trace("warn", "resync-read-failed", { error: errorType(error) });
       }
       return;

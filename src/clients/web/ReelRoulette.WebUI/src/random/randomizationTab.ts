@@ -8,7 +8,7 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore, RandomCycle } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import { heldBackText } from "../state/lastingStates";
+import { currentNoLibraryText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
@@ -40,11 +40,10 @@ export interface RandomizationTabView {
  * The panel's Randomization tab's options, which wait for its Apply, and its cycle card, which shows the profile's
  * Shuffle cycle from each pick's answer, with the options as the profile keeps them. Showing the tab reads the cycle
  * once, and so do Reset now, Apply, the profile's values arriving, the server becoming ready or asking for a resync, and
- * a pick or a reset on any device on the profile, while it shows. It loads the tag catalog for By
- * category's list when none has loaded, as it shows and when the server becomes ready or asks for a resync. Nothing
- * loads before the page holds the profile's values, while the server fails the compatibility check, runs without a
- * library, or asks for pairing, nor once the connection stops, as when the page closes. The cycle card's open state is
- * kept on this device, open until it is closed.
+ * a pick or a reset on any device on the profile, while it shows. It loads the tag catalog for By category's list when
+ * none has loaded, as it shows and when the server becomes ready or asks for a resync. Nothing loads before the page
+ * holds the profile's values, while the server runs without a library or asks for pairing, nor once the connection
+ * stops, as when the app unmounts. The cycle card's open state is kept on this device, open until it is closed.
  */
 export interface RandomizationTab {
   readonly view: ReadonlySignal<RandomizationTabView>;
@@ -84,8 +83,6 @@ const CYCLE_OPEN_KEY = "randomization.cycleOpen";
 /** By category's element, which an action its problem holds moves to. */
 export const BY_CATEGORY_ID = "randomization-by-category";
 
-/** Reset now's tooltip while the server fails the compatibility check. */
-export const RESET_INCOMPATIBLE_REASON = "Cannot reset: server compatibility check failed.";
 /** Reset now's tooltip while the server runs without a library. */
 export const RESET_NO_LIBRARY_REASON = "Cannot reset: the server is running without a library.";
 /** Reset now's tooltip while the server asks for pairing. */
@@ -108,14 +105,14 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
   const cycleFailure = signal<string | null>(null);
   /** Why the tag catalog couldn't load, until it loads. */
   const catalogFailure = signal<string | null>(null);
-  /** The connection has stopped, as when the page closes, so nothing loads. */
+  /** The connection has stopped, as when the app unmounts, so nothing loads. */
   let stopped = false;
   /** Counts the reads sent and the profile switches, so an answer that comes after another of either is dropped. */
   let cycleReads = 0;
 
   const view = computed<RandomizationTabView>(() => {
     const randomOptions = store.randomOptionsHeld.value;
-    const held = heldBackText(store);
+    const held = currentNoLibraryText(store);
     const pairing = store.pairingRequired.value;
     const cycle = store.randomCycle.value;
     let cycleView: CycleCardView = { kind: "none" };
@@ -136,19 +133,13 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
         ? { kind: "failed", text: catalogFailure.value }
         : { kind: "none" };
 
-    const resetBlockedReason = store.compatibilityBlocked.value
-      ? RESET_INCOMPATIBLE_REASON
-      : store.noLibrary.value
-        ? RESET_NO_LIBRARY_REASON
-        : pairing
-          ? RESET_PAIRING_REASON
-          : null;
+    const resetBlockedReason = store.noLibrary.value ? RESET_NO_LIBRARY_REASON : pairing ? RESET_PAIRING_REASON : null;
 
     return { cycle: cycleView, categories, byCategoryProblem: byCategoryProblem(randomOptions, listed), resetBlockedReason };
   });
 
   function canLoad(): boolean {
-    return !stopped && isOpen.peek() && store.profileReady.peek() && !store.heldBack.peek() && !store.pairingRequired.peek();
+    return !stopped && isOpen.peek() && store.profileReady.peek() && !store.noLibrary.peek() && !store.pairingRequired.peek();
   }
 
   async function loadCycle(): Promise<void> {
@@ -223,7 +214,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
   store.on("profileViewChanged", () => void loadCycle());
   // Every pick and reset on the profile, this page's too, since tabs in one browser share its client id. The numbers
   // depend on this page's own filter and options, so it reads its own, a burst of events sharing one read.
-  const cycleEvents = createCoalescedRefresh(loadCycle);
+  const cycleEvents = createCoalescedRefresh(connection, loadCycle);
   connection.on("randomCycleChanged", (payload) => {
     if (canLoad() && payload?.profileId === store.activeProfileId.peek()) {
       void cycleEvents.request();

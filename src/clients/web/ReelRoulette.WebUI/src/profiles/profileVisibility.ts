@@ -36,7 +36,7 @@ export interface ProfileHidden {
   readonly presets: ReadonlySet<string>;
 }
 
-/** A tag's name as visibility compares it: trimmed, ignoring case, as the server folds it. */
+/** A tag's name for comparing with others: trimmed, ignoring case, as the server folds it. */
 export function tagFold(name: unknown): string {
   return String(name ?? "").trim().toLowerCase();
 }

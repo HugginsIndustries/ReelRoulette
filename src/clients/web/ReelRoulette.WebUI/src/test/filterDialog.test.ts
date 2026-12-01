@@ -301,28 +301,6 @@ describe("opening", () => {
     expect(view().unsaved).toBe(false);
   });
 
-  it("shows but loads nothing while the server is incompatible, nor on a server event, and says why when its data cannot load", async () => {
-    const { dialog, store, server, messages, notices, serverEvents } = setup();
-    store.compatibilityBlocked.value = true;
-    await dialog.open();
-    expect(server.requests).toHaveLength(0);
-    expect(dialog.isOpen.value).toBe(true);
-    expect(dialog.view.value).toBeNull();
-    await serverEvents("tagCatalogChanged", "sourceStateChanged", "resyncRequired");
-    expect(server.requests).toHaveLength(0);
-    expect(dialog.view.value).toBeNull();
-    dialog.close();
-
-    store.compatibilityBlocked.value = false;
-    server.sourcesStatus = 500;
-    await dialog.open();
-    expect(notices).toEqual(["Filter load failed."]);
-    expect(messages).toEqual([]);
-    expect(dialog.isOpen.value).toBe(true);
-    expect(dialog.view.value).toBeNull();
-    expect(dialog.tab.value).toBeNull();
-  });
-
   it("loads and applies nothing while the server runs without a library, on a server event either, with no notice", async () => {
     const { dialog, view, store, server, messages, notices, steps, library, panel, serverEvents } = setup();
     store.libraryState.value = "damaged";
@@ -382,12 +360,14 @@ describe("opening", () => {
     expect(notices).toEqual([]);
   });
 
-  it("loads nothing on a server event before anything has loaded, and loads as it shows again", async () => {
+  it("says why when its data cannot load, loads nothing on a server event before anything has loaded, and loads as it shows again", async () => {
     const { dialog, view, server, messages, notices, serverEvents, loads } = setup();
     server.sourcesStatus = 500;
     await dialog.open();
     expect(notices).toEqual(["Filter load failed."]);
+    expect(dialog.isOpen.value).toBe(true);
     expect(dialog.view.value).toBeNull();
+    expect(dialog.tab.value).toBeNull();
 
     server.sourcesStatus = 200;
     const before = loads();

@@ -324,7 +324,7 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
 
   /** Whether the tab can save: the page holds the profile's values, and isn't switching, and the server can take them. */
   function canSave(): boolean {
-    return !applying.peek() && !store.switchingProfile.peek() && store.profileReady.peek() && !store.heldBack.peek();
+    return !applying.peek() && !store.switchingProfile.peek() && store.profileReady.peek() && !store.noLibrary.peek();
   }
 
   /** Runs a save of the profile's values. */

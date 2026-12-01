@@ -15,7 +15,7 @@ ReelRoulette is a thin-client, API-first system:
 
 ### Server host (`src/core/ReelRoulette.ServerApp`)
 
-- Default single-process runtime serving API, SSE, media, WebUI assets, and the recovery page.
+- Default single-process runtime serving API, SSE, media, and WebUI assets.
 - Control-plane surfaces under `/control/*` for runtime status/settings/pairing/lifecycle/logs.
   - `/control/status` reports `startedUtc`, when the server process started, which admin shows as Running for; a restart, including one that applies an update, starts a new process.
 - Localhost means a direct connection from the server machine, decided by one check: from loopback, or to the server's own address from that address.
@@ -27,9 +27,9 @@ ReelRoulette is a thin-client, API-first system:
   - Explorer with `/select,"<path>"` on Windows.
   - On Linux the `org.freedesktop.FileManager1` `ShowItems` D-Bus call over a session bus connection of its own, falling back to `xdg-open` on the file's folder when that call fails or there is no session bus, none through a shell.
   - Any other caller gets 403, a server without a desktop, on Linux one with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, 409, and an unknown id or a file that isn't on disk 404.
-  - `/api/version` and `/api/capabilities` list `api.showInFileManager` only for a caller it would accept.
+  - `/api/version`'s `capabilities` lists `api.showInFileManager`, its only capability, only for a caller it would accept.
   - Each request writes one `last.log` line with the item id and the outcome, without the path.
-- API pairing covers `/api` routes only. The WebUI's files, `/runtime-config.json`, and `/recovery` load for every caller, and the runtime config includes the pairing token only for a caller that pairing already accepts, so an unpaired device reaches the pairing prompt.
+- API pairing covers `/api` routes only. The WebUI's files and `/runtime-config.json` load for every caller, and the runtime config includes the pairing token only for a caller that pairing already accepts, so an unpaired device reaches the pairing prompt.
 - Localhost control requests are trusted.
 - Every non-localhost control request needs the control token, through a `POST /control/pair` admin cookie or the token as a bearer header, never a query parameter, and there is no setting that turns this off.
   - The server generates and saves a control token on start when none is set.
@@ -38,19 +38,13 @@ ReelRoulette is a thin-client, API-first system:
   - A control session also authorizes API requests.
   - A wrong control token is refused with "The control token is wrong."
   - `GET /control/access` answers 204 to a caller the control check accepts and the control gate's 401 otherwise, so a client learns whether an admin action needs the control token.
-- The recovery page, `/recovery` (`Hosting/RecoveryPage.cs`, `Hosting/RecoveryPage.html`), is built into the server for when the WebUI's files are missing or broken, titled "ReelRoulette Recovery" with the logo beside it.
-  - It loads none of the WebUI's files: the server builds the WebUI's `styles.css`, without its icon font, and `logo-icon.svg` into it, so its controls use the WebUI's own classes, and it follows the device's startup theme.
-  - Without the WebUI's folder or its `index.html` (`Hosting/WebUiStaticServing.cs`), any path but `/api` and `/control` that no route or file takes redirects to it, and the server writes one warning to `last.log` at its start saying which is missing.
-  - From another machine without a control session, it shows only a control token prompt, as admin asks, which flags a wrong token with the server's reason, and it asks again after any control route's 401.
-  - Server shows Version, Running for, and Library as admin does, with Restart and Stop.
-  - Updates shows admin's update line with Check for Updates, and Download Update and Apply & Restart only while they apply, each asking first in the app's dialog.
-  - Log Viewer shows the newest 200 lines of `last.log`, newest first, as text, with Refresh.
-  - It writes every text as text, never as markup, and a failure shows under it as "{what} failed: {the server's reason}".
+- Without the WebUI's folder or its `index.html` (`Hosting/WebUiStaticServing.cs`), opening the app gets a plain 404, and the server writes one warning to `last.log` at its start saying which is missing.
 - The server always serves the WebUI, since the admin section lives there; an `enabled` stored in `core-settings.json`'s web runtime settings by an earlier version is ignored.
 - mDNS LAN hostname advertisement for the WebUI while Allow remote connections and mDNS are on.
 - `REELROULETTE_DATA_DIR` moves the server's settings, catalog, backups, `last.log`, and thumbnails (`<folder>/thumbnails`) to one folder on every OS; unset, the server uses `ApplicationData/ReelRoulette` and `LocalApplicationData/ReelRoulette/thumbnails`. Server-starting verification scripts and the core test run set it to a temporary folder.
 - The server keeps its refresh, backup, web runtime, and control settings in `core-settings.json`.
   - The server app loads it once, before its host, to choose the listen URL, and the host serves that instance.
+  - Catalog backups ask that instance for their settings at each check, so a change saved in admin applies at once, while a hand edit to the file needs a restart.
   - Each save writes a temporary file in the same folder and renames it over `core-settings.json`, so a crash during a save leaves the previous file or the new one.
   - A file the server can't read at its start is moved aside to `core-settings.json.unreadable`, then `.1`, `.2`, and so on, before anything is written, `last.log` gets a warning naming it, and the server starts with default settings.
   - For the rest of that run it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
@@ -61,7 +55,7 @@ ReelRoulette is a thin-client, API-first system:
 - Host-UI abstraction keeps server runtime tray-agnostic:
   - Uses a cross-platform Avalonia tray host when available (Open ReelRoulette, which opens ReelRoulette's main page, and lifecycle, refresh, and startup shortcuts). The tray runs until the server shuts it down, always on the tray's UI thread. If the tray ends without that, `last.log` records it and the server keeps running.
   - The tray loads the Fluent theme, since on Windows Avalonia draws the tray menu as its own window. `last.log` records tray icon clicks, each time the Windows tray menu opens (with its size and item count) and closes, failed or rejected tray menu actions, tray UI errors, and Avalonia warnings and errors, each written once per run.
-  - Falls back to a deterministic headless host when a tray cannot be created.
+  - Falls back to a deterministic headless host when a tray cannot be created. On Linux, a tray needs `DISPLAY` or `WAYLAND_DISPLAY`, the same check as Show in File Manager's: a session bus alone isn't a desktop.
 - The server's executable and tray icon is `assets/logo/app.ico`, copied next to the executable.
 - Startup-launch registration is host-managed with immediate toggle support through the tray and the WebUI's admin section:
   - Windows: user-scoped `HKCU` registration.
@@ -93,8 +87,8 @@ ReelRoulette is a thin-client, API-first system:
   - Otherwise the server runs without a library:
     - `last.log` gets a warning with the reason, and a second one with the error when an upgrade or the read of the schema version failed.
     - `/control/status` and `/api/version` report it in `libraryState` and `libraryMessage`.
-    - The WebUI's admin section and the recovery page show it.
-    - Every `/api` route except version, capabilities, pairing, web runtime, backup and refresh settings, client log relay, the library import, the backup list, and the source path check answers 503 with it.
+    - The WebUI's admin section shows it.
+    - Every `/api` route except version, pairing, web runtime, backup and refresh settings, client log relay, the library import, the backup list, and the source path check answers 503 with it.
     - Neither catalog backups nor refresh run.
 - A healthy database is the live catalog: readers and writers update affected rows.
   - `GET /api/library/catalog-checkpoint`, an admin action, returns a standalone copy of that database, named `library-{date}.db` by the server's local date, written beside the catalog while it downloads rather than in the temp folder.
@@ -236,7 +230,7 @@ ReelRoulette is a thin-client, API-first system:
 - Presets: each is a filter, settings, or randomization preset, with an id of its own, kept across renames. Names are unique, and the order is kept, within each kind.
   - A settings or randomization preset holds values that only the WebUI reads, so any object is taken.
   - Default isn't a preset: it has no id, so no route can update, rename, or delete it.
-  - `GET /api/presets` returns every kind's presets, each with its kind and its filter or its values, and the random request's `presetId` names a filter preset.
+  - `GET /api/presets` returns every kind's presets, each with its kind and its filter or its values.
   - `POST /api/presets/add`, `POST /api/presets/{presetId}/update`, `POST /api/presets/{presetId}/rename`, `POST /api/presets/reorder`, and `POST /api/presets/{presetId}/delete` write one preset, or the order, and publish `presetCatalogChanged` with the preset's id, or none for a reorder, and the request's `clientId`.
   - A filter preset holding the default filter or another's is refused, and so is a preset with the name of another of its kind.
   - A write the catalog doesn't take answers 500 and gets a `last.log` warning.
@@ -296,11 +290,11 @@ ReelRoulette is a thin-client, API-first system:
 
 ### WebUI client (`src/clients/web/ReelRoulette.WebUI`)
 
-- Runtime-config bootstrap, direct API/SSE integration, and compatibility/capability checks of `/api/version` at startup, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, each given up after 10 seconds.
-  - After each check the server answers, a 401 and a failed compatibility check included, the page fetches `/index.html` uncached and compares the `/assets/` addresses of its module script and stylesheets with those its own page loaded when it started: different addresses mean the server serves a different build, which the store keeps as `differentBuild` until the page reloads, with one `last.log` line naming both script files and no fetch after it.
+- Runtime-config bootstrap, direct API/SSE integration, and version checks, which read `/api/version`, at startup, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, each given up after 10 seconds.
+  - After each check the server answers, a 401 included, the page fetches `/index.html` uncached and compares the `/assets/` addresses of its module script and stylesheets with those its own page loaded when it started: different addresses mean the server serves a different build, which the store keeps as `differentBuild` until the page reloads, with one `last.log` line naming both script files and no fetch after it.
     - A different build shows as the update notice on the player's indicator and in the bell's Now.
     - A fetch that fails or isn't answered 200, an `index.html` that loads no module script from `/assets/`, and a page without one of its own, as on Vite's dev server, change nothing.
-  - Presets, the library, and a panel remembered open load when a check first finds the server compatible with a library, and not again while later checks find it still so.
+  - Presets, the library, and a panel remembered open load when a check first finds the server with a library, and not again while later checks find it still so.
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
 - The page is a Preact root with `@preact/signals` shared state.
   - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Info, Filter, Randomization, and Settings tabs (the library, the tag editor, the file and library info, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
@@ -324,7 +318,6 @@ ReelRoulette is a thin-client, API-first system:
 - One lasting state at a time shows at the player's top center at every width, the first active one in this precedence order, so it never alternates:
   - Reconnecting… (`sync`, spinning) while the last version check didn't reach the server, or the event stream has failed and isn't open again, though not before the first check answers, nor while the last check found no library, nor while the server asks for pairing, since the server then refuses the stream.
   - The update notice, "ReelRoulette updated · Tap to reload" (`refresh`), while the server serves a different build, though not while Reconnecting… shows, since a reload while the server can't be reached lands on the browser's error page, which an installed iOS app can't leave.
-  - Server not compatible (`sync_problem`, an orange warning) while the server fails the compatibility check.
   - Running without a library (`warning`, orange) while the last check reported a library state other than ready.
   - Loading… (`progress_activity`, spinning) once a random pick, a library play, or a media load has waited half a second, counted once from the first wait until every wait ends, so a quick load shows nothing.
   - A running refresh, "Library refresh: {stage} ({percent}%)", with the stage's label ("Starting", "Refreshing sources", "Sorting names", "Fingerprinting files", "Scanning durations", "Scanning loudness", "Generating thumbnails"), shown only while the player's controls show, and cleared when a refresh status isn't running and on `resyncRequired`.
@@ -367,7 +360,7 @@ ReelRoulette is a thin-client, API-first system:
 - A field problem shows in its field.
 - A message shown in place, such as the library's load failure or the preset dropdown's error, stays there and only relays.
 - There is no status line, and no diagnostics line below the player.
-- Every message's text is relayed to `last.log` as a `status=` line, a repeat within a second once, as are the texts that show nothing, such as "Ready (API 2)", "SSE connected", and "Playing".
+- Every message's text is relayed to `last.log` as a `status=` line, a repeat within a second once, as are the texts that show nothing, such as "Server ready", "SSE connected", and "Playing".
 - Popups sit beside the player at the position the popup settings say, bottom center by default, 12 px up, rising above the player's controls while those show unless the overlay panel covers the player, and on a phone on its side, outside pseudo-fullscreen, clear of the home indicator too.
   - At a top position they start 64 px down, below the indicator on a player narrower than 600 px.
   - Each is a card with its kind's icon, the message, an optional second line, and Dismiss.
@@ -403,14 +396,14 @@ ReelRoulette is a thin-client, API-first system:
     - `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, which `last.log` gets without the names, as Profiles below describes.
   - Library refresh (how a refresh ended).
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
-  - Connection ("Reconnected." when Reconnecting… ends, unless the server comes back failing the compatibility check, and a further library page that fails).
+  - Connection ("Reconnected." when Reconnecting… ends, and a further library page that fails).
     - "Running with default settings", a warning with the server's `settingsMessage` as its second line, when a version check first finds the server running with default settings, as the page connects, and not again on later checks of that server run.
 - The bell (`notifications`), at the player's top left, shows and hides with its corner buttons.
   - Its badge counts the one-off messages in the list that didn't pop up since the list was last open, except an automatic refresh with no library changes, "9+" past nine, which its accessible name gives as "Notifications, {n} unread".
   - It is orange while it has unread messages and while its list is open.
   - A press opens the list under it, lined up with the bell's left edge in the window's left half and its right edge otherwise, starts no random pick, and keeps the player's controls shown while the list is open.
 - The list, inside the fullscreen stage, shows:
-  - Now, each active lasting state with its full text and, for Reconnecting…, the update notice, Server not compatible, Running without a library, Running with default settings, and a running refresh, a second line.
+  - Now, each active lasting state with its full text and, for Reconnecting…, the update notice, Running without a library, Running with default settings, and a running refresh, a second line.
     - Running with default settings, after Running without a library, holds the server's `settingsMessage` from `/api/version` while the server reports one, for that server run, with the warning icon.
     - A running refresh's second line says how far its stage has got, its numbers grouped: "Source 2 of 3" while it lists the sources, and "120 of 400 new files" once it fingerprints new files, which can be in any source, until it lists the sources again or the stage ends; "1,234 of 49,455 files" while it sorts names; "Checking 12,000 of 49,455 files", then "1,234 of 2,000 files" while it fingerprints; "12 of 40 videos" while it scans durations or loudness; and "12,000 of 49,455 files", then "Removing 120 of 5,000 old thumbnails" while it makes thumbnails.
     - A refresh before its first stage, or in a stage that hasn't counted any work, has no second line, so "0 of 0" never shows.
@@ -436,7 +429,7 @@ ReelRoulette is a thin-client, API-first system:
   - The server answers a media token a restart dropped with `404` too, so a `404` for a media URL not renewed since the media last played first asks `POST /api/play/{itemId}` with `recordPlayback: false`: its `404` alone means missing, and a fresh URL plays on.
 - Autoplay, Next, Previous, and random picks skip a file this browser can't play or a missing one in the same direction with a Skipped files popup, up to ten in a row.
   - A library choice, the couldn't-load message, the next one after ten skips, and Previous at the oldest entry stop on the message, holding the photo timer.
-- Every step through the history, by Next, Previous, autoplay, or a skip, gets a fresh media URL through `POST /api/play/{itemId}`, which counts the step's play in place of `record-playback` unless Don't record plays is on, except while the server fails the compatibility check or runs without a library, when the step plays the entry's kept URL and counts nothing.
+- Every step through the history, by Next, Previous, autoplay, or a skip, gets a fresh media URL through `POST /api/play/{itemId}`, which counts the step's play in place of `record-playback` unless Don't record plays is on, except while the server runs without a library, when the step plays the entry's kept URL and counts nothing.
 - The probe's `401` logs its route as `/api/media/{token}`.
 
 #### Profiles (`src/profiles/profiles.ts`, `src/ui/ProfilePicker.tsx`, `src/ui/ProfileDialog.tsx`)
@@ -472,7 +465,7 @@ ReelRoulette is a thin-client, API-first system:
   - When they can't be read, the play doesn't start, and the notice says "Profile load failed: {why}", or only the pairing prompt shows for a 401. The next play reads them again.
   - A play counts only while the page holds its active profile's values and Don't record plays is off as the page has it, an unsaved preview included.
   - The Library, Filter, Randomization, and Settings tabs say "Profile load failed: {why}" in place of what they show, without a notice. Opening one of them reads the values again, as a resync and the server becoming ready do.
-  - Before the values are read, an incompatible server's message, or the one for a server without a library, shows there instead.
+  - Before the values are read, the message for a server without a library shows there instead.
   - The Settings tab still shows Keyboard shortcuts and Diagnostics in all of these states.
 - The Settings and Randomization tabs' Apply saves their values in the profile, as Settings and Randomization changes and presets below describes, and the current filter is saved as it changes (`src/state/profileSaves.ts`).
   - Saves go one at a time, each with its own 10 s limit from when it's sent, and go on when the page closes. A read of a profile's values waits for them.
@@ -551,14 +544,13 @@ ReelRoulette is a thin-client, API-first system:
 - However the panel closes, focus inside it goes to the page, so keys don't go to a text field it hides.
 - The panel, its handle, and its tab pages are shown and hidden by their `hidden` before a tab starts, so the library grid measures itself shown.
 - A per-device store (`localStorage` entries `rr_device.<key>` as JSON, read with a fallback) remembers whether the panel is open, its tab, and width across a page refresh.
-  - A panel remembered open opens on its tab when the page loads, and that tab starts as if just opened once the server has passed or failed the compatibility check, or turned out to have no library.
+  - A panel remembered open opens on its tab when the page loads, and that tab starts as if just opened once the server is ready, or turns out to have no library.
   - A Filter or Tags tab that shows when a check finds the server ready loads then, keeping its changes, so one that started while the server had no library loads once it has one.
-- While the server fails the compatibility check:
+- While the last check found the server running without a library:
   - The panel still opens.
-  - The Library tab shows the server's message as an error in place of the grid.
+  - The Library tab shows "Running without a library. {the server's message}" as an error in place of the grid.
   - The Filter and Tags tabs load nothing.
-  - Play, a tap, or Next at the end of history shows the in-app notice "Cannot play: server compatibility check failed.".
-- While the last check found the server running without a library, the same holds back, with "Running without a library. {the server's message}" in the Library tab and the notice "Cannot play: the server is running without a library.".
+  - Play, a tap, or Next at the end of history shows the in-app notice "Cannot play: the server is running without a library.".
   - The Filter, Settings, and Randomization tabs' Apply, the Tags tab's Save, and Auto Tag do nothing, and the Filter and Tags tabs load nothing for a server event.
 - A page load plays nothing until the user starts something.
 - Before anything plays, the player says "Tap to play, or open the panel to choose a preset or filter.".
@@ -730,7 +722,7 @@ ReelRoulette is a thin-client, API-first system:
     - A boost is held to the smallest of what is needed, the boost limit, and the video's headroom, −1 dBTP minus its peak, plus 6 dB with Allow limiting on, for the limiter to catch, and never goes below 0 dB.
     - A video without a peak is only cut, and one without loudness data plays as it is.
   - `src/clients/web/ReelRoulette.WebUI/src/test/fixtures/loudness-gain-rule.json` locks the rule.
-  - Automatic's target is the library's baseline, the library stats' `baselineLoudnessLufs`, which the WebUI loads once the server is ready and again after each refresh, resync, removal of items, and source turned on or off, not while the server holds back or asks for pairing, keeping the last one through a failed load, which relays `audio=baseline-load-failed error=<reason>` and is tried again every 5 seconds, relaying nothing more, until one succeeds or the server holds back or asks for pairing.
+  - Automatic's target is the library's baseline, the library stats' `baselineLoudnessLufs`, which the WebUI loads once the server is ready and again after each refresh, resync, removal of items, and source turned on or off, not while the server runs without a library or asks for pairing, keeping the last one through a failed load, which relays `audio=baseline-load-failed error=<reason>` and is tried again every 5 seconds, relaying nothing more, until one succeeds or the server runs without a library or asks for pairing.
     - Until it first loads, Automatic applies no adjustment.
   - Each video's gain is set while it starts from silence.
   - A change of a setting, the target, or the baseline glides the playing video's gain to its new value, with the volume's 15 ms time constant, so nothing clicks.
@@ -964,7 +956,7 @@ ReelRoulette is a thin-client, API-first system:
 - A failed first load says "Info load failed: {why}", or "Info load failed." when the server gives no reason, in place of the cards and relays it with its status, and the current file shows only its name and path.
   - A later failed load keeps what the tab showed.
 - A playing file no longer in the catalog, whose read answers 404, shows only its name and path, and Library still loads.
-- While the server fails the compatibility check or runs without a library, the tab loads nothing and Library shows the server's message, as the Library tab does.
+- While the server runs without a library, the tab loads nothing and Library shows the same message as the Library tab.
 - While it asks for pairing, the tab shows nothing in place of its info.
 - The tag catalog is shared:
   - The Tags and Filter tabs give it each catalog they load.
@@ -1010,11 +1002,11 @@ ReelRoulette is a thin-client, API-first system:
   - While the tab shows, `randomCycleChanged` for the profile, from a pick or a reset on any device, this one's too, reads them again, one read for a burst.
   - A profile switch clears them, and an answer asked for before a switch, or before a newer read, is dropped, a pick's numbers included.
   - While the server asks for pairing the card shows nothing.
-  - While it fails the compatibility check or runs without a library it shows the server's message, as the Info tab does.
+  - While the server runs without a library, it shows the same message as the Info tab.
   - A read that fails says "Shuffle cycle load failed: {why}", or "Shuffle cycle load failed." without a reason, until new numbers come, and relays it with its status.
 - Then Shuffle, with the Shuffle checkbox, on by default, Remember plays for (1 day, 7 days, 30 days, the default, 90 days, or Until everything has played), and Reset now, which asks nothing, starts the profile's cycle over through `POST /api/random/reset`, pops up "Shuffle memory cleared.", and reads the cycle again.
   - A reset that fails says "Shuffle reset failed: {why}" in the notice.
-  - Reset now is disabled while the server fails the compatibility check, runs without a library, or asks for pairing, with "Cannot reset: server compatibility check failed.", "Cannot reset: the server is running without a library.", or "Cannot reset: this device isn't paired." as its tooltip.
+  - Reset now is disabled while the server runs without a library or asks for pairing, with "Cannot reset: the server is running without a library." or "Cannot reset: this device isn't paired." as its tooltip.
 - Spread has Spread by folder, on by default, and Spread by tags, off by default, with All tags, the default, and By category, both disabled while it is off.
   - By category shows the categories that have tags, in the tag catalog's order, as checkboxes kept by category id, in one order however they were chosen, so a renamed category stays chosen, or "No tags yet. Add them in the Tags tab.", or "Tag load failed: {why}" when the catalog can't load.
   - With no category chosen it is flagged with the field validation pattern, "Choose at least one category.", and holds Apply with "Choose at least one category to apply.", and Add Preset and Update with "Choose at least one category first."
@@ -1068,14 +1060,14 @@ ReelRoulette is a thin-client, API-first system:
 - Keyboard shortcuts, a section that opens and closes from its heading with a chevron and starts closed on each page load, lists each shortcut's keys and what they do, from the table the shortcuts are bound by, Esc's as "Close the top dialog, a menu, the notifications list, the rating stars, or the panel, clear selection, or leave fullscreen", with the hint "Shortcuts do nothing while you type in a text field."
 - Diagnostics shows:
   - The client id, the session id, the client type, and the device name in full.
-  - The server's version with its API version, as "0.15.0 (API 2)", from the last version check the server answered, a server that fails the compatibility check included, or "Unknown" before one answers.
+  - The server's version, such as "0.15.0", from the last version check the server answered, or "Unknown" before one answers.
   - The server's address, the runtime config's `apiBaseUrl`.
-  - The app's version with the API version it speaks, labeled ReelRoulette, as "0.15.0 (API 2)".
-  - The event stream's state, Connecting until it first opens or fails, Open, Reconnecting from an error until it opens again, also while the server refuses it for having no library or asking for pairing, or Stopped once the server fails the compatibility check, where a reconnect the page starts while it is open, as on focus, shows Open unless it fails.
+  - The app's version, labeled ReelRoulette, such as "0.15.0".
+  - The event stream's state, Connecting until it first opens or fails, Open, Reconnecting from an error until it opens again, also while the server refuses it for having no library or asking for pairing, where a reconnect the page starts while it is open, as on focus, shows Open unless it fails.
   - The last event number, the revision the stream resumes from, or "None" before the first event arrives.
   - The resyncs the server asked for since the page loaded.
   - Each value has a menu whose Copy copies it.
-- The server's version is its `assetsVersion`, the release version, or its `appVersion`, the 4-part assembly version, from a server that sends no `assetsVersion`.
+- The server's version is its `assetsVersion`, the release version.
 - The app's version is the repository's `.version` without its leading `v`, which the build reads, and the build output check fails unless the built scripts hold it.
 - Developer, the last section, is for testing, as in a profile of its own:
   - Don't record plays in this profile, off by default and kept as `developer.dontRecordPlays`, with the hint "Plays in this profile leave play counts and last played times as they were. The player shows Counts disabled while this is on.", stops every play in the profile from counting:
@@ -1114,6 +1106,7 @@ ReelRoulette is a thin-client, API-first system:
   - A name only a category or tag the active profile hides has is flagged with its own message, as Profile visibility describes.
   - Edit Tag can take another tag's name, which merges the two, as the server does at Save.
     - The tab shows them as one tag at once, in the renamed tag's category, though the server can put it in the other's category at Save. Its Show in starts as every profile, as the server leaves it.
+    - Presets and filters that held both names keep the new name once.
     - Renaming it back keeps it one tag, and Discard changes undoes the merge.
   - Until Save, Edit Tag flags a deleted tag's name, which disables its Save, since the Tags tab's Save sends renames before deletes. It can take a renamed tag's old name, which undoes the rename.
   - Deleting a tag or category Save hasn't created yet only drops it, with the tag's renames, so Save sends nothing for it. Any other deleted tag keeps its renames, and Save deletes it after them.
@@ -1182,7 +1175,7 @@ ReelRoulette is a thin-client, API-first system:
   - With changes it keeps them and loads nothing.
   - A hidden tab loads when it next shows.
   - Such a load that fails keeps what the tab shows, shows no notice, and relays `tags=event-load-failed` with only the status or the error's type.
-- While the server fails the compatibility check or runs without a library, the Tags tab loads nothing, and its Save and Auto Tag's Scan Files and Apply send nothing.
+- While the server runs without a library, the Tags tab loads nothing, and its Save and Auto Tag's Scan Files and Apply send nothing.
   - While it shows, it loads once a check finds the library ready, keeping its changes.
 - Scan full library is kept per device as `tags.scanFullLibrary`.
 
@@ -1228,11 +1221,11 @@ ReelRoulette is a thin-client, API-first system:
   - A held Add Preset or Update shows a red dot where Apply's dot sits, in place of the badge.
   - A preset that holds the active profile's default filter anyway, which a tag delete, the retired desktop's Add Preset, or an earlier release's WebUI can leave, shows as Default.
 - The Library tab's preset dropdown reads a bold "Preset:" before the name it shows, in its left padding, its options keeping their plain names, and shows **Default** for the default filter, a saved preset when the filter matches it, and a starred row first while it matches none.
-  - It is disabled, with "Preset:" dimmed, while it shows "Loading…", "Error loading presets", the compatibility failure, or "Running without a library" in place of the presets.
+  - It is disabled, with "Preset:" dimmed, while it shows "Loading…", "Error loading presets", or "Running without a library" in place of the presets.
   - Choosing the starred row leaves the filter in place.
   - **Default** applies the active profile's default filter.
   - The Filter tab's heading is `Preset:` plus that same label.
-- Random playback sends authoritative `filterState` and the active profile's `profileId` on every `POST /api/random` and includes `presetId` only when the applied filter still equals the selected named preset.
+- Random playback sends authoritative `filterState` and the active profile's `profileId` on every `POST /api/random`.
 - Presets refetch each time the tab shows, after Apply, and once for each burst of `presetCatalogChanged` events and `resyncRequired`, sharing one reload 250 ms after the first, which the preset dropdown takes, and the tab too, shown or not, except while Apply's preset writes are being sent, since Apply reloads after them.
   - When another device changes the filter of the preset this page has applied unchanged, or a resync finds it changed, the applied filter takes the new filter, as the profile does, and the library starts over, without `headerFilterChanged`, so the tab keeps its changes, its working filter taking the new filter only while it is the applied filter, as its General fields read.
   - A preset another device deleted while applied keeps its filter, shown as **Default\***.
@@ -1245,7 +1238,7 @@ ReelRoulette is a thin-client, API-first system:
   - After the Filter tab's own writes land, the presets load again too, and if they aren't there within 10 s, it goes on without them.
   - While presets would take each other's names or filters, in a loop of any size, Apply shows as unavailable, its dot red, saying why and to apply in two steps.
   - Pressing it shows that in a notice, logged without the presets' names.
-- Nothing loads into the tab while the server fails the compatibility check or runs without a library, and its Apply and its loads for server events do nothing, as its loads also do while Apply's preset writes are being sent.
+- Nothing loads into the tab while the server runs without a library, and its Apply and its loads for server events do nothing, as its loads also do while Apply's preset writes are being sent.
   - While it shows, it loads once a check finds the library ready, keeping its changes.
 - Its footer is icon buttons with tooltips:
   - Clear all filters (`filter_alt_off`), which puts back the active profile's saved default filter and the saved presets, disabled while the filter is the tab's default one, and with "Saving changes…" while Apply is saving.
@@ -1260,7 +1253,7 @@ ReelRoulette is a thin-client, API-first system:
 - The dots compare it with the applied filter and the saved presets, so a change put back clears them, and Clear all is an unsaved change while the applied filter differs.
   - A duration counts as its field's text reads, empty being no limit, before the field is left too, and text that isn't valid, or a custom range with a flagged date, is a change, for the heading's star, the dots, Clear all filters, Load, and Add Preset and Update alike, while the heading keeps naming the working filter's preset, so text passed through while typing, such as an emptied field, doesn't change it.
   - Checking the sources the filter started with keeps its source list as it was, even after the tab shows again or loads again.
-  - When it shows again without unsaved changes it starts over from the applied filter, and either way it loads sources, tags, and presets again.
+  - When it shows again without unsaved changes it starts over from the applied filter, and either way it loads sources and tags again, together, and then presets. If the sources or tags can't load, the tab's notice says so, and the preset dropdown keeps what it shows.
 - While it shows, a `tagCatalogChanged` event, any of the four source events, or a resync loads them again the same way, once for a burst, without starting over, so its working copy, a typed new preset name, Choose Preset's choice, and an open Edit Preset stay.
   - Such a load that fails keeps what the tab shows, shows no notice, and relays `filter=event-load-failed` with only the status or the error's type.
 - A preset picked in the Library tab starts it over from that preset's filter and the saved presets, dropping its unsaved changes, whether or not it shows.
@@ -1311,7 +1304,7 @@ ReelRoulette is a thin-client, API-first system:
 - The browser's own right-click menu is off across the page except in text fields, textareas and text, search, url, tel, email, password, and number inputs, which keep it for copy, paste, and spell check.
 - Text can't be selected anywhere in the app but in its text fields, the hidden one a copy can go through included, so copying goes through the menus.
   - One rule on the header and the fullscreen stage, which hold the whole app, turns selection off, and one on every `input` and `textarea` allows it, each with the `-webkit-` form Safari goes by, since Safari hands the rule down to fields and can then stop typing in one.
-  - The startup error and the recovery page have no app menus, so their text stays selectable and they keep the browser's menu.
+  - The startup error has no app menus, so its text stays selectable and it keeps the browser's menu.
 - A part of the page with a menu registers as a surface with the context menu (`addSurface` in `src/ui/menuModel.ts`), and the elements its menu opens on carry the `menu-surface` class, which turns off the browser's long-press callout.
   - The library grid, whose tiles carry the class, the player's media area, the scrub bar's wrapper, Auto Tag's results, for its file rows, and the Log Viewer's list, for its rows and their expanded lines, register themselves.
   - A component gives the header's now-playing name, the Info tab's file name, path, and tags, the Tags tab's tags and category headers, the Filter, Settings, and Randomization tabs' preset rows, the Filter tab's sources, the bell's list rows, the popups, the profile picker's rows, and admin's source and backup rows and duplicate review's file cards a menu from its groups with `useMenuSurface` (`src/ui/Menu.tsx`).
@@ -1388,7 +1381,7 @@ ReelRoulette is a thin-client, API-first system:
 - A choice asks a question with two answers, one button each, the first focused, such as the creation question's "Only this profile" and "All profiles", and Escape or a click outside answers neither.
 - A notice shows a message with one OK, and may offer one action after it, such as **Turn off Enhanced audio**, with OK focused.
   - Its text is relayed to `last.log` as a popup's is, and the list behind the bell keeps it.
-- A failed pairing, or one the server's compatibility check blocks, shows in a notice.
+- A failed pairing shows in a notice.
 - The header's Pair is disabled while the pairing token is empty, which is not flagged.
 - Anything the user needs to act on shows in this dialog, never in a browser dialog or only in a popup.
 - The WebUI calls no `alert`, `confirm`, or `prompt`.
@@ -1439,7 +1432,7 @@ ReelRoulette is a thin-client, API-first system:
   - On a phone on its side the preset and search take the first row and sort spans the second.
   - They take the other tabs' field and button styles, and they and the two lines are 32 px high, on a phone on its side too, with the controls' text at 16 px.
   - They stay while the library loads, is empty, or fails.
-  - Search and sort are disabled while the server fails the compatibility check or runs without a library.
+  - Search and sort are disabled while the server runs without a library.
 - The tab remembers per device whether its controls are collapsed, its sort and direction, and the grid's row height.
   - The search text is not remembered.
 - The first query and random pick after a page load use the active profile's current filter, as the server has it, with its preset's and its tags' changes made elsewhere since.
@@ -1451,7 +1444,7 @@ ReelRoulette is a thin-client, API-first system:
   - Fill-on-scroll runs only while the tab is shown, requests one page at a time, and requests the next page once less than a page of loaded tiles is left below the screen, so a new query loads two pages.
   - A further page that fails keeps the tiles already loaded, pops up "Library browse failed: {why} Showing the tiles already loaded." as a Connection message with the `sync_problem` icon, whose `last.log` line leaves the server's reason out, and loads again after the scroll position changes.
   - Filter, search, sort, and a preset pick, including **Default**, start over from the first page whether the tab is shown or hidden.
-  - Nothing is queried before the server passes the compatibility check with a library, and the first page then loads with them.
+  - Nothing is queried before the server is ready with a library, and the first page then loads with them.
   - An empty result still scrolls to the top, and when the library has media but nothing matches, the grid says "Nothing matches the search or filters."
   - A load that fails shows "Library load failed: {why}", or "Library load failed." when the server refused it without a reason, in place of the grid, or, answered with 408 or 504, "The server didn't answer in time, so the library couldn't load. It may be waiting on a slow or disconnected drive or share."
   - Opening the tab again loads again.
@@ -1574,20 +1567,20 @@ ReelRoulette is a thin-client, API-first system:
 - Pre-release testing checklist at `docs/checklists/testing-checklist.md`: automated checks, a short smoke test, release-specific agent and manual checks, and the release flow.
 - CI and release: `ci.yml` (build/test + WebUI verify) and `release.yml` (tag + `workflow_dispatch`, Velopack publish to Backblaze B2—Windows per-user `Setup.exe`, Linux AppImage-style bundles, no MSI or portable zip; stable builds also mirror those installers onto the existing GitHub release).
   - B2 **update feeds** are published for in-app updates.
-  - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the WebUI's admin section or the recovery page).
+  - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the WebUI's admin section).
   - Only the server is built and published.
   - CI and release install the .NET SDK from `global.json` and run Node 24.
   - The Windows server release bundles a pinned, hash-checked BtbN FFmpeg build with its GPL-3.0 license text, and fails unless its `ffprobe -version` names that build.
 - Release versioning: **`tools/scripts/set-release-version.ps1`** reads/writes repo-root **`.version`** and fans out OpenAPI, project versions, contract fixtures, optional verify gates, and doc examples before tagging.
 - Packaging staging: **`stage-webui-assets.ps1`** (server WebUI in publish output); used by **`release.yml`** and **`verify-linux-packaged-server-smoke.sh`**.
-- Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage, curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly, checks that a library import's upload over 30 MB isn't refused for its size, and checks the menu entry and icons.
+- Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage, curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access` headlessly, checks that a library import's upload over 30 MB isn't refused for its size, and checks the menu entry and icons.
 
 ## Repository Map (High Signal)
 
 - `src/core/`:
   - `ReelRoulette.Core`: domain + storage/state logic.
   - `ReelRoulette.Server`: thin transport/composition layer.
-  - `ReelRoulette.ServerApp`: default host/runtime, tray, and recovery page.
+  - `ReelRoulette.ServerApp`: default host/runtime and tray.
   - `ReelRoulette.Core.Tests`, `ReelRoulette.ServerApp.Tests`, and `ReelRoulette.Core.SystemChecks`.
 - `src/clients/`:
   - `web/ReelRoulette.WebUI`: the only client.

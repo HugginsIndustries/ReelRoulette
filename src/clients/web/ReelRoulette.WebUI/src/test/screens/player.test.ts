@@ -10,7 +10,6 @@ import {
   click,
   API_BASE_URL,
   CLEAR_EDGE_X,
-  COMPATIBLE_VERSION,
   FakeServer,
   IPHONE_USER_AGENT,
   buttonIn,
@@ -59,6 +58,7 @@ import {
   stubReadOnlyVolume,
   tapPage,
   useStylesheet,
+  VERSION_ANSWER,
   FakeWebAudio,
   type FakeGain,
   type MountedPage,
@@ -384,7 +384,6 @@ describe("random pick", () => {
       includeVideos: true,
       includePhotos: true
     });
-    expect(pick.presetId).toBeUndefined();
     expect(pick.filterState.favoritesMode).toBe("off");
     expect(video().src).toBe(VIDEO_URL);
     expect(video().style.display).toBe("block");
@@ -3652,7 +3651,6 @@ describe("the player's indicator", () => {
     store.loading.hold("pick");
     await vi.advanceTimersByTimeAsync(500);
     store.libraryState.value = "missing";
-    store.compatibilityBlocked.value = true;
     store.reconnecting.value = true;
     await flush();
 
@@ -3671,9 +3669,6 @@ describe("the player's indicator", () => {
     store.reconnecting.value = false;
     await flush();
     note();
-    store.compatibilityBlocked.value = false;
-    await flush();
-    note();
     store.libraryState.value = "ready";
     await flush();
     note();
@@ -3683,7 +3678,6 @@ describe("the player's indicator", () => {
 
     expect(seen).toEqual([
       ["reconnecting", "Reconnecting…", false, true, false],
-      ["incompatible", "Server not compatible", true, false, false],
       ["nolibrary", "Running without a library", true, false, false],
       ["loading", "Loading…", false, true, false],
       ["refresh", "Library refresh: Scanning durations", false, true, true]
@@ -3693,7 +3687,6 @@ describe("the player's indicator", () => {
     store.refreshProgress.value = null;
     for (const [set, clear, id] of [
       [() => (store.reconnecting.value = true), () => (store.reconnecting.value = false), "reconnecting"],
-      [() => (store.compatibilityBlocked.value = true), () => (store.compatibilityBlocked.value = false), "incompatible"],
       [() => (store.libraryState.value = "damaged"), () => (store.libraryState.value = "ready"), "nolibrary"]
     ] as const) {
       set();
@@ -3770,7 +3763,7 @@ describe("the player's indicator", () => {
     // Its clip box reaches past the line box, so a descender isn't cut off, and the pill's height stays as it was.
     expect([text.getPropertyValue("padding-block"), text.getPropertyValue("margin-block")]).toEqual(["0.15em", "-0.15em"]);
 
-    store.compatibilityBlocked.value = true;
+    store.libraryState.value = "missing";
     await flush();
     expect(currentStyle(indicatorIcon()).color).toBe(currentStyle(document.documentElement).getPropertyValue("--huggins-orange").trim());
   });
@@ -4246,7 +4239,7 @@ describe("without a library", () => {
   it("Play, a click on the media area, and Next show the notice and send nothing, while the indicator says so", async () => {
     const server = serverPicking(VIDEO_ITEM);
     server.on("GET", "/api/version", () =>
-      json({ ...COMPATIBLE_VERSION, libraryState: "missing", libraryMessage: "The library file is missing." })
+      json({ ...VERSION_ANSWER, libraryState: "missing", libraryMessage: "The library file is missing." })
     );
     const page = await mount(server);
     await waitFor(() => expect(indicatorState()).toBe("nolibrary"));
@@ -4618,7 +4611,7 @@ describe("the player's menu", () => {
 
   it("Show in File Manager shows while the server lists it, and opens the server's file manager at the playing item", async () => {
     const server = menuServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...COMPATIBLE_VERSION.capabilities, "api.showInFileManager"] }));
+    server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));
     server.on("POST", "/api/show-in-file-manager/item-video", () => status(204));
     mountPage({ server });
     await pageReady(server);
@@ -4664,15 +4657,18 @@ describe("the player's menu", () => {
     expect(contextMenuShown()).toBeNull();
   });
 
-  it("opens with Clear playback stats… enabled when the item's read fails, and logs it", async () => {
+  it.each([
+    [503, "The library is busy."],
+    [404, FILE_NOT_IN_LIBRARY]
+  ])("opens with Clear playback stats… enabled when the item's read answers %i, and logs it", async (answered, reason) => {
     const server = menuServer();
-    server.on("POST", "/api/library/item", () => json({ error: "The library is busy." }, 503));
+    server.on("POST", "/api/library/item", () => json({ error: reason }, answered));
     await mountAndPlay(server);
 
     const menu = await openMenu();
     expect(menuLabels(menu)).toEqual(PLAYING_ITEM_ACTIONS);
     expect(menuItemIn(menu, "Clear playback stats…").disabled).toBe(false);
-    await waitFor(() => expect(server.logLines()).toContain("library=item-read-failed status=503"));
+    await waitFor(() => expect(server.logLines()).toContain(`library=item-read-failed status=${answered}`));
     expect(openNotices()).toEqual([]);
   });
 

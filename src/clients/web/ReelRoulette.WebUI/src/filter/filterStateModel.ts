@@ -84,8 +84,8 @@ export function isDefaultFilter(filter: FilterState): boolean {
   return filterStatesEqualForPresetMatch(filter, createDefaultFilterState());
 }
 
-/** The filter a preset selects in the preset dropdown, as the filter state it was saved with. */
-export function filterStateForHeaderPresetSelection(preset: { filterState?: ApiFilterState | null }): FilterState {
+/** A preset's filter, as the preset dropdown applies it. */
+export function presetFilter(preset: { filterState?: ApiFilterState | null }): FilterState {
   return withoutAndLocalModes(filterStateFromApiObject(preset.filterState));
 }
 
@@ -122,7 +122,7 @@ export function isPresetOwnFilter(
   view: FilterView = asItIs
 ): boolean {
   const preset = id === null ? undefined : findPresetById(presets, id);
-  return !!preset && sameFilterSeen(filterStateForHeaderPresetSelection(preset), filter, view);
+  return !!preset && sameFilterSeen(presetFilter(preset), filter, view);
 }
 
 /** How `current` compares with the presets and the active profile's default filter, as `view` sees them. */
@@ -216,20 +216,6 @@ export interface HeaderPresetList {
   selectedValue: string;
 }
 
-function presetRowsFromHeaderPresets(
-  presets: readonly { id: string; name?: string; filterState?: ApiFilterState | null }[]
-): { id: string; name: string; filterState: FilterState }[] {
-  const rows: { id: string; name: string; filterState: FilterState }[] = [];
-  for (const preset of presets) {
-    const name = presetDisplayName(preset);
-    if (!name) {
-      continue;
-    }
-    rows.push({ id: preset.id, name, filterState: withoutAndLocalModes(filterStateFromApiObject(preset.filterState)) });
-  }
-  return rows;
-}
-
 /**
  * The preset dropdown for `filter`, Default naming the active profile's default filter, `defaultFilter`, the filters
  * compared as `view` sees them.
@@ -241,7 +227,7 @@ export function headerPresetListForFilter(
   defaultFilter: FilterState,
   view: FilterView = asItIs
 ): HeaderPresetList {
-  const anchor = resolvePresetAnchor(filter, presetRowsFromHeaderPresets(presets), previousBase, defaultFilter, view);
+  const anchor = resolvePresetAnchor(filter, presetRows(presets), previousBase, defaultFilter, view);
   const options = buildHeaderPresetOptions(anchor, presets);
   return {
     filter: cloneFilterState(filter),
@@ -270,7 +256,7 @@ export function headerPresetListAfterPick(
   if (pick === "named") {
     const preset = presets.find((candidate) => candidate.id === pickedValue);
     if (preset) {
-      return headerPresetListForFilter(filterStateForHeaderPresetSelection(preset), presets, preset.id, defaultFilter, view);
+      return headerPresetListForFilter(presetFilter(preset), presets, preset.id, defaultFilter, view);
     }
   }
   return headerPresetListForFilter(filter, presets, previousBase, defaultFilter, view);
@@ -613,6 +599,11 @@ export function filterDialogHasUnsavedChanges(working: FilterState, applied: Fil
 /** A filter preset in the Filter tab, with its filter. */
 export interface PresetRow extends PresetBase {
   filterState: FilterState;
+}
+
+/** The server's filter presets as rows. */
+export function presetRows(presets: readonly { id: string; name: string; filterState?: ApiFilterState | null }[]): PresetRow[] {
+  return presets.map((preset) => ({ id: preset.id, name: presetDisplayName(preset), filterState: presetFilter(preset) }));
 }
 
 /** What filter presets hold, their filters, compared as `view` sees them. */

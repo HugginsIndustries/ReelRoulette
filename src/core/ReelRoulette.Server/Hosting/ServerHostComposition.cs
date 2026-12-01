@@ -45,6 +45,7 @@ public static class ServerHostComposition
     {
         services.AddSingleton(sp => OpenLibraryCatalog(
             ServerDataPaths.DataDirectory(),
+            sp.GetRequiredService<CoreSettingsService>(),
             sp.GetRequiredService<ILogger<LibraryCatalogHost>>()));
         services.AddSingleton<ServerStateService>();
         services.AddSingleton<LibraryPresetService>();
@@ -70,7 +71,7 @@ public static class ServerHostComposition
     /// Opens the catalog as the server starts: logs the outcome and, with a library, attaches the catalog
     /// backup, which takes a startup backup and backs up after each catalog write.
     /// </summary>
-    internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, ILogger logger)
+    internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, CoreSettingsService coreSettings, ILogger logger)
     {
         LibraryCatalogTransferService.DiscardStaleFiles(appDataRoot);
         var host = LibraryCatalogHost.Open(appDataRoot);
@@ -98,7 +99,7 @@ public static class ServerHostComposition
             new ServerLogService(appDataRoot, logger).Append("info", host.MigrationMessage);
         }
 
-        LibraryCatalogBackup.Attach(host.Session, appDataRoot, logger);
+        LibraryCatalogBackup.Attach(host.Session, appDataRoot, coreSettings, logger);
         return host;
     }
 
@@ -199,7 +200,6 @@ public static class ServerHostComposition
 
         app.MapGet("/api/version", GetVersion);
 
-        app.MapGet("/api/capabilities", GetCapabilities);
 
         app.MapGet("/control/status", GetControlStatus);
 
@@ -392,8 +392,7 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// The server's status for admin and the recovery page: its clients, its API events, its library state, and when it
-    /// started.
+    /// The server's status for admin: its clients, its API events, its library state, and when it started.
     /// </summary>
     internal static IResult GetControlStatus(
         ServerRuntimeOptions runtime,
@@ -492,15 +491,7 @@ public static class ServerHostComposition
                 statusCode: StatusCodes.Status404NotFound);
         }
 
-        state.PublishExternal("playbackRecorded", new PlaybackRecordedPayload
-        {
-            ItemId = recorded.ItemId,
-            ClientId = body.ClientId,
-            SessionId = body.SessionId,
-            PlayCount = recorded.PlayCount,
-            LastPlayedUtc = recorded.LastPlayedUtc,
-            PreviousLastPlayedUtc = recorded.PreviousLastPlayedUtc
-        });
+        PublishPlaybackRecorded(state, recorded, body.ClientId, body.SessionId);
         return Results.Ok(playResponse);
     }
 
@@ -734,34 +725,17 @@ public static class ServerHostComposition
         CoreSettingsService settings)
     {
         var version = state.GetVersion();
-        AddCallerCapabilities(context, version.Capabilities);
+        // Only a caller the show-in-file-manager route would accept: a direct request from the server machine, while the
+        // server has a desktop to open a file manager in.
+        if (LocalRequest.IsLocal(context) && context.RequestServices.GetService<IFileManagerLauncher>()?.IsAvailable == true)
+        {
+            version.Capabilities.Add(ShowInFileManagerCapability);
+        }
+
         version.LibraryState = catalog.StateName;
         version.LibraryMessage = catalog.UnavailableMessage;
         version.SettingsMessage = settings.UnreadableMessage;
         return Results.Ok(version);
-    }
-
-    /// <summary>The same capabilities as <see cref="GetVersion"/>, including the ones that depend on the caller.</summary>
-    internal static IResult GetCapabilities(HttpContext context, ServerStateService state)
-    {
-        var capabilities = state.GetVersion().Capabilities;
-        AddCallerCapabilities(context, capabilities);
-        return Results.Ok(new
-        {
-            capabilities
-        });
-    }
-
-    /// <summary>
-    /// Lists the file manager capability only for a caller the show-in-file-manager route would accept: a direct
-    /// request from the server machine, while the server has a desktop to open a file manager in.
-    /// </summary>
-    private static void AddCallerCapabilities(HttpContext context, List<string> capabilities)
-    {
-        if (LocalRequest.IsLocal(context) && context.RequestServices.GetService<IFileManagerLauncher>()?.IsAvailable == true)
-        {
-            capabilities.Add(ShowInFileManagerCapability);
-        }
     }
 
     /// <summary>Reads one item by its catalog id, and refuses with 404 an id the catalog doesn't hold.</summary>
@@ -830,24 +804,21 @@ public static class ServerHostComposition
         return Results.NoContent();
     }
 
-    internal static IResult SetFavorite(FavoriteRequest request, ServerStateService state, LibraryOperationsService operations)
+    internal static IResult SetFavorite(FavoriteRequest request, ServerStateService state, LibraryOperationsService operations) =>
+        SetItemFlag(request.ItemId, itemId => operations.SetFavorite(itemId, request.IsFavorite), state, request.ClientId);
+
+    internal static IResult SetBlacklist(BlacklistRequest request, ServerStateService state, LibraryOperationsService operations) =>
+        SetItemFlag(request.ItemId, itemId => operations.SetBlacklist(itemId, request.IsBlacklisted), state, request.ClientId);
+
+    /// <summary>Runs <paramref name="set"/> for the item, refusing a blank id first, and publishes its change.</summary>
+    private static IResult SetItemFlag(string itemId, Func<string, CatalogItemFlagChange?> set, ServerStateService state, string? clientId)
     {
-        if (string.IsNullOrWhiteSpace(request.ItemId))
+        if (string.IsNullOrWhiteSpace(itemId))
         {
             return Results.BadRequest(new { error = "itemId is required" });
         }
 
-        return PublishItemState(state, operations.SetFavorite(request.ItemId, request.IsFavorite), request.ClientId);
-    }
-
-    internal static IResult SetBlacklist(BlacklistRequest request, ServerStateService state, LibraryOperationsService operations)
-    {
-        if (string.IsNullOrWhiteSpace(request.ItemId))
-        {
-            return Results.BadRequest(new { error = "itemId is required" });
-        }
-
-        return PublishItemState(state, operations.SetBlacklist(request.ItemId, request.IsBlacklisted), request.ClientId);
+        return PublishItemState(state, set(itemId), clientId);
     }
 
     /// <summary>
@@ -1327,18 +1298,11 @@ public static class ServerHostComposition
     internal static IResult SelectRandom(
         RandomRequest request,
         ServerStateService state,
-        LibraryPresetService presets,
         LibraryPlaybackService playback,
         LibraryProfileService profiles)
     {
         var profile = profiles.ResolveView(request.ProfileId);
-        if (!playback.TrySelectRandom(
-            request,
-            presets.GetPresets(LibraryPresetKind.Filter),
-            out var response,
-            out var statusCode,
-            out var error,
-            profile))
+        if (!playback.TrySelectRandom(request, out var response, out var statusCode, out var error, profile))
         {
             return Results.Json(new { error }, statusCode: statusCode);
         }
@@ -1375,11 +1339,10 @@ public static class ServerHostComposition
         state.PublishExternal(RandomCycleChangedPayload.EventType, new RandomCycleChangedPayload { ProfileId = profile.ProfileId });
 
     /// <summary>The Shuffle cycle numbers a pick with the same request, in the sources of its profile, would start from.</summary>
-    internal static IResult GetRandomCycle(RandomRequest request, LibraryPresetService presets, LibraryPlaybackService playback, LibraryProfileService profiles)
+    internal static IResult GetRandomCycle(RandomRequest request, LibraryPlaybackService playback, LibraryProfileService profiles)
     {
         return playback.TryGetRandomCycle(
             request,
-            presets.GetPresets(LibraryPresetKind.Filter),
             out var response,
             out var statusCode,
             out var error,
@@ -1492,15 +1455,7 @@ public static class ServerHostComposition
             return Results.NotFound(new { error = ItemNotInLibrary });
         }
 
-        var envelope = state.PublishExternal("playbackRecorded", new PlaybackRecordedPayload
-        {
-            ItemId = recorded.ItemId,
-            ClientId = request.ClientId,
-            SessionId = request.SessionId,
-            PlayCount = recorded.PlayCount,
-            LastPlayedUtc = recorded.LastPlayedUtc,
-            PreviousLastPlayedUtc = recorded.PreviousLastPlayedUtc
-        });
+        var envelope = PublishPlaybackRecorded(state, recorded, request.ClientId, request.SessionId);
         return Results.Ok(new RecordPlaybackResponse
         {
             ItemId = recorded.ItemId,
@@ -1509,6 +1464,18 @@ public static class ServerHostComposition
             LastPlayedUtc = recorded.LastPlayedUtc
         });
     }
+
+    /// <summary>Publishes a recorded play to every client, naming the client and session that played it.</summary>
+    private static ServerEventEnvelope PublishPlaybackRecorded(ServerStateService state, RecordPlaybackResult recorded, string? clientId, string? sessionId) =>
+        state.PublishExternal("playbackRecorded", new PlaybackRecordedPayload
+        {
+            ItemId = recorded.ItemId,
+            ClientId = clientId,
+            SessionId = sessionId,
+            PlayCount = recorded.PlayCount,
+            LastPlayedUtc = recorded.LastPlayedUtc,
+            PreviousLastPlayedUtc = recorded.PreviousLastPlayedUtc
+        });
 
     /// <summary>
     /// Saves a category, publishing <c>profilesChanged</c> too when a new one shows only in some profiles. Its only
@@ -1567,6 +1534,7 @@ public static class ServerHostComposition
         }
 
         var oldName = request.OldName.Trim();
+        var newName = request.NewName.Trim();
         List<string> changedItemIds = [];
         // Each profile's filters take the new name, as presets do, within the one profilesChanged.
         var renamed = profiles.WriteTrackingVisibility(
@@ -1577,7 +1545,7 @@ public static class ServerHostComposition
                     return false;
                 }
 
-                profiles.ReviseFilters("tag rename", root => FilterTagRevision.RenameTag(root, request.OldName, request.NewName));
+                profiles.ReviseFilters("tag rename", root => FilterTagRevision.RenameTag(root, oldName, newName));
                 return true;
             },
             clientId: null);
@@ -1586,8 +1554,7 @@ public static class ServerHostComposition
             return TagChangeRefused($"There's no tag named \"{oldName}\".");
         }
 
-        _ = presets.RenameTag(request.OldName, request.NewName);
-        var newName = request.NewName.Trim();
+        _ = presets.RenameTag(oldName, newName);
         if (changedItemIds.Count > 0 && !string.Equals(oldName, newName, StringComparison.Ordinal))
         {
             // Every item, past the event cap too, since other devices retarget their filters from this event.
@@ -1632,7 +1599,7 @@ public static class ServerHostComposition
                     return false;
                 }
 
-                profiles.ReviseFilters("tag delete", root => FilterTagRevision.RemoveTag(root, request.Name));
+                profiles.ReviseFilters("tag delete", root => FilterTagRevision.RemoveTag(root, name));
                 return true;
             },
             clientId: null);
@@ -1641,7 +1608,7 @@ public static class ServerHostComposition
             return TagChangeRefused($"There's no tag named \"{name}\".");
         }
 
-        _ = presets.RemoveTag(request.Name);
+        _ = presets.RemoveTag(name);
         if (changedItemIds.Count > 0)
         {
             // Every item, past the event cap too, since other devices retarget their filters from this event.
@@ -1948,15 +1915,7 @@ public static class ServerHostComposition
             return Results.Json(new { error = "The pairing token is wrong." }, statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        var sessionId = sessions.CreateSession(
-            DateTimeOffset.UtcNow,
-            TimeSpan.FromHours(options.PairingSessionDurationHours));
-
-        context.Response.Cookies.Append(
-            options.PairingCookieName,
-            sessionId,
-            PairingCookiePolicy.BuildCookieOptions(options, context.Request.IsHttps));
-
+        IssueSession(context, options, sessions, ServerSessionStore.ApiScope, options.PairingCookieName);
         return Results.Ok(new { paired = true, message = "Paired successfully" });
     }
 
@@ -1980,19 +1939,20 @@ public static class ServerHostComposition
             return Results.Json(new { error = "The control token is wrong." }, statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        IssueControlSession(context, options, sessions);
+        IssueSession(context, options, sessions, ServerSessionStore.ControlScope, options.ControlAdminCookieName);
         return Results.Ok(new { paired = true, message = "Control paired successfully" });
     }
 
-    private static void IssueControlSession(HttpContext context, ServerRuntimeOptions options, ServerSessionStore sessions)
+    /// <summary>Starts a session in <paramref name="scope"/> and gives it to the client in the cookie.</summary>
+    private static void IssueSession(HttpContext context, ServerRuntimeOptions options, ServerSessionStore sessions, string scope, string cookieName)
     {
         var sessionId = sessions.CreateSession(
-            ServerSessionStore.ControlScope,
+            scope,
             DateTimeOffset.UtcNow,
             TimeSpan.FromHours(options.PairingSessionDurationHours));
 
         context.Response.Cookies.Append(
-            options.ControlAdminCookieName,
+            cookieName,
             sessionId,
             PairingCookiePolicy.BuildCookieOptions(options, context.Request.IsHttps));
     }
@@ -2055,7 +2015,7 @@ public static class ServerHostComposition
                 // A non-local caller gets a fresh session so the rest of its save still goes through.
                 if (!LocalRequest.IsLocal(context))
                 {
-                    IssueControlSession(context, options, sessions);
+                    IssueSession(context, options, sessions, ServerSessionStore.ControlScope, options.ControlAdminCookieName);
                 }
             }
 

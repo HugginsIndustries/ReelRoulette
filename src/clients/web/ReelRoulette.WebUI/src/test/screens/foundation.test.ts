@@ -7,7 +7,6 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { takesText } from "../../ui/menuOpener";
 import { refreshStatus } from "../refreshStatus";
 import {
-  COMPATIBLE_VERSION,
   FakeServer,
   IPHONE_USER_AGENT,
   json,
@@ -23,7 +22,8 @@ import {
   status,
   stylesheetText,
   unauthorizedLogLine,
-  useStylesheet
+  useStylesheet,
+  VERSION_ANSWER
 } from "./pageHarness";
 
 const FAVORITES_PRESET = {
@@ -157,7 +157,7 @@ describe("startup and connection", () => {
       if (!reachable) {
         throw new TypeError("Load failed");
       }
-      return json(COMPATIBLE_VERSION);
+      return json(VERSION_ANSWER);
     });
     page.stream().open();
     await settle();
@@ -193,7 +193,7 @@ describe("startup and connection", () => {
       if (!reachable) {
         throw new TypeError("Failed to fetch");
       }
-      return json(COMPATIBLE_VERSION);
+      return json(VERSION_ANSWER);
     });
     const page = mountPage({ server });
     await waitFor(() => expect(indicatorState()).toBe("reconnecting"));
@@ -204,7 +204,7 @@ describe("startup and connection", () => {
     await waitFor(() => expect(indicatorState()).toBeNull());
     await waitFor(() => expect(server.requests("GET", "/api/presets")).toHaveLength(1));
     // The check that finds it ready runs after the stream opens, and ends Reconnecting….
-    expect(server.logLines()).toContain(statusLogLine("Ready (API 2)", null, 0));
+    expect(server.logLines()).toContain(statusLogLine("Server ready", null, 0));
     await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Reconnected.", null, 0)));
   });
 
@@ -212,7 +212,7 @@ describe("startup and connection", () => {
     const server = new FakeServer();
     let library = "damaged";
     server.on("GET", "/api/version", () =>
-      json({ ...COMPATIBLE_VERSION, libraryState: library, libraryMessage: library === "ready" ? null : "The library is damaged." })
+      json({ ...VERSION_ANSWER, libraryState: library, libraryMessage: library === "ready" ? null : "The library is damaged." })
     );
     const page = mountPage({ server });
     await waitFor(() => expect(indicatorState()).toBe("nolibrary"));
@@ -237,7 +237,7 @@ describe("startup and connection", () => {
       "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable.";
     const server = new FakeServer();
     let settingsMessage: string | null = message;
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, settingsMessage }));
+    server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, settingsMessage }));
     const page = mountPage({ server });
     await waitFor(() => expect(toastTexts()).toEqual(["Running with default settings"]));
     const toast = document.querySelector<HTMLElement>("#toasts .toast")!;
@@ -275,15 +275,6 @@ describe("startup and connection", () => {
     await settle();
     fireEvent.click(document.getElementById("notify-btn")!);
     await waitFor(() => expect(document.querySelector<HTMLElement>('#notify-list [data-part="now"]')!.hidden).toBe(true));
-  });
-
-  it("says Server not compatible while the server fails the compatibility check", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, apiVersion: "99", supportedApiVersions: ["99"], minimumCompatibleApiVersion: "99" }));
-    mountPage({ server });
-    await waitFor(() => expect(indicatorState()).toBe("incompatible"));
-    expect(indicatorTitle()).toBe("Server not compatible");
-    expect(document.querySelector("#player-indicator")!.classList.contains("is-warning")).toBe(true);
   });
 
   it("reconnects the event stream when the page becomes visible, gains focus, is shown, or comes online", async () => {
@@ -441,7 +432,7 @@ describe("message relay", () => {
     const page = mountPage();
     await vi.advanceTimersByTimeAsync(0);
     expect(page.server.logLines()).toEqual(
-      expect.arrayContaining(["status=Ready hasCurrent=false attempt=0", "status=Ready (API 2) hasCurrent=false attempt=0"])
+      expect.arrayContaining(["status=Ready hasCurrent=false attempt=0", "status=Server ready hasCurrent=false attempt=0"])
     );
 
     const idle = { snapshot: refreshStatus() };
@@ -477,7 +468,6 @@ describe("preset dropdown", () => {
 
     await startRandomPick();
     const pick = server.requests("POST", "/api/random")[0]!.body;
-    expect(pick.presetId).toBe("preset-favorites");
     expect(pick.filterState.favoritesMode).toBe("only");
 
     await pickPreset("");
@@ -488,7 +478,6 @@ describe("preset dropdown", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await settle();
     const next = server.requests("POST", "/api/random")[1]!.body;
-    expect(next.presetId).toBeUndefined();
     expect(next.filterState.favoritesMode).toBe("off");
   });
 
@@ -578,7 +567,7 @@ describe("pairing", () => {
     await waitFor(() => expect(prompt.style.display).toBe("flex"));
     await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("GET /api/version")));
 
-    server.on("GET", "/api/version", () => json(COMPATIBLE_VERSION));
+    server.on("GET", "/api/version", () => json(VERSION_ANSWER));
     server.on("GET", "/api/presets", () => json([FAVORITES_PRESET]));
     fireEvent.input(screen.getByLabelText("Pairing token"), { target: { value: " token-1 " } });
     fireEvent.click(pairButton);
@@ -676,50 +665,6 @@ describe("pairing", () => {
     expect(server.logLines()).not.toContain("status=Unauthorized. Pair first. hasCurrent=false attempt=0");
     expect(screen.queryByText("Unauthorized. Pair first.")).toBeNull();
     expect(openNotices()).toEqual([]);
-  });
-});
-
-describe("server compatibility", () => {
-  it("blocks a server that lacks a required capability and stops the event stream", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () =>
-      json({ ...COMPATIBLE_VERSION, capabilities: COMPATIBLE_VERSION.capabilities.filter((c) => c !== "api.presets.byId") })
-    );
-    const page = mountPage({ server });
-
-    // The player's indicator and the Library tab show it, and the log keeps the full message.
-    await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Server compatibility check failed"]));
-    await waitFor(() =>
-      expect(page.server.logLines()).toContain("status=Server missing required capabilities: api.presets.byId. hasCurrent=false attempt=0")
-    );
-    expect(page.stream().closed).toBe(true);
-
-    fireEvent.input(screen.getByLabelText("Pairing token"), { target: { value: "token-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Pair", hidden: true }));
-    const notice = await screen.findByText("Pairing blocked by server compatibility check.");
-    expect(notice.closest("dialog.app-dialog")).not.toBeNull();
-    expect(server.requests("POST", "/api/pair")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "OK", hidden: true }));
-
-    await startRandomPick();
-    await screen.findByText("Cannot play: server compatibility check failed.");
-    expect(server.requests("POST", "/api/random")).toHaveLength(0);
-    expect(server.requests("POST", "/api/library/query")).toHaveLength(0);
-  });
-
-  it("names an unsupported API version and a minimum client version above this one", async () => {
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, apiVersion: "3" }));
-    mountPage({ server });
-    await waitFor(() => expect(server.logLines()).toContain("status=Unsupported server API version: 3. hasCurrent=false attempt=0"));
-
-    resetPage();
-    const newer = new FakeServer();
-    newer.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, minimumCompatibleApiVersion: "3" }));
-    mountPage({ server: newer });
-    await waitFor(() =>
-      expect(newer.logLines()).toContain("status=Server requires client API version 3 or newer. hasCurrent=false attempt=0")
-    );
   });
 });
 

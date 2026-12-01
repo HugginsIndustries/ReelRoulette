@@ -100,11 +100,11 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         var kids = _profiles.ResolveView(_kids);
         var request = new RandomRequest { FilterState = Filter("""{"selectedTags":["Paris"]}""") };
 
-        Assert.True(_playback.TrySelectRandom(request, [], out var picked, out var statusCode, out var error, kids), $"{statusCode} {error}");
+        Assert.True(_playback.TrySelectRandom(request, out var picked, out var statusCode, out var error, kids), $"{statusCode} {error}");
         Assert.Equal(4, picked!.Cycle.Eligible);
-        Assert.True(_playback.TryGetRandomCycle(request, [], out var cycle, out _, out _, kids));
+        Assert.True(_playback.TryGetRandomCycle(request, out var cycle, out _, out _, kids));
         Assert.Equal(4, cycle!.Eligible);
-        Assert.True(_playback.TryGetRandomCycle(request, [], out var everything, out _, out _));
+        Assert.True(_playback.TryGetRandomCycle(request, out var everything, out _, out _));
         Assert.Equal(1, everything!.Eligible);
     }
 

@@ -48,7 +48,7 @@ Core/server domain services own business rules and persisted state semantics.
   - A catalog that a newer version saved, including a replace file beside it, or one that cannot be opened or read at the moment, is left unchanged.
   - A file that is not a database, is corrupt, or has another schema, including a schema version before 2, is moved aside to `library.db.refused`.
   - An empty catalog is created only when there is no `library.db`, refused file, or catalog backup.
-  - In any of those other cases the server runs without a library: library routes answer 503 with the reason, `/api/version` and `/control/status` report it, the WebUI's admin section and the recovery page name it on their Library line, and neither backups nor refresh run.
+  - In any of those other cases the server runs without a library: library routes answer 503 with the reason, `/api/version` and `/control/status` report it, the WebUI's admin section names it on its Library line, and neither backups nor refresh run.
   - `LibraryCatalogSession.QueryList` is the browse query (enabled sources, search, the profile's sources, filter, sort, paging), with one index per sort mode and direction and both counts cached by catalog revision, search, profile's sources, and filter.
   - The ids-only query, random candidates, library stats' totals, and Auto Tag's scan take the profile too, as a `LibraryProfileView` of its sources and the tags and categories it hides, or none for everything.
   - `LibraryCatalogListSql.BuildWhere` reads a filter through `ProfileFilterProjection` (`ReelRoulette.Core/Filtering`), which leaves out its conditions on the tags the profile hides, the rule `shared/fixtures/profile-filter-projection.json` locks; random candidates carry only the tags the profile shows, and Auto Tag matches only those.
@@ -84,7 +84,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
   - the open catalog, or why there is none, the library state the control status reports, and reopening the catalog after an import or a restore.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
-  - catalog backups. Server startup attaches them when it opens a catalog with a library, which takes a startup backup and then backs up after catalog writes. Backups write `library.db.backup.*` checkpoints under the server backup settings, and an import's or a restore's backup of the library it replaces is written whatever the settings, its name ending `.before-import` or `.before-restore`, and kept apart from the count and the gap, the newest two of them staying. The backup list a restore picks from marks a backup daily by the same keep rule rotation uses. Rotation trims valid current-version backups beyond the count limit, and with daily retention on also keeps the newest current- or older-version backup of each date in its window, dated by the instant in its file name, and deletes the other current- and older-version backups; newer-version backups and other files in `backups/` stay. It takes a clock, which tests set. A refresh's checkpoint is taken after that refresh finishes, and a shorter backup gap applies on the next catalog save.
+  - catalog backups. Server startup attaches them when it opens a catalog with a library, which takes a startup backup and then backs up after catalog writes. Backups write `library.db.backup.*` checkpoints under the backup settings `CoreSettingsService` holds at each check, and an import's or a restore's backup of the library it replaces is written whatever the settings, its name ending `.before-import` or `.before-restore`, and kept apart from the count and the gap, the newest two of them staying. The backup list a restore picks from marks a backup daily by the same keep rule rotation uses. Rotation trims valid current-version backups beyond the count limit, and with daily retention on also keeps the newest current- or older-version backup of each date in its window, dated by the instant in its file name, and deletes the other current- and older-version backups; newer-version backups and other files in `backups/` stay. It takes a clock, which tests set. A refresh's checkpoint is taken after that refresh finishes, and a shorter backup gap applies on the next catalog save.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogTransferService.cs`
   - library import and restore (`POST /api/library/import/upload`, `POST /api/library/import`, `POST /api/library/import/cancel`) and the backup list (`GET /api/library/backups`): stages an upload beside the catalog, refuses one that isn't a library, and replaces the catalog while the server runs, with the source folder remap and a backup of the library it replaces, then has the host, presets, and backups follow the new catalog and publishes `resyncRequired`.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogGate.cs`
@@ -109,7 +109,7 @@ Core/server domain services own business rules and persisted state semantics.
   - every kind's presets, filter, settings, and randomization, held in memory, written to the catalog table, and read from it when they're first needed and after an import.
   - Names are unique and the order is kept within each kind. A settings or randomization preset takes any object, which only the WebUI reads, and Default is not stored.
   - Updating a preset gives its new values or filter to the profiles using it unchanged, in the session's same write (`UpdatePresetContent`).
-  - Each preset has an id of its own, which `PresetResponse.id` and the random request's `presetId` carry, and creating, updating, renaming, reordering, or deleting one through its route under `/api/presets/` writes only that preset and publishes `presetCatalogChanged`.
+  - Each preset has an id of its own, which `PresetResponse.id` carries, and creating, updating, renaming, reordering, or deleting one through its route under `/api/presets/` writes only that preset and publishes `presetCatalogChanged`.
   - a filter preset holding the default filter or another's by Core's `FilterStateComparison`, or a preset with another of its kind's name, is refused, and a write that throws or changes no catalog row is not saved, changes nothing, answers 500, and gets a `last.log` warning.
   - Tag rename and delete update the filter presets that hold the tag, through `FilterTagRevision`, which profiles' filters share, and are never refused for the filters they leave, and a failed preset write of theirs gets a `last.log` warning.
   - A preset update in a profile keeps the stored conditions on what the profile hides, through `ProfilePresetUpdate`, and the refusals above apply to the filter as it would be stored.
@@ -127,7 +127,8 @@ Core/server domain services own business rules and persisted state semantics.
   - A tag rename or delete rewrites each profile's default and current filters as presets are rewritten (`ReviseFilters`), and only a default filter's change is published.
   - It reads what each profile keeps for its devices, its settings, randomization options, and current filter, with whether each kind's values are still exactly their preset's, or Default's. It changes only the values a save names, or replaces every one and remembers the preset they came from, and stores a current filter saved as its preset's own as that preset has it now, publishing nothing.
 - `src/core/ReelRoulette.Server/Services/FilterTagRevision.cs`
-  - a tag rename's or delete's rewrite of a stored filter's included and excluded tags, ignoring case, which presets and profiles' filters take alike.
+  - a tag rename's or delete's rewrite of a stored filter's included and excluded tags, which presets and profiles' filters take alike, locked with the WebUI's `retargetTagFilter` to `shared/fixtures/filter-tag-retarget.json`.
+  - Names compare trimmed and folded, as in the catalog, and each list a rename changes keeps one entry for the new name.
 - `src/core/ReelRoulette.Server/Services/CoreSettingsService.cs`
   - core-owned runtime settings persistence/flow where applicable.
 
@@ -155,7 +156,7 @@ Boundary:
   - `POST /api/profiles/visibility`, and the `onlyProfileId` of the tag, category, and preset creates, whose handlers, like the tag rename and delete and the preset delete handlers, write through `LibraryProfileService.WriteTrackingVisibility`.
   - `randomCycleChanged`, published after each random pick and each reset, with the profile whose cycle changed.
   - the item events' `sourceId`, read with each item's values before the change.
-  - `POST /api/show-in-file-manager/{itemId}`, accepted only from localhost, as `LocalRequest` decides, and the `api.showInFileManager` capability, which `/api/version` and `/api/capabilities` list only for a caller that route would accept.
+  - `POST /api/show-in-file-manager/{itemId}`, accepted only from localhost, as `LocalRequest` decides, and the `api.showInFileManager` capability, which `/api/version` lists only for a caller that route would accept.
 - `src/core/ReelRoulette.Server/Hosting/IFileManagerLauncher.cs`
   - the hook ServerApp registers to open the server machine's file manager, whether it has a desktop to open one in, and how a try went; without one registered, Show in File Manager is unavailable.
 - `src/core/ReelRoulette.Server/SupportedMediaExtensions.cs`
@@ -183,18 +184,16 @@ Boundary:
 
 ---
 
-## ServerApp Runtime and Recovery Page
+## ServerApp Runtime
 
-`ReelRoulette.ServerApp` is the default runtime host, with the tray and the recovery page.
+`ReelRoulette.ServerApp` is the default runtime host, with the tray.
 
 - `src/core/ReelRoulette.ServerApp/Program.cs`
-  - single-process host for API + SSE + media + WebUI static assets + `/recovery`.
+  - single-process host for API + SSE + media + WebUI static assets.
 - `src/core/ReelRoulette.ServerApp/WebUiMdnsService.cs`
   - advertises the server's `.local` name over mDNS, as the web access settings say.
 - `src/core/ReelRoulette.ServerApp/Hosting/WebUiStaticServing.cs`
-  - where the WebUI's files are served from, the answer for a path no route or file takes (404 under `/api` and `/control`, `index.html`, or a redirect to `/recovery` when it is missing), and the startup warning in `last.log` when the WebUI's folder or `index.html` is missing.
-- `src/core/ReelRoulette.ServerApp/Hosting/RecoveryPage.cs` and `RecoveryPage.html`
-  - the built-in recovery page for when the WebUI's files are missing or broken: restart, stop, updates, and the newest `last.log` lines, with the WebUI's `styles.css`, without its icon font, and `logo-icon.svg` built in at build time, so it loads none of the WebUI's files; its control requests ask for the control token from another machine.
+  - where the WebUI's files are served from, the answer for a path no route or file takes (404 under `/api` and `/control`, `index.html`, or 404 when it is missing), and the startup warning in `last.log` when the WebUI's folder or `index.html` is missing.
 - `src/core/ReelRoulette.ServerApp/Hosting/UpdateService.cs`
   - Velopack self-update for packaged ServerApp: check-only background poll, confirmed check/download/apply under `/control/update/*`, stable vs dev channel via `devChannelEnabled`.
 - `src/core/ReelRoulette.ServerApp/Hosting/IHostUi.cs`
@@ -213,12 +212,14 @@ Boundary:
   - the AppImage's application menu entry and icons, registered as the server starts.
 - `src/core/ReelRoulette.ServerApp/Hosting/HeadlessStartupLaunchService.cs`
   - non-Windows startup-launch no-op/unsupported path for host portability.
+- `src/core/ReelRoulette.ServerApp/Hosting/LinuxDesktop.cs`
+  - whether a Linux server has a desktop, a set `DISPLAY` or `WAYLAND_DISPLAY`, for the tray and Show in File Manager.
 - `src/core/ReelRoulette.ServerApp/Hosting/DesktopFileManagerLauncher.cs`
-  - Show in File Manager's launcher: Explorer with `/select,"<path>"` on Windows; on Linux the `org.freedesktop.FileManager1` `ShowItems` D-Bus call over a session bus connection of its own, with the file's URI escaped segment by segment, falling back to `xdg-open` on its folder; nothing through a shell. A desktop is Windows, or on Linux a set `DISPLAY` or `WAYLAND_DISPLAY`.
+  - Show in File Manager's launcher: Explorer with `/select,"<path>"` on Windows; on Linux the `org.freedesktop.FileManager1` `ShowItems` D-Bus call over a session bus connection of its own, with the file's URI escaped segment by segment, falling back to `xdg-open` on its folder; nothing through a shell. A desktop is Windows, or on Linux what `LinuxDesktop` finds.
 - `src/core/ReelRoulette.Server/Services/ConnectedClientTracker.cs`
   - connected client/session/SSE diagnostics backing admin's Connected clients.
 - `src/core/ReelRoulette.Server/Services/ServerLogService.cs`
-  - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer and the recovery page.
+  - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer.
 
 Includes:
 
@@ -323,8 +324,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the Random line, always shown in the Filters line's style, which names the random pick options and opens the Randomization tab, each ending with a chevron.
     - the controls, in the other tabs' field and button styles and the lines' height, in order the preset dropdown, with its "Preset:" label in its padding, measured to make room for it, and search, which share a row from a panel about 546 px wide and stack narrower, then sort, its modes and names from the browse model, with its direction.
       - the preset and search in one row and sort in the next on a phone on its side.
-      - with the preset dropdown disabled while it shows a message in place of the presets, and search and sort while the server fails the compatibility check or runs without a library.
-    - a body that is either the grid's host, an element with no children that the grid controller fills and that stays while tiles show, or a loading, error, or empty message, or the compatibility or no-library message.
+      - with the preset dropdown disabled while it shows a message in place of the presets, and search and sort while the server runs without a library.
+    - a body that is either the grid's host, an element with no children that the grid controller fills and that stays while tiles show, or a loading, error, or empty message, or the no-library message.
   - A click on a tile plays it, or selects it on its check icon, with Shift, Ctrl, or Cmd held, or while selecting, and the body is the tiles' menu surface, so a right-click or a long press on a tile opens its menu.
   - While selecting, the selection bar below the body:
     - Select all, disabled with its reason while everything that matches is selected, Clear selection, "{n} / {matching} selected", and Selection actions, whose menu, the app's menu list with the bulk actions that apply to the selected items in three groups, each with its icon, Delete files… in red, closes on a press outside it, Escape, or a pick.
@@ -383,7 +384,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Notifications' Show popups and Popup settings, a `details` group closed at first, whose Other devices kind names favorite, blacklist, rating, and preset changes, its controls each disabled with their fieldset while Show popups is off, a Position or Show for change showing the sample popup, and a request from the bell's list opening it and scrolling to Show popups.
     - Panel's Auto-Pause, radio buttons named by their choice, with its line under it.
     - Keyboard shortcuts, a `details` section closed at first that opens from its heading, listing the shortcuts' table with each key as a `kbd`, which a request from H opens and scrolls to.
-    - Diagnostics, each value with a menu whose Copy copies it: the client and session ids, client type, and device name in full, the server's version with its API version, or "Unknown" before a version check answers, the server's address, the app's version with its API version, labeled ReelRoulette, and the event stream's state, last event number, or "None" before the first event, and resyncs since the page loaded, from the server connection.
+    - Diagnostics, each value with a menu whose Copy copies it: the client and session ids, client type, and device name in full, the server's version, or "Unknown" before a version check answers, the server's address, the app's version, labeled ReelRoulette, and the event stream's state, last event number, or "None" before the first event, and resyncs since the page loaded, from the server connection.
     - Developer's Don't record plays in this profile, a checkbox with its hint, kept by the store, and Show layout measurements, a checkbox with its hint, kept by the settings.
     - the line saying changes show on this page right away and Apply saves them in this profile.
   - Its number fields join the tab's fields, and show their values again when Discard changes, a loaded preset, or the profile's values change them.
@@ -427,8 +428,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a set or a half-star step on the playing item, a key's sent once the keys pause, and nothing while nothing plays or while the server asks for pairing.
 - `src/clients/web/ReelRoulette.WebUI/src/info/infoTab.ts`
   - the Info tab's service:
-    - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server holds back or asks for pairing, nor once the connection stops, as when the page closes, not even a load that was waiting.
-    - loads again on a new playing item, a new selected file, and the server's events, through `coalescedRefresh.ts` (a 250 ms gather, one load at a time, one more for requests during it).
+    - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server runs without a library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was waiting.
+    - loads again on a new playing item, a new selected file, and the server's events, through `coalescedRefresh.ts`.
     - keeps what it showed when a later load fails.
     - keeps the selected file, the one Show info in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
     - shows both files' tags the active profile shows, leaving out those it hides.
@@ -439,12 +440,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomizationTab.ts`
   - the Randomization tab's service:
     - the options the tab holds, which it changes through the store and its Apply saves, the chosen categories kept by id.
-    - the cycle card's view from the store's cycle numbers, nothing while the server asks for pairing, the server's message while it holds back, or why the last read failed until new numbers come.
+    - the cycle card's view from the store's cycle numbers, nothing while the server asks for pairing, the no-library message while it has none, or why the last read failed until new numbers come.
     - a read again for each burst of the profile's `randomCycleChanged` while the tab shows, and no numbers asked for before a profile switch or a newer read.
-    - `POST /api/random/cycle` with the pick's body, read once as the tab shows, after Reset now, and, while it shows, after Apply (`readCycle`), once pairing ends, on the server-ready and resync events, once the profile's values have been read, on a profile switch, and on a change to the profile's sources, and not before the page holds the profile's values, while the server holds back or asks for pairing, nor once the connection stops.
+    - `POST /api/random/cycle` with the pick's body, read once as the tab shows, after Reset now, and, while it shows, after Apply (`readCycle`), once pairing ends, on the server-ready and resync events, once the profile's values have been read, on a profile switch, and on a change to the profile's sources, and not before the page holds the profile's values, while the server runs without a library or asks for pairing, nor once the connection stops.
     - the shared tag catalog, loaded when none has loaded as the tab shows, and while it shows once pairing ends and on the server-ready and resync events, or why it couldn't load.
     - By category's problem.
-    - Reset now through `POST /api/random/reset`, with its popup, its notice when it fails, and why it is disabled while the server holds back or asks for pairing.
+    - Reset now through `POST /api/random/reset`, with its popup, its notice when it fails, and why it is disabled while the server runs without a library or asks for pairing.
     - whether the cycle card is open, kept in the per-device store, open until closed.
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomOptions.ts`
   - the random pick options, their defaults, and Remember plays for's choices.
@@ -452,10 +453,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the request's `options`, with the category ids only under By category.
   - the categories By category lists, those with tags the active profile shows, in the tag catalog's order, the chosen ones the list has, and By category's problem with none chosen.
   - the Library tab's Random line, its label, separator, and wording.
+- `src/clients/web/ReelRoulette.WebUI/src/state/coalescedRefresh.ts`
+  - gathers a burst of reload requests into one, 250 ms after the first unless told otherwise, one reload at a time and one more for requests during it. Nothing reloads once the connection stops, as when the app unmounts, not even a reload already waiting.
 - `src/clients/web/ReelRoulette.WebUI/src/stats/libraryBaseline.ts`
   - the library's baseline loudness, loudness normalization's Automatic target:
-    - loads `GET /api/library/stats` for its `baselineLoudnessLufs` once the server is ready and after each refresh, removal of items, source turned on or off, and resync, one load at a time and without a wait, and not while the server holds back or asks for pairing.
-    - a failed load keeps the baseline it has, relays `audio=baseline-load-failed error=<reason>`, and is tried again every 5 seconds, relaying nothing more, until one succeeds, the server holds back or asks for pairing, or the connection stops.
+    - loads `GET /api/library/stats` for its `baselineLoudnessLufs` once the server is ready and after each refresh, removal of items, source turned on or off, and resync, one load at a time and without a wait, and not while the server runs without a library or asks for pairing.
+    - a failed load keeps the baseline it has, relays `audio=baseline-load-failed error=<reason>`, and is tried again every 5 seconds, relaying nothing more, until one succeeds, the server runs without a library or asks for pairing, or the connection stops.
     - a 401 relays nothing and isn't tried again.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagCatalog.ts`
   - the tag catalog the Tags, Filter, Info, and Randomization tabs, the Library tab's Random line, and Add Profile and Edit Profile share, kept in the store's signal so what the active profile hides can place tags in their categories: the Tags and Filter tabs give it each catalog they load, `tagCatalogChanged` brings the new one, a resync drops it, and it loads `POST /api/tag-editor/model` with no items when asked, or while the active profile hides a category, whose tags only it places, and none has loaded, and afresh for the Filter tab, either load sharing one already on its way.
@@ -475,7 +478,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the whole-number and number field rules, with Advance after's 1 to 3600 seconds, Hide after's 1 to 30 seconds, loudness normalization's Manual target, -50 to -10 LUFS, and its boost limit, a whole number from 0 to 24 dB, each problem saying what the field takes, an emptied field included.
 - `src/clients/web/ReelRoulette.WebUI/src/settings/theme.ts`
   - the theme: the choices System, Dark, and Light, the theme a choice gives with the system's scheme, each theme's `theme-color` and installed iOS app status bar style, applying a theme as the root element's `theme-dark` or `theme-light` class and those two metas, and following a choice, and the system's scheme while it is System.
-  - `index.html`'s inline boot script applies the startup theme the same way while the page loads, which a test checks case by case, and the server's recovery page reads the same copy, which the test checks too.
+  - `index.html`'s inline boot script applies the startup theme the same way while the page loads, which a test checks case by case.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/TagCategory.tsx`
   - a tag category, in the Tags tab and the Filter tab's Tags section:
     - its header, whose name, or a tap on its own padding, expands and collapses it while its drag handle and controls keep their own actions, and which a menu, when given, opens on, its name included, and which shows, expanded or collapsed, a count of its tags in use while any are and the orange unsaved-changes dot, both in its toggle's accessible name while they show.
@@ -592,8 +595,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the profile list, what a profile added later would hide, whether the page holds the active profile's values and why they couldn't be read, the active profile's id, kept in the per-device store with its name, the active profile, read as the default one while the list lacks it, the sources it shows, what it hides, its tags placed by the tag catalog the store keeps, and its default filter, the built-in one until it has its own, which **Default** names.
     - the view the preset matches compare filters through, without the conditions on the tags and sources the active profile hides, so the "modified" marker ignores them, and the dropdown lists only the presets it shows, an applied one it hides showing as **Default\***.
     - Advance after, the autoplay mode, Loop stops autoplay, Play behavior, Don't record plays, whether plays count, the media sources as last loaded.
-    - compatibility block and its message, pairing prompt, the server's version and capabilities from the last version check it answered, whether the server can't be reached, whether it serves a different WebUI build from the one the page runs.
-    - the library state, its message, whether there is no library, and whether either holds the page back, a running refresh's progress, and the loading holds.
+    - pairing prompt, the server's version and capabilities from the last version check it answered, whether the server can't be reached, whether it serves a different WebUI build from the one the page runs.
+    - the library state, its message, whether there is no library, a running refresh's progress, and the loading holds.
   - the actions and events that cross screens, among them an item going into history at its end, or right after the playing item, keeping every entry either way.
   - messages' text, and texts that show nothing, relay to `last.log` as `status=` lines, a repeat at most once a second.
   - `keepFilter` sends `filterChosen` with the applied filter, its preset, and whether it is that preset's own, or null on **Default** with the default filter, once the user changed either, from a dropdown pick or the Filter tab's Apply. Nothing else keeps the filter.
@@ -624,26 +627,26 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/state/sourceList.ts`
   - the one load of `GET /api/sources` into the store, shared while it is under way, which the Filter tab, the Library tab, and Add Profile and Edit Profile load through, each saying its own way when it fails.
 - `src/clients/web/ReelRoulette.WebUI/src/state/lastingStates.ts`
-  - the lasting states in their precedence order (Reconnecting…, the update notice, Server not compatible, Running without a library, Running with default settings, Loading…, a library refresh), each with its icon, text, whether it warns, spins, or follows the player's controls, the second line the list's Now shows, whether a tap on it reloads the page, which only the update notice's does, and whether it shows only in the list, which only Running with default settings does.
+  - the lasting states in their precedence order (Reconnecting…, the update notice, Running without a library, Running with default settings, Loading…, a library refresh), each with its icon, text, whether it warns, spins, or follows the player's controls, the second line the list's Now shows, whether a tap on it reloads the page, which only the update notice's does, and whether it shows only in the list, which only Running with default settings does.
   - the update notice while the store's `differentBuild` is on and Reconnecting… doesn't show.
   - the player's indicator, the first active one that isn't list-only, or none while the server asks for pairing, relaying each state's text to `last.log` once when it starts showing.
-  - the no-library text for the Library tab.
-  - the server's message the Library, Info, and Randomization tabs show while it holds back.
-  - the notice Play, or a tile's play, shows while the server fails the compatibility check or runs without a library.
+  - the no-library text, with the server's message when there is one, for admin's tooltips.
+  - the same text, while the server runs without a library, for the Library, Info, and Randomization tabs.
+  - the notice Play, or a tile's play, shows while the server runs without a library.
 - `src/clients/web/ReelRoulette.WebUI/src/state/serverConnection.ts`
-  - version and capability check, at start, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, given up after 10 seconds, which:
-    - sets the server's version and capabilities from each check it answers, before the compatibility check, whether the server can't be reached, its library state, and its `settingsMessage`, popping up "Running with default settings" as a warning when a check first finds one.
-    - sends `serverReady` and loads the presets only when the server goes from not ready to ready, compatible with a library, where a check that finds no library or is answered with 401 makes it not ready.
+  - version check, at start, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, given up after 10 seconds, which:
+    - sets the server's version and capabilities from each check it answers, whether the server can't be reached, its library state, and its `settingsMessage`, popping up "Running with default settings" as a warning when a check first finds one.
+    - sends `serverReady` and loads the presets only when the server goes from not ready to ready, with a library, where a check that finds no library or is answered with 401 makes it not ready.
   - after each check the server answers, the build check, which fetches `/index.html` and, once the build it names differs from the page's own, says the server serves a different build, with one `last.log` line.
   - a running refresh's progress, cleared once it stops and on `resyncRequired`, and how a refresh ended as a popup, finished with its summary or failed as a warning.
-  - "Reconnected." when Reconnecting… ends, though not when the server comes back failing the compatibility check.
-  - pairing, whose success pops up and whose failure shows in a notice, preset loading, with the preset dropdown saying the server failed the compatibility check, or runs without a library, in place of the presets, also when they arrive after it, the event stream and whether it is reconnecting, and reconnecting on focus, visibility, page show, and coming online.
+  - "Reconnected." when Reconnecting… ends.
+  - pairing, whose success pops up and whose failure shows in a notice, preset loading, with the preset dropdown saying the server runs without a library in place of the presets, also when they arrive after it, the event stream and whether it is reconnecting, and reconnecting on focus, visibility, page show, and coming online.
   - the event stream's state, its last event number, and the resyncs since the page loaded, as signals for Diagnostics.
   - reloads the presets once for each burst of `presetCatalogChanged` events and `resyncRequired`, through `coalescedRefresh.ts`, keeping each event's preset as the page held it when the event came, so the store can follow the active preset and another device's changes pop up, sending `presetsReloaded` once the store has them.
   - passes server events to the player, the library, the tag editor, the ratings, and the profiles, `itemRatingChanged` and `profilesChanged` among them, and the sources a refresh kept, by id, once the run's source stage has finished, and again only when a run's list changes.
-  - sends `stopped` when it stops, as when the page closes, so nothing waiting to load again goes on.
-- `src/clients/web/ReelRoulette.WebUI/src/state/serverCompatibility.ts`
-  - the supported server API versions and required capabilities, and the status message for a server that fails them; the capabilities a server lists, as text; the server's release version for Diagnostics, its `assetsVersion`, or its `appVersion`, the 4-part assembly version, from a server that sends no `assetsVersion`; and the WebUI's own API version, which Diagnostics shows too.
+  - sends `stopped` when it stops, as when the app unmounts, so nothing waiting to load again goes on.
+- `src/clients/web/ReelRoulette.WebUI/src/state/serverVersion.ts`
+  - what the WebUI reads from `/api/version`: the capabilities the server lists, as text, and its release version, `assetsVersion`, for Diagnostics.
 - `src/clients/web/ReelRoulette.WebUI/src/state/webUiBuild.ts`
   - a WebUI build as a page names it, the `/assets/` addresses of its module script and stylesheets, read from the page's own document or from a fetched `index.html` through the browser's `DOMParser`, or none for a page that loads no module script from `/assets/`, as one from Vite's dev server; whether two builds are the same; and the module script's file name, which a log line names.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appApi.ts`
@@ -662,7 +665,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the panel's tabs to the library, tag editor, info tab, filter dialog, randomization tab, the last two of which open as their tab shows and close as it hides, and Settings tab.
     - Auto-Pause to the panel, Auto Tag, admin, and the player, in the mode the Settings tab sets.
   - the panel opening closing the bell's list and the rating's popover.
-  - starting a tab remembered open once the server has passed or failed the compatibility check or turned out to have no library.
+  - starting a tab remembered open once the server is ready or turns out to have no library.
   - the Settings and Randomization tabs' `valuesTab.ts` services, By category as a field of the latter, starting the gain stage in the press when Discard changes or Load turns Enhanced audio on, reading the cycle after the Randomization tab's Apply, and showing the Settings tab's own section for H and the bell's Notification settings.
   - whether each of the Filter, Tags, Randomization, and Settings tabs holds unsaved changes, which the tabs' dots, the panel button's dot, and a switch and the update notice's reload read.
   - whether any of the Filter, Settings, and Randomization tabs' Apply is saving, for the profiles service.
@@ -709,7 +712,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Auto-Pause's pause and resume, which resume a photo's timer with the time it had left without loading or recording the photo again, and hold playback in between, so an item that starts meanwhile starts paused for the resume to play, while a play, pause, or start the user makes since stands and ends the hold.
     - item-state events, popping up another device's favorite or blacklist change with the file name, but not this device's own, whose change already popped up as Your actions, nor one in a source the active profile hides.
     - `bulkItemStateChanged`, which updates the playing item and its buttons when the batch changed it, and pops up another device's batch as one Other devices message, with no file name, under `sync-bulk`, counting the items it changed that the active profile shows, and none when it shows none of them.
-  - A play while the server fails the compatibility check or runs without a library shows the in-app notice.
+  - A play while the server runs without a library shows the in-app notice.
   - Each play records where it came from: a library choice, forward (autoplay, Next, or a random pick), or back (Previous).
   - A step through the history gets a fresh media URL through the play route, which counts its play unless Don't record plays is on, and the rating the route gives becomes the item's read.
   - When an item's media fails, a video that had played gets a fresh URL that counts no play and plays on from where it was, waiting for the connection when needed.
@@ -827,9 +830,9 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Library tab's state and actions:
     - the first page once the server is ready, open and close (the panel has shown the tab, so open flushes the grid's deferred layout).
     - the controls, whether they are collapsed, the Filters line's parts, the Random line's text, totals, direction label, and body as signals.
-    - the compatibility message in place of the grid while the server fails the check, and "Running without a library." with the server's message while it has no library.
+    - "Running without a library." with the server's message, in place of the grid, while it has no library.
     - search with its wait, sort.
-    - nothing queried, neither a query started over nor the first page when the tab opens, until the server has passed the compatibility check with a library, nor while it fails it or has none.
+    - nothing queried, neither a query started over nor the first page when the tab opens, until the server is ready, nor while it has no library.
     - fill from the grid's coverage while open.
     - favorite, playback, rating, refresh, resync, preset pick, followed filter, profile switch, and profile source events, each query with the active profile's `profileId`, a switch ending a selection, and favorite and rating events leaving out the items in sources the profile hides.
     - the playing item's tile.
@@ -853,13 +856,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - It remembers whether the controls are collapsed, and the sort and its direction, in the per-device store; the search text is not remembered.
   - For Show layout measurements, it holds the row height a zoom over the grid aims for and its gap while the zoom lasts and for 3 seconds after it settles.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts`
-  - filter JSON serialize/parse aligned with the server's `FilterState`, with the wire shape typed by OpenAPI's generated `FilterState` schema, and a filter without its categories' AND match modes, as the WebUI keeps the filters it reads for its own use, and how filter presets' filters are compared (`filterHolding`).
+  - filter JSON serialize/parse aligned with the server's `FilterState`, with the wire shape typed by OpenAPI's generated `FilterState` schema, and a filter without its categories' AND match modes, as the WebUI keeps the filters it reads for its own use, how filter presets' filters are compared (`filterHolding`), and the rows of the server's filter presets, for the preset dropdown and the Filter tab (`presetRows`).
   - Typed durations are parsed strictly; durations from the server are read leniently, so fractional seconds in a stored preset read as whole seconds.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterDateRange.ts`
   - a date filter's range, a preset or a custom range of days, as the WebUI keeps it: the presets with their labels and Filters line wording, the years a custom range may hold (1970 to 2099, since the server can't resolve days at the calendar's ends), a stored range read as the server's parser reads it, locked to `shared/fixtures/filter-date-ranges.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterDialog.ts`
   - the Filter tab's state and actions:
-    - open (on the section it was left on, General the first time; without unsaved changes it starts over from the applied filter and the preset dropdown's preset; it then loads sources, which it hands to the store for the Library tab's Filters line, the tag model, and presets, keeping the working copy and taking only what loaded).
+    - open (on the section it was left on, General the first time; without unsaved changes it starts over from the applied filter and the preset dropdown's preset; it then loads sources, which it hands to the store for the Library tab's Filters line, and the tag model together, and then presets, keeping the working copy and taking only what loaded, so when either of the first two fails, the preset dropdown keeps what it shows).
     - close, which keeps the working copy and its changes until Apply or Discard changes.
     - a tag renamed or deleted, renamed or removed in the working copy and the preset list.
     - the working copy with the heading, whether its filter is the default one, and whether it holds unsaved changes, against the applied filter and the saved preset list it keeps, so Clear all counts and a change put back doesn't, with the working filter as its General fields read, as the heading's star reads it too, while the heading names the working filter's preset, for the dots and for starting over, worked out after each change.
@@ -873,7 +876,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the tag categories expanded, remembered in the per-device store.
     - the loads for a tag catalog change, a source enabled or disabled, or a resync while it shows, once for a burst and without starting over, failing quietly with one relayed line.
     - the presets reloaded for a preset event or a resync, whether it shows or not, which take the loaded preset list by the merge that keeps the tab's preset changes and takes the server's version of every other preset, the working filter taking the applied preset's new filter from another device only while it is the applied filter.
-    - nothing loading, and Apply and the loads for server events doing nothing, while the server fails the compatibility check or runs without a library, or while Apply's preset writes are being sent.
+    - nothing loading, and Apply and the loads for server events doing nothing, while the server runs without a library, or while Apply's preset writes are being sent.
     - a tab that shows loading once the server is ready, keeping its changes.
     - Clear all.
     - a preset picked in the Library tab, which starts it over from that preset's filter and the saved presets whether or not it shows.
@@ -895,7 +898,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the source list the fields were filled from, which checking the same sources again keeps, through loads of the sources.
   - include and exclude toggles.
   - the Tags section's categories with Uncategorized for filter tags the catalog does not have, each with how many of its tags the filter uses and whether they differ from the applied filter, leaving out those the active profile hides, which never count as tags the catalog doesn't have.
-  - source names, which admin uses too, and labels, preset rows from the API.
+  - source names, which admin uses too, and labels.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetNames.ts`
   - Default's name, a preset found by its id, and the problems with a new preset's name and Edit Preset's, flagging a name another preset has, worded apart when only one the active profile hides has it. `src/text/names.ts` compares two names ignoring case.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetHeading.ts`
@@ -951,7 +954,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - once a save or apply lands, the editor follows the playing item and loads the tag model again.
   - It renames or removes a saved tag, or another client's renamed or deleted tag that a file has, in the presets, the applied filter, the library's filter, the Filter tab's unsaved changes, and its own held changes, loading the tag model again while it shows, changing the presets in place, then replacing the applied filter, and skips the tile patch for its own item-tag events.
   - Another client's rename or delete of a tag no file has comes only as `tagCatalogChanged`, without the old name, and reaches none of those.
-  - Nothing loads, saves, or scans while the server fails the compatibility check or runs without a library, and while the tab shows it loads once the server is ready, keeping its changes.
+  - Nothing loads, saves, or scans while the server runs without a library, and while the tab shows it loads once the server is ready, keeping its changes.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagSelection.ts`
   - the Tags tab's selection, the tags picked by name, through `selection.ts`: what a click on a tag does, Shift+click's range over the tags in expanded categories, and Select all tags, which expands the category.
   - Tags the tab no longer has under that name leave it, and a profile switch ends it.
@@ -1012,7 +1015,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Auto-tag scan sends only its scope and the active profile's `profileId`.
   - Tag save writes the tiles loaded now, updates the stored filter when a tag is renamed or deleted, and reloads that window once when a tag filter can change which files are shown.
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`
-  - pending-only tag-editor save plan, a new tag's or category's `onlyProfileId` and the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the same filter retarget, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
+  - pending-only tag-editor save plan, a new tag's or category's `onlyProfileId` and the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `FilterTagRevision` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
   - An incoming rename or delete retargets that filter before the reload.
   - A rename or delete event for a wider set of files still applies.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryBrowseModel.ts`
@@ -1036,7 +1039,11 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagNameOrder.ts`
   - the display order of tag and category names, matching the server's comparison and locked to `shared/fixtures/tag-name-order.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/randomPick.ts`
-  - the random pick request body, which names the preset dropdown's preset only while its filter still equals the applied filter and sends the Randomization tab's options, built from the store as it is now for a pick and a cycle read, and random pick requests, whose answer's item and cycle numbers it reads, cancelled after 10 seconds without an answer; an answer that arrives after that is not used.
+  - the random pick request body, with the applied filter and the Randomization tab's options, built from the store as it is now for a pick and a cycle read, and random pick requests, whose answer's item and cycle numbers it reads, cancelled after 10 seconds without an answer; an answer that arrives after that is not used.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/playbackTrace.ts`
+  - the `last.log` line for a playback step, which the player and the library send.
+- `src/clients/web/ReelRoulette.WebUI/src/library/libraryItemRead.ts`
+  - the read of one item with `POST /api/library/item`, null for a 404, for the player, the Info tab, and the library, which each handle other failures their own way.
 - `src/clients/web/ReelRoulette.WebUI/src/library/currentItemState.ts`
   - the playing item's favorite and blacklist from item-state events, by item id; an item played again takes its play answer's.
 - `src/clients/web/ReelRoulette.WebUI/src/shell.tsx`
@@ -1154,7 +1161,7 @@ Runtime scripts:
 Web verification:
 
 - `tools/scripts/verify-web-deploy.ps1`
-- `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`; checks that a library import's upload over 30 MB isn't refused for its size, and the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access`; checks that a library import's upload over 30 MB isn't refused for its size, and the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
 
 Packaging and release:
 

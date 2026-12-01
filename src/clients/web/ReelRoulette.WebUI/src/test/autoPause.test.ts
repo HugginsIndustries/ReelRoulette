@@ -123,7 +123,6 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
     activation: new EventTarget()
   });
   const player = createPlayer({
-    apiBaseUrl: "http://server/",
     store,
     audio,
     api,

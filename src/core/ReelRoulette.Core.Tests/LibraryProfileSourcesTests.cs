@@ -79,15 +79,15 @@ public sealed class LibraryProfileSourcesTests : IDisposable
         var picked = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < 6; i++)
         {
-            Assert.True(_playback.TrySelectRandom(AllMedia(), [], out var response, out var statusCode, out var error, sources), $"{statusCode} {error}");
+            Assert.True(_playback.TrySelectRandom(new RandomRequest(), out var response, out var statusCode, out var error, sources), $"{statusCode} {error}");
             picked.Add(response!.Item!.ItemId);
             Assert.Equal(2, response.Cycle.Eligible);
         }
 
         Assert.Subset(new HashSet<string>(["a-video", "a-photo"], StringComparer.Ordinal), picked);
-        Assert.True(_playback.TryGetRandomCycle(AllMedia(), [], out var cycle, out _, out _, sources));
+        Assert.True(_playback.TryGetRandomCycle(new RandomRequest(), out var cycle, out _, out _, sources));
         Assert.Equal(2, cycle!.Eligible);
-        Assert.True(_playback.TryGetRandomCycle(AllMedia(), [], out var everything, out _, out _));
+        Assert.True(_playback.TryGetRandomCycle(new RandomRequest(), out var everything, out _, out _));
         Assert.Equal(3, everything!.Eligible);
     }
 
@@ -98,7 +98,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
         const string onlyB = """{"includedSourceIds":["src-b"]}""";
 
         Assert.Equal(("", 0, 2), Query(sources, onlyB));
-        Assert.True(_playback.TrySelectRandom(new RandomRequest { FilterState = Filter(onlyB) }, [], out var response, out _, out _, sources));
+        Assert.True(_playback.TrySelectRandom(new RandomRequest { FilterState = Filter(onlyB) }, out var response, out _, out _, sources));
         Assert.Null(response!.Item);
         Assert.Equal(0, response.Cycle.Eligible);
     }
@@ -188,8 +188,6 @@ public sealed class LibraryProfileSourcesTests : IDisposable
         var scan = _operations.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = fullLibrary }, profile);
         return Assert.Single(scan.Rows).Files.Select(file => file.ItemId).Order(StringComparer.Ordinal).ToList();
     }
-
-    private static RandomRequest AllMedia() => new() { PresetId = "all-media" };
 
     private static JsonElement Filter(string json)
     {

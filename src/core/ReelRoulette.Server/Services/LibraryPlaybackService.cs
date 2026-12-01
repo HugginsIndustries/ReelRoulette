@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Core.Randomization;
@@ -42,7 +41,6 @@ public sealed class LibraryPlaybackService
     /// </summary>
     public bool TrySelectRandom(
         RandomRequest request,
-        IReadOnlyList<StoredPreset> presets,
         out RandomPickResponse? response,
         out int statusCode,
         out string? error,
@@ -51,7 +49,7 @@ public sealed class LibraryPlaybackService
         var stopwatch = Stopwatch.StartNew();
         response = null;
         var options = ReadPickOptions(request.Options);
-        if (!TryQueryEligible(request, presets, options, profile, out var eligible, out statusCode, out error))
+        if (!TryQueryEligible(request, options, profile, out var eligible, out statusCode, out error))
         {
             return false;
         }
@@ -103,7 +101,6 @@ public sealed class LibraryPlaybackService
     /// </summary>
     public bool TryGetRandomCycle(
         RandomRequest request,
-        IReadOnlyList<StoredPreset> presets,
         out RandomPickCycleResponse? response,
         out int statusCode,
         out string? error,
@@ -111,7 +108,7 @@ public sealed class LibraryPlaybackService
     {
         response = null;
         var options = ReadPickOptions(request.Options);
-        if (!TryQueryEligible(request, presets, options, profile, out var eligible, out statusCode, out error))
+        if (!TryQueryEligible(request, options, profile, out var eligible, out statusCode, out error))
         {
             return false;
         }
@@ -210,13 +207,12 @@ public sealed class LibraryPlaybackService
     }
 
     /// <summary>
-    /// The library's eligible items for a pick or a cycle read: the filter's, as the profile reads it, in the profile's
-    /// sources, of the media types asked for, with the tags the profile shows only under tag spread. Null when the
-    /// request asks for neither media type.
+    /// The library's eligible items for a pick or a cycle read: the request's filter's, or the built-in default filter's
+    /// without one, as the profile reads it, in the profile's sources, of the media types asked for, with the tags the
+    /// profile shows only under tag spread. Null when the request asks for neither media type.
     /// </summary>
     private bool TryQueryEligible(
         RandomRequest request,
-        IReadOnlyList<StoredPreset> presets,
         RandomPickOptions options,
         LibraryProfileView? profile,
         out List<RandomizationItem>? eligible,
@@ -247,8 +243,9 @@ public sealed class LibraryPlaybackService
             return false;
         }
 
-        if (!TryResolveFilter(request, presets, out var filter, out statusCode, out error) || filter is null)
+        if (!LibraryListFilterParser.TryParse(request.FilterState, out var filter, out error))
         {
+            statusCode = StatusCodes.Status400BadRequest;
             return false;
         }
 
@@ -270,7 +267,7 @@ public sealed class LibraryPlaybackService
         try
         {
             eligible = _catalog.Session.QueryRandomCandidates(
-                filter,
+                filter ?? new FilterStateModel(),
                 requiredMediaType,
                 includeTags: options.SpreadByTags != TagSpreadValue.Off,
                 profile);
@@ -419,67 +416,6 @@ public sealed class LibraryPlaybackService
     public bool TryResolveMediaPath(string token, out string fullPath)
     {
         return _tokenStore.TryResolve(token, out fullPath);
-    }
-
-    /// <summary>The filter preset whose id is <paramref name="presetId"/>, exactly. A preset's name finds nothing.</summary>
-    private static StoredPreset? ResolvePreset(IReadOnlyList<StoredPreset> presets, string presetId)
-    {
-        if (string.IsNullOrWhiteSpace(presetId))
-        {
-            return null;
-        }
-
-        return (presets ?? [])
-            .FirstOrDefault(p => string.Equals(p.Id, presetId, StringComparison.Ordinal));
-    }
-
-    private static bool TryResolveFilter(
-        RandomRequest request,
-        IReadOnlyList<StoredPreset> presets,
-        out FilterStateModel? filter,
-        out int statusCode,
-        out string? error)
-    {
-        statusCode = StatusCodes.Status200OK;
-        error = null;
-        filter = null;
-
-        JsonElement? element = null;
-        if (request.FilterState.HasValue &&
-            request.FilterState.Value.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
-        {
-            element = request.FilterState.Value;
-        }
-        else
-        {
-            var preset = ResolvePreset(presets, request.PresetId);
-            var isAllMedia = string.Equals(request.PresetId, "all-media", StringComparison.OrdinalIgnoreCase);
-            if (preset is null && !isAllMedia)
-            {
-                statusCode = string.IsNullOrWhiteSpace(request.PresetId)
-                    ? StatusCodes.Status400BadRequest
-                    : StatusCodes.Status404NotFound;
-                error = string.IsNullOrWhiteSpace(request.PresetId)
-                    ? "Either filterState or presetId is required."
-                    : $"Preset '{request.PresetId}' not found.";
-                return false;
-            }
-
-            if (preset != null &&
-                preset.Content.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
-            {
-                element = preset.Content;
-            }
-        }
-
-        if (!LibraryListFilterParser.TryParse(element, out filter, out error))
-        {
-            statusCode = StatusCodes.Status400BadRequest;
-            return false;
-        }
-
-        filter ??= new FilterStateModel();
-        return true;
     }
 
     /// <summary>A random pick's or a direct play's answer: the item, with a media token for its file.</summary>

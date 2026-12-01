@@ -519,8 +519,8 @@ input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
 html, body {
   height: 100%;
 }
-/* The app's text can't be selected: its menus copy it. The header and the stage hold all of it, so the startup error and
-   the recovery page, which have no menus, keep theirs. Text fields select, the hidden one a copy can go through
+/* The app's text can't be selected: its menus copy it. The header and the stage hold all of it, so the startup error,
+   which has no menu, keeps its own. Text fields select, the hidden one a copy can go through
    included; Safari, which hands the rule down to them, can otherwise stop typing in one. */
 .top-bar,
 .fullscreen-stage {
@@ -2091,7 +2091,7 @@ body.sorting * {
   gap: 8px;
 }
 /* The preset dropdown, search, Sort, and its direction are the Filters and Random lines' height, on a phone on its side
-   too, and dim while the server fails the compatibility check, or the preset dropdown shows a message. */
+   too, and dim while the server runs without a library, or the preset dropdown shows a message. */
 .library-controls-sort .ctl {
   flex: 1 1 auto;
 }

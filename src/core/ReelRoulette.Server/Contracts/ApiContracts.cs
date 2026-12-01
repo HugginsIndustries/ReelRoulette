@@ -7,11 +7,11 @@ namespace ReelRoulette.Server.Contracts;
 public sealed class VersionResponse
 {
     public string AppVersion { get; set; } = "dev";
-    public string ApiVersion { get; set; } = "2";
-    public string? AssetsVersion { get; set; }
-    public string MinimumCompatibleApiVersion { get; set; } = "2";
-    public List<string> SupportedApiVersions { get; set; } = ["2"];
+    public string AssetsVersion { get; set; } = string.Empty;
+
+    /// <summary>What this caller may do: only Show in File Manager, for a caller its route would accept.</summary>
     public List<string> Capabilities { get; set; } = [];
+
     /// <summary>Whether the server has a library, as <c>/control/status</c> reports it.</summary>
     public string LibraryState { get; set; } = "ready";
     /// <summary>Why there is no library and what to do about it, or null while it is ready.</summary>
@@ -228,7 +228,7 @@ public sealed class UpdateSourceRequest
 /// <summary>A random pick's body, which the cycle route takes too.</summary>
 public sealed class RandomRequest
 {
-    public string PresetId { get; set; } = string.Empty;
+    /// <summary>The filter to pick with, or null for the built-in default filter, whatever the profile's own.</summary>
     public JsonElement? FilterState { get; set; }
     public bool IncludeVideos { get; set; } = true;
     public bool IncludePhotos { get; set; } = true;

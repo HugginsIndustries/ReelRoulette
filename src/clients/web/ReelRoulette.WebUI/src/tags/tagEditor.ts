@@ -9,7 +9,7 @@ import { createAutoTagScanRequest, libraryQueryTagSaveEffect } from "../library/
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import { askWhichProfiles } from "../profiles/profiles";
-import { sameShowIn, type ShowInChoice } from "../profiles/profileVisibility";
+import { sameShowIn, tagFold, type ShowInChoice } from "../profiles/profileVisibility";
 import {
   createTagSaveSession,
   handleIncomingItemTags,
@@ -60,7 +60,6 @@ import {
   moveCategoryInOrder,
   moveHeld,
   newTagNameProblem,
-  normalizeTagKey,
   planAutoTagApply,
   planTagEdits,
   retargetHeldTag,
@@ -206,9 +205,9 @@ export interface TagEditor {
   readonly reveal: FieldReveal<"newTag">;
 
   /**
-   * The tab shows: loads the tags of the item it edits, which it doesn't while the server fails the compatibility
-   * check or runs without a library, nor while a save is on its way, which loads them once it lands. A tab that shows
-   * while the server has no library loads once it is ready. Its changes are as it was left with them.
+   * The tab shows: loads the tags of the item it edits, which it doesn't while the server runs without a library, nor
+   * while a save is on its way, which loads them once it lands. A tab that shows while the server has no library loads
+   * once it is ready. Its changes are as it was left with them.
    *
    * While it shows without changes, a tag catalog change or a resync loads the tags again, once for a burst of them;
    * with changes it keeps them and loads nothing. Such a load that fails keeps what the tab shows, says nothing, and
@@ -232,7 +231,7 @@ export interface TagEditor {
   /**
    * Shows the changes as saved and sends them in the background, leaving the panel open. Once the save lands, the
    * editor follows the playing item, unless it edits a selection that lasts or Edit tags… chose new items since, and
-   * loads the tags again. Not while the server fails the compatibility check or runs without a library.
+   * loads the tags again. Not while the server runs without a library.
    */
   save(): void;
 
@@ -308,8 +307,7 @@ export interface TagEditor {
   cancelAutoTag(): void;
   /**
    * Sends the selected files in the background, and shows them as having their tag, until another scan. A refused
-   * apply puts the rows back. Not while a scan runs, nor while the server fails the compatibility check or runs without
-   * a library.
+   * apply puts the rows back. Not while a scan runs, nor while the server runs without a library.
    */
   applyAutoTag(): void;
   setScanFullLibrary(checked: boolean): void;
@@ -555,11 +553,11 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Loads the tags of the item being edited; only the latest load is taken. Nothing loads while the server fails the
-   * compatibility check or runs without a library.
+   * Loads the tags of the item being edited; only the latest load is taken. Nothing loads while the server runs
+   * without a library.
    */
   async function loadModel(): Promise<void> {
-    if (store.heldBack.peek()) {
+    if (store.noLibrary.peek()) {
       return;
     }
     const load = ++loads;
@@ -833,10 +831,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
   /**
    * Whether a load for a server event can go: the tab shows without changes, no save is on its way, which loads once it
-   * lands, and the server isn't held back.
+   * lands, and the server has a library.
    */
   function eventLoadCanGo(): boolean {
-    return isOpen.peek() && !hasChanges(state) && savesInFlight === 0 && !store.heldBack.peek();
+    return isOpen.peek() && !hasChanges(state) && savesInFlight === 0 && !store.noLibrary.peek();
   }
 
   /**
@@ -857,7 +855,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /** Loads the tags again once for a burst of server events. */
-  const eventLoads = createCoalescedRefresh(loadForEvents);
+  const eventLoads = createCoalescedRefresh(connection, loadForEvents);
 
   function requestEventLoad(): void {
     if (eventLoadCanGo()) {
@@ -930,10 +928,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     const itemTagChanges = new Map(state.itemTagChanges);
     const deleteTags = new Map(state.pending.deleteTags);
     for (const name of tagNames) {
-      const key = normalizeTagKey(name);
-      const tag = tags.find((candidate) => normalizeTagKey(candidate.name) === key);
+      const key = tagFold(name);
+      const tag = tags.find((candidate) => tagFold(candidate.name) === key);
       if (tag?.newTag) {
-        upsertTags.delete(normalizeTagKey(tag.newTag.name));
+        upsertTags.delete(tagFold(tag.newTag.name));
         renameTags = renameTags.filter((rename) => !tag.renames.includes(rename));
       } else {
         deleteTags.set(key, { name });
@@ -959,7 +957,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
       const { name, categoryId } = tag;
       const showIn =
-        state.pending.tagShowIn.get(normalizeTagKey(name))?.choice ??
+        state.pending.tagShowIn.get(tagFold(name))?.choice ??
         tagShowInBase(state.model, state.pending, name, profileList(), store.newProfiles.peek());
       return [{ oldName: name, oldCategoryId: categoryId, name, categoryId, showIn }];
     });
@@ -972,7 +970,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     const pending = edits.reduce((held, edit) => withTagEdit(state.model, held, edit, profiles, newProfiles), state.pending);
     // Save sends renames first, so a renamed tag's held add or remove takes its new name.
     const itemTagChanges = edits.reduce(
-      (held, { oldName, name }) => moveHeld(held, normalizeTagKey(oldName), normalizeTagKey(name), (entry) => ({ ...entry, name: name.trim() })),
+      (held, { oldName, name }) => moveHeld(held, tagFold(oldName), tagFold(name), (entry) => ({ ...entry, name: name.trim() })),
       state.itemTagChanges
     );
     const movedInto = edits.filter((edit) => edit.categoryId !== edit.oldCategoryId).map((edit) => edit.categoryId);
@@ -1066,7 +1064,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     },
 
     save() {
-      if (!hasChanges(state) || store.heldBack.peek()) {
+      if (!hasChanges(state) || store.noLibrary.peek()) {
         return;
       }
       const steps = planTagEdits({
@@ -1258,7 +1256,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       if (!answer || view.peek()?.addTagDisabled) {
         return;
       }
-      const key = normalizeTagKey(name);
+      const key = tagFold(name);
       const upsertTags = new Map(state.pending.upsertTags).set(key, { name, categoryId, onlyProfileId: answer.onlyProfileId });
       const expanded = state.expanded.has(categoryId) ? state.expanded : withExpanded([categoryId], true);
       update({ pending: { ...state.pending, upsertTags }, expanded, newTagName: "" });
@@ -1344,7 +1342,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
     applyAutoTag() {
       const autoTag = state.autoTag;
-      if (autoTag.scanning || !autoTagApplyPending(autoTag.rows, autoTag.hasRun) || store.heldBack.peek()) {
+      if (autoTag.scanning || !autoTagApplyPending(autoTag.rows, autoTag.hasRun) || store.noLibrary.peek()) {
         return;
       }
       const steps = planAutoTagApply(autoTagAssignments(autoTag.rows));
@@ -1388,7 +1386,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     },
 
     async scan() {
-      if (state.autoTag.scanning || store.heldBack.peek()) {
+      if (state.autoTag.scanning || store.noLibrary.peek()) {
         return;
       }
       update({ autoTag: { ...state.autoTag, scanning: true, status: AUTO_TAG_SCANNING } });

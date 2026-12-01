@@ -62,7 +62,7 @@ public sealed class ServerAuthRegressionTests
             PairingCookieName = "rr_paired"
         };
         var sessions = new ServerSessionStore();
-        var sessionId = sessions.CreateSession(DateTimeOffset.UtcNow, TimeSpan.FromHours(1));
+        var sessionId = sessions.CreateSession(ServerSessionStore.ApiScope, DateTimeOffset.UtcNow, TimeSpan.FromHours(1));
         var nextCalled = false;
         var middleware = new ServerPairingAuthMiddleware(
             _ =>

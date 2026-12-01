@@ -246,9 +246,9 @@ try {
         throw "Expected asset Cache-Control immutable, got '$assetCache'."
     }
 
-    $capabilitiesResponse = Invoke-WebRequest -Uri "$listenUrl/api/capabilities" -UseBasicParsing -TimeoutSec 5
-    if ($capabilitiesResponse.StatusCode -ne 200) {
-        throw "Expected /api/capabilities to return 200."
+    $versionResponse = Invoke-WebRequest -Uri "$listenUrl/api/version" -UseBasicParsing -TimeoutSec 5
+    if ($versionResponse.StatusCode -ne 200) {
+        throw "Expected /api/version to return 200."
     }
 
     # Localhost is trusted for every control route, so none of these requests sends the control token.

@@ -24,13 +24,6 @@
     <None Include="..\..\..\assets\logo\png\icon-256.png" Link="icon-256.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\assets\logo\logo-icon.svg" Link="logo-icon.svg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <!-- The recovery page, built into the server with the WebUI's stylesheet and the logo, so it needs none of the WebUI's files. -->
-  <ItemGroup>
-    <Content Remove="Hosting\RecoveryPage.html" />
-    <EmbeddedResource Include="Hosting\RecoveryPage.html" LogicalName="ReelRoulette.ServerApp.Recovery.RecoveryPage.html" />
-    <EmbeddedResource Include="..\..\clients\web\ReelRoulette.WebUI\src\styles.css" LogicalName="ReelRoulette.ServerApp.Recovery.webui-styles.css" />
-    <EmbeddedResource Include="..\..\..\assets\logo\logo-icon.svg" LogicalName="ReelRoulette.ServerApp.Recovery.logo-icon.svg" />
-  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.3" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.3" />

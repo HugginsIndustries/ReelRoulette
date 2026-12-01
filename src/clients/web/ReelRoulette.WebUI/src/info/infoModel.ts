@@ -2,9 +2,9 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { compareTagNames } from "../library/tagNameOrder";
 import type { NormalizationAdjustment } from "../playback/loudnessNormalization";
 import { formatPlaybackTime } from "../playback/nowPlaying";
-import { showsTag, type ProfileHidden } from "../profiles/profileVisibility";
+import { showsTag, tagFold, type ProfileHidden } from "../profiles/profileVisibility";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
-import { bySortOrderThenName, normalizeTagKey } from "../tags/tagEditorModel";
+import { bySortOrderThenName } from "../tags/tagEditorModel";
 import { isUncategorizedCategoryId } from "../tags/uncategorized";
 import { exactTimeText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
@@ -29,7 +29,7 @@ export interface InfoFileView {
   name: string;
   /** The file's full path. */
   path: string;
-  /** Its info, or null until it loads, and while the server holds back or asks for pairing. */
+  /** Its info, or null until it loads, and while the server runs without a library or asks for pairing. */
   rows: InfoRow[] | null;
   /** Its rating in stars, or null for none, which shows with the rows. */
   rating: number | null;
@@ -188,8 +188,8 @@ export function orderTags(tags: readonly string[], catalog: TagCatalogSnapshot |
     .forEach((category, index) => categoryRank.set(category.id, index));
   const tagRank = new Map<string, number>();
   for (const tag of catalog?.tags ?? []) {
-    tagRank.set(normalizeTagKey(tag.name), categoryRank.get(tag.categoryId) ?? Number.MAX_SAFE_INTEGER);
+    tagRank.set(tagFold(tag.name), categoryRank.get(tag.categoryId) ?? Number.MAX_SAFE_INTEGER);
   }
-  const rank = (name: string) => tagRank.get(normalizeTagKey(name)) ?? Number.MAX_SAFE_INTEGER;
+  const rank = (name: string) => tagRank.get(tagFold(name)) ?? Number.MAX_SAFE_INTEGER;
   return tags.filter((tag) => showsTag(hidden, tag)).sort((a, b) => rank(a) - rank(b) || compareTagNames(a, b));
 }

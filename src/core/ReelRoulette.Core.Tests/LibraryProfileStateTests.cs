@@ -346,6 +346,30 @@ public sealed class LibraryProfileStateTests : IDisposable
         Assert.Equal(["tagCatalogChanged", "tagCatalogChanged"], _state.GetReplayAfter(revision).Events.Select(envelope => envelope.EventType));
     }
 
+    // The names come with spaces around them, as a request may send them, and one preset has only one of the two.
+    [Fact]
+    public void ATagMerge_LeavesTheNewNameOnce_InPresetsAndInEachProfilesFilters()
+    {
+        const string both = """{"selectedTags":["Ann","Bob","Robert"],"excludedTags":["robert","bob"]}""";
+        const string merged = """{"selectedTags":["Ann","Robert"],"excludedTags":["Robert"]}""";
+        var operations = new LibraryOperationsService(_host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Bob" }));
+        Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Robert" }));
+        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Both", Json(both), null).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Robert", Json("""{"selectedTags":["robert"],"excludedTags":["Bob"]}"""), null).Status);
+        AssertDone(_profiles.UpdateProfile(_kids, new ProfileUpdate { DefaultFilter = Json(both) }, null));
+        AssertDone(_profiles.SaveFilter(_kids, Filter(Json(both))));
+
+        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = " Bob ", NewName = " Robert " }, _state, _presets, operations, _profiles);
+
+        var restarted = new LibraryPresetService(_state, _host).GetPresets(LibraryPresetKind.Filter);
+        Assert.Equal(
+            [merged, """{"selectedTags":["robert"],"excludedTags":["Robert"]}"""],
+            restarted.Select(preset => preset.Content.GetRawText()));
+        Assert.Equal(merged, _host.Session.ReadProfiles().Single(profile => profile.Id == _kids).DefaultFilterJson);
+        Assert.Equal(merged, _profiles.ReadState(_kids)!.Filter!.FilterJson);
+    }
+
     [Fact]
     public void AProfileUpdate_KeepsItsState_AndADeleteTakesItAway()
     {

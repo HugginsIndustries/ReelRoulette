@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Core.Storage;
 using ReelRoulette.Server.Contracts;
+using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
 using Xunit;
 
@@ -15,10 +16,10 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(appDataRoot);
 
-            _ = CatalogOpen.ServerHost(appDataRoot);
+            _ = CatalogOpen.ServerHost(appDataRoot, settings);
 
             var backupDir = Path.Combine(appDataRoot, "backups");
             Assert.True(File.Exists(Path.Combine(appDataRoot, "library.db")));
@@ -40,7 +41,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 1, numberOfBackups: 8);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
 
             var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
@@ -63,7 +63,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 1, numberOfBackups: 1);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 1, numberOfBackups: 1);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -80,7 +80,7 @@ public sealed class LibraryOperationsServiceTests
             File.WriteAllText(leftover, "{\"items\":[]}");
             SetBackupTimestampUtc(leftover, DateTime.UtcNow.AddHours(-12));
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             Assert.True(service.RecordPlayback("item-1").Found);
 
             var backupFiles = Directory.GetFiles(backupDir, "other.backup.*");
@@ -103,7 +103,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -144,7 +143,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(appDataRoot);
 
             var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
@@ -169,7 +167,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -243,7 +240,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -330,7 +326,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -375,7 +370,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 categories:
@@ -419,7 +413,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 categories:
@@ -462,7 +455,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 categories:
@@ -499,7 +491,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 categories: [new SeedCategory("people", "People", 1)],
@@ -565,7 +556,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 categories: [new SeedCategory("uncategorized", "Uncategorized", int.MaxValue)],
@@ -612,7 +602,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 sources:
@@ -740,7 +729,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 sources: [new SeedSource("src-a", @"C:\media\a", "A")],
@@ -796,7 +784,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 sources: [new SeedSource("src-a", @"C:\media\a", "A")],
@@ -856,7 +843,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 3);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 360, numberOfBackups: 3);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -879,7 +866,7 @@ public sealed class LibraryOperationsServiceTests
             SetBackupTimestampUtc(backupB, DateTime.UtcNow.AddHours(-7));
             SetBackupTimestampUtc(backupC, DateTime.UtcNow.AddMinutes(-10));
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             var before = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
             _ = service.RecordPlayback("item-1");
             var after = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
@@ -902,7 +889,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 1);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 360, numberOfBackups: 1);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -913,7 +900,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var before = Assert.Single(Directory.GetFiles(backupDir, "library.db.backup.*"));
             var bytes = File.ReadAllBytes(before);
@@ -939,7 +926,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 3);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 3);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -962,7 +949,7 @@ public sealed class LibraryOperationsServiceTests
             SetBackupTimestampUtc(backupB, DateTime.UtcNow.AddHours(-8));
             SetBackupTimestampUtc(backupC, DateTime.UtcNow.AddHours(-7));
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             foreach (var existing in Directory.GetFiles(backupDir, "library.db.backup.*"))
             {
                 SetBackupTimestampUtc(existing, DateTime.UtcNow.AddHours(-3));
@@ -996,7 +983,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -1007,7 +994,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             var backupDir = Path.Combine(appDataRoot, "backups");
             foreach (var existing in Directory.GetFiles(backupDir, "library.db.backup.*"))
             {
@@ -1018,7 +1005,7 @@ public sealed class LibraryOperationsServiceTests
             LibraryCatalogBackup.WaitForPending();
             Assert.Single(ListCatalogBackupFiles(backupDir));
 
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 8);
+            settings.UpdateBackupSettings(new BackupSettingsUpdateRequest { MinimumBackupGapMinutes = 60 });
             _ = service.RecordPlayback("item-1");
             LibraryCatalogBackup.WaitForPending();
             var checkpoint = ListCatalogBackupFiles(backupDir)
@@ -1043,7 +1030,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 8);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -1054,7 +1041,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             var backupDir = Path.Combine(appDataRoot, "backups");
             foreach (var existing in Directory.GetFiles(backupDir, "library.db.backup.*"))
             {
@@ -1099,7 +1086,7 @@ public sealed class LibraryOperationsServiceTests
         string? blocked = null;
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 8);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -1110,7 +1097,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
             var backupDir = Path.Combine(appDataRoot, "backups");
             foreach (var existing in ListCatalogBackupFiles(backupDir))
             {
@@ -1158,7 +1145,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 8);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 items:
@@ -1178,6 +1165,7 @@ public sealed class LibraryOperationsServiceTests
             LibraryCatalogBackup.TryCreate(
                 Path.Combine(appDataRoot, "library.db"),
                 appDataRoot,
+                settings,
                 NullLogger.Instance);
 
             Assert.Equal("not a database", File.ReadAllText(partial));
@@ -1197,17 +1185,14 @@ public sealed class LibraryOperationsServiceTests
         }
     }
 
-    // Daily retention left out of the settings, as in a file an older version saved, or set to 0 keeps the count limit's
-    // rotation alone.
-    [Theory]
-    [InlineData(null)]
-    [InlineData(0)]
-    public void Rotation_KeepsOtherVersionAndUnrecognizedBackups_AndDoesNotCountThem(int? dailyBackupDays)
+    // Daily retention is off, so only the count limit applies.
+    [Fact]
+    public void Rotation_KeepsOtherVersionAndUnrecognizedBackups_AndDoesNotCountThem()
     {
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 2, dailyBackupDays);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 2);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var oldest = SeedBackup(backupDir, "library.db.backup.current-oldest", LibraryCatalogStore.SchemaVersion, DateTime.UtcNow.AddHours(-5));
@@ -1219,7 +1204,7 @@ public sealed class LibraryOperationsServiceTests
             var others = SeedOtherBackups(backupDir, DateTime.UtcNow.AddHours(-6), DateTime.UtcNow.AddMinutes(-1));
             var othersBefore = SnapshotFiles(others);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance);
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance);
 
             Assert.Equal(othersBefore, SnapshotFiles(others));
             Assert.False(File.Exists(oldest));
@@ -1248,7 +1233,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 2, dailyBackupDays: 3);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 2, dailyBackupDays: 3);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var current = LibraryCatalogStore.SchemaVersion;
@@ -1261,7 +1246,7 @@ public sealed class LibraryOperationsServiceTests
             var todayEarly = SeedNamedBackup(backupDir, current, June(15, 6));
             var todayLater = SeedNamedBackup(backupDir, current, June(15, 10));
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
 
             // The new backup is today's newest, so the next newest stays only for the count limit.
             Assert.Equal(
@@ -1285,7 +1270,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 3);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 3);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var current = LibraryCatalogStore.SchemaVersion;
@@ -1301,7 +1286,7 @@ public sealed class LibraryOperationsServiceTests
                 [olderLongAgo, olderDayBeforeWindow, olderFirstDay, olderSecondDay],
                 path => Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Older, LibraryCatalogStore.InspectCatalogFile(path)));
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
 
             Assert.Equal(
                 new[] { WrittenBackup(backupDir), olderFirstDay, currentSecondDay }.Order(StringComparer.Ordinal),
@@ -1325,7 +1310,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var newer = SeedNamedBackup(backupDir, LibraryCatalogStore.SchemaVersion + 1, June(1, 9));
@@ -1355,7 +1340,7 @@ public sealed class LibraryOperationsServiceTests
                 Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Unavailable, LibraryCatalogStore.InspectCatalogFile(unreadable));
             }
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
 
             if (unreadable != null && !OperatingSystem.IsWindows())
             {
@@ -1380,7 +1365,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var current = LibraryCatalogStore.SchemaVersion;
@@ -1394,7 +1379,7 @@ public sealed class LibraryOperationsServiceTests
                 copiedAt);
             var eveningAtUtc = SeedNamedBackup(backupDir, current, June(14, 20), copiedAt);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
 
             Assert.Equal(
                 new[] { WrittenBackup(backupDir), eveningAtUtc }.Order(StringComparer.Ordinal),
@@ -1414,7 +1399,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var current = LibraryCatalogStore.SchemaVersion;
@@ -1424,7 +1409,7 @@ public sealed class LibraryOperationsServiceTests
             var eveningLocalOnThe14th = SeedNamedBackup(backupDir, current, new DateTimeOffset(2025, 6, 14, 20, 0, 0, fiveHoursBehind), copiedAt);
             var clock = new TestClock(new DateTimeOffset(2025, 6, 15, 12, 0, 0, fiveHoursBehind), TestClock.FiveHoursBehindUtc);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, clock);
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, clock);
 
             var written = Path.Combine(backupDir, "library.db.backup.2025-06-15_12-00-00_m0500");
             Assert.Equal(
@@ -1444,58 +1429,19 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 1, dailyBackupDays: 2);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var current = LibraryCatalogStore.SchemaVersion;
             var yesterday = SeedBackup(backupDir, "library.db.backup.copied-yesterday", current, June(14, 10).UtcDateTime);
             var beforeWindow = SeedBackup(backupDir, "library.db.backup.copied-earlier", current, June(13, 10).UtcDateTime);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
 
             Assert.Equal(
                 new[] { WrittenBackup(backupDir), yesterday }.Order(StringComparer.Ordinal),
                 ListCatalogBackupFiles(backupDir).Order(StringComparer.Ordinal));
             Assert.False(File.Exists(beforeWindow));
-        }
-        finally
-        {
-            Cleanup(appDataRoot);
-        }
-    }
-
-    [Theory]
-    [InlineData(null, 0)]
-    [InlineData(7, 7)]
-    [InlineData(400, 365)]
-    [InlineData(-1, 0)]
-    public void ReadSettings_ReadsTheDailyBackupDays_ClampedAndZeroWhenMissing(int? saved, int expected)
-    {
-        var appDataRoot = CreateTempAppDataRoot();
-        try
-        {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 3, saved);
-
-            var settings = LibraryCatalogBackup.ReadSettings(appDataRoot);
-
-            Assert.Equal(expected, settings.DailyBackupDays);
-            Assert.Equal(3, settings.NumberOfBackups);
-        }
-        finally
-        {
-            Cleanup(appDataRoot);
-        }
-    }
-
-    [Fact]
-    public void ReadSettings_TurnsDailyRetentionOff_WhenTheFileCannotBeParsed()
-    {
-        var appDataRoot = CreateTempAppDataRoot();
-        try
-        {
-            File.WriteAllText(Path.Combine(appDataRoot, "core-settings.json"), """{"backup": {"dailyBackupDays": 30""");
-
-            Assert.Equal(0, LibraryCatalogBackup.ReadSettings(appDataRoot).DailyBackupDays);
         }
         finally
         {
@@ -1509,7 +1455,7 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 1);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 1);
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
             var backupDir = Path.Combine(appDataRoot, "backups");
             var recent = SeedBackup(backupDir, "library.db.backup.current-recent", LibraryCatalogStore.SchemaVersion, DateTime.UtcNow.AddMinutes(-5));
@@ -1517,7 +1463,7 @@ public sealed class LibraryOperationsServiceTests
             string[] seeded = [.. others, recent];
             var before = SnapshotFiles(seeded);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, NullLogger.Instance);
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance);
 
             Assert.Equal(before, SnapshotFiles(seeded));
             Assert.Equal(
@@ -1540,12 +1486,13 @@ public sealed class LibraryOperationsServiceTests
         string? blocked = null;
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 60, numberOfBackups: 8);
+            var settings = CreateSettings(appDataRoot, minimumGapMinutes: 60, numberOfBackups: 8);
             CatalogSeed.Write(appDataRoot);
 
             LibraryCatalogBackup.TryCreate(
                 Path.Combine(appDataRoot, "library.db"),
                 appDataRoot,
+                settings,
                 NullLogger.Instance);
             var backupDir = Path.Combine(appDataRoot, "backups");
             blocked = Assert.Single(
@@ -1565,6 +1512,7 @@ public sealed class LibraryOperationsServiceTests
             LibraryCatalogBackup.TryCreate(
                 Path.Combine(appDataRoot, "library.db"),
                 appDataRoot,
+                settings,
                 NullLogger.Instance);
             Assert.True(File.Exists(blocked));
         }
@@ -1588,7 +1536,6 @@ public sealed class LibraryOperationsServiceTests
         var appDataRoot = CreateTempAppDataRoot();
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             var mediaDir = Path.Combine(appDataRoot, "media");
             Directory.CreateDirectory(mediaDir);
             var keepPath = Path.Combine(mediaDir, "keep.mp4");
@@ -1672,7 +1619,6 @@ public sealed class LibraryOperationsServiceTests
         const string storedRoot = "/mnt/nas/multimedia/YouTube/";
         try
         {
-            SeedCoreSettings(appDataRoot, enabled: true, minimumGapMinutes: 360, numberOfBackups: 8);
             CatalogSeed.Write(
                 appDataRoot,
                 sources: [new SeedSource("src-yt", storedRoot)]);
@@ -2167,21 +2113,16 @@ public sealed class LibraryOperationsServiceTests
         return LibraryCatalogStore.Read(opened.Session.DatabasePath);
     }
 
-    /// <summary>Saves backup settings, with the days of daily backups only when <paramref name="dailyBackupDays"/> is set.</summary>
-    private static void SeedCoreSettings(string appDataRoot, bool enabled, int minimumGapMinutes, int numberOfBackups, int? dailyBackupDays = null)
-    {
-        var coreSettingsPath = Path.Combine(appDataRoot, "core-settings.json");
-        var days = dailyBackupDays is { } value ? $",\n    \"dailyBackupDays\": {value}" : string.Empty;
-        File.WriteAllText(coreSettingsPath, $$"""
-{
-  "backup": {
-    "enabled": {{enabled.ToString().ToLowerInvariant()}},
-    "minimumBackupGapMinutes": {{minimumGapMinutes}},
-    "numberOfBackups": {{numberOfBackups}}{{days}}
-  }
-}
-""");
-    }
+    /// <summary>The server's settings in a new data folder, with these backup settings.</summary>
+    private static CoreSettingsService CreateSettings(string appDataRoot, int minimumGapMinutes, int numberOfBackups, int dailyBackupDays = 0) =>
+        new(
+            new ServerRuntimeOptions
+            {
+                MinimumBackupGapMinutes = minimumGapMinutes,
+                NumberOfBackups = numberOfBackups,
+                DailyBackupDays = dailyBackupDays
+            },
+            appDataRoot);
 
     private static string[] ListCatalogBackupFiles(string backupDir)
     {

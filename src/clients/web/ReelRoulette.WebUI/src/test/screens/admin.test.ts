@@ -11,7 +11,6 @@ import {
   buttonIn,
   click,
   closeNotices,
-  COMPATIBLE_VERSION,
   CONTROL_TOKEN,
   continueButton,
   contextMenuShown,
@@ -32,7 +31,6 @@ import {
   pageReady,
   popupsShown,
   randomAnswer,
-  REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
   serveControlFromAnotherMachine,
@@ -44,6 +42,7 @@ import {
   stubUploads,
   tokenPrompt,
   typeToken,
+  VERSION_ANSWER,
   type FetchCall,
   type MountedPage,
   type Reply
@@ -1600,7 +1599,7 @@ describe("admin duplicate review", () => {
 
     resetPage();
     const local = serveDuplicates(new FakeServer());
-    local.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...REQUIRED_CAPABILITIES, "api.showInFileManager"] }));
+    local.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));
     local.on("POST", "/api/show-in-file-manager/a1", () => status(204));
     await mountAdmin(local);
     await openAdmin();

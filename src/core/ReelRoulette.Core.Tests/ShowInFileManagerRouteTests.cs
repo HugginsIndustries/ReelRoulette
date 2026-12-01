@@ -176,22 +176,12 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
     public async Task Capability_IsListedOnlyForACallerTheRouteWouldAccept(string caller, string launcherState, bool expected)
     {
         var launcher = launcherState == "none" ? null : new FakeLauncher { IsAvailable = launcherState == "available" };
-        var state = new ServerStateService();
-
         var settings = new CoreSettingsService(new ServerRuntimeOptions(), Path.Combine(_tempDir, "settings"));
-        var versionResult = ServerHostComposition.GetVersion(await RequestFromAsync(caller, launcher), state, _catalog, settings);
-        var version = Assert.IsType<Ok<VersionResponse>>(versionResult).Value!;
-        var capabilitiesResult = ServerHostComposition.GetCapabilities(await RequestFromAsync(caller, launcher), state);
-        var capabilities = OpenApiSpec.SerializeAsServer(Assert.IsAssignableFrom<IValueHttpResult>(capabilitiesResult).Value)
-            .GetProperty("capabilities")
-            .EnumerateArray()
-            .Select(capability => capability.GetString())
-            .ToList();
 
-        Assert.Equal(expected, version.Capabilities.Contains(ServerHostComposition.ShowInFileManagerCapability));
-        Assert.Equal(expected, capabilities.Contains(ServerHostComposition.ShowInFileManagerCapability));
-        Assert.Contains("identity.sessionId", version.Capabilities);
-        Assert.Contains("identity.sessionId", capabilities);
+        var result = ServerHostComposition.GetVersion(await RequestFromAsync(caller, launcher), new ServerStateService(), _catalog, settings);
+
+        string[] listed = expected ? [ServerHostComposition.ShowInFileManagerCapability] : [];
+        Assert.Equal(listed, Assert.IsType<Ok<VersionResponse>>(result).Value!.Capabilities);
     }
 
     private async Task<DefaultHttpContext> RequestFromAsync(string caller, IFileManagerLauncher? launcher)

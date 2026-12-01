@@ -162,6 +162,26 @@ public sealed class EventStreamTests
         Assert.False(aborted.IsCancellationRequested);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASubscriptionEndsWithItsToken_EvenOneAlreadyCanceled(bool canceledFirst)
+    {
+        var state = new ServerStateService();
+        using var stop = new CancellationTokenSource();
+        if (canceledFirst)
+        {
+            stop.Cancel();
+        }
+
+        var reader = state.Subscribe(stop.Token);
+        Assert.Equal(canceledFirst ? 0 : 1, state.SubscriberCount);
+
+        stop.Cancel();
+        Assert.Equal(0, state.SubscriberCount);
+        await reader.Completion.WaitAsync(TestWait.Limit);
+    }
+
     private static ItemStateChangedPayload Favorite(string path)
     {
         return new ItemStateChangedPayload { ItemId = path, Path = path, IsFavorite = true, IsBlacklisted = false };

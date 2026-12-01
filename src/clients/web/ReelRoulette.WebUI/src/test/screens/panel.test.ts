@@ -6,7 +6,6 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
   click,
   closeNotices,
-  COMPATIBLE_VERSION,
   FakeServer,
   IPHONE_USER_AGENT,
   json,
@@ -23,6 +22,7 @@ import {
   stubFullscreenApi,
   stubLayoutSize,
   useStylesheet,
+  VERSION_ANSWER,
   type MountedPage
 } from "./pageHarness";
 
@@ -826,71 +826,38 @@ describe("fullscreen", () => {
   });
 });
 
-describe("compatibility failure", () => {
+describe("running without a library", () => {
+  const NO_LIBRARY = { ...VERSION_ANSWER, libraryState: "damaged", libraryMessage: "The library file is damaged." };
+
   it("opens the panel, says why on the Library tab in place of the grid, and Play shows its notice", async () => {
     const server = panelServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [] }));
+    server.on("GET", "/api/version", () => json(NO_LIBRARY));
     await mount(server);
 
     await click(panelButton());
     expect(isOpen()).toBe(true);
     const library = document.getElementById("panel-page-library")!;
-    expect(library.querySelector(".library-overlay-status-error")?.textContent).toBe(
-      `Server missing required capabilities: ${COMPATIBLE_VERSION.capabilities.join(", ")}.`
-    );
+    expect(library.querySelector(".library-overlay-status-error")?.textContent).toBe("Running without a library. The library file is damaged.");
     // The controls stay, but search and sort have nothing to load.
     expect((document.getElementById("library-search-input") as HTMLInputElement).disabled).toBe(true);
     expect(server.requests("POST", "/api/library/query")).toHaveLength(0);
 
     await click(screen.getByRole("button", { name: "Play/Pause" }));
-    expect(topDialog()?.textContent).toContain("Cannot play: server compatibility check failed.");
+    expect(topDialog()?.textContent).toContain("Cannot play: the server is running without a library.");
     expect(server.requests("POST", "/api/random")).toHaveLength(0);
-  });
-
-  it("loads nothing into a Filter tab remembered open", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"filter"');
-    const server = panelServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [] }));
-    await mount(server);
-    expect(shownPages()).toEqual(["Filter"]);
-
-    await click(tab("Library"));
-    await click(tab("Filter"));
-    expect(server.requests("GET", "/api/sources")).toHaveLength(0);
-    expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(0);
   });
 
   it("says why on a Library tab remembered open", async () => {
     localStorage.setItem("rr_device.panel.open", "true");
     localStorage.setItem("rr_device.panel.tab", '"library"');
     const server = panelServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [] }));
+    server.on("GET", "/api/version", () => json(NO_LIBRARY));
     await mount(server);
 
     expect(shownPages()).toEqual(["Library"]);
     const library = document.getElementById("panel-page-library")!;
-    expect(library.querySelector(".library-overlay-status-error")?.textContent).toBe(
-      `Server missing required capabilities: ${COMPATIBLE_VERSION.capabilities.join(", ")}.`
-    );
+    expect(library.querySelector(".library-overlay-status-error")?.textContent).toBe("Running without a library. The library file is damaged.");
   });
-
-  it("loads nothing into a Tags tab remembered open", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"tags"');
-    const server = panelServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [] }));
-    await mount(server);
-    expect(shownPages()).toEqual(["Tags"]);
-
-    await click(tab("Library"));
-    await click(tab("Tags"));
-    expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(0);
-  });
-});
-
-describe("running without a library", () => {
-  const NO_LIBRARY = { ...COMPATIBLE_VERSION, libraryState: "damaged", libraryMessage: "The library file is damaged." };
 
   it("loads nothing into a Filter tab remembered open, nor on a server event or Apply", async () => {
     localStorage.setItem("rr_device.panel.open", "true");
@@ -932,7 +899,7 @@ describe("running without a library", () => {
     expect(shownPages()).toEqual(["Filter"]);
     expect(server.requests("GET", "/api/sources")).toHaveLength(0);
 
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     page.stream().open();
     await waitFor(() => expect(server.requests("GET", "/api/sources")).toHaveLength(1));
     await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
@@ -950,7 +917,7 @@ describe("running without a library", () => {
     expect(shownPages()).toEqual(["Tags"]);
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(0);
 
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     page.stream().open();
     await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
     expect(shownPages()).toEqual(["Tags"]);

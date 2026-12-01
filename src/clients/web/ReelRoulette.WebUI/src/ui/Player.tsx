@@ -438,7 +438,7 @@ function CountsDisabled() {
 
 /**
  * The player's indicator: one lasting state at a time, the first active one in the precedence order (Reconnecting…,
- * the update notice, Server not compatible, Running without a library, Loading…, then a library refresh), at the
+ * the update notice, Running without a library, Loading…, then a library refresh), at the
  * player's top center, or below the corner buttons on a narrow player. Nothing shows while the server asks for pairing.
  * It renders only while a state shows. A long state ends in an ellipsis, and a refresh's percentage sits outside the
  * text, so it always shows. A refresh shows only while the player's controls do. It ignores the pointer, except while it

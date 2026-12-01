@@ -8,9 +8,6 @@ public sealed class ServerSessionStore
     private readonly object _lock = new();
     private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
 
-    public string CreateSession(DateTimeOffset nowUtc, TimeSpan duration)
-        => CreateSession(ApiScope, nowUtc, duration);
-
     public string CreateSession(string scope, DateTimeOffset nowUtc, TimeSpan duration)
     {
         var sessionId = Guid.NewGuid().ToString("N");
@@ -29,9 +26,6 @@ public sealed class ServerSessionStore
 
         return sessionId;
     }
-
-    public bool IsSessionValid(string? sessionId, DateTimeOffset nowUtc)
-        => IsSessionValid(ApiScope, sessionId, nowUtc);
 
     public bool IsSessionValid(string scope, string? sessionId, DateTimeOffset nowUtc)
     {

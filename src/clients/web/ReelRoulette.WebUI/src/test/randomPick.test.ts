@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, UnexpectedResponseError } from "../api/serverRequest";
-import { HEADER_PRESET_STARRED_VALUE, createDefaultFilterState } from "../filter/filterStateModel";
+import { createDefaultFilterState } from "../filter/filterStateModel";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import {
   randomPickRequest,
@@ -109,24 +109,20 @@ describe("randomPick", () => {
 });
 
 describe("randomPickRequest", () => {
-  const favorites = { id: " preset-favorites ", kind: "filter" as const, name: "Favorites", filterState: { ...createDefaultFilterState(), favoritesMode: "only" as const } };
   const inputs: RandomPickInputs = {
     appliedFilter: { ...createDefaultFilterState(), favoritesMode: "only" },
-    presets: [favorites],
-    selectedPresetValue: " preset-favorites ",
     options: DEFAULT_RANDOM_OPTIONS,
     profileId: null
   };
 
-  it("names the preset dropdown's preset while its filter equals the applied filter", () => {
+  it("asks for videos and photos with the applied filter", () => {
     const body = randomPickRequest(inputs);
     expect(body).toMatchObject({
       includeVideos: true,
       includePhotos: true,
-      presetId: "preset-favorites"
+      filterState: { favoritesMode: "only" }
     });
-    expect(body.filterState?.favoritesMode).toBe("only");
-    expect(Object.keys(body)).toEqual(["includeVideos", "includePhotos", "filterState", "options", "presetId"]);
+    expect(Object.keys(body)).toEqual(["includeVideos", "includePhotos", "filterState", "options"]);
   });
 
   it("sends the Randomization tab's options, the defaults until they change", () => {
@@ -160,17 +156,5 @@ describe("randomPickRequest", () => {
   it("names the active profile, and leaves it out for the default profile before its id is known", () => {
     expect(randomPickRequest({ ...inputs, profileId: "kids" }).profileId).toBe("kids");
     expect("profileId" in randomPickRequest(inputs)).toBe(false);
-  });
-
-  it("leaves the preset out for Default, the starred row, and a preset whose filter no longer matches", () => {
-    for (const selectedPresetValue of ["", HEADER_PRESET_STARRED_VALUE]) {
-      expect(randomPickRequest({ ...inputs, selectedPresetValue }).presetId).toBeUndefined();
-    }
-    const changed = randomPickRequest({ ...inputs, appliedFilter: { ...createDefaultFilterState(), favoritesMode: "only", onlyNeverPlayed: true } });
-    expect(changed.presetId).toBeUndefined();
-    expect(changed.filterState?.onlyNeverPlayed).toBe(true);
-    const playable = randomPickRequest({ ...inputs, appliedFilter: { ...createDefaultFilterState(), favoritesMode: "only", onlyBrowserPlayable: true } });
-    expect(playable.presetId).toBeUndefined();
-    expect(playable.filterState?.onlyBrowserPlayable).toBe(true);
   });
 });

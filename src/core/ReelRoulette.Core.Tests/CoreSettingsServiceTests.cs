@@ -459,6 +459,23 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(0, ReadSettingsFile()["backup"]!["dailyBackupDays"]!.GetValue<int>());
     }
 
+    [Theory]
+    [InlineData(0, 0, -1, 1, 1, 0)]
+    [InlineData(20000, 500, 400, 10080, 100, 365)]
+    public void Constructor_KeepsTheSavedBackupSettingsWithinTheirLimits(int gap, int count, int days, int expectedGap, int expectedCount, int expectedDays)
+    {
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllText(
+            SettingsPath,
+            $$$"""{"backup":{"enabled":true,"minimumBackupGapMinutes":{{{gap}}},"numberOfBackups":{{{count}}},"dailyBackupDays":{{{days}}}}}""");
+
+        var backup = CreateService().GetBackupSettings();
+
+        Assert.Equal(
+            (expectedGap, expectedCount, expectedDays),
+            (backup.MinimumBackupGapMinutes, backup.NumberOfBackups, backup.DailyBackupDays));
+    }
+
     [Fact]
     public void Constructor_WithRecentCoreBackup_ShouldSkipStartupBackup()
     {

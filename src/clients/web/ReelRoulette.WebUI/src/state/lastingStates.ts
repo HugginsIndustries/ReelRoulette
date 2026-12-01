@@ -5,48 +5,39 @@ import type { AppStore } from "./appStore";
  * The lasting states, in their precedence order: the player's indicator shows the first active one that isn't
  * list-only, and the list behind the bell shows every active one under Now.
  */
-export type LastingStateId = "reconnecting" | "update" | "incompatible" | "nolibrary" | "settings" | "loading" | "refresh";
+export type LastingStateId = "reconnecting" | "update" | "nolibrary" | "settings" | "loading" | "refresh";
 
-export const LASTING_STATE_ORDER: readonly LastingStateId[] = ["reconnecting", "update", "incompatible", "nolibrary", "settings", "loading", "refresh"];
+export const LASTING_STATE_ORDER: readonly LastingStateId[] = ["reconnecting", "update", "nolibrary", "settings", "loading", "refresh"];
 
 /** The lasting state, and the popup as the page connects, while the server runs with default settings. */
 export const DEFAULT_SETTINGS_TITLE = "Running with default settings";
 
-/** What the Library tab says in place of the grid while the server runs without a library. */
+/** The no-library text, with the server's message when there is one. Admin's tooltips use it directly. */
 export function noLibraryText(libraryMessage: string | null): string {
   return libraryMessage ? `Running without a library. ${libraryMessage}` : "Running without a library.";
 }
 
 /**
- * Why the page loads nothing from the server, which the tabs that load from it say in place of what they show: the compatibility message while the server fails the check, or its message for its library state while it
- * runs without a library. Null otherwise. It reads the store's signals, so a computed follows them.
+ * What the tabs that load from the server say in place of what they show while it runs without a library, or null while
+ * it has one. It reads the store's signals, so a computed follows them.
  */
-export function heldBackText(store: Pick<AppStore, "compatibilityBlocked" | "compatibilityMessage" | "noLibrary" | "libraryMessage">): string | null {
-  if (store.compatibilityBlocked.value) {
-    return store.compatibilityMessage.value;
-  }
+export function currentNoLibraryText(store: Pick<AppStore, "noLibrary" | "libraryMessage">): string | null {
   return store.noLibrary.value ? noLibraryText(store.libraryMessage.value) : null;
 }
 
 /**
- * Why a tab that shows or uses what the profile keeps has nothing to show: `heldBackText`, or why the profile's values
- * couldn't be read. Null while they're there or on their way. It reads the store's signals, as `heldBackText` does.
+ * Why a tab that shows or uses what the profile keeps has nothing to show: `currentNoLibraryText`, or why the profile's
+ * values couldn't be read. Null while they're there or on their way. It reads the store's signals, as that does.
  */
-export function profileHeldText(store: Parameters<typeof heldBackText>[0] & Pick<AppStore, "profileFailure">): string | null {
-  return heldBackText(store) ?? store.profileFailure.value;
+export function profileHeldText(store: Parameters<typeof currentNoLibraryText>[0] & Pick<AppStore, "profileFailure">): string | null {
+  return currentNoLibraryText(store) ?? store.profileFailure.value;
 }
-
-/** The notice for Play, or a tile's play, while the server fails the compatibility check. */
-export const INCOMPATIBLE_PLAY_NOTICE = "Cannot play: server compatibility check failed.";
 
 /** The notice for Play, or a tile's play, while the server runs without a library. */
 export const NO_LIBRARY_PLAY_NOTICE = "Cannot play: the server is running without a library.";
 
-/** The notice Play, or a tile's play, shows while the server is held back, or null while it can play. */
-export function playRefusalNotice(store: Pick<AppStore, "compatibilityBlocked" | "noLibrary">): string | null {
-  if (store.compatibilityBlocked.peek()) {
-    return INCOMPATIBLE_PLAY_NOTICE;
-  }
+/** The notice Play, or a tile's play, shows while it can't play, or null while it can. */
+export function playRefusalNotice(store: Pick<AppStore, "noLibrary">): string | null {
   return store.noLibrary.peek() ? NO_LIBRARY_PLAY_NOTICE : null;
 }
 
@@ -100,20 +91,6 @@ export function activeLastingStates(store: AppStore): LastingState[] {
       followsControls: false,
       detail: UPDATE_DETAIL,
       reloads: true,
-      listOnly: false
-    });
-  }
-  if (store.compatibilityBlocked.value) {
-    active.push({
-      id: "incompatible",
-      icon: "sync_problem",
-      title: "Server not compatible",
-      progress: null,
-      warning: true,
-      spins: false,
-      followsControls: false,
-      detail: store.compatibilityMessage.value,
-      reloads: false,
       listOnly: false
     });
   }

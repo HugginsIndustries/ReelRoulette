@@ -3,7 +3,7 @@ import { findPresetById } from "../presets/presetNames";
 import { showsPreset, type ProfileHidden } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
 import { sameValues } from "../state/profileValues";
-import { filterStateForHeaderPresetSelection, sameFilterSeen, type FilterView } from "./filterStateModel";
+import { presetFilter, sameFilterSeen, type FilterView } from "./filterStateModel";
 
 /**
  * What a burst of `presetCatalogChanged` events recorded for one preset: the preset as the page held it when its first
@@ -41,7 +41,7 @@ export const YOUR_PRESET_POPUP_KEY = "your-preset";
 /** Whether a preset holds the same before and after: its filter, as `view` sees it, or another kind's values. */
 function holdsSame(before: ApiPreset, after: ApiPreset, view?: FilterView): boolean {
   return after.kind === "filter"
-    ? sameFilterSeen(filterStateForHeaderPresetSelection(before), filterStateForHeaderPresetSelection(after), view)
+    ? sameFilterSeen(presetFilter(before), presetFilter(after), view)
     : sameValues(before.values, after.values);
 }
 

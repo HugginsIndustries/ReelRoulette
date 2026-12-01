@@ -14,7 +14,6 @@ import {
   click,
   API_BASE_URL,
   buttonIn,
-  COMPATIBLE_VERSION,
   CONTROL_TOKEN,
   dialogWith,
   FakeServer,
@@ -43,7 +42,6 @@ import {
   MAIN_PROFILE,
   profileList,
   TRAVEL_PROFILE,
-  REQUIRED_CAPABILITIES,
   resetPage,
   rightClick,
   selectable,
@@ -67,6 +65,7 @@ import {
   typeToken,
   unauthorizedLogLine,
   useStylesheet,
+  VERSION_ANSWER,
   WRONG_TOKEN_REASON,
   xFor,
   type MountedPage
@@ -385,39 +384,16 @@ describe("overlay", () => {
     await flush();
     expect(isOpen()).toBe(false);
   });
-
-  it("shows why in place of the library while the server is incompatible, and sends no query", async () => {
-    stubLayoutSize();
-    const server = new FakeServer();
-    server.on("GET", "/api/version", () =>
-      json({ ...COMPATIBLE_VERSION, capabilities: COMPATIBLE_VERSION.capabilities.filter((c) => c !== "api.presets.byId") })
-    );
-    mountPage({ server });
-    await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
-    await flush();
-
-    await openLibrary();
-    expect(isOpen()).toBe(true);
-    expect(overlay().querySelector(".library-overlay-status-error")?.textContent).toBe("Server missing required capabilities: api.presets.byId.");
-    expect(controlsShown()).toBe(true);
-    // Nothing loads, so search and sort have nothing to change, and the preset dropdown says why.
-    expect([searchBox().disabled, sortSelect().disabled, directionButton().disabled]).toEqual([true, true, true]);
-    expect(presetSelect().disabled).toBe(true);
-    expect(selectedPresetLabel()).toBe("Server compatibility check failed");
-    expect(summary().hidden).toBe(true);
-    expect(tileNames()).toEqual([]);
-    expect(server.requests("POST", "/api/library/query")).toHaveLength(0);
-  });
 });
 
 describe("without a library", () => {
   const NO_LIBRARY_MESSAGE = "The library was made by a newer version of ReelRoulette. Update ReelRoulette to open it.";
 
-  it("says why in place of the library, loads nothing, disables search and sort, and loads once the library is ready", async () => {
+  it("says why in place of the library, loads nothing, disables search, sort, and the preset dropdown, and loads once the library is ready", async () => {
     stubLayoutSize();
     const server = new FakeServer();
     const library = serveLibrary(server, libraryItems(3));
-    let version: object = { ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: NO_LIBRARY_MESSAGE };
+    let version: object = { ...VERSION_ANSWER, libraryState: "newer", libraryMessage: NO_LIBRARY_MESSAGE };
     server.on("GET", "/api/version", () => json(version));
     const page = mountPage({ server });
     await waitFor(() => expect(server.requests("GET", "/api/version")).toHaveLength(1));
@@ -425,8 +401,13 @@ describe("without a library", () => {
 
     await openLibrary();
     expect(overlay().querySelector(".library-overlay-status-error")?.textContent).toBe(`Running without a library. ${NO_LIBRARY_MESSAGE}`);
+    expect(controlsShown()).toBe(true);
+    // Nothing loads, so search and sort have nothing to change, and the preset dropdown says why.
     expect([searchBox().disabled, sortSelect().disabled, directionButton().disabled]).toEqual([true, true, true]);
+    expect(presetSelect().disabled).toBe(true);
+    expect(selectedPresetLabel()).toBe("Running without a library");
     expect(summary().hidden).toBe(true);
+    expect(tileNames()).toEqual([]);
     fireEvent.input(searchBox(), { target: { value: "clip" } });
     fireEvent.change(sortSelect(), { target: { value: "PlayCount" } });
     await new Promise<void>((resolve) => setTimeout(resolve, 400));
@@ -435,7 +416,7 @@ describe("without a library", () => {
     expect(server.requests("GET", "/api/sources")).toHaveLength(0);
 
     // The server opens its library; the event stream opening has the page check again.
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     page.stream().open();
     await waitFor(() => expect(library.queries()).toHaveLength(1));
     await flush();
@@ -564,7 +545,7 @@ describe("first page", () => {
     expect(tileNames()).toEqual([]);
     const queries = library.queries().length;
 
-    server.on("GET", "/api/version", () => json(COMPATIBLE_VERSION));
+    server.on("GET", "/api/version", () => json(VERSION_ANSWER));
     server.on("POST", "/api/pair", () => json({ paired: true }));
     fireEvent.input(screen.getByLabelText("Pairing token"), { target: { value: "token-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Pair" }));
@@ -2937,7 +2918,7 @@ describe("memory", () => {
 
     await click(screen.getByRole("button", { name: "Play/Pause" }));
     const pick = server.requests("POST", "/api/random")[0]!.body;
-    expect(pick).toMatchObject({ presetId: "preset-favorites", filterState: { favoritesMode: "only" } });
+    expect(pick).toMatchObject({ filterState: { favoritesMode: "only" } });
   });
 
   it("keeps the row height Ctrl+scroll over the grid zooms to after a page refresh", async () => {
@@ -3384,7 +3365,7 @@ describe("a tile's menu", () => {
 describe("a menu on one item's file", () => {
   /** The server's version for a browser on the server machine, while it has a desktop to open its file manager in. */
   function offerFileManager(server: FakeServer): void {
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [...REQUIRED_CAPABILITIES, "api.showInFileManager"] }));
+    server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));
   }
 
   /** The Selection actions menu's items, once it opens. */

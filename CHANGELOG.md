@@ -11,11 +11,20 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 ### Changed
 
+- **Filter tab:** It loads its sources and tags at the same time instead of one after the other, so it can open sooner.
+- **Backup settings edited by hand:** A hand edit to the backup settings in `core-settings.json` now needs a server restart, as its other settings do. Changes saved in admin still apply at once.
+
 ### Deprecated
 
 ### Removed
 
+- **Recovery page:** The server's built-in recovery page at `/recovery` is gone. Without the WebUI's files, opening ReelRoulette gives a 404, and `last.log` still says what's missing. If ReelRoulette won't load, install a working release from GitHub, as the README says.
+- **Server compatibility check:** ReelRoulette no longer says "Server not compatible" or refuses to play, pair, or reset for it, since the server always serves the WebUI that talks to it and the update notice covers a page left open during an update. Diagnostics no longer shows API versions. `/api/version` drops its API version fields and lists only the `api.showInFileManager` capability, and `/api/capabilities` is gone.
+
 ### Fixed
+
+- **Server without a desktop:** On Linux, a server started with a session bus but no desktop, such as over SSH, now runs without the tray instead of writing a warning that the tray ended on every start.
+- **Merging tags:** Renaming a tag to another tag's name no longer leaves the new name twice in presets and filters that held both, so turning it off in the Filter tab takes one click.
 
 ### Security
 

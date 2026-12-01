@@ -15,8 +15,8 @@ export const THEME_KEY = "appearance.theme";
 
 /**
  * The per-device store's key for the startup theme, the device's copy of the theme chosen in the profile it last
- * showed, for what paints before the profile's settings can load. `index.html`'s boot script and the server's recovery
- * page read it, as `rr_device.startup.theme`.
+ * showed, for what paints before the profile's settings can load. `index.html`'s boot script reads it, as
+ * `rr_device.startup.theme`.
  */
 export const STARTUP_THEME_KEY = "startup.theme";
 

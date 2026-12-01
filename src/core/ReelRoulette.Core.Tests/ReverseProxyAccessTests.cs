@@ -177,7 +177,6 @@ public sealed class ReverseProxyAccessTests : IDisposable
     [InlineData("/assets/index-abc123.js")]
     [InlineData("/favicon.ico")]
     [InlineData("/runtime-config.json")]
-    [InlineData("/recovery")]
     public async Task WebUiFiles_LoadForADeviceThatIsNotPaired(string path)
     {
         var context = DirectRequest(path, LanClient);
@@ -305,7 +304,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     {
         var options = TokenRequired();
         var sessions = new ServerSessionStore();
-        var sessionId = sessions.CreateSession(DateTimeOffset.UtcNow, TimeSpan.FromHours(1));
+        var sessionId = sessions.CreateSession(ServerSessionStore.ApiScope, DateTimeOffset.UtcNow, TimeSpan.FromHours(1));
         var context = DirectRequest("/runtime-config.json", LanClient);
         context.Request.Headers.Cookie = $"{options.PairingCookieName}={sessionId}";
 
@@ -349,15 +348,18 @@ public sealed class ReverseProxyAccessTests : IDisposable
     }
 
     [Fact]
-    public void Pairing_OverPlainHttp_SetsACookieWithoutSecure()
+    public void Pairing_OverPlainHttp_StartsAnApiSession_InACookieWithoutSecure()
     {
         var context = DirectRequest("/api/pair", LanClient);
+        var sessions = new ServerSessionStore();
 
-        ServerHostComposition.HandlePairRequest(context, PairingToken, TokenRequired(), new ServerSessionStore());
+        ServerHostComposition.HandlePairRequest(context, PairingToken, TokenRequired(), sessions);
 
         var setCookie = context.Response.Headers.SetCookie.ToString();
         Assert.StartsWith("rr_paired=", setCookie);
         Assert.DoesNotContain("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+        var sessionId = setCookie["rr_paired=".Length..].Split(';')[0];
+        Assert.True(sessions.IsSessionValid(ServerSessionStore.ApiScope, sessionId, DateTimeOffset.UtcNow));
     }
 
     [Fact]

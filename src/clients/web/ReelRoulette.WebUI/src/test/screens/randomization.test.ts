@@ -5,7 +5,6 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
   chooseProfile,
   click,
-  COMPATIBLE_VERSION,
   FakeServer,
   json,
   keepRandomOptions,
@@ -22,6 +21,7 @@ import {
   settle,
   status,
   TRAVEL_PROFILE,
+  VERSION_ANSWER,
   type MountedPage
 } from "./pageHarness";
 
@@ -436,19 +436,12 @@ describe("cycle card", () => {
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(2);
   });
 
-  it("shows the server's message while it fails the compatibility check or runs without a library, reads nothing, and Reset now says why it can't reset", async () => {
+  it("shows the server's message while it runs without a library, reads nothing, and Reset now says why it can't reset", async () => {
     const server = serverPicking();
     const { store } = await mountWithServices(server);
-    store.compatibilityMessage.value = "Server requires client API version 3 or newer.";
-    store.compatibilityBlocked.value = true;
-    await openTab();
-    expect(cycleMessage()).toBe("Server requires client API version 3 or newer.");
-    expect([resetButton().disabled, resetButton().title]).toEqual([true, "Cannot reset: server compatibility check failed."]);
-
-    store.compatibilityBlocked.value = false;
     store.libraryState.value = "newer";
     store.libraryMessage.value = "The catalog was saved by a newer version.";
-    await settle();
+    await openTab();
     expect(cycleMessage()).toBe("Running without a library. The catalog was saved by a newer version.");
     expect([resetButton().disabled, resetButton().title]).toEqual([true, "Cannot reset: the server is running without a library."]);
     await click(resetButton());
@@ -459,7 +452,7 @@ describe("cycle card", () => {
   it("reads the cycle once the server opens its library while the tab shows", async () => {
     const message = "The catalog was saved by a newer version of ReelRoulette and was left unchanged.";
     const server = serverPicking();
-    let version: object = { ...COMPATIBLE_VERSION, libraryState: "newer", libraryMessage: message };
+    let version: object = { ...VERSION_ANSWER, libraryState: "newer", libraryMessage: message };
     server.on("GET", "/api/version", () => json(version));
     server.on("POST", "/api/random/cycle", () => json({ picked: 0, eligible: 10, remaining: 10 }));
     const page = mountPage({ server });
@@ -470,7 +463,7 @@ describe("cycle card", () => {
     expect(cycleReads(server)).toHaveLength(0);
 
     // The server opens its library; the event stream opening has the page check again.
-    version = COMPATIBLE_VERSION;
+    version = VERSION_ANSWER;
     page.stream().open();
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "0", "Eligible now": "10", Remaining: "10" }));
     expect(cycleMessage()).toBeNull();

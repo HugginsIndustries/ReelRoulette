@@ -6,7 +6,6 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   click,
-  COMPATIBLE_VERSION,
   currentStyle,
   FakeServer,
   IPHONE_USER_AGENT,
@@ -22,12 +21,16 @@ import {
   stubLayoutSize,
   stubSafeAreaInsets,
   useStylesheet,
+  VERSION_ANSWER,
   type MountedPage
 } from "./pageHarness";
 
 /** A phone upright, and on its side, which is a touch screen below 500 px of viewport height. */
 const UPRIGHT = { width: 390, height: 844 };
 const ON_ITS_SIDE = { width: 844, height: 390 };
+
+/** A server without a library, so Play shows its notice, which these tests size. */
+const NO_LIBRARY = { ...VERSION_ANSWER, libraryState: "damaged", libraryMessage: "The library file is damaged." };
 
 /** Mounts the page and waits for its first version check to be answered. */
 async function mount(server = new FakeServer()): Promise<MountedPage> {
@@ -172,7 +175,7 @@ describe("a phone on its side", () => {
 
   it("keeps the Filter footer's icon buttons their size on the short screen, and fits the dialogs to it", async () => {
     const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [] }));
+    server.on("GET", "/api/version", () => json(NO_LIBRARY));
     stubCoarsePointer();
     setViewport(ON_ITS_SIDE);
     await mount(server);
@@ -186,7 +189,7 @@ describe("a phone on its side", () => {
     }
 
     await click(screen.getByRole("button", { name: "Play/Pause" }));
-    expect(topDialog()?.textContent).toContain("Cannot play: server compatibility check failed.");
+    expect(topDialog()?.textContent).toContain("Cannot play: the server is running without a library.");
     expect(currentStyle(topDialog()!).maxHeight).toBe("calc(100dvh - 12px)");
   });
 
@@ -217,7 +220,7 @@ describe("a phone on its side", () => {
 
   it("keeps the panel's and the dialogs' sizes on a tablet", async () => {
     const server = new FakeServer();
-    server.on("GET", "/api/version", () => json({ ...COMPATIBLE_VERSION, capabilities: [] }));
+    server.on("GET", "/api/version", () => json(NO_LIBRARY));
     stubCoarsePointer();
     setViewport({ width: 1180, height: 820 });
     await mount(server);
@@ -258,7 +261,7 @@ describe("a phone on its side", () => {
     expect(topDialog()).toBeNull();
 
     server.on("POST", "/api/pair", () => json({ paired: true }));
-    server.on("GET", "/api/version", () => json(COMPATIBLE_VERSION));
+    server.on("GET", "/api/version", () => json(VERSION_ANSWER));
     server.on("GET", "/api/presets", () => json([]));
     fireEvent.input(screen.getByLabelText("Pairing token"), { target: { value: "token-1" } });
     fireEvent.click(pairButton);

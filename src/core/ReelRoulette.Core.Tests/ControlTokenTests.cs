@@ -53,6 +53,20 @@ public sealed class ControlTokenTests : IDisposable
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
     }
 
+    // Where another device sends the control token, so it needs no session yet.
+    [Fact]
+    public async Task ControlPair_IsOpenToAnotherDevice()
+    {
+        var (nextCalled, _) = await InvokeMiddleware(
+            new ServerRuntimeOptions { RequireAuth = true, PairingToken = "pairing-token" },
+            new ServerSessionStore(),
+            CreateSettings(SavedOffSettings),
+            "/control/pair",
+            LanClient);
+
+        Assert.True(nextCalled);
+    }
+
     [Fact]
     public async Task NonLocalControlRequest_WithControlSession_IsAllowed()
     {

@@ -1,0 +1,92 @@
+[
+  {
+    "name": "a rename takes the old name's place",
+    "tags": ["Ann", "Bob", "Cid"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Ann", "Robert", "Cid"]
+  },
+  {
+    "name": "a merge keeps the new name once, where the old name was when it came first",
+    "tags": ["Ann", "Bob", "Cid", "Robert"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Ann", "Robert", "Cid"]
+  },
+  {
+    "name": "a merge keeps the new name once, where it was when it came first",
+    "tags": ["Robert", "Ann", "Bob"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Robert", "Ann"]
+  },
+  {
+    "name": "a merge spells the entry it keeps as the new name",
+    "tags": ["ROBERT", "Ann", "Bob"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Robert", "Ann"]
+  },
+  {
+    "name": "names compare ignoring case and the spaces around them",
+    "tags": ["Ann", " bOB ", " robert "],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Ann", "Robert"]
+  },
+  {
+    "name": "a rename keeps one entry however often either name is there",
+    "tags": ["Bob", "Ann", "Robert", "bob", "ROBERT"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Robert", "Ann"]
+  },
+  {
+    "name": "another name there twice stays as it is",
+    "tags": ["Ann", "Bob", "ann", "Ann"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Ann", "Robert", "ann", "Ann"]
+  },
+  {
+    "name": "the new name there twice stays as it is when the old name isn't there",
+    "tags": ["Robert", "robert"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Robert", "robert"]
+  },
+  {
+    "name": "a rename leaves a longer name that starts with the old one",
+    "tags": ["Bobby"],
+    "rename": { "oldName": "Bob", "newName": "Robert" },
+    "expected": ["Bobby"]
+  },
+  {
+    "name": "a rename to the same name changes nothing, whatever the entries' case",
+    "tags": ["bob", "Bob"],
+    "rename": { "oldName": "Bob", "newName": "Bob" },
+    "expected": ["bob", "Bob"]
+  },
+  {
+    "name": "a rename that only changes the case rewrites the entry",
+    "tags": ["Ann", "Bob"],
+    "rename": { "oldName": "Bob", "newName": "BOB" },
+    "expected": ["Ann", "BOB"]
+  },
+  {
+    "name": "a rename that only changes the case keeps one entry when it rewrites one",
+    "tags": ["BOB", "Ann", "Bob"],
+    "rename": { "oldName": "Bob", "newName": "BOB" },
+    "expected": ["BOB", "Ann"]
+  },
+  {
+    "name": "a rename that only changes the case leaves entries already spelled that way",
+    "tags": ["BOB", "Ann", "BOB"],
+    "rename": { "oldName": "Bob", "newName": "BOB" },
+    "expected": ["BOB", "Ann", "BOB"]
+  },
+  {
+    "name": "a delete removes every entry with the name, ignoring case and the spaces around it",
+    "tags": ["Bob", "Ann", " bOB ", "Ann"],
+    "delete": "Bob",
+    "expected": ["Ann", "Ann"]
+  },
+  {
+    "name": "a delete leaves a longer name that starts with the deleted one",
+    "tags": ["Bobby"],
+    "delete": "Bob",
+    "expected": ["Bobby"]
+  }
+]

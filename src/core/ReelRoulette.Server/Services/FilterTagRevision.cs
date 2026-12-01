@@ -1,11 +1,13 @@
 using System.Text.Json.Nodes;
+using ReelRoulette.Core.Library;
 
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
 /// A tag catalog change's rewrite of a stored filter's JSON, which filter presets and each profile's default and
 /// current filters take alike: a renamed tag takes its new name in the included and excluded tags, and a deleted tag
-/// leaves them.
+/// leaves them. It takes trimmed names and compares entries trimmed and folded, as the catalog does. Its counterpart is
+/// the WebUI's retargetTagFilter, and both are locked to shared/fixtures/filter-tag-retarget.json.
 /// </summary>
 internal static class FilterTagRevision
 {
@@ -28,59 +30,37 @@ internal static class FilterTagRevision
         return revise(root) ? root : null;
     }
 
-    /// <summary>Renames the tag, ignoring case, in the included and excluded tags, and says whether it was in either.</summary>
+    /// <summary>
+    /// Renames the tag in the included and excluded tags and says whether it changed either. Each that held it keeps one
+    /// entry for the new name, where the first entry with either name was. A rename to the same name, as a move to
+    /// another category sends, changes nothing, while one that only changes the case rewrites the entry.
+    /// </summary>
     public static bool RenameTag(JsonObject root, string oldName, string newName) =>
         RenameIn(root, "selectedTags", oldName, newName) | RenameIn(root, "excludedTags", oldName, newName);
 
-    /// <summary>Removes the tag, ignoring case, from the included and excluded tags, and says whether it was in either.</summary>
+    /// <summary>Removes the tag from the included and excluded tags, and says whether it was in either.</summary>
     public static bool RemoveTag(JsonObject root, string name) =>
         RemoveFrom(root, "selectedTags", name) | RemoveFrom(root, "excludedTags", name);
 
     private static bool RenameIn(JsonObject root, string arrayName, string oldName, string newName)
     {
-        if (root[arrayName] is not JsonArray array)
+        if (oldName == newName ||
+            root[arrayName] is not JsonArray array ||
+            !array.Any(entry => IsNamed(entry, oldName) && entry!.GetValue<string>() != newName))
         {
             return false;
         }
 
-        var changed = false;
-        for (var i = 0; i < array.Count; i++)
-        {
-            // A value that already is the new name changes nothing, as a move to another category renames to the same
-            // name; a rename that only changes the case still rewrites.
-            var value = array[i]?.GetValue<string>();
-            if (!string.Equals(value, oldName, StringComparison.OrdinalIgnoreCase) || string.Equals(value, newName, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            array[i] = newName;
-            changed = true;
-        }
-
-        return changed;
+        bool HasEitherName(JsonNode? entry) => IsNamed(entry, oldName) || IsNamed(entry, newName);
+        var first = array.TakeWhile(entry => !HasEitherName(entry)).Count();
+        array.RemoveAll(HasEitherName);
+        array.Insert(first, newName);
+        return true;
     }
 
-    private static bool RemoveFrom(JsonObject root, string arrayName, string name)
-    {
-        if (root[arrayName] is not JsonArray array)
-        {
-            return false;
-        }
+    private static bool RemoveFrom(JsonObject root, string arrayName, string name) =>
+        root[arrayName] is JsonArray array && array.RemoveAll(entry => IsNamed(entry, name)) > 0;
 
-        var changed = false;
-        for (var i = array.Count - 1; i >= 0; i--)
-        {
-            var value = array[i]?.GetValue<string>();
-            if (!string.Equals(value, name, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            array.RemoveAt(i);
-            changed = true;
-        }
-
-        return changed;
-    }
+    private static bool IsNamed(JsonNode? entry, string name) =>
+        entry != null && LibraryCatalogStore.Fold(entry.GetValue<string>().Trim()) == LibraryCatalogStore.Fold(name);
 }

@@ -51,12 +51,12 @@ public sealed class LibraryPresetService
         }
     }
 
-    /// <summary>One kind's presets, in their order, or every kind's, each kind's in its own order.</summary>
-    public IReadOnlyList<StoredPreset> GetPresets(LibraryPresetKind? kind = null)
+    /// <summary>Every kind's presets, each kind's in its own order.</summary>
+    public IReadOnlyList<StoredPreset> GetPresets()
     {
         lock (_lock)
         {
-            return _presets.Where(preset => kind == null || preset.Kind == kind).Select(Clone).ToList();
+            return _presets.Select(Clone).ToList();
         }
     }
 

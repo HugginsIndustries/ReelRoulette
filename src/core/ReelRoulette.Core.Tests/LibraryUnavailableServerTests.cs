@@ -89,7 +89,6 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             "GET /api/pair",
             "POST /api/pair",
             "GET /api/version",
-            "GET /api/capabilities",
             "GET /api/web-runtime/settings",
             "POST /api/web-runtime/settings",
             "GET /api/backup/settings",
@@ -212,7 +211,6 @@ public sealed class LibraryUnavailableServerTests : IDisposable
 
         Assert.Equal(state, version.LibraryState);
         Assert.Equal(message, version.LibraryMessage);
-        Assert.NotEmpty(version.Capabilities);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(version), "VersionResponse");
     }
 

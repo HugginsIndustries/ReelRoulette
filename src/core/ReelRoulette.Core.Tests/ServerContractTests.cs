@@ -10,24 +10,12 @@ namespace ReelRoulette.Core.Tests;
 public sealed class ServerContractTests
 {
     [Fact]
-    public void VersionResponse_ShouldContainApiVersion()
+    public void VersionResponse_HasTheAppAndAssetsVersions()
     {
-        var response = ApiContractMapper.MapVersion(
-            "1",
-            assetsVersion: "0.15.0",
-            minimumCompatibleApiVersion: "0",
-            supportedApiVersions: ["1", "0"],
-            capabilities: ["identity.sessionId", "events.refreshStatusChanged", "events.resyncRequired"]);
+        var response = ApiContractMapper.MapVersion(assetsVersion: "0.15.0");
 
         Assert.False(string.IsNullOrWhiteSpace(response.AppVersion));
-        Assert.Equal("1", response.ApiVersion);
         Assert.Equal("0.15.0", response.AssetsVersion);
-        Assert.Equal("0", response.MinimumCompatibleApiVersion);
-        Assert.Contains("1", response.SupportedApiVersions);
-        Assert.Contains("0", response.SupportedApiVersions);
-        Assert.Contains("events.refreshStatusChanged", response.Capabilities);
-        Assert.Contains("events.resyncRequired", response.Capabilities);
-        Assert.Contains("identity.sessionId", response.Capabilities);
     }
 
     [Fact]
@@ -46,7 +34,7 @@ public sealed class ServerContractTests
     }
 
     [Fact]
-    public void OpenApi_VersionResponse_ShouldContainCompatibilityProperties()
+    public void OpenApi_ListsTheVersionAndControlRoutes()
     {
         var openApiPath = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory,
@@ -62,7 +50,7 @@ public sealed class ServerContractTests
         var yaml = File.ReadAllText(openApiPath);
 
         Assert.Contains("VersionResponse:", yaml, StringComparison.Ordinal);
-        Assert.Contains("/api/capabilities:", yaml, StringComparison.Ordinal);
+        Assert.Contains("/api/version:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/restart:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/stop:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/status:", yaml, StringComparison.Ordinal);
@@ -75,30 +63,7 @@ public sealed class ServerContractTests
         Assert.Contains("/control/update/apply:", yaml, StringComparison.Ordinal);
         Assert.Contains("- noReleases", yaml, StringComparison.Ordinal);
         Assert.Contains("- checkFailed", yaml, StringComparison.Ordinal);
-        Assert.Contains("minimumCompatibleApiVersion:", yaml, StringComparison.Ordinal);
-        Assert.Contains("supportedApiVersions:", yaml, StringComparison.Ordinal);
         Assert.Contains("capabilities:", yaml, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void GetVersion_ShouldExposeCapabilitiesAndCompatibilityWindow()
-    {
-        var service = new ServerStateService();
-        var version = service.GetVersion();
-
-        // Version 2 refuses clients written for version 1, which named items by path.
-        Assert.Equal("2", version.ApiVersion);
-        Assert.Equal("2", version.MinimumCompatibleApiVersion);
-        Assert.Equal(["2"], version.SupportedApiVersions);
-        Assert.Contains("auth.sessionCookie", version.Capabilities);
-        Assert.Contains("identity.sessionId", version.Capabilities);
-        Assert.Contains("events.refreshStatusChanged", version.Capabilities);
-        Assert.Contains("events.resyncRequired", version.Capabilities);
-        Assert.Contains("api.random.filterState", version.Capabilities);
-        Assert.Contains("api.presets.byId", version.Capabilities);
-        Assert.Contains("control.status", version.Capabilities);
-        Assert.Contains("control.settings", version.Capabilities);
-        Assert.Contains("control.logs.server", version.Capabilities);
     }
 
     [Fact]

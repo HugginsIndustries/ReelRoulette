@@ -20,7 +20,6 @@ import {
   filterWithGeneralDraft,
   generalDraftAfterApply,
   generalDraftFromFilter,
-  presetRowsFromApi,
   sourceChecksForLoaded,
   sourceLabel,
   sourceName,
@@ -617,26 +616,7 @@ describe("filterTagCategories", () => {
   });
 });
 
-describe("presets and sources", () => {
-  it("keeps each preset row's id, names it by its name or id, and leaves out rows without an id, which Apply can't write", () => {
-    const rows = presetRowsFromApi([
-      { id: "p1", name: " Favorites ", filterState: { favoritesMode: "only" } },
-      { id: "p2", name: "", filterState: {} },
-      { name: "Nameless id" },
-      { name: "" }
-    ]);
-    expect(rows.map((row) => [row.id, row.name])).toEqual([["p1", "Favorites"], ["p2", "p2"]]);
-    expect(rows[0]!.filterState.favoritesMode).toBe("only");
-  });
-
-  it("reads preset rows without AND match modes, keeping OR ones", () => {
-    const rows = presetRowsFromApi([
-      { id: "mixed", name: "Mixed", filterState: { categoryLocalMatchModes: { places: 0, people: 1 } } },
-      { id: "and", name: "And", filterState: { categoryLocalMatchModes: { places: 0 } } }
-    ]);
-    expect(rows.map((row) => row.filterState.categoryLocalMatchModes)).toEqual([{ people: 1 }, null]);
-  });
-
+describe("sources", () => {
   it("names a source by its display name, or its folder without one", () => {
     expect(sourceName({ displayName: "Videos", rootPath: "/media/videos" })).toBe("Videos");
     expect(sourceName({ displayName: null, rootPath: "/media/videos" })).toBe("/media/videos");

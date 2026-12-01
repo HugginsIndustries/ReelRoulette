@@ -6,32 +6,6 @@ namespace ReelRoulette.Server.Services;
 /// <summary>The server's version and its event stream. Anything about the library itself belongs in another service.</summary>
 public sealed class ServerStateService
 {
-    // Version 2 names items only by id on every route that takes an item id, and makes clearing every item's
-    // playback stats explicit, so clients written for version 1, such as the retired desktop app, refuse a server
-    // that reports it.
-    private static readonly string[] SupportedApiVersions = ["2"];
-    private static readonly string[] Capabilities =
-    [
-        "auth.sessionCookie",
-        "identity.sessionId",
-        "events.refreshStatusChanged",
-        "events.resyncRequired",
-        "api.random.filterState",
-        "api.presets.byId",
-        "api.webRuntime.settings",
-        "api.sources.manage",
-        "api.duplicates",
-        "api.autotag",
-        "api.playback.clearStats",
-        "api.logs.client",
-        "control.status",
-        "control.settings",
-        "control.lifecycle.stopRestart",
-        "control.telemetry.events",
-        "control.clients.connected",
-        "control.logs.server"
-    ];
-
     /// <summary>
     /// Held while an event takes its revision, joins the replay history, and goes to every open stream, so every stream
     /// and the history get events in revision order.
@@ -59,12 +33,7 @@ public sealed class ServerStateService
 
     public VersionResponse GetVersion()
     {
-        return ApiContractMapper.MapVersion(
-            "2",
-            assetsVersion: "0.15.0",
-            minimumCompatibleApiVersion: "2",
-            supportedApiVersions: SupportedApiVersions,
-            capabilities: Capabilities);
+        return ApiContractMapper.MapVersion(assetsVersion: "0.15.0");
     }
 
     public ReplayResult GetReplayAfter(long revision)
@@ -116,26 +85,16 @@ public sealed class ServerStateService
             _subscribers.Add(channel);
         }
 
-        _ = Task.Run(async () =>
+        // After the add, since a token already canceled runs this at once.
+        cancellationToken.Register(() =>
         {
-            try
+            lock (_subscribersLock)
             {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                _subscribers.Remove(channel);
             }
-            catch (OperationCanceledException)
-            {
-                // expected on disconnect
-            }
-            finally
-            {
-                lock (_subscribersLock)
-                {
-                    _subscribers.Remove(channel);
-                }
 
-                channel.Writer.TryComplete();
-            }
-        }, CancellationToken.None);
+            channel.Writer.TryComplete();
+        });
 
         return channel.Reader;
     }
