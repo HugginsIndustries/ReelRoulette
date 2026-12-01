@@ -1,6 +1,6 @@
 ---
 name: promote-milestones
-description: Use when asked to promote the next planned release in MILESTONES.md to Active Milestones. Checks each of its milestones against the current code, reports their status and stops for confirmation before changing anything, then clears the released version's Release Specific checks and promotes. Docs-only.
+description: Use when asked to promote the next planned release in MILESTONES.md to Active Milestones. Checks each of its milestones against the current code, reports their status and stops for confirmation before changing anything, then clears the released version's Release Specific checks, promotes, and sets the new release's dev version. Changes only docs and version numbers.
 ---
 
 # Promote milestones
@@ -37,7 +37,7 @@ For each milestone, in outline order, give its status with the evidence behind i
 - **Changed by later work**: what changed, and what the entry should say now.
 - **Rests on an assumption that no longer holds**: what the entry assumes, what is true now, and what that does to its scope or approach.
 
-Then show the corrections you plan for each entry and the new IDs as a P-to-M table in outline order. Give anything that needs a decision as a numbered question with options and a recommendation, for example whether a milestone already done leaves the release, whether a milestone whose approach no longer works changes approach or moves to a later release, or whether the order changes. Decide the rest yourself and say what you decided.
+Then show the corrections you plan for each entry, the new IDs as a P-to-M table in outline order, and the dev version you'll set. Give anything that needs a decision as a numbered question with options and a recommendation, for example whether a milestone already done leaves the release, whether a milestone whose approach no longer works changes approach or moves to a later release, or whether the order changes. Decide the rest yourself and say what you decided.
 
 ## After confirmation
 
@@ -46,7 +46,8 @@ Then show the corrections you plan for each entry and the new IDs as a P-to-M ta
 3. Assign IDs by the promotion rules in `MILESTONES.md`: the release becomes the next `M*` series after the highest one in Active Milestones and `MILESTONES-COMPLETED.md`, with lettered milestones in outline order.
 4. Move the entries from Planned Milestones to Active Milestones in outline order, below the `Last milestone completed` line and after any milestone already active. Status stays ⏳ Planned.
 5. Update the release's Planned Releases line: replace each `P*` ID with its `M*` ID, and update its summary if a correction changed what the release ships. Move any milestone that left the release to where the user decided, on its new release's line or the backlog line.
-6. Run `pwsh ./tools/scripts/check-milestones.ps1 -BaseRef $(git merge-base main HEAD)` and fix everything it reports. It cannot check milestone names mentioned in other prose, so if a title changed, find every mention of the old title with `git grep` and update it. Say what you ran and its result.
-7. Start a `Docs:` draft in `COMMIT-MESSAGE.txt` per `AGENTS.md`, such as `Docs: Promote the v0.15.0 WebUI overhaul release to active milestones`. One bullet names the milestones and their new IDs, one notes the released version's checklist items removed, then one bullet per substantive correction with its reason. No changelog entry; planning changes nothing user-visible.
+6. Set the promoted release's first dev version with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION}-dev.1 -NoRunVerify`, unless `.version` already names that release. If the script changes anything besides version numbers, stop and report it. The version is in the server's code, its tests, and the API contract, so also run `dotnet test ReelRoulette.sln` and `npm run verify`.
+7. Run `pwsh ./tools/scripts/check-milestones.ps1 -BaseRef $(git merge-base main HEAD)` and fix everything it reports. It cannot check milestone names mentioned in other prose, so if a title changed, find every mention of the old title with `git grep` and update it. Say what you ran and its result.
+8. Start a `Docs:` draft in `COMMIT-MESSAGE.txt` per `AGENTS.md`, such as `Docs: Promote the v0.15.0 WebUI overhaul release to active milestones`. One bullet names the milestones and their new IDs, one notes the released version's checklist items removed, one names the dev version if you set it, then one bullet per substantive correction with its reason. No changelog entry: neither the planning nor the dev version needs one.
 
-End with the IDs assigned, the checklist items removed, each correction made, any figure that was not re-measured and why, the checker result, and the first milestone to start.
+End with the IDs assigned, the dev version and whether you set it, the checklist items removed, each correction made, any figure that was not re-measured and why, each check's result, and the first milestone to start.
