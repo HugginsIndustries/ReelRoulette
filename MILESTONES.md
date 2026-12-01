@@ -194,6 +194,7 @@ Last milestone completed: M13b
 - `tagEditor.ts` goes from 1,460 lines to 1,231. App code grows by 108 lines net, mostly the new modules' imports, types, and comments, and tests by 114 (measured).
 - `npm run verify` passed with 3268 tests, with the Tags screen, Filter screen, and tag save tests unchanged.
 - Docs updated: `docs/domain-inventory.md`.
+- The user's spot check on main after `c6b238d4` passed. It asked for renaming a tag one of their presets uses, then running an Auto Tag scan and applying a few files.
 
 #### Item flags slice
 
@@ -224,6 +225,7 @@ Last milestone completed: M13b
 - `player.ts` goes from 2,030 lines to 1,922. App code grows by 6 lines net, and tests by 115 (measured).
 - `npm run verify` passed with 3268 tests, with the player tests and the player screen tests unchanged.
 - Docs updated: `docs/domain-inventory.md`.
+- The user's spot check on main after `c6b238d4` passed. It asked for playing some videos and photos, adding and removing favorites and blacklisted items along the way.
 
 #### Not included
 
