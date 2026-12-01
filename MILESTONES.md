@@ -9,10 +9,10 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, and tidy the code, the release workflow, and the docs. P27a, P27b, P63, P64, P65, P66, P1.
+- **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, filter it in the Log Viewer, and tidy the code, release workflow, and docs. M13a, M13b, M13c, M13d, M13e, M13f, M13g, M13h.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
-- **v0.18.0 — Structured log migration**: Move every server and WebUI log to the structured API, and filter structured entries in the Log Viewer. P27d, P27e, P27f, P27g.
+- **v0.18.0 — Structured log migration**: Move every server and WebUI log to the structured API. P27d, P27e, P27g.
 - **v0.19.0 — Library robustness and speed**: Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share. P10, P33, P35, P58, P59, P60, P62.
 - **v0.20.0 — Accounts**: Require an account PIN from other devices, with per-user source access and each account's own library data. P28b, P28c, P28d, P28e, P28f, P28m, P28g, P28h, P28j, P28n, P28k, P28l, P36.
 - **v0.21.0 — Interface polish**: A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and smaller touches across the WebUI. P52, P53a, P53b, P5, P55, P51, P56, P57.
@@ -144,9 +144,652 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 
 Last milestone completed: M12y
 
-## Planned Milestones
+### M13a - Release Workflow Cleanup
 
-### P1 - End-User README and Contributor Dev Documentation
+- **Status**: ⏳ Planned
+- **Goal**: `release.yml`'s matrix step builds the server's legs without the loops and flags left from the desktop client.
+
+#### Scope
+
+- The matrix step sets the server's pack values once, without the loop over `components=(server)` and its `case` of one branch.
+- `tiers` starts as the result of the `if` that sets it.
+- `stage_webui`, which is always true, goes from the matrix and the steps that read it.
+- `native_component`, which means the leg is Windows, gives way to `os_key`, which the pack step already uses.
+- The legs' `component` and `tier` fields, which no step reads, go.
+
+#### Traps
+
+- Since Desktop Client Removal, `release.yml` builds and publishes only the server.
+- The matrix step loops over `components=(server)` with a `case` of one branch, sets `tiers=(stable)` before an `if` whose two branches both overwrite it, sets `stage_webui` to false and then always to true, and sets `native_component` to "server" only on Windows.
+- The part of the matrix step that builds the JSON gives 2 legs for a dev version and 4 for a stable one (measured).
+- The rest of that step requests the public feeds with `curl` (Guard 3), so running the whole step needs the network.
+- A comment in `ci.yml` names the step "Bundle FFmpeg and its license into publish output (Windows server)", so the step keeps that name.
+- Only a release run shows that a change to the workflow still builds and publishes.
+
+#### Acceptance
+
+- The matrix step's JSON holds the same 2 legs for a dev version and 4 for a stable one, with the same values as before apart from the dropped fields, checked by running only the part that builds it for both versions.
+
+#### Release checks
+
+- Agent: The first dev release run after this change builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
+
+### M13b - Server and WebUI Cleanup
+
+- **Status**: ⏳ Planned
+- **Goal**: The tag retarget rule is one rule in C# and the WebUI, locked to a shared fixture, the random route loses the preset id no client uses, the helpers the server and the WebUI each repeat become one each, the WebUI no longer checks the server's API version and required capabilities, which the update notice makes unneeded, and the capabilities nothing uses and the built-in recovery page go.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Tag retarget fixture | ⏳ Planned | One tag retarget rule in C# and the WebUI, locked to `shared/fixtures/filter-tag-retarget.json`, which leaves no name twice after a merge. |
+| Random preset id | ⏳ Planned | `presetId` gone from the random and cycle requests, in the server, OpenAPI, the generated WebUI types, and `docs/api.md`. |
+| Server helpers | ⏳ Planned | One copy of each helper the server repeats. |
+| WebUI helpers | ⏳ Planned | One copy of each request and helper the WebUI repeats. |
+| Compatibility check | ⏳ Planned | The WebUI's server compatibility check gone, with the API version fields, the fixed capabilities, and the `/api/capabilities` route, which nothing else needs. |
+| Recovery page | ⏳ Planned | The built-in recovery page gone, with the code, tests, and docs that exist only for it. |
+
+#### Tag retarget fixture slice
+
+**Scope**
+
+- The tag retarget rule, which renames or removes a tag in a filter's tag arrays, compares names trimmed and folded as the catalog folds them (`LibraryCatalogStore.Fold`), in `FilterTagRevision` and in the WebUI's `retargetTagFilter` (`src/library/tagSave.ts`).
+- The tag rename and delete routes pass trimmed names.
+- When a rename replaces an entry, the array keeps one entry for the new name, ignoring case, in both. It sits where the first entry with either name was and is spelled as the new name. This fixes the duplicate names in "A tag delete or rename can leave a preset that shows as Default or as another preset", and that part leaves the issue.
+- Any other name the array holds twice stays as it is.
+- A rename to the same name, as a category move sends, still changes nothing, and one that changes only the case still rewrites the entry.
+- `shared/fixtures/filter-tag-retarget.json`, read by a C# test and a WebUI test, locks the rule.
+
+**Traps**
+
+- `RenameIn` and `RemoveFrom` (`FilterTagRevision.cs`), which rewrite presets and each profile's default and current filters, compare untrimmed entries with `OrdinalIgnoreCase`, while the WebUI trims each entry and compares with `toLowerCase`.
+- The rename and delete routes pass untrimmed names (`ServerHostComposition.cs`), while the catalog trims.
+- Every other shared fixture under `shared/fixtures/` is read by both C# and the WebUI (measured).
+- `Fold` and JavaScript's `toLowerCase` treat some non-ASCII letters differently, such as a Greek capital sigma at the end of a word, so the fixture's names are ASCII (inferred).
+
+**Acceptance**
+
+- C# and the WebUI retarget every case in the fixture alike, in a Core test and a WebUI test reading `filter-tag-retarget.json`.
+- A rename that merges two tags leaves the new name once in each of a preset's tag arrays that had the old name, in server tests of the rename route and WebUI tests of retargeting.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Random preset id slice
+
+**Scope**
+
+- `presetId` leaves `POST /api/random` and `POST /api/random/cycle`: the server's preset lookup (`ResolvePreset`), the `all-media` id, and the preset 404 go.
+- A request without `filterState` uses the built-in default filter (`new FilterStateModel()`), not a profile's default filter. The request's profile still limits its sources and hidden tags.
+- `POST /api/random` still answers 404 for a picked item that has left the library.
+- The WebUI's pick body stops sending it.
+- Neither route clones the filter presets under `LibraryPresetService`'s lock any more.
+- OpenAPI, the generated WebUI types, `docs/api.md`, `CONTEXT.md`, and `docs/domain-inventory.md` drop it.
+
+**Traps**
+
+- The WebUI always sends `filterState`, which wins over `presetId`, so `ResolvePreset`, the `all-media` id, and the preset 404 never run for the only client.
+- A request with neither `filterState` nor `presetId` answers 400 today (`TryResolveFilter`).
+- Every pick and every cycle request clones the filter presets under `LibraryPresetService`'s lock, which preset writes also hold.
+- A pick still waits for the catalog's write lock to save itself.
+- 12 screen test assertions use a pick's `presetId` to check which preset is applied: 5 in the filter tests, 3 in the tags tests, 2 in the foundation tests, and 1 each in the library and player tests. They need another way, such as the preset dropdown's label (measured).
+
+**Acceptance**
+
+- A pick and a cycle request without `filterState` use the built-in default filter, in server tests of both routes.
+- The random and cycle requests match their OpenAPI schemas, in contract tests, and `npm run verify:contracts` passes.
+- The random and cycle handlers don't take `LibraryPresetService`, checked by reading them.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Server helpers slice
+
+**Scope**
+
+- `ResolveFfmpegPath` and `ResolveFfprobePath` become one `ResolveTool(name)` (`RefreshPipelineService.cs`).
+- The `playbackRecorded` payload is built once, for `PlayItem` and `RecordPlayback` (`ServerHostComposition.cs`).
+- `POST /api/pair` and `IssueControlSession`, which control pairing and a changed control token already share, create their session and cookie through one helper that takes the scope and the cookie name.
+- `SetFavorite` and `SetBlacklist`, which take different request types, share one helper for their item id check and their call to `PublishItemState`.
+- Catalog backups read their settings through `CoreSettingsService`, instead of parsing `core-settings.json` again with their own defaults and limits (`LibraryCatalogBackup.ReadSettings`).
+- A hand edit to the backup settings in `core-settings.json` then needs a server restart, while a change made in admin still applies at once.
+- The tray and Show in File Manager share one desktop check on Linux, `DISPLAY` or `WAYLAND_DISPLAY`, so a headless run under a user bus no longer writes "Tray UI ended…" on every start.
+- The tray still runs on macOS, where Show in File Manager doesn't.
+- Each event stream subscriber cleans up on cancel through `token.Register`, in place of a `Task.Run` waiting on `Task.Delay(Infinite, token)` (`ServerStateService.cs`).
+
+**Traps**
+
+- The backup settings' defaults are 360 minutes, 8 backups, and 0 days of daily backups, in `LibraryCatalogBackup`, `ServerRuntimeOptions`, `ApiContracts`, and `appsettings.json`.
+- Their limits are 1–10,080, 1–100, and 0–365, in `LibraryCatalogBackup`, `CoreSettingsService`, `ServerRuntimeOptions`, and the WebUI's `adminModel.ts`.
+- This slice removes only `LibraryCatalogBackup`'s copies.
+- Backup tests write `core-settings.json` themselves, one of them while it runs, so they need another way to set the backup settings.
+- `SupportsTrayHostUi` (`Program.cs`) counts a session bus alone as a desktop and allows macOS. `DesktopFileManagerLauncher.IsAvailable` does neither, since an SSH login has a session bus too.
+
+**Acceptance**
+
+- Backups, daily ones included, follow the settings `CoreSettingsService` holds, in backup tests.
+- A session bus alone doesn't count as a desktop, in a ServerApp test of the check the tray uses.
+- `dotnet test ReelRoulette.sln` passes, with the other helpers changing no behavior.
+
+#### WebUI helpers slice
+
+**Scope**
+
+- One read of `POST /api/library/item`, which answers null for a 404, serves the player, the Info tab, and the library.
+- Each of the three keeps its own handling of a 401 and of other failures, and the library still logs a failed read, a 404 included.
+- One loader of `GET /api/library/stats` feeds the Info tab and the library baseline, so the stats load once per event while the Info tab is open. It names the active profile, as the Info tab's load does now.
+- Admin's own read of the stats stays separate, since it goes around pairing.
+- The Filter tab loads sources, the tag model, and presets together.
+- One helper builds preset rows from the server's presets, in place of `presetRowsFromApi`, `presetRowsFromHeaderPresets`, and `filterStateForHeaderPresetSelection`'s own copy.
+- One `trace` helper serves the player and the library.
+- `absolutizeMediaUrl` uses the API's URL building.
+- `requestVersion` uses `withTimeout` from `api/serverRequest.ts`.
+- The screen tests' page harness (`src/test/screens/pageHarness.ts`) settles or cancels a page's pending gathered reloads when a test resets the page, so no test's request reaches the next test's page through the shared fetch stub.
+- If the harness can't do that alone, the five gathered reloads listed in Traps cancel on the connection's `stopped` event, as four others already do.
+
+**Traps**
+
+- `infoTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, `sourceStateChanged`, and `resyncRequired`, and `src/test/screens/info.test.ts` expects both loads.
+- `filterDialog.ts`'s `loadRemote` loads sources, the tag model, and presets one after another.
+- `infoTab.ts`'s stats request names the profile and `libraryBaseline.ts`'s doesn't, but the baseline's part of the answer is the same for every profile.
+- The player, `infoTab.ts`, and `library.ts` each read `/api/library/item`, but handle failures differently: for a 404, the player does nothing, the Info tab reads null, and the library logs it like any other failure.
+- A gathered reload still pending when a screen test resets its page sends its request to the next test's page, as a presets reload did (measured).
+- The Info tab, Randomization, the library baseline, and ratings cancel their gathered reloads on `stopped`. The reloads in `sourceList.ts`, `library.ts`, `filterDialog.ts`, and `tagEditor.ts`, and the presets reload in `serverConnection.ts`, don't.
+
+**Acceptance**
+
+- The stats load once per event while the Info tab is open, in Info screen tests.
+- A test that ends with a gathered reload pending sends nothing to the next test's page, in a test of the harness.
+- `npm run verify` passes, with the other helpers changing no behavior.
+
+#### Compatibility check slice
+
+**Scope**
+
+- The WebUI stops checking the server's API version, minimum compatible API version, and required capabilities: `serverCompatibilityError` in `src/state/serverCompatibility.ts` and its use in `serverConnection.ts` go, since the server always serves the WebUI it talks to and the update notice covers a page left open across an update.
+- Everything that shows or acts on a failed check goes with it: the "Server not compatible" state, the preset dropdown's message, the tabs' messages, and the refusals to play, pair, and use Reset now. The no-library state stays.
+- The server's 18 fixed capabilities and the `/api/capabilities` route go, with the route's handler, its `LibraryRouteGate` entry, its part of OpenAPI, `CapabilitiesResponse` included, and its generated WebUI types.
+- `/api/version` keeps `capabilities`, which lists only `api.showInFileManager`, for the same callers as today, and the WebUI keeps reading it.
+- `verify-web-deploy.ps1` no longer checks `/api/capabilities`.
+- The tests that name the check, the fields, the fixed capabilities, or the route are updated.
+- `apiVersion`, `minimumCompatibleApiVersion`, and `supportedApiVersions` leave `/api/version` and the WebUI, with Diagnostics' two "(API …)" values, in the server, OpenAPI, and the generated WebUI types.
+- The "Ready (API …)" log line becomes one without the version that differs from the plain "Ready", such as "Server ready".
+- `docs/api.md`, `CONTEXT.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` drop the check, the fields, the fixed capabilities, and the route.
+- WebUI Instrumentation's entry loses "compatibility checks" and "compatibility gating".
+
+**Traps**
+
+- The installed app's service worker fetches page navigations from the network, leaves other requests alone, and caches nothing, so every page comes from the server it then talks to.
+- `serverCompatibilityError` runs in `serverConnection.ts`'s version check, and Diagnostics in `SettingsTab.tsx` and the status relay in `serverConnection.ts` show the API version.
+- Nothing outside the check and those displays needs `apiVersion` or `minimumCompatibleApiVersion`, the updater, the tray, mDNS, the scripts, and the workflows included, and nothing in the app reads `supportedApiVersions` (measured).
+- Apart from the check, the WebUI reads only the `api.showInFileManager` capability, from `/api/version`, and only `verify-web-deploy.ps1` requests `/api/capabilities` (measured).
+- Without the fixed capabilities, `/api/version`'s list is empty for callers that can't use Show in File Manager. `LibraryUnavailableServerTests` expects it not to be empty, and `ShowInFileManagerRouteTests` expects `identity.sessionId` in it.
+- Filter, foundation, library, panel, and phone screen tests leave out required capabilities to reach the "Server not compatible" state. `pageHarness.ts` holds that list, as `REQUIRED_CAPABILITIES`.
+- The update notice compares the page's built files, not a version field (`checkBuild`).
+- The screen tests' `pageReady` waits for a line that starts with "status=Ready (API". Waiting for plain "Ready" would return too early, since `start()` already relays it.
+- `set-release-version.ps1` stops with an error unless `ServerStateService.cs` has `assetsVersion: "…"` and `ServerContractTests.cs` has both `assetsVersion: "…"` and `Assert.Equal("…", response.AssetsVersion);`.
+- Both texts in `ServerContractTests.cs` are in `VersionResponse_ShouldContainApiVersion`, which this slice changes. No test runs the script, so only the release would show the break.
+
+**Acceptance**
+
+- The WebUI connects to a server that answers `/api/version`, in server connection tests.
+- `/api/version`'s response matches its OpenAPI schema, in contract tests, and `npm run verify:contracts` passes.
+- `/api/version` lists `api.showInFileManager` for the same callers as today, in `ShowInFileManagerRouteTests`.
+- `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
+- The text `set-release-version.ps1` needs is still in `ServerStateService.cs` and `ServerContractTests.cs`, checked by a search.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Recovery page slice
+
+**Scope**
+
+- `RecoveryPage.html`, `RecoveryPage.cs`, the `/recovery` route, and the embedded copies of `RecoveryPage.html`, `styles.css`, and `logo-icon.svg` go.
+- Without the WebUI's `index.html`, opening the app gets a plain 404, with no replacement page (`WebUiStaticServing.Fallback`).
+- `last.log` still gets the startup warning that names the missing folder or file, without "ReelRoulette opens on the recovery page."
+- `RecoveryPageTests.cs` and the page's theme script test in `themeBoot.test.ts` go, and `/recovery` leaves `OpenApiRouteContractTests` and `ReverseProxyAccessTests`.
+- `verify-linux-packaged-server-smoke.sh` no longer checks the page.
+- The summary of `GET /control/update/status` in OpenAPI no longer names the page, and the WebUI's types are generated again.
+- Comments no longer name the page, in `Program.cs`, `WebUiStaticServing.cs`, `UpdateService.cs`, `ServerHostComposition.cs`, `ServerPairingAuthMiddleware.cs`, `ReelRoulette.ServerApp.csproj`, `OpenApiRouteContractTests.cs`, `styles.css`, and `theme.ts`.
+- The control routes the page uses stay.
+- `README.md`, `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` no longer describe the page, and `CHANGELOG.md` records its removal.
+- The README's Windows and Linux Upgrades items say to install a working release from GitHub if the app won't load.
+
+**Traps**
+
+- Admin uses every control route the page uses (measured).
+- `ControlTokenTests` covers the control token on control routes and a control session on API routes, so both stay tested without `RecoveryPageTests`.
+- The server also copies `logo-icon.svg` beside itself for the Linux menu entry's icon, so only the embedded copy goes.
+- `WebUiStaticServingTests` checks the redirect and the whole text of both warnings.
+
+**Acceptance**
+
+- Opening the app without the WebUI's `index.html` gets a 404, in `WebUiStaticServingTests`.
+- The startup warning names the missing folder or `index.html`, in `WebUiStaticServingTests`.
+- The code, the contract, and the current-state docs don't mention the page, in a search for "recovery page", "RecoveryPage", and "/recovery".
+- The README's Windows and Linux Upgrades items say what to do if the app won't load, checked by reading them.
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+### M13c - WebUI Module Split
+
+- **Status**: ⏳ Planned
+- **Goal**: `tagEditor.ts` and `player.ts` each keep one job, with filter retargeting, Auto Tag, favorite and blacklist handling, and failure recovery in modules of their own.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Tags tab services | ⏳ Planned | Filter retargeting and Auto Tag in services of their own, out of `tagEditor.ts`. |
+| Player modules | ⏳ Planned | Favorite and blacklist handling and failure recovery in modules of their own, out of `player.ts`. |
+
+#### Tags tab services slice
+
+**Scope**
+
+- Filter retargeting (`retargetFilters`), which rewrites renamed or deleted tags in the filter presets, the applied filter, each profile's default filter, the library's stored filter, and the Filter tab's working copy and presets, moves into a service of its own wired in `src/state/appServices.ts`.
+- Retargeting sets `store.presets` to a new list that keeps its Settings and Randomization presets, instead of changing presets in place.
+- It still calls `store.syncHeaderPresets()` when a filter or a preset changes.
+- Auto Tag's dialog and scan state move into a service of their own wired in `appServices.ts`.
+- `src/tags/tagEditor.ts` keeps the tag editor's state, its background saves, and their echoes.
+- `docs/domain-inventory.md` lists the new modules.
+
+**Traps**
+
+- `tagEditor.ts` mixes four jobs: the tag editor's state, background saves and their echoes, Auto Tag's dialog and scan state, and `retargetFilters`.
+- `retargetFilters` changes the presets it reads from `store.filterPresets` in place. That signal is computed from `store.presets`, which holds all three kinds of presets, so changing them in place updates neither.
+- `store.syncHeaderPresets()` sets the preset menu the page shows, and setting the presets alone doesn't.
+- Auto Tag's Apply shares the tag editor's background saves, and retargeting, tag list changes, and profile switches clear its scan, so the new services still depend on each other.
+- Services are factories wired in `src/state/appServices.ts`, with state in signals and models kept apart from components.
+
+**Acceptance**
+
+- A tag rename that only a preset names gives the presets signal a new list with the renamed tag, so an effect that reads the signal runs, in WebUI tests of retargeting that fail when the preset changes in place.
+- The Tags screen tests, which hold Auto Tag's, the Filter screen tests, and the tag save tests pass unchanged, in `npm run verify`.
+
+#### Player modules slice
+
+**Scope**
+
+- Favorite and blacklist handling, the toggles, the server's answers, the item-state event handlers, and the bulk popup's text, move into an item-flags model beside `src/rating/itemRatings.ts`.
+- Failure recovery moves out of `src/playback/player.ts` into a module of its own, apart from the player's timer and loop state.
+- `createPlayer` and the player's favorite and blacklist API stay as they are, and the player creates the item-flags model itself, so its tests don't change.
+- In `ISSUES.md`, "A video that fails at the same point mid-file may recover without end" names the file the code moved to.
+- `docs/domain-inventory.md` lists the new modules.
+
+**Traps**
+
+- In `player.ts`, favorite and blacklist handling (`toggleFlag`, `takeItemState`, the item-state event handlers, `bulkItemStateText`) is 86 lines, or 124 with the reads that also set ratings (measured).
+- Failure recovery there is 228 lines, or 322 with the play request code it shares, tangled into the player's timer and loop state (measured).
+- Play, history steps, and the video's own events also use failure recovery's state.
+- `src/rating/itemRatings.ts` keeps ratings as a model of its own, which the flags can follow.
+
+**Acceptance**
+
+- The item-flags model and the recovery module each have tests of their own, in new WebUI tests of each.
+- The player tests and the player screen tests pass unchanged, in `npm run verify`.
+
+### M13d - Structured Log Schema, Writer, and Ingestion
+
+- **Status**: ⏳ Planned
+- **Goal**: `last.log` is JSON Lines written by one server writer, for server logs and ingested client logs alike, with correlation fields and deterministic rotation.
+- **Depends on**: Server Data Folder Override, whose folder helper resolves the log path.
+
+#### Decisions
+
+- This milestone and Admin Log Viewer, which is built right after it, get one spot check together on main and are pushed together, because the Log Viewer's default view would be empty with only this one in.
+
+#### Scope
+
+- One writer for the server's `ILogger` pipeline (a logging provider) and for `POST /api/logs/client`. The hand-written appends go through it.
+- Until Server Instrumentation, a hand-written append that gives no `comp` and `op` gets one default pair, other than `legacy` and `unmigrated`. A new one can give its own `cat`, `comp`, and `op`. Decides the pair.
+- Schema, one JSON object per line:
+  - Required on every entry: `ts`, `lvl`, `cat`, `svc`, `comp`, `op`, `msg`, and the writer-assigned `ingestReqId`.
+  - `lvl` is one of lowercase `trace|debug|info|warn|error|fatal`.
+  - `cat` is the entry's category, separate from `lvl` and `comp`, and one of:
+    - `action`: user interactions, such as tag edits, preset changes, playback, favorite and blacklist changes, and settings changes.
+    - `access`: pairing, control token, login, and permission outcomes.
+    - `job`: refresh, scans, backups, and duplicate scans.
+    - `lifecycle`: startup, shutdown, restart, updates, and the tray.
+    - `connection`: event streams opening, closing, and resyncing.
+    - `general`: everything else. The writer sets `general` when an entry does not give a `cat`.
+  - `svc` is one of `server|webui`.
+  - Optional fields in canonical order: `evt`, `data`, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, `clientTs`, `srcIp`, `userAgent`.
+  - `evt` sits right after `op`, `data` right after `msg`, and the required `ingestReqId` right before `clientOpId`.
+  - `evt` is optional, dot-delimited, lowercase, stable, and low-cardinality, used only when it adds something `op` does not.
+  - `data` is bounded: safe primitives, short allowlisted strings, and small objects, with no arbitrary object dumps.
+  - `ex` is accepted on input only and normalized into `data.error` (`type`, `code`, `messageSafe`, optional bounded stack fingerprint); it is never a top-level field.
+  - Example: `{"ts":"...","lvl":"info","cat":"general","svc":"webui","comp":"web.library","op":"UpdateLibraryPanel","evt":"web.library.panel.updated","msg":"Library panel updated.","data":{"totalCount":38833,"eligibleCount":163},"ingestReqId":"...","clientOpId":"...","traceId":"...","spanId":"...","clientId":"...","sessionId":"...","ver":"...","build":"...","clientTs":"...","srcIp":"...","userAgent":"..."}`
+- Minimum level: the writer drops entries below a configurable minimum level, for server and client entries alike.
+  - It is a setting in `core-settings.json`, read at startup, and `info` by default.
+  - With a lower minimum, `last.log` also gets the app's own entries down to that level, from the server's `ILogger` calls and from the WebUI.
+  - The logging filters let the app's own `ILogger` entries reach the writer at the configured level, without changing what the console shows.
+  - A client entry below the minimum is accepted and not written.
+- Time and correlation:
+  - `ts` is the server write time and decides order; `clientTs` is the client's event time, kept for context.
+  - `ts` is in UTC, so entries stay in order when the clocks change.
+  - `clientOpId` is an optional client operation id, kept when provided.
+  - Request-scoped HTTP and event stream logs carry W3C `traceId` and `spanId` when trace context is active; background and client-local events may omit them.
+  - `srcIp` and `userAgent` are added by the server, never by clients.
+- Strict ingestion at `POST /api/logs/client`:
+  - Valid fields are kept as sent, without inferring `lvl`, `cat`, `comp`, or `op` from the message.
+  - A client must send `lvl`, `svc`, `comp`, `op`, and `msg`, and the server writes `ts` and `ingestReqId`.
+  - It rejects a missing required field, an invalid `lvl`, `cat`, or `svc`, invalid or oversized `data`, and unknown fields.
+  - A rejection returns a `400` listing every error with `code`, `field` (dotted path such as `data.error.code`), and `reason`.
+  - JSON serialization also escapes the control characters other than line breaks.
+- The WebUI's `relayLog` (`src/state/appApi.ts`) sends its lines as structured entries with `svc` `webui`, `comp` `legacy`, `op` `unmigrated`, and each line's own level. Structured Log API and Privacy Rules then sends them through its API.
+- Rotation: rotate at 25 MB, keep the current file plus 10 uncompressed archives, and enforce retention at startup before writing.
+- Defines what happens to a single oversized entry and to concurrent appends.
+- Startup no longer empties `last.log`: the previous run's entries stay, and rotation and retention bound its size.
+- v0.15.0's lines stay in the file until rotation removes them.
+- `copy-live-data.sh --logs` also copies the rotated logs. Its header comment, `docs/dev-setup.md`, and the `--thumbnails and --logs` case in `test-scripts.ps1` are updated to match.
+- At startup the server writes a `lifecycle` entry with the version, process id, and listen URL, so the kept log shows where each run starts.
+- Human-readable rendering in the admin section is a view over the fields, not what is stored.
+- Server `ILogger` output:
+  - The writer takes entries from loggers outside the app, such as ASP.NET Core's, only at `warn` and above, whatever the console's levels and the minimum level are.
+  - An `ILogger` entry that gives no `comp` or `op` gets them from its logger category and event, since the schema requires both. Decides the mapping.
+  - Entries from loggers outside the app get `comp` `framework`.
+  - Server code can set an entry's `cat` when logging through `ILogger`. Decides how, for example a logging scope or a structured property.
+  - An exception logged through `ILogger` is normalized into `data.error` like `ex` on ingestion, without its raw message or stack trace.
+  - The `ILogger` calls listed in Traps leave out the path or the exception text they put in their message.
+  - An event that a call site logs through `ILogger` and also appends by hand is written once, at one level:
+    - A catalog backup failure, a checkpoint failure, and a catalog transfer failure are written as `error`.
+    - A tray that fails to start writes one `error` entry, not an error and then a warning.
+- Console:
+  - The console keeps its own logging provider, separate from the writer, and chooses what it shows by logger category.
+  - It shows `Microsoft.Hosting.Lifetime`'s entries, the server's lifecycle entries, warnings, and errors, with their formatted text.
+  - The server's lifecycle entries are the startup entry, the shutdown entry, a restart request, and an update being applied. They log under a logger category of their own, apart from the other entries of the classes that write them.
+  - Other `info` entries, such as per-request ones, update checks, and tray actions, go to `last.log` only.
+- Failures:
+  - The writer reports its own write failures on standard error, never through `ILogger`.
+  - A startup failure after the writer exists, such as a listen port already in use, is written to `last.log` before the process exits.
+- The replacement server that a self-restart starts doesn't write into the console of the run it replaced; its entries go to `last.log`.
+- Contract change for `POST /api/logs/client` in OpenAPI and the generated WebUI types.
+
+#### Traps
+
+- `last.log` is free text: server code and `POST /api/logs/client` append bracketed lines through `ServerLogService`.
+- About 60 hand-written appends give no `comp` or `op` (measured).
+- Besides the shared `ServerLogService`, 6 places create one of their own (measured).
+- 24 test files in `ReelRoulette.Core.Tests` and `ReelRoulette.ServerApp.Tests` name `last.log`, and many of them match today's bracketed lines, such as by `[warn]` (measured).
+- `ServerLogRouteTests` checks that `ServerLogService.ParseLine` reads what `Append` writes, which the new format ends. Admin Log Viewer removes `ParseLine`.
+- `ServerLogService` writes under one process-wide lock.
+- `ServerLogService` turns line breaks into a literal `\n` but writes other control characters as sent.
+- The server's `ILogger` output goes only to the console.
+- Client logs arrive through `POST /api/logs/client` as source, level, and message.
+- `relayLog` doesn't look at the server's answer, so a refused line is lost without a sign.
+- Startup empties `last.log` (`ResetServerLastLog` in `ServerApp/Program.cs`).
+- Because startup empties it, a restart erases what led up to it: a restart at 03:55 removed the previous run's lines, including a Wi-Fi drop and share reconnects at 03:36–03:42 (measured before promotion).
+- The server writes no startup line to `last.log`; "Opened library catalog" goes to the console only, so a restart shows only as the log starting over.
+- ServerApp's `appsettings.json` sets `Microsoft.AspNetCore` to `Warning` and `Microsoft.Hosting.Lifetime` to `Information` under `Logging:LogLevel`, which applies to every provider unless a provider sets its own levels.
+- Without that setting, ASP.NET Core logs 3 to 6 entries per request at Information, and they were 143 of a run's 150 console entries (measured before promotion).
+- With those levels, the app's own Debug and Trace entries reach no provider, because .NET's default minimum of Information applies where no rule matches (measured).
+- A filter rule for one provider and the `ReelRoulette` category, at Debug, lets the app's own Debug entries reach that provider and changes nothing it gets from other categories (measured).
+- Loggers outside the app other than `Microsoft.AspNetCore`'s reach a provider at Information, so the writer itself has to leave out what they log below `warn` (measured).
+- `RestartCoordinator` is a `file` type outside any namespace, so its logger category is `<Program>F…__RestartCoordinator`. A check for categories that start with `ReelRoulette` would count its entries, such as a restart request, as coming from outside the app (measured).
+- `CoreSettingsService` saves only the sections it knows (`PersistSettings`), so its next save, such as one from admin, would remove a minimum level that it doesn't also load and save.
+- `CoreSettingsService` can write a warning to `last.log` while it loads the settings, before the minimum level is known.
+- `Microsoft.Hosting.Lifetime`'s startup entries include the content root path (measured before promotion).
+- These `ILogger` calls pass a path:
+  - "Opened library catalog" in `ServerHostComposition.cs`.
+  - The item count and eligible query failures in `LibraryPlaybackService.cs`.
+  - The backup failure in `LibraryCatalogBackup.cs`.
+  - The tray icon warnings in `AvaloniaTrayHostUi.cs`.
+  - The autostart enable entry, with its `Exec` path, in `LinuxXdgStartupLaunchService.cs`.
+  - The Linux menu registration skip, at Debug, with the install directory, in `LinuxAppImageRegistrationService.cs`.
+- These `ILogger` calls put exception text in the message itself, which moving the exception to `data.error` doesn't remove:
+  - The reason the server has no library, in `ServerHostComposition.cs`, with text from `LibraryCatalogStore.cs`.
+  - A replacement server that doesn't launch, in `ServerApp/Program.cs`.
+  - "Tray UI ended…" in `AvaloniaTrayHostUi.cs`.
+- An `ILogger` call that passes an exception prints its full stack trace on the console.
+- Exception messages can carry paths.
+- The startup and shutdown entries log through `app.Logger` in `ServerApp/Program.cs`.
+- `RestartCoordinator` in `ServerApp/Program.cs` logs a restart request under the same logger category as a stop request and the replacement server's launch.
+- `UpdateService` logs an update being applied under the same logger category as its update checks.
+- These events are logged through `ILogger` and also appended by hand, so routing `ILogger` to the writer would write each twice: running without a library, a catalog migration, a catalog backup failure, a checkpoint failure, the tray ending, a tray UI error, the tray's failure and rejection warnings, a failed refresh, failed update steps, catalog transfer failures, and a replacement server that doesn't launch.
+- A catalog backup failure (`LibraryCatalogBackup.cs`), a checkpoint failure (`LibraryOperationsService.cs`), and a catalog transfer failure (`LibraryCatalogTransferService.cs`) log `Warning` through `ILogger` and `error` by hand.
+- A tray that fails to start logs an error, then a warning that the tray ended, then appends that warning by hand (`AvaloniaTrayHostUi.cs`).
+- `ServerLogService` reports its own append failures through `ILogger`, which would loop back into the writer once the writer takes `ILogger` output.
+- The shared `ServerLogService` registered in `ServerHostComposition.cs` has no logger, and neither does `CoreSettingsService`'s own, so a failed append through either is dropped without a report.
+- `AvaloniaLastLogSink` writes Avalonia's text straight to `last.log`, so the rules for `ILogger` entries from outside the app don't cover it.
+- `RestartCoordinator` and `ServerAppRuntimeHelpers` are `file` types in `ServerApp/Program.cs`, so tests can't reach them. The restart and startup checks need them moved out, or a test that starts the process.
+- The `net10.0-windows` build is a `WinExe` with no console, so output that reaches only the console is lost there (inferred).
+- On Linux, a replacement server could exit with "address already in use", so `ServerApp/Program.cs` already waits for the port before it starts one, as a comment there says.
+- `TryLaunchReplacementProcess` in `ServerApp/Program.cs` starts the replacement server without redirecting its output, so it writes into the terminal of the run it replaced and keeps writing there after a `dotnet run` session's prompt returns (inferred).
+
+#### Acceptance
+
+- Every line the writer writes to `last.log` is a JSON object with the required fields and canonical field order, in schema and order tests.
+- `lvl`, `cat`, and `svc` values are always from their fixed lists, and an entry written without a `cat` gets `general`, in schema tests and category default tests.
+- Entries below the configured minimum level are not written, and with no setting the minimum is `info`, in minimum level tests.
+- With the minimum at `debug`, `last.log` gets a debug entry from the app's own `ILogger` calls, in a test through the host's logging setup and its `appsettings.json`.
+- With the minimum at `debug`, `last.log` gets a debug entry the WebUI sends, in a server test of `POST /api/logs/client`.
+- With the minimum at `debug`, a logger outside the app still writes nothing below `warn`, in a test through the host's logging setup and its `appsettings.json`.
+- Saving other settings keeps the minimum level, in core settings tests.
+- A hand-written append without a `comp` and `op` is written with the default pair, and one that gives its own keeps them, in writer tests.
+- A line the WebUI relays is sent as a structured entry with its own level, in WebUI tests of `relayLog`.
+- Server `ILogger` logs and ingested client logs go through the same writer, and every persisted entry has a writer-assigned `ingestReqId`, in correlation tests.
+- Client entries keep `clientTs`, `clientOpId`, and trace fields as sent, and `ts` is the write time, in correlation and time-field tests.
+- Invalid client payloads get a `400` with every error listed and are not written, in rejection tests for each invalid case.
+- A client message with line breaks or control characters cannot produce a second log line, in server tests.
+- Rotation, retention, oversized entries, and concurrent appends behave as documented, in rotation and retention edge-case tests.
+- Startup keeps the entries an earlier run wrote, in a startup test with an existing `last.log`.
+- Startup writes an entry with `cat` `lifecycle` and the version, process id, and listen URL, shown by a captured entry.
+- A server `ILogger` entry logged with a category is written with that `cat`, and one logged without one is written as `general`, in category tests for server `ILogger` entries.
+- An API request writes no framework entry to `last.log`, and neither does a normal startup, in writer tests that run each through the host.
+- An `ILogger` entry without `comp` or `op` is written with both, and an entry from a logger outside the app with `comp` `framework`, in mapping tests.
+- An exception logged through `ILogger` is written as `data.error` without its raw message or stack trace, in exception normalization tests.
+- The listed `ILogger` calls write no path or exception text, in a startup test that captures the catalog-open entry and a guard test over the other listed messages.
+- Each event logged both ways is written once at its one level, in tests for a catalog backup failure, a checkpoint failure, a catalog transfer failure, and a tray that fails to start.
+- With default settings, the console shows `Microsoft.Hosting.Lifetime`'s entries, the startup entry with the listen URL, the shutdown entry, a restart request, an update being applied, warnings, and errors, and no `info` entry from a request, an update check, or a tray action, in console provider tests.
+- A failed write is reported on standard error and logs nothing through `ILogger`, in a writer test with an unwritable log file.
+- A server whose listen port is taken writes an error entry to `last.log` before it exits, in a startup test with the port in use.
+- A self-restart starts its replacement without the console of the run it replaced, in a test of the replacement's process start settings.
+- `copy-live-data.sh --logs` copies `last.log` and the rotated logs, in the `--thumbnails and --logs` case of `pwsh ./tools/scripts/tests/test-scripts.ps1`, which passes.
+- `docs/api.md` and `docs/architecture.md` describe the schema, the ingestion contract, and the rotation rules, checked by reading them.
+- `docs/dev-setup.md` describes what the console shows, what goes only to `last.log`, and how to set the minimum level, checked by reading it.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Not included
+
+- Showing structured entries in the Log Viewer, reading archives, and renaming the log route, which is Admin Log Viewer.
+- Giving the hand-written server lines real categories, components, and operations, which is Server Instrumentation.
+- A control in admin for the minimum level.
+- Hiding ASP.NET Core's per-request lines on the console; ServerApp's `appsettings.json` already sets them to `Warning`.
+
+### M13e - Admin Log Viewer
+
+- **Status**: ⏳ Planned
+- **Goal**: The admin section can filter and page structured logs by field, text, and time without shell access.
+- **Depends on**: Structured Log Schema, Writer, and Ingestion, and Log Viewer Redesign.
+
+#### Decisions
+
+- This milestone is built right after Structured Log Schema, Writer, and Ingestion. The two get one spot check together on main and are pushed together, because the Log Viewer's default view would be empty with only that one in.
+
+#### Scope
+
+- The view keeps the name **Log Viewer**, which Log Viewer Redesign already gives it; this milestone does not undo it.
+- What is left is the route: rename `GET /control/logs/server` to `GET /control/log-viewer`, with the API, tests, and docs that name it, in one step.
+- There is no alias period: the admin section is the route's only caller and ships in the same binary.
+- The route answers with structured entries, the cursor for the next page, and the newest position the server read, in place of text lines and `fromTimestamp`, in OpenAPI and the generated WebUI types. `sourcePath` and `totalLinesRead`, which the WebUI doesn't read, go.
+- Each answer gives that newest position even when nothing matches, and a live poll asks only for entries after it.
+- The route skips lines that aren't structured entries, such as v0.15.0's, which stay in the file until rotation removes them.
+- The route stays read-only; logs are still written directly to `last.log`.
+- Server-side filters: `svc`, `lvl`, `cat`, `comp`, text, and a time window.
+- The text filter searches the whole entry, ignoring case, so an id or an operation name finds its entries. This milestone's plan decides how the search handles JSON escapes.
+- `lvl`, `cat`, and `svc` each take several values.
+- Client-side filtering only refines results already fetched.
+- The Log Viewer moves to structured entries:
+  - The level checkboxes take one `lvl` value each, `trace` and `debug` included, so several levels can be shown at once.
+  - Next to them, a multi-select filter by category, one option per `cat` value, and a filter by component (`comp`).
+  - The source multi-select takes one option per `svc` value (`server` and `webui`).
+  - A row shows its `ts` as the device's local time, in the format rows use now.
+- Newest first by `ts`, tie-broken by `ingestReqId` and then a stable row sequence, with a versioned cursor and defined `from` and `to` bounds, so paging never repeats or skips rows.
+- The route reads from the end of the file and across rotated archives instead of walking every line on each request.
+- The list asks for the next page as it nears its end, in place of one read of up to 5,000 lines.
+- The admin section view keeps the design Log Viewer Redesign gives it: filters that open over it with chips that show them, and auto-refresh that pauses while scrolled away from the newest rows, with a resume control.
+- Its rows expand to raw JSON, which Copy line and Copy copy.
+- This milestone's plan describes how the category and component filters, the text filter's new name, and the raw JSON rows look.
+- The old format's code goes: `ServerLogService.ParseLine` and `ServerLogLine`, the WebUI's `parseLogLine`, and `shared/fixtures/log-lines.json`.
+
+#### Traps
+
+- Log Viewer Redesign already gives the Log Viewer this view's design on today's line format, with level checkboxes, a source multi-select, a text filter, a time window, a live indicator with Resume, and rows that expand to the full line.
+- `ServerLogService.Read` walks the entire log on every request.
+- Today's text filter searches only the message, and it and its chip are called Message (`LogViewer.tsx`, `logChips`).
+- Only the log route, the Log Viewer, and their tests use the old format's parsers and `shared/fixtures/log-lines.json` (measured).
+- The Log Viewer reads up to 5,000 lines once for its filters and never asks for older ones. The end of its list says "No older lines. The server returns up to the newest 5000." (`logViewer.ts`, `LogViewer.tsx`).
+- While live, it asks for the newest 200 matching lines every 3 seconds and finds where it left off by comparing whole lines (`linesAfter`).
+- A live poll that has to find a full page would read back to the start of the time window when its filters match little. With Time: All, that is every archive, up to 275 MB, every 3 seconds (inferred).
+- Rows show the time in the server's time zone. The viewer drops rows that have left the time window by comparing that text with `fromTimestamp` (`withinWindow`).
+- The Level and Source filters start with the values written today and add any others the Log Viewer finds (`KNOWN_LEVELS`, `KNOWN_SOURCES`, `offerFound`). Each schema field has a fixed list instead.
+- `styles.css` colors only the `warn` and `error` levels, so `fatal` has no color.
+- `File.ReadLines` doesn't let other code write or rename the file while it reads, so on Windows an append or a rotation during a read fails (inferred).
+- Until Server Instrumentation and WebUI Instrumentation, most entries have `cat` `general` and either the server's default `comp` or `legacy`, so the category and component filters find little.
+
+#### Acceptance
+
+- The admin section's Log Viewer filters by level, category, source, component, text, and time window, in filter tests.
+- The text filter finds entries by an id and by an operation name, ignoring case, in filter tests.
+- The level filter is one checkbox per `lvl` value, and checking several levels shows entries of exactly those levels, in filter tests with several levels.
+- The category and source filters each select several values at once and show entries from exactly those categories or sources, and the component filter shows entries from that component, in filter tests with several categories and sources.
+- `/control/log-viewer` and its response are in OpenAPI and `docs/api.md`, checked by reading them.
+- The same filters and cursor return the same rows, and paging never repeats or skips a row, in replay tests for identical filters and paging tests across page and archive boundaries.
+- The list asks for the next page as it nears its end, in admin section UI tests for the view.
+- A request reads only as much of the log as its page needs, and a live poll reads nothing older than the position it asks from, even when its filters match nothing, in read-cost tests on a large log.
+- Filters open over the view and its chips show them; rows expand to raw JSON; auto-refresh pauses and resumes as described, in admin section UI tests for the view.
+- The Log Viewer shows the server's and the WebUI's new entries, and the new filters and the raw JSON rows look as this milestone's plan describes, checked in the shared spot check in a desktop browser.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Not included
+
+- Giving most server entries real categories and components, which is Server Instrumentation.
+- Giving most WebUI entries real categories and components, which is WebUI Instrumentation.
+
+### M13f - Structured Log API and Privacy Rules
+
+- **Status**: ⏳ Planned
+- **Goal**: The WebUI logs through a typed structured API that requires explicit metadata and makes privacy-safe entries the only kind it can emit outside the temporary log relay, and can give each entry a category.
+- **Depends on**: Structured Log Schema, Writer, and Ingestion.
+
+#### Scope
+
+- Level-typed methods for the WebUI, each with explicit `comp` and `op`:
+  - `LogTrace(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
+  - `LogDebug(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
+  - `LogInfo(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
+  - `LogWarn(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
+  - `LogError(comp, op, evt? = null, msg, data? = null, ex? = null, cat? = null, context? = null)`
+  - `LogFatal(comp, op, evt? = null, msg, data? = null, ex? = null, cat? = null, context? = null)`
+- `lvl` comes from the method; there is no parsing of `comp` or `op` from the message.
+- Each WebUI method takes an optional `cat` from the schema's category list.
+- A WebUI entry logged without a `cat` is written as `general`.
+- `LogContext = { clientOpId?, traceId?, spanId?, clientId?, sessionId?, ver?, build?, clientTs? }`.
+- `ingestReqId`, `srcIp`, and `userAgent` are never client-supplied.
+- Baseline `comp` names, which new code can add to:
+  - Server: `api`, `auth`, `sse`, `playback`, `refresh.pipeline`, `storage`, and `framework` for entries from loggers outside the app.
+  - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, `web.sse`, and `legacy` until WebUI Instrumentation removes it.
+- Privacy by construction, enforced by the API rather than by rewriting entries afterwards:
+  - `msg` and `data` never carry file names or paths, tag or category names, preset, profile, or source names, search text, tokens, cookies, PINs or other secrets, or raw media identifiers that reveal content.
+  - The one exception is the one-time first-run setup code from Admin First-Run Setup, which the server logs only while no account exists.
+  - Prefer fixed templates with counts, booleans, and durations, for example `"Saved preferences."` with `data: { wroteBackup: true }`, or `"API request failed."` with `data: { endpoint: "SetFavorite" }` and no URL.
+  - `ex` on `LogError` and `LogFatal` becomes `data.error` with `type`, `code`, `messageSafe`, and an optional fingerprint; raw stack traces, local paths, and payload fragments are not emitted.
+  - `data` is checked for size and shape before serialization.
+  - Entries from loggers outside the app, whose text this API doesn't build, are written with their message template as `msg`, its placeholders unfilled, and their exception as `data.error`.
+  - The checks cover the WebUI's typed entries and entries from loggers outside the app.
+- Until WebUI Instrumentation removes it, the WebUI's log relay (`relayLog`) keeps working by emitting through the new API as `comp` `legacy`, `op` `unmigrated`, with each line's own level. It is the WebUI's only path without a real `comp` and `op`.
+- The log relay keeps today's text and skips the privacy checks, since they can't recognize every name in it.
+
+#### Traps
+
+- ASP.NET Core's request entries carry the full URL, including the media token in `/api/media/{token}` (measured before promotion).
+- The static file middleware's entries carry the served file's path on disk (measured before promotion).
+- The pairing middleware accepts the token as a `?token=` query, so a request URL in an entry can carry it (inferred).
+
+#### Acceptance
+
+- The WebUI has the level-typed API with explicit `comp` and `op`, optional `evt` and `cat`, and typed context, in API tests per level and context mapping tests.
+- A WebUI entry logged with a category is written with that `cat`, and one logged without one is written as `general`, in category tests for WebUI entries.
+- `ex` is always written as privacy-safe `data.error`, never as a top-level field, in `ex` normalization tests.
+- Oversized or arbitrary `data` is rejected before it is written, in API tests.
+- A typed entry with a path, name, or secret in a shape the privacy rules list is refused, in negative tests.
+- An entry from a logger outside the app is written with its unfilled message template and none of the values it logged, in a test that logs a framework warning with a path and a URL.
+- The log relay keeps each line's own level and is the only path that emits `comp` `legacy`, in API tests, and the docs describe it as temporary, checked by reading them.
+- The docs describe the `comp` baseline and the privacy rules, checked by reading them.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Not included
+
+- Migrating WebUI call sites and removing the `legacy` path, which is WebUI Instrumentation.
+- Removing the paths, names, and raw error text still in the server's hand-written lines, which is Server Instrumentation.
+
+### M13g - WebUI Typed Contract Reads
+
+- **Status**: ⏳ Planned
+- **Goal**: The compiler checks every response and event the WebUI reads against the generated contract, so a contract change that drops or renames a field fails the typecheck where the WebUI reads it.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ⏳ Planned | Generated item and filter types with only the fields the contract names. |
+| Typed reads | ⏳ Planned | Every response and event the WebUI reads, admin's included, with its generated type. |
+
+#### Contract slice
+
+**Scope**
+
+- `additionalProperties: true` leaves `LibraryProjectionItem` and `FilterState` in OpenAPI and isn't set to `false`, and the WebUI's types are generated again.
+- The contract still allows extra fields, and the server still ignores filter fields it doesn't know. Only the generated types get stricter.
+- The leftover `tagMatchMode` goes: its three cases in `shared/fixtures/preset-filter-equality.json`, and "such as the retired `tagMatchMode` in old presets" in `docs/api.md`. The rest of that sentence stays.
+- `FilterState`'s OpenAPI description no longer mentions the older `favoritesOnly` and `excludeBlacklisted`, and `docs/api.md` and `CONTEXT.md` no longer say they're ignored. What both say about the catalog's upgrade stays.
+- The catalog's own upgrade, its tests, and the separate `TagMatchMode` type, which category match modes use, stay.
+
+**Traps**
+
+- Without those two lines, the only change in the generated types is that both lose their index signature, and both typecheck projects pass with 0 errors (measured).
+- Renaming `favoritesMode` in the generated types then fails the typecheck in `filterStateModel.ts` and in tests (measured).
+- Renaming the item's `isFavorite` there still gives 0 errors, since the WebUI doesn't yet read items through the generated type (measured).
+- Core and the WebUI both read `preset-filter-equality.json`.
+
+**Acceptance**
+
+- The generated `LibraryProjectionItem` and `FilterState` types have no index signature, checked by reading them.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Typed reads slice
+
+**Scope**
+
+- `getJson` and `postJson` (`src/state/appApi.ts`) are generic over the generated `paths` type, by route and method, and return the route's response type.
+- Admin's reads through `controlRequest`, and the reads outside admin that don't use `getJson` or `postJson`, take their route's response type too.
+- One map from each event to its payload, typed from the generated schemas, types `ServerConnectionEvents` (`src/state/serverConnection.ts`), `sseClient.ts`, and the listeners.
+- The hand-written `PlaybackRecordedPayload` (`src/library/libraryProjectionSync.ts`) and `FilterSource` and `FilterTagModel` (`src/filter/filterDialogModel.ts`) become aliases of the generated `PlaybackRecordedPayload`, `SourceResponse`, and `TagEditorModelResponse`.
+- Code that handles both single and bulk events can use a `Partial` or a `Pick` of a generated type.
+- The casts and hand-written parsers that read response bodies give way to the typed reads. A parser that also converts values, such as dates, stays and takes its route's generated type.
+
+**Traps**
+
+- Outside admin, 28 places read a response body, and none is tied to its route: 14 name a generated schema that nothing checks (12 casts and 2 `readJson` type arguments), 10 go through hand-written parsers, and 4 stay `any` (measured).
+- 23 of those 28 use `getJson` or `postJson` (measured).
+- Admin has 28 more through `controlRequest`: 24 name a schema, and 4 ignore the answer (measured).
+- 7 of the 17 handlers with a payload are typed `any` in `ServerConnectionEvents`, although generated payload types exist (measured).
+- `sseClient.ts` and some listeners also use `any` or looser types, so typing `ServerConnectionEvents` alone isn't enough.
+- `ItemStateChangedPayload` is already a `Partial` of the generated type.
+- Library Refresh Progress and Summary already typed its reads of the refresh status with the generated types.
+- Every `/api` and `/control` route the WebUI calls is in OpenAPI (measured).
+- Some callers put ids or a query into the path, or pass it in a variable, so the typed helpers need the route apart from the path they request.
+- `verify:contracts` only checks that the generated file is fresh.
+- The server writes camelCase everywhere, and the WebUI has PascalCase fallback reads of 12 fields, in `tagEditor.ts`, `tagCatalog.ts`, and `tagEditorModel.ts`, that typed reads won't allow (measured).
+
+**Acceptance**
+
+- Every response read, admin's included, and every event handler takes its route's or event's generated type, checked by the typecheck `npm run verify` runs.
+- Renaming an item field in the generated types fails the typecheck where the WebUI reads it, checked by trying it on a copy.
+- `npm run verify` passes.
+
+#### Not included
+
+- Checking the fields of `ProfileValues`. Only the WebUI knows its names, limits, and defaults, checks each value as it reads it, and uses the default for an invalid one. The server only stores them, so the type stays open on purpose.
+
+### M13h - End-User README and Contributor Dev Documentation
 
 - **Status**: ⏳ Planned
 - **Goal**: Make `README.md` the non-technical guide for installing and running ReelRoulette on Windows and Linux, and keep contributor detail in `docs/dev-setup.md` with one complete command and script reference.
@@ -159,7 +802,11 @@ Last milestone completed: M12y
   - Install through the Velopack releases: the Windows per-user `Setup.exe` and the Linux AppImage, first launch, application menu registration on Linux, and in-app updates through the WebUI admin section.
   - Installing the WebUI as an app on phones and desktops over HTTPS.
   - Runtime prerequisites only (FFmpeg with `ffprobe`, FUSE 2 for the AppImage), with package commands for Debian/Ubuntu, Fedora, and Arch-based distributions (CachyOS as the Arch example).
-  - A user manual covering playback, library browse, tags, presets, filters, WebUI access, the admin section and the recovery page, pairing and the control token, reverse proxy access, catalog transfer from the admin section, Launch Server on Startup, and tray versus headless behavior.
+  - A user manual that covers the app's main features as they are when this milestone is built. These are examples, not a complete list:
+    - Playback, library browse, tags, presets, filters, profiles, ratings, selecting several files, and keyboard shortcuts.
+    - WebUI access, pairing and the control token, and reverse proxy access.
+    - The admin section, with its sources, duplicates, backups, and catalog transfer.
+    - Launch Server on Startup, and tray versus headless behavior.
   - Troubleshooting: native dependencies, permissions, display and audio, missing tray, autostart conflicts.
   - The Documentation Map and Third-Party Components sections stay.
   - Text for end users says ReelRoulette, never WebUI, as `AGENTS.md`'s naming rule asks.
@@ -168,40 +815,42 @@ Last milestone completed: M12y
   - Any developer content moves here out of the README.
   - All development prerequisites (.NET SDK, Node, PowerShell) with Debian/Ubuntu, Fedora, and Arch-based install commands.
   - A full list near the top of every `tools/scripts/*` entry point and recurring `dotnet` and `npm` command, with a short explanation each.
+- `set-release-version.ps1` stops updating `README.md` in the same change that moves its command out, and `docs/dev-setup.md` describes what it updates.
 - `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, `docs/api.md`, and the testing checklist are brought in line with the README and dev-setup split.
 
 #### Traps
 
 - The accounts release replaces pairing, and WebUI Login Gate then updates the user manual with account setup and login, so this milestone covers neither account setup nor login.
+- `set-release-version.ps1` stops with an error when `README.md` doesn't contain its command (`Update-ReadmeVersionExamples`), after it has already changed the version files. Its pattern matches 2 lines today, and none without the developer sections this milestone moves (measured).
+- `webui-packages.ps1` is only loaded by other scripts, so no one runs it on its own.
+- `README.md` and `docs/dev-setup.md` each link to the heading "WebUI over HTTPS (install as an app)" as `#webui-over-https-install-as-an-app`, so both links change when its "WebUI" goes.
+- Outside `README.md`'s v0.11.0 notes, 5 lines say there is no portable zip: 1 in `README.md`, 1 in `docs/architecture.md`, 2 in `docs/dev-setup.md`, and 1 in `CONTEXT.md`. The search for retired packaging finds them, so they need new wording (measured).
 
 #### Acceptance
 
 - `README.md` alone covers installing and running the server on Windows and on each listed Linux family, and reaching the WebUI and its admin section, checked by reading it.
-- A contributor can rely on `docs/dev-setup.md` for setup, build, test, and release workflows, checked by reading it, and its script list matches `tools/scripts/`, in a check that every script in `tools/scripts/` is listed in it.
+- A contributor can rely on `docs/dev-setup.md` for setup, build, test, and release workflows, checked by reading it, and its script list is complete, in a check that every script someone runs, `tests/test-scripts.ps1` included, is listed in it.
+- `set-release-version.ps1` neither reads nor changes `README.md`, checked by reading the script.
 - No current-state doc names retired packaging (Inno Setup, portable archives, install scripts, `appimagetool`), in a search of the current-state docs.
 - `README.md`'s sections for end users never say WebUI, in a search of those sections.
 
-#### Release checks
+## Planned Milestones
 
-- Manual: A fresh-install walkthrough on Windows and one Linux distribution, by a non-developer following `README.md` alone, installs and runs the server and reaches the WebUI and its admin section.
-
-### P2a - Playback Session Contracts and Capability Surface
+### P2a - Playback Session Contracts
 
 - **Status**: ⏳ Planned
-- **Goal**: Establish contract-first playback-session APIs and capability signaling.
+- **Goal**: Establish contract-first playback-session APIs.
 
 #### Scope
 
 - Defines OpenAPI contracts for playback-session create and read and the stream URL.
 - The session-create request can say that direct playback of the item failed in this browser.
-- Playback-session and transcode capability markers join the capability list served by `/api/version` and `/api/capabilities`.
 - The WebUI types are regenerated.
 
 #### Acceptance
 
 - OpenAPI includes the playback-session surfaces and validates, in contract tests.
 - The session-create request's field saying direct playback failed is in OpenAPI, in contract tests.
-- The WebUI detects a server without playback sessions from the capability list, in a capability check against a server without the feature.
 - Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
 
 #### Not included
@@ -288,7 +937,7 @@ Last milestone completed: M12y
 
 - **Status**: ⏳ Planned
 - **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
-- **Depends on**: Playback Session Contracts and Capability Surface, Server Playback Decision Engine, Media Token Lifetime and Direct-Stream Sessions, and Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
+- **Depends on**: Playback Session Contracts, Server Playback Decision Engine, Media Token Lifetime and Direct-Stream Sessions, and Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
 
 #### Scope
 
@@ -559,191 +1208,6 @@ Last milestone completed: M12y
 
 - Manual: On the Windows VM, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in refresh.
 
-### P27a - Structured Log Schema, Writer, and Ingestion
-
-- **Status**: ⏳ Planned
-- **Goal**: `last.log` is JSON Lines written by one server writer, for server logs and ingested client logs alike, with correlation fields and deterministic rotation.
-- **Depends on**: Server Data Folder Override, whose folder helper resolves the log path.
-
-#### Scope
-
-- One writer for the server's `ILogger` pipeline (a logging provider) and for `POST /api/logs/client`. The hand-written appends go through it.
-- Schema, one JSON object per line:
-  - Required on every entry: `ts`, `lvl`, `cat`, `svc`, `comp`, `op`, `msg`, and the writer-assigned `ingestReqId`.
-  - `lvl` is one of lowercase `trace|debug|info|warn|error|fatal`.
-  - `cat` is the entry's category, separate from `lvl` and `comp`, and one of:
-    - `action`: user interactions, such as tag edits, preset changes, playback, favorite and blacklist changes, and settings changes.
-    - `access`: pairing, control token, login, and permission outcomes.
-    - `job`: refresh, scans, backups, and duplicate scans.
-    - `lifecycle`: startup, shutdown, restart, updates, and the tray.
-    - `connection`: event streams opening, closing, and resyncing.
-    - `general`: everything else. The writer sets `general` when an entry does not give a `cat`.
-  - `svc` is one of `server|webui`.
-  - Optional fields in canonical order: `evt`, `data`, `ingestReqId`, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, `clientTs`, `srcIp`, `userAgent`; `evt` sits right after `op` and `data` right after `msg`.
-  - `evt` is optional, dot-delimited, lowercase, stable, and low-cardinality, used only when it adds something `op` does not.
-  - `data` is bounded: safe primitives, short allowlisted strings, and small objects, with no arbitrary object dumps.
-  - `ex` is accepted on input only and normalized into `data.error` (`type`, `code`, `messageSafe`, optional bounded stack fingerprint); it is never a top-level field.
-  - Example: `{"ts":"...","lvl":"info","cat":"general","svc":"webui","comp":"web.library","op":"UpdateLibraryPanel","evt":"web.library.panel.updated","msg":"Library panel updated.","data":{"totalCount":38833,"eligibleCount":163},"ingestReqId":"...","clientOpId":"...","traceId":"...","spanId":"...","clientId":"...","sessionId":"...","ver":"...","build":"...","clientTs":"...","srcIp":"...","userAgent":"..."}`
-- Minimum level: the writer drops entries below a configurable minimum level, set in the server's core settings and `info` by default, for server and client entries alike.
-- A client entry below the minimum is accepted and not written.
-- Time and correlation:
-  - `ts` is the server write time and decides order; `clientTs` is the client's event time, kept for context.
-  - `clientOpId` is an optional client operation id, kept when provided.
-  - Request-scoped HTTP and event stream logs carry W3C `traceId` and `spanId` when trace context is active; background and client-local events may omit them.
-  - `srcIp` and `userAgent` are added by the server, never by clients.
-- Strict ingestion at `POST /api/logs/client`:
-  - Valid fields are kept as sent, without inferring `lvl`, `cat`, `comp`, or `op` from the message.
-  - It rejects missing required fields other than `cat`, invalid `lvl`, `cat`, or `svc`, invalid or oversized `data`, and unknown fields.
-  - A rejection returns a `400` listing every error with `code`, `field` (dotted path such as `data.error.code`), and `reason`.
-  - JSON serialization also escapes the control characters other than line breaks.
-- Rotation: rotate at 25 MB, keep the current file plus 10 uncompressed archives, and enforce retention at startup before writing.
-- Defines what happens to a single oversized entry and to concurrent appends.
-- Startup no longer empties `last.log`: the previous run's entries stay, and rotation and retention bound its size.
-- At startup the server writes a `lifecycle` entry with the version, process id, and listen URL, so the kept log shows where each run starts.
-- Human-readable rendering in the admin section is a view over the fields, not what is stored.
-- Server `ILogger` output:
-  - The writer takes entries from loggers outside the app, such as ASP.NET Core's, only at `warn` and above, whatever levels the console uses.
-  - An `ILogger` entry that gives no `comp` or `op` gets them from its logger category and event, since the schema requires both. Decides the mapping.
-  - Entries from loggers outside the app get `comp` `framework`.
-  - An exception logged through `ILogger` is normalized into `data.error` like `ex` on ingestion, without its raw message or stack trace.
-  - The `ILogger` calls that pass a path, listed in Traps, leave it out.
-  - An event that a call site logs through `ILogger` and also appends by hand is written once, at one level:
-    - A catalog backup failure and a checkpoint failure are written as `error`.
-    - A tray that fails to start writes one `error` entry, not an error and then a warning.
-- Console:
-  - The console keeps its own logging provider, separate from the writer, and chooses what it shows by logger category.
-  - It shows `Microsoft.Hosting.Lifetime`'s entries, the server's lifecycle entries, warnings, and errors, with their formatted text.
-  - The server's lifecycle entries are the startup entry, the shutdown entry, a restart request, and an update being applied. They log under a logger category of their own, apart from the other entries of the classes that write them.
-  - Other `info` entries, such as per-request ones, update checks, and tray actions, go to `last.log` only.
-- Failures:
-  - The writer reports its own write failures on standard error, never through `ILogger`.
-  - A startup failure after the writer exists, such as a listen port already in use, is written to `last.log` before the process exits.
-- The replacement server that a self-restart starts doesn't write into the console of the run it replaced; its entries go to `last.log`.
-- Contract change for `POST /api/logs/client` in OpenAPI and the generated WebUI types.
-
-#### Traps
-
-- `last.log` is free text: server code and `POST /api/logs/client` append bracketed lines through `ServerLogService`.
-- `ServerLogService` writes under one process-wide lock.
-- `ServerLogService` turns line breaks into a literal `\n` but writes other control characters as sent.
-- The server's `ILogger` output goes only to the console.
-- Client logs arrive through `POST /api/logs/client` as source, level, and message.
-- Startup empties `last.log` (`ResetServerLastLog` in `ServerApp/Program.cs`).
-- Because startup empties it, a restart erases what led up to it: a restart at 03:55 removed the previous run's lines, including a Wi-Fi drop and share reconnects at 03:36–03:42 (measured).
-- The server writes no startup line to `last.log`; "Opened library catalog" goes to the console only, so a restart shows only as the log starting over.
-- ServerApp's `appsettings.json` sets `Microsoft.AspNetCore` to `Warning` and `Microsoft.Hosting.Lifetime` to `Information` under `Logging:LogLevel`, which applies to every provider unless a provider sets its own levels.
-- Without that setting, ASP.NET Core logs 3 to 6 entries per request at Information, and they were 143 of a run's 150 console entries (measured).
-- `Microsoft.Hosting.Lifetime`'s startup entries include the content root path (measured).
-- These `ILogger` calls pass a path:
-  - "Opened library catalog" in `ServerHostComposition.cs`.
-  - The item count and eligible query failures in `LibraryPlaybackService.cs`.
-  - The backup failure in `LibraryCatalogBackup.cs`.
-  - The tray icon warnings in `AvaloniaTrayHostUi.cs`.
-  - The autostart enable entry, with its `Exec` path, in `LinuxXdgStartupLaunchService.cs`.
-  - The Linux menu registration skip, at Debug, with the install directory, in `LinuxAppImageRegistrationService.cs`.
-- An `ILogger` call that passes an exception prints its full stack trace on the console.
-- Exception messages can carry paths.
-- The startup and shutdown entries log through `app.Logger` in `ServerApp/Program.cs`.
-- `RestartCoordinator` in `ServerApp/Program.cs` logs a restart request under the same logger category as a stop request and the replacement server's launch.
-- `UpdateService` logs an update being applied under the same logger category as its update checks.
-- These events are logged through `ILogger` and also appended by hand, so routing `ILogger` to the writer would write each twice: running without a library, a catalog migration, a catalog backup failure, a checkpoint failure, the tray ending, a tray UI error, the tray's failure and rejection warnings, a failed refresh, failed update steps, catalog transfer failures, and a replacement server that doesn't launch.
-- A catalog backup failure (`LibraryCatalogBackup.cs`) and a checkpoint failure (`LibraryOperationsService.cs`) log `Warning` through `ILogger` and `error` by hand.
-- A tray that fails to start logs an error, then a warning that the tray ended, then appends that warning by hand (`AvaloniaTrayHostUi.cs`).
-- `ServerLogService` reports its own append failures through `ILogger`, which would loop back into the writer once the writer takes `ILogger` output.
-- The shared `ServerLogService` registered in `ServerHostComposition.cs` has no logger, so a failed append of a pairing, proxy, tray, or playback line is dropped without a report.
-- The `net10.0-windows` build is a `WinExe` with no console, so output that reaches only the console is lost there (inferred).
-- A comment in `ServerApp/Program.cs` notes that a replacement server after a self-restart can exit with "address already in use" on Linux.
-- `TryLaunchReplacementProcess` in `ServerApp/Program.cs` starts the replacement server without redirecting its output, so it writes into the terminal of the run it replaced and keeps writing there after a `dotnet run` session's prompt returns (inferred).
-
-#### Acceptance
-
-- Every `last.log` line is a JSON object with the required fields and canonical field order, in schema and order tests.
-- `lvl`, `cat`, and `svc` values are always from their fixed lists, and an entry written without a `cat` gets `general`, in schema tests and category default tests.
-- Entries below the configured minimum level are not written, and with no setting the minimum is `info`, in minimum level tests.
-- Server `ILogger` logs and ingested client logs go through the same writer, and every persisted entry has a writer-assigned `ingestReqId`, in correlation tests.
-- Client entries keep `clientTs`, `clientOpId`, and trace fields as sent, and `ts` is the write time, in correlation and time-field tests.
-- Invalid client payloads get a `400` with every error listed and are not written, in rejection tests for each invalid case.
-- A client message with line breaks or control characters cannot produce a second log line, in server tests.
-- Rotation, retention, oversized entries, and concurrent appends behave as documented, in rotation and retention edge-case tests.
-- Startup keeps the entries an earlier run wrote, in a startup test with an existing `last.log`.
-- Startup writes an entry with the version, process id, and listen URL, shown by a captured entry.
-- An API request writes no framework entry to `last.log`, and neither does a normal startup, in writer tests that run each through the host.
-- An `ILogger` entry without `comp` or `op` is written with both, and an entry from a logger outside the app with `comp` `framework`, in mapping tests.
-- An exception logged through `ILogger` is written as `data.error` without its raw message or stack trace, in exception normalization tests.
-- The listed `ILogger` calls write no path, in a startup test that captures the catalog-open entry and a guard test over the other listed messages.
-- Each event logged both ways is written once at its one level, in tests for a catalog backup failure, a checkpoint failure, and a tray that fails to start.
-- With default settings, the console shows `Microsoft.Hosting.Lifetime`'s entries, the startup entry with the listen URL, the shutdown entry, a restart request, an update being applied, warnings, and errors, and no `info` entry from a request, an update check, or a tray action, in console provider tests.
-- A failed write is reported on standard error and logs nothing through `ILogger`, in a writer test with an unwritable log file.
-- A server whose listen port is taken writes an error entry to `last.log` before it exits, in a startup test with the port in use.
-- A self-restart starts its replacement without the console of the run it replaced, in a test of the replacement's process start settings.
-- `docs/api.md` and `docs/architecture.md` describe the schema, the ingestion contract, and the rotation rules, checked by reading them.
-- `docs/dev-setup.md` describes what the console shows and what goes only to `last.log`, checked by reading it.
-- `dotnet test ReelRoulette.sln` and `npm run verify:contracts` pass.
-
-#### Release checks
-
-- Manual: On the Windows VM, an installed server started while another process holds its port leaves an error entry in `last.log`.
-
-#### Not included
-
-- Moving the admin section's log view off its current route, which is Admin Log Viewer.
-- Hiding ASP.NET Core's per-request lines on the console; ServerApp's `appsettings.json` already sets them to `Warning`.
-
-### P27b - Structured Log API and Privacy Rules
-
-- **Status**: ⏳ Planned
-- **Goal**: The WebUI logs through a typed structured API that requires explicit metadata and makes privacy-safe entries the only kind it can emit, and both the WebUI and server code can give each entry a category.
-- **Depends on**: Structured Log Schema, Writer, and Ingestion.
-
-#### Scope
-
-- Level-typed methods for the WebUI, each with explicit `comp` and `op`:
-  - `LogTrace(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
-  - `LogDebug(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
-  - `LogInfo(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
-  - `LogWarn(comp, op, evt? = null, msg, data? = null, cat? = null, context? = null)`
-  - `LogError(comp, op, evt? = null, msg, data? = null, ex? = null, cat? = null, context? = null)`
-  - `LogFatal(comp, op, evt? = null, msg, data? = null, ex? = null, cat? = null, context? = null)`
-- `lvl` comes from the method; there is no parsing of `comp` or `op` from the message.
-- Each WebUI method takes an optional `cat` from the schema's category list.
-- Server code can set an entry's `cat` when logging through `ILogger`. Decides how, for example a logging scope or a structured property.
-- An entry logged without a `cat` is written as `general`, from the WebUI and the server alike.
-- `LogContext = { clientOpId?, traceId?, spanId?, clientId?, sessionId?, ver?, build?, clientTs? }`.
-- `ingestReqId`, `srcIp`, and `userAgent` are never client-supplied.
-- Baseline `comp` names:
-  - Server: `api`, `auth`, `sse`, `playback`, `refresh.pipeline`, `storage`, and `framework` for entries from loggers outside the app.
-  - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, `web.sse`.
-- Privacy by construction, enforced by the API rather than by rewriting entries afterwards:
-  - `msg` and `data` never carry file names or paths, tag or category names, preset or source names, search text, tokens, cookies, PINs or other secrets, or raw media identifiers that reveal content.
-  - The one exception is the one-time first-run setup code from Admin First-Run Setup, which the server logs only while no account exists.
-  - Prefer fixed templates with counts, booleans, and durations, for example `"Saved preferences."` with `data: { wroteBackup: true }`, or `"API request failed."` with `data: { endpoint: "SetFavorite" }` and no URL.
-  - `ex` on `LogError` and `LogFatal` becomes `data.error` with `type`, `code`, `messageSafe`, and an optional fingerprint; raw stack traces, local paths, and payload fragments are not emitted.
-  - `data` is checked for size and shape before serialization.
-  - Entries from loggers outside the app, whose text this API doesn't build, are written with their message template as `msg`, its placeholders unfilled, and their exception as `data.error`.
-- Until WebUI Instrumentation removes it, the WebUI status relay keeps working by emitting through the new API as `comp` `legacy`, `op` `unmigrated`, level `info`. This is the only inferred path.
-
-#### Traps
-
-- ASP.NET Core's request entries carry the full URL, including the media token in `/api/media/{token}` (measured).
-- The static file middleware's entries carry the served file's path on disk (measured).
-- The pairing middleware accepts the token as a `?token=` query, so a request URL in an entry can carry it (inferred).
-
-#### Acceptance
-
-- The WebUI has the level-typed API with explicit `comp` and `op`, optional `evt` and `cat`, and typed context, in API tests per level and context mapping tests.
-- A WebUI entry and a server `ILogger` entry logged with a category are written with that `cat`, and ones logged without one are written as `general`, in category tests for WebUI and server `ILogger` entries.
-- `ex` is always written as privacy-safe `data.error`, never as a top-level field, in `ex` normalization tests.
-- Oversized or arbitrary `data` is rejected before it is written, in API tests.
-- Paths, names, and secrets in the shapes the privacy rules list are refused, in negative tests.
-- An entry from a logger outside the app is written with its unfilled message template and none of the values it logged, in a test that logs a framework warning with a path and a URL.
-- The legacy path is the only one that emits `comp` `legacy`, in API tests, and the docs describe it as temporary, checked by reading them.
-- The docs describe the `comp` baseline and the privacy rules, checked by reading them.
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
-
-#### Not included
-
-- Migrating WebUI call sites and removing the `legacy` path, which is WebUI Instrumentation.
-
 ### P27d - Server Instrumentation
 
 - **Status**: ⏳ Planned
@@ -765,6 +1229,8 @@ Last milestone completed: M12y
 - Sources are identified by id, since the privacy rules allow no paths or source names, including in the refresh warning for a folder that lists no media files.
 - Favor state changes, decisions, degradations, and failures over repetitive noise.
 - Move the remaining hand-built server log lines to `ILogger` with structured fields.
+- Each entry gets its `cat` from the schema's list, and a real `comp` and `op`.
+- No entry holds a path, a name the privacy rules list, or raw error text, such as an exception's message.
 
 #### Traps
 
@@ -784,9 +1250,9 @@ Last milestone completed: M12y
 
 #### Acceptance
 
-- Each listed area emits structured entries with `comp`, `op`, and fitting levels, shown by a captured entry per listed area.
+- Each listed area emits structured entries with their `cat`, `comp`, `op`, and fitting levels, shown by a captured entry per listed area.
 - Request-scoped entries carry trace fields when trace context is active, and every entry carries `ingestReqId`; `clientOpId` appears only when a client sent one, shown by correlation checks.
-- Server entries contain no file names, paths, tag names, or secrets, shown by a scan of a captured `last.log` for paths, names, and secrets.
+- Server entries contain no file names, paths, tag names, secrets, or raw error text, shown by a scan of a captured `last.log` for paths, names, secrets, and raw error text.
 - A refresh run's entries give each stage's duration and each source's walk time, and a source walk or a single file check over the threshold logs a warning, in refresh tests with a slow source and a slow file check.
 - A request whose headers or body stop arriving logs a warning, shown by a captured entry for each.
 - Per-request entries, such as library queries and random picks, are written to `last.log` and not shown on the console, in console provider tests.
@@ -810,6 +1276,7 @@ Last milestone completed: M12y
   - `SseLifecycle`.
   - `RandomPickAndPlay`.
   - `MutateItemState`: favorite, blacklist, and tag-edit apply.
+- Each entry gets its `cat` from the schema's list, and a real `comp` and `op`.
 - Video error entries carry the media element's error code, and video and photo error entries carry the server's answer when the WebUI asked.
 - Remove the notification relay and the `legacy` path in the WebUI.
 - A guard test fails if string-only logging or message parsing comes back.
@@ -822,7 +1289,7 @@ Last milestone completed: M12y
 
 #### Acceptance
 
-- The four flows emit structured entries, with trace linkage on request-scoped steps, shown by one captured entry per flow.
+- The four flows emit structured entries with their `cat`, with trace linkage on request-scoped steps, shown by one captured entry per flow.
 - `MutateItemState` covers favorite, blacklist, and tag-edit apply, shown by one captured entry per `MutateItemState` case.
 - No WebUI string-only logging or `legacy` entry remains, in the guard test.
 - WebUI entries contain no file names, paths, tag names, or search text, shown by the captured entries.
@@ -832,48 +1299,6 @@ Last milestone completed: M12y
 #### Not included
 
 - Logging the login flow, which is WebUI Login Gate.
-
-### P27f - Admin Log Viewer
-
-- **Status**: ⏳ Planned
-- **Goal**: The admin section can filter and page structured logs by field, text, and time without shell access.
-- **Depends on**: Structured Log Schema, Writer, and Ingestion, and Log Viewer Redesign.
-
-#### Scope
-
-- The view keeps the name **Log Viewer**, which Log Viewer Redesign and Recovery Page and Operator Retirement already give it in the admin section and the recovery page; this milestone does not undo it.
-- What is left is the route: rename `GET /control/logs/server` to `GET /control/log-viewer`, with the API, tests, and docs that name it, in one step.
-- There is no alias period: the admin section and the recovery page are the route's only callers and ship in the same binary.
-- The route stays read-only; logs are still written directly to `last.log`.
-- Server-side filters: `svc`, `lvl`, `cat`, `clientId`, `sessionId`, `traceId`, `ingestReqId`, `clientOpId`, `comp`, `op`, `evt`, message text, and a time window.
-- `lvl`, `cat`, and `svc` each take several values.
-- Client-side filtering only refines results already fetched.
-- The Log Viewer moves to structured entries:
-  - The level checkboxes take one `lvl` value each, so several levels can be shown at once.
-  - Next to them, a multi-select filter by category, one option per `cat` value, and a filter by component (`comp`).
-  - The source multi-select takes one option per `svc` value (`server` and `webui`).
-- Newest first by `ts`, tie-broken by `ingestReqId` and then a stable row sequence, with a versioned cursor and defined `from` and `to` bounds, so paging never repeats or skips rows.
-- The route reads from the end of the file and across rotated archives instead of walking every line on each request.
-- The admin section view keeps the design Log Viewer Redesign gives it: filters that open over it with chips that show them, and auto-refresh that pauses while scrolled away from the newest rows, with a resume control.
-- Its rows expand to raw JSON.
-- This milestone's plan describes how the category, component, and other field filters and the raw JSON rows look.
-
-#### Traps
-
-- Log Viewer Redesign already gives the Log Viewer this view's design on today's line format, with level checkboxes, a source multi-select, a text filter, a time window, a live indicator with Resume, and rows that expand to the full line.
-- `ServerLogService.Read` walks the entire log on every request.
-
-#### Acceptance
-
-- The admin section's Log Viewer filters by every listed field, text, and time window, in filter tests.
-- The level filter is one checkbox per `lvl` value, and checking several levels shows entries of exactly those levels, in filter tests with several levels.
-- The category and source filters each select several values at once and show entries from exactly those categories or sources, and the component filter shows entries from that component, in filter tests with several categories and sources.
-- `/control/logs/server` is gone and `/control/log-viewer` is in OpenAPI and `docs/api.md`, checked by reading them.
-- The same filters and cursor return the same rows, and paging never repeats or skips a row, in replay tests for identical filters and paging tests across page and archive boundaries.
-- A request reads only as much of the log as its page needs, in a read-cost test on a large log.
-- Filters open over the view and its chips show them; rows expand to raw JSON; auto-refresh pauses and resumes as described, in admin section UI tests for the view.
-- The new filters and the raw JSON rows look as this milestone's plan describes, checked in a spot check in a desktop browser.
-- `npm run verify` passes.
 
 ### P27g - Client Log Relay Reliability
 
@@ -1004,14 +1429,14 @@ Last milestone completed: M12y
 ### P28e - Auth Cutover for API and Admin
 
 - **Status**: ⏳ Planned
-- **Goal**: Every API route, the event stream, the admin section, and the recovery page require an account session from LAN and remote clients, and the separate control token is gone.
+- **Goal**: Every API route, the event stream, and the admin section require an account session from LAN and remote clients, and the separate control token is gone.
 - **Depends on**: PIN Login API and Sessions.
 
 #### Scope
 
 - Require a session on every API and control route and on the event stream for non-localhost requests.
 - The WebUI's files stay open without a session, as Reverse Proxy and HTTPS Access left them, so WebUI Login Gate can load before login.
-- The admin section and the recovery page use admin account sessions and no longer accept the control token added in v0.14.0.
+- The admin section uses admin account sessions and no longer accepts the control token added in v0.14.0.
 - Remove the control token, its setting, and its prompt, including the `adminAuthMode` field on `/control/settings` and in `core-settings.json`.
 - No session or token is accepted as a query parameter.
 - `GET` and `POST /api/web-runtime/settings` become admin-only.
@@ -1049,7 +1474,7 @@ Last milestone completed: M12y
 #### Acceptance
 
 - LAN and remote requests without a valid session get a deterministic auth error on every API and control route and on the event stream, in authorization tests across library, playback, source, event stream, and admin routes for localhost, admin, user, and no session.
-- The admin section and the recovery page use account sessions, and no control token is accepted anywhere, in the authorization tests for admin routes.
+- The admin section uses account sessions, and no control token is accepted anywhere, in the authorization tests for admin routes.
 - User-level accounts are refused on admin-only operations, in the authorization tests for user sessions.
 - LAN and remote requests to web runtime settings without an admin session are refused, in the authorization tests.
 - No settings response contains a secret, and `/control/status` carries no session's cookie value, in server tests.
@@ -2193,232 +2618,3 @@ Last milestone completed: M12y
 - A failed thumbnail isn't tried again until its file's size or write time changes, in refresh pipeline tests.
 - A thumbnail remembered as failed still counts as failed in the refresh's counts, in refresh pipeline tests.
 - `dotnet test ReelRoulette.sln` passes.
-
-### P63 - Release Workflow Cleanup
-
-- **Status**: ⏳ Planned
-- **Goal**: `release.yml`'s matrix step builds the server's legs without the loops and flags left from the desktop client. Low priority.
-
-#### Scope
-
-- The matrix step sets the server's pack values once, without the loop over `components=(server)` and its `case` of one branch.
-- `tiers` starts as the result of the `if` that sets it.
-- `stage_webui`, which is always true, goes from the matrix and the steps that read it.
-- `native_component`, which means the leg is Windows, gives way to the platform.
-
-#### Traps
-
-- Since Desktop Client Removal, `release.yml` builds and publishes only the server.
-- The matrix step loops over `components=(server)` with a `case` of one branch, sets `tiers=(stable)` before an `if` whose two branches both overwrite it, sets `stage_webui` to false and then always to true, and sets `native_component` to "server" only on Windows.
-- Only a release run shows that a change to the workflow still builds and publishes.
-
-#### Acceptance
-
-- The matrix step's JSON for a dev and a stable version holds the same legs and values as before, apart from the dropped fields, checked by running the step's script for both versions.
-
-#### Release checks
-
-- Agent: The first dev release run after this change builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
-
-### P64 - WebUI Module Split
-
-- **Status**: ⏳ Planned
-- **Goal**: `tagEditor.ts` and `player.ts` each keep one job, with filter retargeting, Auto Tag, favorite and blacklist handling, and failure recovery in modules of their own. Low priority.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Tags tab services | ⏳ Planned | Filter retargeting and Auto Tag in services of their own, out of `tagEditor.ts`. |
-| Player modules | ⏳ Planned | Favorite and blacklist handling and failure recovery in modules of their own, out of `player.ts`. |
-
-#### Tags tab services slice
-
-**Scope**
-
-- Filter retargeting (`retargetFilters`), which rewrites renamed or deleted tags in the presets, the applied filter, the library's stored filter, and the Filter tab's working copy, moves into a service of its own wired in `src/state/appServices.ts`.
-- Retargeting sets the presets signal instead of changing presets in place.
-- Auto Tag's dialog and scan state move into a service of their own wired in `appServices.ts`.
-- `src/tags/tagEditor.ts` keeps the tag editor's state, its background saves, and their echoes.
-- `docs/domain-inventory.md` lists the new modules.
-
-**Traps**
-
-- `tagEditor.ts` mixes four jobs: the tag editor's state, background saves and their echoes, Auto Tag's dialog and scan state, and `retargetFilters`.
-- `retargetFilters` changes `store.presets` objects in place without setting the signal, and rebuilds the preset dropdown itself.
-- Services are factories wired in `src/state/appServices.ts`, with state in signals and models kept apart from components.
-
-**Acceptance**
-
-- A tag rename that only a preset names gives the presets signal a new list with the renamed tag, so an effect that reads the signal runs, in WebUI tests of retargeting that fail when the preset changes in place.
-- The Tags, Filter, and Auto Tag screen tests and the tag save tests pass unchanged, in `npm run verify`.
-
-#### Player modules slice
-
-**Scope**
-
-- Favorite and blacklist handling, the toggles, the server's answers, the item-state event handlers, and the bulk popup's text, move into an item-flags model beside `src/rating/itemRatings.ts`.
-- Failure recovery moves out of `src/playback/player.ts` into a module of its own, apart from the player's timer and loop state.
-- `docs/domain-inventory.md` lists the new modules.
-
-**Traps**
-
-- `player.ts` has about 130 lines of favorite and blacklist handling (`toggleFlag`, `takeItemState`, the item-state event handlers, `bulkItemStateText`) and about 280 lines of failure recovery tangled into its timer and loop state.
-- `src/rating/itemRatings.ts` keeps ratings as a model of its own, which the flags can follow.
-
-**Acceptance**
-
-- The item-flags model and the recovery module each have tests of their own, in new WebUI tests of each.
-- The player tests and the player screen tests pass unchanged, in `npm run verify`.
-
-### P65 - Server and WebUI Cleanup
-
-- **Status**: ⏳ Planned
-- **Goal**: The tag retarget rule is one rule in C# and the WebUI, locked to a shared fixture, the random route loses the preset id no client uses, the helpers the server and the WebUI each repeat become one each, and the WebUI no longer checks the server's API version, which the update notice makes unneeded.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Tag retarget fixture | ⏳ Planned | One tag retarget rule in C# and the WebUI, locked to `shared/fixtures/filter-tag-retarget.json`, which leaves no name twice after a merge. |
-| Random preset id | ⏳ Planned | `presetId` gone from the random and cycle requests, in the server, OpenAPI, the generated WebUI types, and `docs/api.md`. |
-| Server helpers | ⏳ Planned | One copy of each helper the server repeats. |
-| WebUI helpers | ⏳ Planned | One copy of each request and helper the WebUI repeats. |
-| Compatibility check | ⏳ Planned | The WebUI's server compatibility check gone, with the API version fields only it reads. |
-
-#### Tag retarget fixture slice
-
-**Scope**
-
-- The tag retarget rule, which renames or removes a tag in a filter's tag arrays, compares names trimmed and folded as the catalog folds them (`LibraryCatalogStore.Fold`), in `FilterTagRevision` and in the WebUI's `retargetTagFilter` (`src/library/tagSave.ts`).
-- The tag rename and delete routes pass trimmed names.
-- A rename removes a name the array then holds twice, ignoring case, in both, which fixes the duplicate names in "A tag delete or rename can leave a preset that shows as Default or as another preset", and that part leaves the issue.
-- `shared/fixtures/filter-tag-retarget.json`, read by a C# test and a WebUI test, locks the rule.
-
-**Traps**
-
-- `RenameIn` and `RemoveFrom` (`FilterTagRevision.cs`), which rewrite presets and each profile's default and current filters, compare untrimmed entries with `OrdinalIgnoreCase`, while the WebUI trims each entry and compares with `toLowerCase`.
-- The rename and delete routes pass untrimmed names (`ServerHostComposition.cs`), while the catalog trims.
-- Every other shared fixture under `shared/fixtures/` is read by both C# and the WebUI (measured).
-
-**Acceptance**
-
-- C# and the WebUI retarget every case in the fixture alike, in a Core test and a WebUI test reading `filter-tag-retarget.json`.
-- A rename that merges two tags leaves the name once in a preset, in server tests of the rename route and WebUI tests of retargeting.
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
-
-#### Random preset id slice
-
-**Scope**
-
-- `presetId` leaves `POST /api/random` and `POST /api/random/cycle`: the server's preset lookup (`ResolvePreset`), the `all-media` id, and the preset 404 go, and a request without `filterState` picks with the default filter.
-- The WebUI's pick body stops sending it.
-- A pick no longer clones the filter presets under `LibraryPresetService`'s lock, so it no longer waits on a preset write.
-- OpenAPI, the generated WebUI types, and `docs/api.md` drop it.
-
-**Traps**
-
-- The WebUI always sends `filterState`, which wins over `presetId`, so `ResolvePreset`, the `all-media` id, and the preset 404 never run for the only client.
-- Every pick still clones the filter presets under `LibraryPresetService`'s lock, which preset writes also hold.
-
-**Acceptance**
-
-- A random pick and the cycle route take no `presetId`, and one without `filterState` picks with the default filter, in server tests of both routes.
-- The random request in OpenAPI and the generated types has no `presetId`, in contract tests, and `npm run verify:contracts` passes.
-- A pick doesn't wait on a preset write that holds `LibraryPresetService`'s lock, in server tests of a pick during a held preset write.
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
-
-#### Server helpers slice
-
-**Scope**
-
-- `ResolveFfmpegPath` and `ResolveFfprobePath` become one `ResolveTool(name)` (`RefreshPipelineService.cs`).
-- The `playbackRecorded` payload is built once, for `PlayItem` and `RecordPlayback` (`ServerHostComposition.cs`).
-- Pair and control session creation share one helper taking the scope and the cookie name.
-- `SetFavorite` and `SetBlacklist` share one handler.
-- Catalog backups read their settings through `CoreSettingsService`, instead of parsing `core-settings.json` again with their own defaults and limits (`LibraryCatalogBackup.ReadSettings`).
-- The tray and Show in File Manager share one desktop check, so a headless run under a user bus no longer writes "Tray UI ended…" on every start.
-- Each event stream subscriber cleans up on cancel through `token.Register`, in place of a `Task.Run` waiting on `Task.Delay(Infinite, token)` (`ServerStateService.cs`).
-
-**Traps**
-
-- The backup settings' defaults of 360 minutes and 8 backups and their limits of 1–10,080 and 1–100 appear in `LibraryCatalogBackup`, `CoreSettingsService`, `ServerRuntimeOptions`, and `ApiContracts`.
-- `SupportsTrayHostUi` (`Program.cs`) counts a session bus alone as a desktop, while `DesktopFileManagerLauncher.IsAvailable` doesn't, since an SSH login has one too.
-
-**Acceptance**
-
-- Backups follow the settings `CoreSettingsService` reads, in backup tests.
-- A headless run under a user bus writes no tray warning, in a ServerApp test of the desktop check.
-- `dotnet test ReelRoulette.sln` passes, with the other helpers changing no behavior.
-
-#### WebUI helpers slice
-
-**Scope**
-
-- `requestPlayItem` (`src/api/coreApi.ts`) takes `AppApi` instead of `api.request` and a URL of its own, so a play goes through `sendRequest` once.
-- One read of `POST /api/library/item`, with its 404 and 401 handling, serves the player, the Info tab, and the library.
-- One loader of `GET /api/library/stats` feeds the Info tab and the library baseline, so the stats load once per event while the Info tab is open.
-- The Filter tab loads sources, the tag model, and presets together.
-- One helper builds preset rows from the server's presets, in place of `presetRowsFromApi`, `presetRowsFromHeaderPresets`, and `filterStateForHeaderPresetSelection`'s own copy.
-- One `trace` helper serves the player and the library.
-- `absolutizeMediaUrl` uses the API's URL building.
-- `requestVersion` uses `withTimeout` from `api/serverRequest.ts`.
-- The screen tests' page harness (`src/test/screens/pageHarness.ts`) settles or cancels a page's pending gathered reloads when a test resets the page, so no test's request reaches the next test's page through the shared fetch stub.
-
-**Traps**
-
-- `infoTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, `sourceStateChanged`, and `resyncRequired`, and `src/test/screens/info.test.ts` expects both loads.
-- `filterDialog.ts`'s `loadRemote` loads sources, the tag model, and presets one after another.
-- The player, `infoTab.ts`, and `library.ts` each read `/api/library/item` with the same 404 and 401 handling.
-- A screen test whose page ended with a gathered reload pending leaked that query into the next test's page and failed a resync test that passed alone; one test was changed to wait for its reload, and the harness itself still allows it (measured before promotion).
-
-**Acceptance**
-
-- The stats load once per event while the Info tab is open, in Info screen tests.
-- A play goes through `sendRequest` once, in WebUI tests of the play request.
-- A test that ends with a gathered reload pending sends nothing to the next test's page, in a test of the harness.
-- `npm run verify` passes, with the other helpers changing no behavior.
-
-#### Compatibility check slice
-
-**Scope**
-
-- The WebUI stops checking the server's API version, minimum compatible API version, and required capabilities: `serverCompatibilityError` in `src/state/serverCompatibility.ts` and its use in `serverConnection.ts` go, with their status messages, since the server always serves the WebUI it talks to and the update notice covers a page left open across an update.
-- Capabilities the WebUI reads to offer a feature, such as Show in File Manager's, stay.
-- `apiVersion` and `minimumCompatibleApiVersion` leave `/api/version` and the WebUI, with Diagnostics' "(API …)" and the "Ready (API …)" status relay, in the server, OpenAPI, the generated WebUI types, and `docs/api.md`, unless something else reads them when this is promoted.
-
-**Traps**
-
-- The installed app's service worker passes every request through and caches nothing, so every page comes from the server it then talks to (measured before promotion).
-- `serverCompatibilityError` runs in `serverConnection.ts`'s version check, and Diagnostics in `SettingsTab.tsx` and the status relay in `serverConnection.ts` show the API version (measured before promotion).
-
-**Acceptance**
-
-- The WebUI connects without an API version or capability check, in server connection tests.
-- `/api/version` has no `apiVersion` or `minimumCompatibleApiVersion`, in contract tests, and `npm run verify:contracts` passes.
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
-
-### P66 - WebUI Typed Contract Reads
-
-- **Status**: ⏳ Planned
-- **Goal**: The compiler checks every response and event the WebUI reads against the generated contract, so a contract change that drops or renames a field fails the typecheck where the WebUI reads it.
-
-#### Scope
-
-- `getJson` and `postJson` (`src/state/appApi.ts`) are generic over the generated `paths` type, by route and method, and return the route's response type.
-- The events in `ServerConnectionEvents` (`src/state/serverConnection.ts`) are typed from the generated schemas.
-- The hand-written `ItemStateChangedPayload` and `PlaybackRecordedPayload` (`src/library/libraryProjectionSync.ts`) and `FilterSource` and `FilterTagModel` (`src/filter/filterDialogModel.ts`) become aliases of the generated types.
-- The casts and hand-written parsers that read response bodies give way to the typed reads.
-
-#### Traps
-
-- `getJson` and `postJson` return `any`, and of about 25 places that read a response body, none is tied to its route's schema: about 9 cast with `as`, about 8 go through hand-written parsers, and about 6 stay `any` (measured).
-- 7 of the 17 handlers with a payload are typed `any` in `ServerConnectionEvents`, although generated payload types exist (measured).
-- `verify:contracts` only checks that the generated file is fresh.
-- The server writes camelCase everywhere, and the WebUI has PascalCase fallback reads that typed reads won't allow.
-- Library Refresh Progress and Summary's Contract slice types its own reads of the refresh status with the generated types.
-
-#### Acceptance
-
-- Every response read and event handler takes its route's or event's generated type, checked by the typecheck `npm run verify` runs.
-- `npm run verify` passes.

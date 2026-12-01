@@ -58,32 +58,9 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [x] On Linux and Windows, the release publishes only the server, and the Windows package carries FFmpeg's license text, checked in a dev-channel release run of `release.yml`.
-
-- [x] The Linux and Windows publish steps of a dev-channel release run of `release.yml` succeed without `ErrorOnDuplicatePublishOutputFiles=false`.
-
-- [x] The v0.15.0 release notes say the desktop app is no longer released and that ReelRoulette in the browser replaces it.
-
-- [x] The v0.15.0 release notes tell users to reload any open ReelRoulette page after updating the server, since an open page keeps the old API version until it's reloaded.
-
 ### Manual checks
 
 These need a person, real devices, or the Windows VM.
-
-- [x] On the Linux desktop, a library kept since the first version has come through every update.
-- [x] On the Linux desktop, adding a source brings in its files, and removing it leaves them on disk.
-- [x] On the Linux desktop, duplicate review keeps the chosen copy and deletes only the others.
-- [x] On the Linux desktop, an exported library imports, and restoring the backup marked "(before import)" brings back the earlier library.
-- [x] In Firefox on the desktop, several library items can be tagged and rated together, and Delete files… deletes only the selected files.
-- [x] Installing from Chrome on the Pixel and Safari on the iPad adds ReelRoulette with its new icon and no browser bars, and nothing is cut off, upright or on its side.
-- [x] In both installed apps, double-tapping seeks, pinching resizes the library grid, dragging a tag category by its handle reorders it, and a long press opens the app's menu, with no page zoom or selected text.
-- [x] On the iPad, the volume slider and a two-finger drag change the volume without crackles.
-- [x] On the iPad, a half-star rating set by tapping or dragging shows on the desktop.
-- [x] On the iPad, Delete file… asks for the control token, then deletes only that file.
-- [x] On the desktop, the Pixel, and the iPad, loud and quiet videos play at about the same volume without distortion.
-- [x] Presets saved or updated on the desktop or the Pixel show on the other without a reload.
-- [x] With a different profile on the desktop and the iPad, each shows only its own sources, and each keeps its own filter and settings after a reload.
-- [x] On the Windows VM, after the in-app update to the dev release, a quick look shows the new logo on the tray icon and the shortcut, a video plays, and Show in File Manager opens Explorer with the file selected.
 
 ## Release Flow
 
