@@ -18,44 +18,6 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 ## Tags and presets
 
-### A new tag named after a just-renamed tag is lost
-
-- **What goes wrong**: Save sends the new tag before the rename, so the server takes it as the tag about to be renamed (inferred):
-  - When the new tag's category differs, that tag moves to it and is then renamed, so the renamed tag ends up in the new tag's category and the new tag doesn't exist.
-  - When the category is the same, the server refuses the new tag with 409, and the save stops with 'Tag update failed: A tag named "Bob" already exists.' before the rename.
-- **How to make it happen**: In the Tags tab, rename Bob to Robert in Edit Tag, add a new tag named Bob, and press Save. Add tag accepts the name, and Save posts `upsert-tag` for Bob, then `rename-tag` from Bob to Robert (measured).
-- **How much it matters**: Moderate. It's rare, and saving the rename before adding the tag avoids it, but the new tag goes missing without an error, or the save fails partway.
-- **Since**: v0.9.0 (inferred): every release's WebUI sends new tags before renames.
-- **Where**:
-  - `newTagNameProblem` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts` frees a renamed tag's old name, since the tag shows under its new one.
-  - `planTagEditorSave` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` sends new tags before renames.
-  - `LibraryCatalogSession.UpsertTag` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs` takes an existing name as that tag, moving it to the given category, or refusing when it is already there, which `/api/tag-editor/upsert-tag` answers with 409.
-- **Intended fix**: The Tags tab blocks adding a tag named after one whose rename isn't saved yet, with a clear reason, such as a disabled Add tag with a tooltip. The server's behavior stays.
-
-### Deleting a tag and adding it back before a save fails Save
-
-- **What goes wrong**: Adding a tag deleted since the last save, in its own category, drops the held delete, so Save sends only a new tag that is already there. The server refuses it with 409, and the save stops with 'Tag update failed: A tag named "{name}" already exists.': renames, deletes, and the item's adds and removes, sent after it, don't land (inferred).
-- **How to make it happen**: In the Tags tab, delete Bob in Edit Tag, add a new tag named Bob in Bob's category, and press Save. Save posts only `upsert-tag` for Bob (measured).
-- **How much it matters**: Low. It's an odd sequence that leaves the tag as it was, but the rest of that save's changes are dropped with an error.
-- **Since**: v0.11.0, when the server began refusing a new tag already in its category (inferred).
-- **Where**:
-  - `addTag` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts` drops a held delete of the same name.
-  - `planTagEditorSave` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` sends new tags before renames, deletes, and the item's adds and removes.
-  - `LibraryCatalogSession.UpsertTag` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs` refuses a tag already in the category it names, which `/api/tag-editor/upsert-tag` answers with 409.
-- **Intended fix**: The Tags tab blocks adding a tag whose delete isn't saved yet, with a clear reason, such as a disabled Add tag with a tooltip. The server's refusal stays.
-
-### An add or remove waiting on a renamed tag goes to its old name
-
-- **What goes wrong**: Save sends a tag's rename before the item's adds and removes, which still name the tag's old name, so the file gets or loses the old name instead of the renamed tag, and an add brings the old name back as a tag of its own (inferred).
-- **How to make it happen**: In the Tags tab, press Add on Bob, rename Bob to Robert in Edit Tag, and press Save. Save posts `rename-tag` from Bob to Robert, then `apply-item-tags` adding Bob (measured).
-- **How much it matters**: Moderate. It's rare, but the file ends up with a tag the user just renamed away, without an error.
-- **Since**: v0.9.0 (inferred): every release's WebUI sends renames before the item's adds and removes.
-- **Where**:
-  - `withTagEdit` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`, which Edit Tag's Save uses, holds the rename without carrying the tag's waiting add or remove to the new name.
-  - `planTagEditorSave` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` sends renames before the item's adds and removes.
-  - `LibraryCatalogSession.ApplyItemTagEdits` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs` adds a tag the catalog doesn't have.
-- **Intended fix**: The Tags tab blocks renaming a tag with an add or remove waiting, and adding or removing a tag with a rename waiting, with a clear reason, such as a disabled control with a tooltip. The server's behavior stays.
-
 ### A tag delete or rename can leave a preset that shows as Default or as another preset
 
 - **What goes wrong**:

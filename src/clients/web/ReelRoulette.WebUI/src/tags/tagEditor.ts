@@ -53,10 +53,12 @@ import {
   categoryOptions,
   categoryShowInBase,
   createPendingTagEdits,
+  editedTags,
   editTagNameProblem,
   hasPendingTagEdits,
   initialCategoryOrder,
   moveCategoryInOrder,
+  moveHeld,
   newTagNameProblem,
   normalizeTagKey,
   planAutoTagApply,
@@ -277,7 +279,7 @@ export interface TagEditor {
   /**
    * Asks which profiles show the new tag, once a second profile exists, then creates it in the chosen category, until
    * Save, expanding the category so its chip shows. It doesn't put the tag on the playing item; the chip's add does.
-   * Does nothing while the name is empty or another tag's; the question's Escape keeps the name in its field.
+   * Does nothing while the name has a problem; the question's Escape keeps the name in its field.
    */
   addTag(): Promise<void>;
 
@@ -286,7 +288,7 @@ export interface TagEditor {
   typeEditName(text: string): void;
   chooseEditCategory(categoryId: string): void;
   chooseEditShowIn(choice: ShowInChoice): void;
-  /** Holds the rename, the move, and the Show in until Save. Does nothing while the name is empty. */
+  /** Holds the rename, the move, and the Show in until Save. Does nothing while the name has a problem. */
   saveEdit(): void;
   cancelEdit(): void;
   /** Asks first about the tag as it was when the dialog opened, then deletes it and closes the dialog. */
@@ -431,13 +433,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       next = { ...next, order: next.order.length > 0 ? display.order : next.order, newTagCategoryId };
     }
     state = next;
-    const editNameProblem = next.edit ? editTagNameProblem(next.edit.name) : null;
+    const editNameProblem = next.edit ? editTagNameProblem(next.edit.name, next.pending) : null;
     // New names are checked against the whole catalog, the categories and tags the profile hides included.
     const categoryEditProblem = next.categoryEdit
       ? categoryNameProblem(next.categoryEdit.name, allCategories, next.categoryEdit.categoryId, shown.category)
       : null;
     const newCategoryProblem = next.newCategory ? categoryNameProblem(next.newCategory.name, allCategories, null, shown.category) : null;
-    const newTagProblem = newTagNameProblem(next.newTagName, tags, shown.tag);
+    const newTagProblem = newTagNameProblem(next.newTagName, tags, next.pending, shown.tag);
     const playingId = store.current.peek()?.itemId || "";
     const editsSeveral = next.target.kind === "selection";
     const editingFor = editsSeveral
@@ -917,25 +919,27 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Deletes tags, each with any change held for it, its Show in included, as part of `change`, or only drops one while
-   * Save hasn't created it.
+   * Deletes tags, each with its held add or remove and Show in, as part of `change`, or only drops one and its renames
+   * while Save hasn't created it. Any other keeps its renames, which another tag's may need, and Save deletes it last.
    */
   function holdTagDeletes(tagNames: readonly string[], change: Partial<TagEditorState>): void {
-    const saved = new Set((state.model?.tags ?? []).map((tag) => normalizeTagKey(tag.name)));
+    const tags = editedTags(state.model, state.pending);
     const upsertTags = new Map(state.pending.upsertTags);
-    const renameTags = new Map(state.pending.renameTags);
+    let renameTags = state.pending.renameTags;
     const tagShowIn = new Map(state.pending.tagShowIn);
     const itemTagChanges = new Map(state.itemTagChanges);
     const deleteTags = new Map(state.pending.deleteTags);
     for (const name of tagNames) {
       const key = normalizeTagKey(name);
-      // A tag Save hasn't created yet is only dropped: the server has no tag to delete.
-      if (!upsertTags.has(key) || saved.has(key)) {
+      const tag = tags.find((candidate) => normalizeTagKey(candidate.name) === key);
+      if (tag?.newTag) {
+        upsertTags.delete(normalizeTagKey(tag.newTag.name));
+        renameTags = renameTags.filter((rename) => !tag.renames.includes(rename));
+      } else {
         deleteTags.set(key, { name });
       }
-      for (const held of [upsertTags, renameTags, tagShowIn, itemTagChanges]) {
-        held.delete(key);
-      }
+      tagShowIn.delete(key);
+      itemTagChanges.delete(key);
     }
     update({
       ...change,
@@ -966,8 +970,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     const profiles = profileList();
     const newProfiles = store.newProfiles.peek();
     const pending = edits.reduce((held, edit) => withTagEdit(state.model, held, edit, profiles, newProfiles), state.pending);
+    // Save sends renames first, so a renamed tag's held add or remove takes its new name.
+    const itemTagChanges = edits.reduce(
+      (held, { oldName, name }) => moveHeld(held, normalizeTagKey(oldName), normalizeTagKey(name), (entry) => ({ ...entry, name: name.trim() })),
+      state.itemTagChanges
+    );
     const movedInto = edits.filter((edit) => edit.categoryId !== edit.oldCategoryId).map((edit) => edit.categoryId);
-    update({ ...change, pending, ...(movedInto.length > 0 ? { expanded: withExpanded(movedInto, true) } : {}) });
+    update({ ...change, pending, itemTagChanges, ...(movedInto.length > 0 ? { expanded: withExpanded(movedInto, true) } : {}) });
   }
 
   /**
@@ -1246,15 +1255,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       const categoryId = state.newTagCategoryId || UNCATEGORIZED_CATEGORY_ID;
       const answer = await askWhichProfiles(store, dialogs, "tag", name);
       // Another device may have given a tag the name while the question asked.
-      if (!answer || newTagNameProblem(name, state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags : [])) {
+      if (!answer || view.peek()?.addTagDisabled) {
         return;
       }
       const key = normalizeTagKey(name);
-      const deleteTags = new Map(state.pending.deleteTags);
-      deleteTags.delete(key);
       const upsertTags = new Map(state.pending.upsertTags).set(key, { name, categoryId, onlyProfileId: answer.onlyProfileId });
       const expanded = state.expanded.has(categoryId) ? state.expanded : withExpanded([categoryId], true);
-      update({ pending: { ...state.pending, deleteTags, upsertTags }, expanded, newTagName: "" });
+      update({ pending: { ...state.pending, upsertTags }, expanded, newTagName: "" });
     },
 
     editTag(tagName, onSaved) {
@@ -1286,7 +1293,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
     saveEdit() {
       const edit = state.edit;
-      if (!edit || !state.editing || editTagNameProblem(edit.name)) {
+      if (!edit || !state.editing || view.peek()?.editNameProblem) {
         return;
       }
       holdTagEdits([edit], { editing: false });

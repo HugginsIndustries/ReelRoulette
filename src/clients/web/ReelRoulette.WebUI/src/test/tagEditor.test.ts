@@ -10,7 +10,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
-import { createTagEditor } from "../tags/tagEditor";
+import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import type { TagEditorModel } from "../tags/tagEditorModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
 import { noTagNamed, REMOTE_CONNECTIONS_OFF } from "./serverReasons";
@@ -232,7 +232,9 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   };
   /** The item ids each tag model request asked for. */
   const modelRequests = () => server.posts.filter((post) => post.path === "/api/tag-editor/model").map((post) => post.body.itemIds);
-  return { editor, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, choose, models, modelRequests };
+  /** The requests saves sent, in order. */
+  const saveRequests = () => server.posts.filter((post) => post.path !== "/api/tag-editor/model");
+  return { editor, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, choose, models, modelRequests, saveRequests };
 }
 
 /** Lets fetch replies finish. */
@@ -275,6 +277,23 @@ async function openOn(context: ReturnType<typeof setup>, item: PlayingItem | nul
   context.store.current.value = item;
   context.editor.open();
   await settle();
+}
+
+/** Renames a tag in Edit Tag, and moves it to a category when one is given, until Save. */
+function renameTag(editor: TagEditor, name: string, newName: string, categoryId: string | null = null): void {
+  editor.editTag(name);
+  editor.typeEditName(newName);
+  if (categoryId) {
+    editor.chooseEditCategory(categoryId);
+  }
+  editor.saveEdit();
+}
+
+/** Adds a tag to a category, until Save. */
+async function addTag(editor: TagEditor, name: string, categoryId: string): Promise<void> {
+  editor.chooseNewTagCategory(categoryId);
+  editor.typeNewTag(name);
+  await editor.addTag();
 }
 
 describe("opening and closing", () => {
@@ -627,8 +646,7 @@ describe("following the playing item", () => {
 
     editor.save();
     await settle();
-    const sent = server.posts.filter((post) => post.path !== "/api/tag-editor/model");
-    expect(sent).toEqual([
+    expect(context.saveRequests()).toEqual([
       { path: "/api/tag-editor/rename-tag", body: { oldName: "Robert", newName: "Robert", newCategoryId: "places" } },
       { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-1"], addTags: ["Robert"], removeTags: [] } }
     ]);
@@ -954,7 +972,7 @@ describe("Edit Tags", () => {
     editor.saveEdit();
     expect(context.notified).toEqual([]);
     expect(context.view().editing).toBe(true);
-    expect(context.view().pending.renameTags.size).toBe(0);
+    expect(context.view().pending.renameTags).toEqual([]);
 
     editor.typeEditName("Robert");
     editor.saveEdit();
@@ -968,17 +986,41 @@ describe("Edit Tags", () => {
 
 describe("Edit Tags dialogs", () => {
   const TAKEN_CATEGORY = { message: "Use a name no other category has." };
+  const FREE_ONCE_SAVED = { message: "This name is free once you save the Tags tab's changes." };
 
-  it("the Edit Tag dialog takes another tag's name without a problem, and Save renames onto it", async () => {
+  it("the Edit Tag dialog takes another tag's name without a problem, merging them with their held add or remove until Discard changes", async () => {
     const context = setup();
     const { editor } = context;
+    const chips = () => context.view().categories?.flatMap((category) => category.chips.map((chip) => [category.id, chip.name, chip.pending]));
     await openOn(context);
+    editor.toggleTag("Bob", "add");
     editor.editTag("Bob");
     editor.typeEditName("beach");
     expect(context.view()).toMatchObject({ editNameProblem: null, editNameFlagged: false });
     editor.saveEdit();
     expect(context.view().editing).toBe(false);
-    expect([...context.view().pending.renameTags.values()]).toEqual([{ oldName: "Bob", newName: "beach", newCategoryId: null }]);
+    expect(context.view().pending.renameTags).toEqual([{ oldName: "Bob", newName: "beach", newCategoryId: null }]);
+    expect(chips()).toEqual([["people", "beach", "add"]]);
+
+    editor.discardChanges();
+    expect(chips()).toEqual([["places", "Beach", null], ["people", "Bob", null]]);
+  });
+
+  it("the Edit Tag dialog can't take a deleted tag's name until Save", async () => {
+    const context = setup();
+    const { editor, server } = context;
+    await openOn(context);
+    await editor.deleteTags(["Bob"]);
+    renameTag(editor, "Beach", " BOB ");
+    expect(context.view()).toMatchObject({ editing: true, editNameProblem: FREE_ONCE_SAVED, editNameFlagged: true });
+    expect(context.view().pending.renameTags).toEqual([]);
+    editor.cancelEdit();
+
+    server.model.tags = [{ name: "Beach", categoryId: "places" }];
+    editor.save();
+    await settle();
+    renameTag(editor, "Beach", "Bob");
+    expect(context.view()).toMatchObject({ editing: false, editNameProblem: null });
   });
 
   it("Delete in Edit Tag asks about the tag as it opened, and Cancel keeps the dialog and the typed name", async () => {
@@ -1088,7 +1130,7 @@ describe("Edit Tags dialogs", () => {
     expect([...context.view().pending.deleteCategoryIds]).toEqual(["people"]);
   });
 
-  it("the new tag name disables Add tag while it is empty or another tag's, and a deleted tag's name is free", async () => {
+  it("the new tag name disables Add tag while it is empty or another tag's", async () => {
     const context = setup();
     const { editor } = context;
     await openOn(context);
@@ -1105,16 +1147,26 @@ describe("Edit Tags dialogs", () => {
     await editor.addTag();
     expect(context.view().newTagName).toBe(" bob ");
     expect(context.view().savePending).toBe(false);
-
-    editor.editTag("Bob");
-    await editor.deleteEditedTag();
-    expect(context.view()).toMatchObject({ newTagProblem: null, newTagFlagged: false, addTagDisabled: false });
-    editor.chooseNewTagCategory("places");
-    await editor.addTag();
-    expect(context.view().newTagName).toBe("");
-    expect(context.view().pending.deleteTags.size).toBe(0);
-    expect(context.view().categories?.[0]?.chips.map((chip) => chip.name)).toEqual(["Beach", "Bob"]);
   });
+
+  it.each([
+    { change: "renamed", hold: (editor: TagEditor) => renameTag(editor, "Bob", "Robert") },
+    { change: "deleted", hold: (editor: TagEditor) => editor.deleteTags(["Bob"]) }
+  ])("the new tag name can't take a $change tag's old name until Save", async ({ hold }) => {
+    const context = setup();
+    const { editor, server } = context;
+    await openOn(context);
+    await hold(editor);
+    await addTag(editor, " bob ", "people");
+    expect(context.view()).toMatchObject({ newTagProblem: FREE_ONCE_SAVED, newTagFlagged: true, addTagDisabled: true });
+    expect(context.view().pending.upsertTags.size).toBe(0);
+
+    server.model.tags = server.model.tags.filter((tag) => tag.name !== "Bob");
+    editor.save();
+    await settle();
+    expect(context.view()).toMatchObject({ newTagProblem: null, addTagDisabled: false });
+  });
+
   it("Add tag only creates the tag, expanding its category, and a second press with the name field cleared adds nothing", async () => {
     const context = setup();
     const { editor, remembered } = context;
@@ -1305,6 +1357,70 @@ describe("saving", () => {
     expect(server.posts[2]!.body).toEqual({ itemIds: ["item-1"], addTags: [], removeTags: ["Beach"] });
     expect(notified).toEqual([APPLIED]);
     expect(context.session.reloadLoaded).not.toHaveBeenCalled();
+  });
+
+  it("sends a renamed tag's add or remove by its new name, or by its old one once the rename is undone", async () => {
+    const context = setup();
+    const { editor } = context;
+    await openOn(context);
+    editor.toggleTag("Bob", "add");
+    editor.toggleTag("Beach", "remove");
+    renameTag(editor, "Bob", "Robert");
+    renameTag(editor, "Beach", "Shore");
+    renameTag(editor, "Shore", "Beach");
+    editor.save();
+    await settle();
+    expect(context.saveRequests().at(-1)?.body).toEqual({ itemIds: ["item-1"], addTags: ["Robert"], removeTags: ["Beach"] });
+  });
+
+  it.each<{ edits: string; renames: [string, string, string | null][] }>([
+    { edits: "a move, then a rename to a freed name", renames: [["Beach", "Beach", "people"], ["Bob", "Robert", null], ["Beach", "Bob", null]] },
+    { edits: "a rename, its undo, and another rename", renames: [["Bob", "Robert", null], ["Robert", "Bob", null], ["Bob", "Rob", null]] }
+  ])("sends $edits in the order they were made", async ({ renames }) => {
+    const context = setup();
+    await openOn(context);
+    renames.forEach((rename) => renameTag(context.editor, ...rename));
+    context.editor.save();
+    await settle();
+    expect(context.saveRequests().map((post) => post.body)).toEqual(
+      renames.map(([oldName, newName, newCategoryId]) => ({ oldName, newName, newCategoryId }))
+    );
+  });
+
+  it("deletes a tag renamed and renamed back after its renames, and sends nothing for a new tag renamed and deleted", async () => {
+    const context = setup();
+    const { editor } = context;
+    await openOn(context);
+    await addTag(editor, "Dawn", "places");
+    renameTag(editor, "Dawn", "Dusk");
+    renameTag(editor, "Bob", "Robert");
+    renameTag(editor, "Robert", "Bob");
+    await editor.deleteTags(["Dusk", "Bob"]);
+    editor.save();
+    await settle();
+    expect(context.saveRequests().map((post) => post.body)).toEqual([
+      { oldName: "Bob", newName: "Robert", newCategoryId: null },
+      { oldName: "Robert", newName: "Bob", newCategoryId: null },
+      { name: "Bob" }
+    ]);
+  });
+
+  it("sends a new tag deleted and added again, or renamed, before Save", async () => {
+    const context = setup();
+    const { editor } = context;
+    await openOn(context);
+    await addTag(editor, "Sunset", "places");
+    await editor.deleteTags(["Sunset"]);
+    await addTag(editor, "Sunset", "people");
+    await addTag(editor, "Dawn", "places");
+    renameTag(editor, "Dawn", "Dusk");
+    editor.save();
+    await settle();
+    expect(context.saveRequests()).toEqual([
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "people" } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Dawn", categoryId: "places" } },
+      { path: "/api/tag-editor/rename-tag", body: { oldName: "Dawn", newName: "Dusk", newCategoryId: null } }
+    ]);
   });
 
   it("loads the tags again after a save that fails, and only once the save lands", async () => {

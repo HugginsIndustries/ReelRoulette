@@ -2131,7 +2131,8 @@ describe("selecting tags", () => {
     // Alice is in People already.
     expect(tags.saves()).toEqual([
       { path: "/api/tag-editor/rename-tag", body: { oldName: "alps", newName: "alps", newCategoryId: "cat-people" } },
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: "cat-people" } }
+      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Beach", newCategoryId: "cat-people" } },
+      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } }
     ]);
   });
 });

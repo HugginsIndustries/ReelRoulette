@@ -340,7 +340,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the "Editing tags for" line naming the item it edits while that isn't the one playing, or how many items for a selection.
     - "No tags yet." while no tag shows, then its categories, those the active profile shows, each with the shared category header holding its drag handle (Uncategorized's is disabled), whose menu opens on the header, its name included, and tag chips, green for a tag every item being edited has and orange for one only some have, each with its menu and only the Add to item and Remove from item that would change something, or "items" for a selection, a held one staying.
     - a check on each tag in place of those buttons while selecting tags, and on a tag with neither at any time, and a click anywhere on a tag that shows its check selecting or deselecting it.
-    - the footer's two rows, add category and the new tag's category, then the new tag name with the field validation pattern, where Enter adds the tag while Add tag is enabled, Add tag, disabled while the name is empty or taken, Discard changes, disabled without changes, and Save, orange with the unsaved-changes dot while there are changes.
+    - the footer's two rows, add category and the new tag's category, then the new tag name with the field validation pattern, where Enter adds the tag while Add tag is enabled, Add tag, disabled while the name has a problem, Discard changes, disabled without changes, and Save, orange with the unsaved-changes dot while there are changes.
     - the Edit Tag, Edit {n} Tags, Edit Category, and New Category dialogs, which render after the editor, not inside it, so the dialog's own styles apply.
   - It renders from the tag editor service, and its panels stay empty until it first opens.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/SettingsTab.tsx`
@@ -919,7 +919,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - open (loads the tag model for its item), close, which keeps its changes, Discard changes (dropping the changes at once, then following the playing item and loading again).
     - the loads for a tag catalog change or a resync while it shows without changes, once for a burst, failing quietly with one relayed line.
     - the categories expanded, remembered in the per-device store, a category expanding when a tag is added to it or moved into it, and Uncategorized when a deleted category's tags move into it.
-    - category and tag edits held until Save, with a new one's creation question answer and the Show in choices of Edit Tag, Edit {n} Tags, and Edit Category.
+    - category and tag edits held until Save, with a new one's creation question answer and the Show in choices of Edit Tag, Edit {n} Tags, and Edit Category, a renamed tag's held add or remove following it to its new name, and a deleted tag's renames kept for Save to send first, or dropped with a tag Save hasn't created.
     - the categories and tags the active profile shows, by what it hides or a held Show in, the full catalog kept for the order and the name checks, a drag moving only the dragged category among them.
     - the Edit Tag, Edit Category, and New Category dialogs, whose Save does nothing while the name has a problem, with Edit Tag's and Edit Category's Delete asking first, as a tag's and a category's menus' Delete… do.
     - one tag's edit or several started and held, and one tag or several deleted after asking once, which Edit {n} Tags and the selected tags' menu share with Edit Tag and one tag's menu.
@@ -945,12 +945,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the menus on tags: a Tags tab tag's, with Select, or Clear selection on a selected tag, Filter by this tag, shown while the Filter tab's filter doesn't include the tag and disabled with its reason until Save has given the tag its name, then Edit…, Copy name, and Delete…, a selected tag's acting on every selected tag, without Copy name for several; a category's, with Select all tags, shown while one of its tags isn't selected, New tag in this category, then Edit…, Copy name, and Delete…, without Edit… and Delete… on Uncategorized; an Info tab tag's, with Filter by this tag, shown while the filter doesn't include it, then Copy name; and an Auto Tag file row's, with Copy path and Show in File Manager.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`
   - the categories that have tags, by sort order and then name, each with its tags, which the Filter and Randomization tabs list.
-  - the catalog with pending edits applied (category order, Uncategorized last only while a tag has none, renamed tags renamed on the items), the model as a save of the changes leaves it.
+  - the saved and new tags with the held renames and moves applied in order, a tag renamed to another's name taking its place, each with the saved or new tag it was and its own renames.
+  - the catalog with pending edits applied (those tags, category order, Uncategorized last only while a tag has none, renamed tags' counts under their new names), the model as a save of the changes leaves it.
   - category rows and chips with what the items have, the add and remove each chip shows, and whether Save has given it its name, each row's count of tags in use and whether it holds unsaved changes, leaving out what the active profile hides or a held Show in leaves out of it.
-  - a tag's edit held, a rename keeping the move already held for the tag, and held changes moved to a tag renamed elsewhere or dropped for one deleted.
-  - category options, the Edit Tag, category, and new tag name problems, a name only a hidden one has worded apart, order moves by the profile's reorder rule.
-  - a tag's or category's Show in as saved or as its creation answer gives it, and the one visibility request a save sends for the held ones.
-  - the save plan's input, Auto Tag's apply as a save step, and each save step's request.
+  - a tag's edit held, each rename or move as one more in the order they were made, and held changes moved to a tag renamed elsewhere or dropped for one deleted.
+  - category options, the Edit Tag, category, and new tag name problems, a name only a hidden one has and one free only once Save renames or deletes its tag each worded apart, order moves by the profile's reorder rule.
+  - a tag's or category's Show in as saved or as its creation answer gives it, or every profile for a merged tag, and the one visibility request a save sends for the held ones.
+  - the save plan's input, with Uncategorized for a new or moved tag whose category is gone, Auto Tag's apply as a save step, and each save step's request.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/autoTagModel.ts`
   - Auto Tag rows from the scan, the rows and files shown with and without View all matches, the results with their placeholders and each row's box, where a file that has the tag counts as checked, the summary and status, selection, which only a file without the tag can take, whether Apply has work, the assignments it sends, the rows once Apply has sent them and once the server refuses it, whether a scan's tag has left the catalog, and the file a row shows, which its menu acts on.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryOverlayModel.ts`

@@ -46,8 +46,7 @@ export function createTagSelection({ store, tagEditor }: TagSelectionOptions): T
 
   return {
     ...selection,
-    // Two tags show one name while a rename that merges them is held, which is one row.
-    tags: () => allTags().filter((tag, index, all) => selection.has(tag.name) && all.findIndex((each) => each.name === tag.name) === index),
+    tags: () => allTags().filter((tag) => selection.has(tag.name)),
 
     click(name, keys, showsCheck) {
       if (keys.shiftKey) {

@@ -1092,14 +1092,19 @@ ReelRoulette is a thin-client, API-first system:
   - Uncategorized's handle is dimmed and disabled.
 - Tags and categories have no edit button: Edit Tag (name, category, Show in, and Delete) and Edit Category (name, Show in, and Delete) open from Edit… in their menus.
   - Edit {n} Tags (category, Show in, and Delete, with no name) opens from several selected tags' menu. Category starts on the category they share, or on Keep current, its first entry while they differ, which leaves each tag in its own.
-  - A rename keeps a move to another category held for the tag.
+  - Each rename or move of a tag is held in the order it was made, and Save sends them all in that order, so a rename keeps an earlier move and a tag can take a name another one has left.
+  - A held add or remove follows a renamed tag to its new name, and back when the rename is undone.
   - Edit Tag, Edit {n} Tags, Edit Category, and New Category, from the add category button, are in-app dialogs.
   - Delete asks first in one stacked above, with the tag or category as it was when the dialog opened.
   - New Category and Edit Category flag a name another category has, or Uncategorized's even while its row is hidden, ignoring case.
   - The New tag name flags another tag's name, which disables Add tag.
+    - Until Save, it also flags the old name of a tag renamed or deleted, with its own message, since Save sends new tags first. A new tag deleted before Save leaves its names free.
   - A name only a category or tag the active profile hides has is flagged with its own message, as Profile visibility describes.
-  - Edit Tag can take another tag's name, which the server merges.
-  - Deleting a tag or category Save hasn't created yet only drops it, so Save sends no delete for it.
+  - Edit Tag can take another tag's name, which merges the two, as the server does at Save.
+    - The tab shows them as one tag at once, in the renamed tag's category, though the server can put it in the other's category at Save. Its Show in starts as every profile, as the server leaves it.
+    - Renaming it back keeps it one tag, and Discard changes undoes the merge.
+  - Until Save, Edit Tag flags a deleted tag's name, which disables its Save, since the Tags tab's Save sends renames before deletes. It can take a renamed tag's old name, which undoes the rename.
+  - Deleting a tag or category Save hasn't created yet only drops it, with the tag's renames, so Save sends nothing for it. Any other deleted tag keeps its renames, and Save deletes it after them.
   - Saving an unchanged name closes the dialog without a change.
 - Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, after the creation question once a second profile exists, expanding the category, without putting it on the playing item.
 - Tag categories, here and in the Filter tab's Tags section, expand and collapse when their header's name or padding is tapped or clicked, with no arrows, while the drag handle and the Filter tab's match mode select keep their own actions.
@@ -1138,6 +1143,7 @@ ReelRoulette is a thin-client, API-first system:
 - **Save**, orange with the unsaved-changes dot while there are changes, posts pending category, tag, and item-tag edits in the background, shows them as saved at once, leaves the panel open, and updates loaded tiles before the request returns.
   - Once the save lands, the editor follows the playing item and loads the tag model again.
   - It sends no load while a save is on its way.
+  - A tag added or moved to a category deleted before Save is sent as Uncategorized, as the tab shows it.
   - A Save whose changes cancel out, such as a category moved and moved back, sends nothing and drops them.
   - A failed save shows the step that failed in the in-app notice, as "{step} failed: {why}", or "{step} failed." when the server refused it without a reason, and puts that save's unconfirmed tags back and leaves tags an event already confirmed.
   - The editor shows the tags as they were before it until they load again.

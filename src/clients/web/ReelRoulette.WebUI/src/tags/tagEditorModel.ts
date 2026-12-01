@@ -70,7 +70,8 @@ export interface PendingTagEdits {
   upsertCategories: ReadonlyMap<string, HeldCategory>;
   deleteCategoryIds: ReadonlySet<string>;
   upsertTags: ReadonlyMap<string, HeldTag>;
-  renameTags: ReadonlyMap<string, TagRename>;
+  /** Each edit's rename or move of a tag, in the order they were made, which Save sends them in. */
+  renameTags: readonly TagRename[];
   deleteTags: ReadonlyMap<string, { name: string }>;
   /** Show in choices Edit Tag and Edit {n} Tags hold, by the tag's name as the editor shows it, normalized. */
   tagShowIn: ReadonlyMap<string, HeldTagShowIn>;
@@ -131,12 +132,20 @@ export interface TagCategoryRow {
   unsaved: boolean;
 }
 
+/** The problem of a name that's free only once Save has renamed or deleted its tag. */
+const FREE_ONCE_SAVED: FieldProblem = { message: "This name is free once you save the Tags tab's changes." };
+
 /**
- * The Edit Tag dialog's name problem: an empty name, which disables Save. Another tag's name is allowed, since the
- * server merges the two tags.
+ * The Edit Tag dialog's name problem: an empty name, or that of a tag waiting to be deleted, since Save sends renames
+ * first and would delete this tag too, either of which disables Save. Another tag's name is allowed, since the server
+ * merges the two tags, and so is a renamed tag's old one, which undoes its rename.
  */
-export function editTagNameProblem(name: string): FieldProblem | null {
-  return name.trim() ? null : EMPTY_FIELD;
+export function editTagNameProblem(name: string, held: Pick<PendingTagEdits, "deleteTags">): FieldProblem | null {
+  const key = normalizeTagKey(name);
+  if (!key) {
+    return EMPTY_FIELD;
+  }
+  return held.deleteTags.has(key) ? FREE_ONCE_SAVED : null;
 }
 
 /**
@@ -168,13 +177,15 @@ export function categoryNameProblem(
 }
 
 /**
- * The new tag name's problem: an empty name, or the name of a tag in the catalog, in any category, ignoring case,
- * either of which disables Add tag. A name only a tag the profile hides has says so, since the tab doesn't show that
- * one; `shows` tells which tags show, every one when left out. A tag waiting to be deleted is gone, so its name is free.
+ * The new tag name's problem: an empty name, the name of a tag in the catalog, in any category, ignoring case, or the
+ * old name of a tag waiting to be renamed or deleted, since Save sends new tags first, any of which disables Add tag.
+ * A name only a tag the profile hides has says so, since the tab doesn't show that one; `shows` tells which tags show,
+ * every one when left out.
  */
 export function newTagNameProblem(
   name: string,
   tags: readonly CatalogTag[],
+  held: Pick<PendingTagEdits, "renameTags" | "deleteTags">,
   shows: (name: string, categoryId: string) => boolean = () => true
 ): FieldProblem | null {
   const key = normalizeTagKey(name);
@@ -183,7 +194,8 @@ export function newTagNameProblem(
   }
   const taken = tags.find((tag) => normalizeTagKey(tag.name) === key);
   if (!taken) {
-    return null;
+    const freed = held.deleteTags.has(key) || held.renameTags.some((rename) => normalizeTagKey(rename.oldName) === key);
+    return freed ? FREE_ONCE_SAVED : null;
   }
   return { message: shows(taken.name, taken.categoryId) ? "Use a name no other tag has." : "Use a name no other tag has. A tag this profile hides has it." };
 }
@@ -211,7 +223,7 @@ export function createPendingTagEdits(): PendingTagEdits {
     upsertCategories: new Map(),
     deleteCategoryIds: new Set(),
     upsertTags: new Map(),
-    renameTags: new Map(),
+    renameTags: [],
     deleteTags: new Map(),
     tagShowIn: new Map(),
     categoryShowIn: new Map()
@@ -223,7 +235,7 @@ export function hasPendingTagEdits(pending: PendingTagEdits): boolean {
     pending.upsertCategories.size > 0 ||
     pending.deleteCategoryIds.size > 0 ||
     pending.upsertTags.size > 0 ||
-    pending.renameTags.size > 0 ||
+    pending.renameTags.length > 0 ||
     pending.deleteTags.size > 0 ||
     pending.tagShowIn.size > 0 ||
     pending.categoryShowIn.size > 0
@@ -231,7 +243,7 @@ export function hasPendingTagEdits(pending: PendingTagEdits): boolean {
 }
 
 /** Moves the entry held under `oldKey` to `newKey`, unless one is already held there, or drops it when `newKey` is null. */
-function moveHeld<T>(entries: ReadonlyMap<string, T>, oldKey: string, newKey: string | null, rename: (entry: T) => T): ReadonlyMap<string, T> {
+export function moveHeld<T>(entries: ReadonlyMap<string, T>, oldKey: string, newKey: string | null, rename: (entry: T) => T): ReadonlyMap<string, T> {
   const entry = entries.get(oldKey);
   if (entry === undefined) {
     return entries;
@@ -247,9 +259,9 @@ function moveHeld<T>(entries: ReadonlyMap<string, T>, oldKey: string, newKey: st
 /**
  * The held adds and removes and tag edits once a tag is renamed or deleted elsewhere, so Save doesn't send the old
  * name back: a rename moves each one held for the old name to the new one, unless one is already held for the new
- * name, and a delete drops them, a held Show in under the name a held rename gave the tag included. A held rename
- * keeps the name the user gave, or takes the new one when it only moved the tag's category. Gives back the same
- * objects when nothing held names the tag.
+ * name, and a delete drops them, a held Show in, add, or remove under the name a held rename gave the tag included.
+ * A held rename keeps the name the user gave, or takes the new one when it only moved the tag's category. Gives back
+ * the same objects when nothing held names the tag.
  */
 export function retargetHeldTag(
   itemTagChanges: ReadonlyMap<string, ItemTagChange>,
@@ -260,21 +272,19 @@ export function retargetHeldTag(
   const newName = step.kind === "rename-tag" ? step.newName.trim() : "";
   const newKey = newName ? normalizeTagKey(newName) : null;
   const upsertTags = moveHeld(pending.upsertTags, oldKey, newKey, (tag) => ({ ...tag, name: newName }));
-  const renameTags = moveHeld(pending.renameTags, oldKey, newKey, (rename) => ({
-    ...rename,
-    oldName: newName,
-    newName: normalizeTagKey(rename.newName) === oldKey ? newName : rename.newName
-  }));
+  const renames = pending.renameTags.filter((rename) => normalizeTagKey(rename.oldName) === oldKey);
+  const renameTags = pending.renameTags.flatMap((rename) => {
+    if (!renames.includes(rename)) {
+      return rename;
+    }
+    return newKey === null ? [] : { ...rename, oldName: newName, newName: normalizeTagKey(rename.newName) === oldKey ? newName : rename.newName };
+  });
+  const heldKey = newKey === null ? normalizeTagKey(renames.at(-1)?.newName ?? oldKey) : oldKey;
   const deleteTags = moveHeld(pending.deleteTags, oldKey, newKey, () => ({ name: newName }));
-  let tagShowIn = moveHeld(pending.tagShowIn, oldKey, newKey, (held) => ({ ...held, name: newName }));
-  const renamedTo = pending.renameTags.get(oldKey);
-  if (newKey === null && renamedTo) {
-    tagShowIn = moveHeld(tagShowIn, normalizeTagKey(renamedTo.newName), null, (held) => held);
-  }
-  const changed =
-    upsertTags !== pending.upsertTags || renameTags !== pending.renameTags || deleteTags !== pending.deleteTags || tagShowIn !== pending.tagShowIn;
+  const tagShowIn = moveHeld(pending.tagShowIn, heldKey, newKey, (held) => ({ ...held, name: newName }));
+  const changed = upsertTags !== pending.upsertTags || renames.length > 0 || deleteTags !== pending.deleteTags || tagShowIn !== pending.tagShowIn;
   return {
-    itemTagChanges: moveHeld(itemTagChanges, oldKey, newKey, (change) => ({ ...change, name: newName })),
+    itemTagChanges: moveHeld(itemTagChanges, heldKey, newKey, (change) => ({ ...change, name: newName })),
     pending: changed ? { ...pending, upsertTags, renameTags, deleteTags, tagShowIn } : pending
   };
 }
@@ -372,6 +382,50 @@ function orderCategories(categories: readonly TagCategory[], order: readonly str
   return { ordered, order: ordered.map((category) => category.id) };
 }
 
+/** A tag with the held new tags and renames applied, and what it was. */
+interface EditedTag extends CatalogTag {
+  /** The saved tag it was, by its saved name, or null for a new tag or one another tag merged into. */
+  savedName: string | null;
+  /** The new tag it was, which Save creates, or null for a saved tag or one another tag merged into. */
+  newTag: HeldTag | null;
+  /** Its held renames and moves, in order. */
+  renames: TagRename[];
+}
+
+/**
+ * The saved and held new tags, with the held renames applied in order. The server merges a tag that has a rename's new
+ * name into the renamed one, which then shows in every profile, so only the renamed tag stays, in its own category.
+ */
+export function editedTags(model: TagEditorModel | null, pending: Pick<PendingTagEdits, "upsertTags" | "renameTags">): EditedTag[] {
+  let tags = (model?.tags ?? []).flatMap((tag): EditedTag[] => {
+    const name = String(tag.name || "");
+    return name ? [{ name, categoryId: String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID), savedName: name, newTag: null, renames: [] }] : [];
+  });
+  pending.upsertTags.forEach((newTag, key) => {
+    const existing = tags.find((tag) => normalizeTagKey(tag.name) === key);
+    if (existing) {
+      existing.categoryId = newTag.categoryId;
+    } else {
+      tags.push({ name: newTag.name, categoryId: newTag.categoryId, savedName: null, newTag, renames: [] });
+    }
+  });
+  for (const rename of pending.renameTags) {
+    const renamed = tags.find((tag) => normalizeTagKey(tag.name) === normalizeTagKey(rename.oldName));
+    if (renamed) {
+      const kept = tags.filter((tag) => tag === renamed || normalizeTagKey(tag.name) !== normalizeTagKey(rename.newName));
+      if (kept.length < tags.length) {
+        renamed.savedName = null;
+        renamed.newTag = null;
+      }
+      renamed.name = rename.newName;
+      renamed.categoryId = rename.newCategoryId ?? renamed.categoryId;
+      renamed.renames.push(rename);
+      tags = kept;
+    }
+  }
+  return tags;
+}
+
 /**
  * The catalog with the pending edits applied: renamed and new categories, deleted ones gone with their tags under
  * Uncategorized, new, renamed, moved, and deleted tags, and renamed tags' counts under their new names. Categories
@@ -392,26 +446,7 @@ export function tagEditorDisplay(model: TagEditorModel | null, pending: PendingT
   });
   categories = categories.filter((category) => isUncategorizedCategoryId(category.id) || !pending.deleteCategoryIds.has(category.id));
 
-  let tags: CatalogTag[] = (source.tags ?? [])
-    .map((tag) => ({ name: String(tag.name || ""), categoryId: String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID) }))
-    .filter((tag) => tag.name.length > 0);
-  pending.upsertTags.forEach((upsert, key) => {
-    const existing = tags.find((tag) => normalizeTagKey(tag.name) === key);
-    if (existing) {
-      existing.categoryId = String(upsert.categoryId || UNCATEGORIZED_CATEGORY_ID);
-    } else {
-      tags.push({ name: String(upsert.name || ""), categoryId: String(upsert.categoryId || UNCATEGORIZED_CATEGORY_ID) });
-    }
-  });
-  pending.renameTags.forEach((rename) => {
-    const existing = tags.find((tag) => normalizeTagKey(tag.name) === normalizeTagKey(rename.oldName));
-    if (existing) {
-      existing.name = String(rename.newName || existing.name);
-      if (typeof rename.newCategoryId === "string") {
-        existing.categoryId = rename.newCategoryId;
-      }
-    }
-  });
+  let tags = editedTags(model, pending).map(({ name, categoryId }): CatalogTag => ({ name, categoryId }));
 
   const counts = new Map<string, number>();
   for (const row of source.tagCounts ?? []) {
@@ -646,32 +681,9 @@ export function toggleItemTagChange(
 }
 
 /**
- * Where the tag the editor shows as `name` came from: the saved catalog's tag, by its saved name, with the held renames
- * applied in order as the editor applies them, or, for a tag Save hasn't created yet, the creation question's answer.
- */
-function tagOrigin(model: TagEditorModel | null, pending: PendingTagEdits, name: string): { savedName: string | null; onlyProfileId: string | null } {
-  const entries = (model?.tags ?? []).map((tag) => {
-    const savedName = String(tag.name || "");
-    return { current: savedName, savedName: savedName as string | null, onlyProfileId: null as string | null };
-  });
-  pending.upsertTags.forEach((tag, key) => {
-    if (!entries.some((entry) => normalizeTagKey(entry.current) === key)) {
-      entries.push({ current: tag.name, savedName: null, onlyProfileId: tag.onlyProfileId ?? null });
-    }
-  });
-  pending.renameTags.forEach((rename) => {
-    const entry = entries.find((candidate) => normalizeTagKey(candidate.current) === normalizeTagKey(rename.oldName));
-    if (entry) {
-      entry.current = rename.newName || entry.current;
-    }
-  });
-  const key = normalizeTagKey(name);
-  return entries.find((entry) => normalizeTagKey(entry.current) === key) ?? { savedName: null, onlyProfileId: null };
-}
-
-/**
  * The Show in choice the tag the editor shows as `name` has without one held for it: the saved tag's, as the profile
- * list has it, or for a tag Save hasn't created yet, the one its creation question's answer gives.
+ * list has it, for a tag Save hasn't created yet, the one its creation question's answer gives, or for a merged tag,
+ * every profile.
  */
 export function tagShowInBase(
   model: TagEditorModel | null,
@@ -680,8 +692,8 @@ export function tagShowInBase(
   profiles: readonly Profile[],
   newProfiles: NewProfiles | null
 ): ShowInChoice {
-  const origin = tagOrigin(model, pending, name);
-  return startingShowIn("tag", origin.savedName === null ? null : { id: origin.savedName }, origin.onlyProfileId, profiles, newProfiles);
+  const tag = editedTags(model, pending).find((candidate) => normalizeTagKey(candidate.name) === normalizeTagKey(name));
+  return startingShowIn("tag", tag?.savedName ? { id: tag.savedName } : null, tag?.newTag?.onlyProfileId ?? null, profiles, newProfiles);
 }
 
 /**
@@ -701,8 +713,8 @@ export function categoryShowInBase(
 }
 
 /**
- * The held changes with `edit` held too: its rename, its move to another category, or both, as one held rename, and its
- * Show in. A rename alone keeps the category already held for the tag.
+ * The held changes with `edit` held too: its rename, its move to another category, or both, as one more held rename,
+ * and its Show in.
  */
 export function withTagEdit(
   model: TagEditorModel | null,
@@ -720,18 +732,12 @@ export function withTagEdit(
     tagShowIn.set(normalizeTagKey(name), { name, choice: edit.showIn });
   }
   const moved = edit.categoryId !== edit.oldCategoryId;
-  // A change of capitals alone is a rename too; the held change is still found by the folded name.
+  // A change of capitals alone is a rename too.
   if (name === edit.oldName.trim() && !moved) {
     return { ...pending, tagShowIn };
   }
-  const deleteTags = new Map(pending.deleteTags);
-  deleteTags.delete(key);
-  const renameTags = new Map(pending.renameTags).set(key, {
-    oldName: edit.oldName,
-    newName: name,
-    newCategoryId: moved ? edit.categoryId : (pending.renameTags.get(key)?.newCategoryId ?? null)
-  });
-  return { ...pending, deleteTags, renameTags, tagShowIn };
+  const rename = { oldName: edit.oldName, newName: name, newCategoryId: moved ? edit.categoryId : null };
+  return { ...pending, renameTags: [...pending.renameTags, rename], tagShowIn };
 }
 
 export interface TagSavePlanState {
@@ -770,7 +776,8 @@ function heldVisibility(state: TagSavePlanState, display: TagEditorDisplay): Set
 
 /**
  * The requests that save the editor's changes, in the order they are sent. A new tag or category carries its creation
- * question's answer; one the saved catalog has already takes none.
+ * question's answer; one the saved catalog has already takes none. A new or moved tag whose category is gone goes to
+ * Uncategorized, as the tab shows it.
  */
 export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   const display = tagEditorDisplay(state.model, state.pending, state.order);
@@ -779,6 +786,8 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
     name: String(category.name || ""),
     sortOrder: Number(category.sortOrder || 0)
   });
+  const shownCategoryId = (categoryId: string) =>
+    display.categories.some((category) => category.id === categoryId) ? categoryId : UNCATEGORIZED_CATEGORY_ID;
   const savedCategories = new Set((state.model?.categories ?? []).map((category) => String(category.id || "")));
   const savedTags = new Set((state.model?.tags ?? []).map((tag) => normalizeTagKey(tag.name)));
   const addTags: string[] = [];
@@ -795,10 +804,13 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
     deleteCategoryIds: [...state.pending.deleteCategoryIds],
     upsertTags: [...state.pending.upsertTags.values()].map((tag) => ({
       name: tag.name,
-      categoryId: tag.categoryId,
+      categoryId: shownCategoryId(tag.categoryId),
       onlyProfileId: savedTags.has(normalizeTagKey(tag.name)) ? null : (tag.onlyProfileId ?? null)
     })),
-    renameTags: [...state.pending.renameTags.values()],
+    renameTags: state.pending.renameTags.map((rename) => ({
+      ...rename,
+      newCategoryId: rename.newCategoryId === null ? null : shownCategoryId(rename.newCategoryId)
+    })),
     deleteTags: [...state.pending.deleteTags.values()],
     visibility: heldVisibility(state, display),
     itemIds: state.itemIds,
