@@ -20,6 +20,63 @@ Use this document for public GitHub releases. Rules:
 
 ---
 
+## v0.15.0 — One for All
+
+One app, every screen. ReelRoulette in your browser is now the whole app, on your computer, your tablet, and your phone.
+
+v0.15.0 retires the desktop app and rebuilds ReelRoulette in the browser, with a new player, profiles, ratings, and an admin section for running the server.
+
+## What's New
+
+**The same app everywhere.** The desktop app is no longer released, and ReelRoulette in the browser replaces it. Keyboard shortcuts, right-click menus, the autoplay timer, and managing your sources now work in the browser, with touch versions for your phone and tablet. Over HTTPS, Chrome on Android can now install ReelRoulette as a real app, as iPhone and iPad already could. The README shows how to set up HTTPS.
+
+**Watch while you browse.** On a big screen, your library, tags, filters, and settings open beside the video in one panel. The player's controls get out of the way, a soft glow fills the space around the picture, and double-tapping skips back or forward. You can also loop just the part of a video you like.
+
+**Sound that behaves.** Loud and quiet videos now play at about the same volume, and optional compression evens out the loud and quiet moments within one. There's a new volume slider too, and it works on iPhone and iPad.
+
+**Your library, your way.** Profiles give everyone in the house, or every mood, their own view of the library, with its own sources, filters, and settings. They're views, not locks, so anyone can switch between them. Rate files with half stars, then filter, sort, or pick by rating. Random play's options now work together, so you can shuffle, spread picks across folders or tags, and favor what's new or rarely played, all at once.
+
+**Change many files at once.** Select as many files as you like, then favorite, rate, tag, or delete them in one go. Right-click almost anything, or long-press it, for a menu. Pinch or Ctrl+scroll to resize the library grid.
+
+**Run the server from any device.** A new admin section replaces the Operator page. Add and edit sources, choose whether each one takes videos, photos, or both, start refreshes, and clean up duplicates. You can also read the server's log, and export, import, or restore your library without stopping the server. From another device, it asks for the control token. If ReelRoulette's own files on the server go missing, a recovery page can still restart or update it.
+
+**Your library is harder to lose.** If a drive or network share isn't connected, a refresh no longer clears its files out of your library. Files you move between sources can keep their tags, favorites, and play history, as the Notes explain. An import or restore backs up your current library first, so you can undo it.
+
+## Also in This Release
+
+- Presets stay in step across devices, and saving on one no longer overwrites another's changes.
+- New filters for files your browser can play and for when files were added or created.
+- Files that can't play are skipped, and clear messages replace the status line. The bell keeps the ones you missed.
+- Videos pick up where they were after a server restart.
+- Tag filters and Auto Tag are much faster on big libraries.
+- Behind a proxy such as Tailscale Serve, other devices no longer get the server machine's access. Two more security holes are fixed, in the Operator's event list and in thumbnails on Windows servers.
+
+## What's Coming
+
+- Titles, years, genres, and more that you can edit for each file.
+- Playback that picks the right format for each device and remembers where you were.
+- Accounts and a PIN, with control over who sees which sources.
+- More polish, with animations and shortcuts you can change.
+- Finding the people in your photos and videos.
+- An optional desktop app that adds what a browser can't do, such as browsing for a folder.
+
+## Verification
+
+<!-- TODO: manual validation -->
+
+## Notes
+
+- **Updating is one way, so copy your library first.** The first start upgrades your library, and v0.14.1 can't open it after that. v0.15.0 doesn't back up your library just before upgrading it. So before you update, stop the server with **Stop Server / Exit** in its tray menu, or from the Operator. Copy its whole data folder somewhere safe: `%APPDATA%\ReelRoulette` on Windows, `~/.config/ReelRoulette` on Linux, or the folder you set in `REELROULETTE_DATA_DIR`. Then start the server and update. Keep that copy in case something goes wrong. Libraries exported from v0.14.1 still import into v0.15.0.
+- **Reload any open ReelRoulette page after updating the server.** An open page keeps the old API version, which can't work with the new server, until you reload it. Close and reopen the app if you've installed it.
+- **The desktop app can't connect to v0.15.0.** It won't get any more updates, so you can uninstall it, or delete its AppImage on Linux. Don't delete the `ReelRoulette` data folder if the server is on the same computer, because it can hold your library.
+- **The browser can't do everything the desktop app did.** Some formats, such as .mkv, .avi, and .wmv, may not play or may play badly. Autoplay and random play skip files that can't play, and **Only files this browser can play** in the Filter tab hides those formats. There's also no volume above 100%, always-on-top window, or player view, and you add a source by typing its folder path instead of picking it.
+- **The first refresh after updating takes longer.** It measures the loudness of every video with audio again, which can take a few hours on a network share. You can keep watching while it runs.
+- **Moving files between sources?** Add the new folder as a source first, check that it takes the types of files you're moving, and turn off automatic refresh while you move them. Files of a type it doesn't take leave your library without asking and lose their tags, ratings, and play history, but stay on disk. Leave at least one video or photo in the old source. If you move everything out, the moved files come in as new, without their tags, ratings, and play history, so don't remove the old source, which still holds them.
+- **Using a proxy such as Tailscale Serve?** If **Bind on LAN** was off, devices that come through the proxy are refused after the update. On the server machine, open `http://localhost:45123` (or your own port), then **Admin**. Under **Web access**, turn on **Allow remote connections**, its new name. If authentication is on, enter a **Shared token** too if there isn't one. Save, then restart the server. Devices on your local network can then connect too. With the default authentication, each device has to pair with that token, and again after each server restart. Admin asks other devices for the control token.
+- **Sound can drift on iPhone and iPad.** With Enhanced audio on, which is the default, a looping video's sound can fall out of step with its picture. Turning it off in Settings, under Audio, fixes that. It also turns off the matched loudness and the compression on every device that uses that profile. The volume slider stays on iPad, but may go away on iPhone.
+
+---
+
 ## v0.14.1 — Safe & Snappy
 
 Big libraries just got a lot quicker, and your library is a lot harder to lose.

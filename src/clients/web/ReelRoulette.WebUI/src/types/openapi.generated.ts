@@ -1381,7 +1381,7 @@ export interface paths {
          *     `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
          *     from it. A rename to the same name, as for a move to another category, writes no item's row and publishes no
          *     `itemTagsChanged`. The tag keeps its visibility, a merge shows the result in every profile, and the route
-         *     publishes `profilesChanged` too when a profile hid either tag.
+         *     publishes `profilesChanged` too when a profile hid either tag or a default filter named the old one.
          */
         post: operations["postTagEditorRenameTag"];
         delete?: never;
@@ -1403,7 +1403,7 @@ export interface paths {
          * Delete a tag
          * @description Deletes the tag from the catalog and every item, and publishes one `itemTagsChanged` listing every item that
          *     held it, however many, since other devices retarget their filters from it, and `profilesChanged` too when a
-         *     profile hid the tag.
+         *     profile hid the tag or a default filter named it.
          */
         post: operations["postTagEditorDeleteTag"];
         delete?: never;
@@ -1679,9 +1679,9 @@ export interface paths {
          *     - Server replays buffered events newer than that revision when available.
          *     - If the revision gap exceeds replay buffer retention, server emits a
          *       `resyncRequired` event. Clients requery the state they still show.
-         *       An item-state read returns only the requested paths. An empty path list returns no items.
-         *     - The server also publishes `resyncRequired` after clear-stats, and in
-         *       place of an event that would list more than 1,000 items.
+         *     - The server also publishes `resyncRequired` after clear-stats, after an
+         *       import or a restore replaces the library, and in place of an event
+         *       that would list more than 1,000 items.
          *     Identity/session continuity:
          *     - Clients should provide a stable `clientId` per installation/device.
          *     - Clients may provide an optional `sessionId` per runtime session to
@@ -2628,8 +2628,8 @@ export interface components {
          */
         ResyncRequiredPayload: {
             /**
-             * @description `revisionGap`, `playbackStatsCleared`, or the type of the event it replaces: `bulkItemStateChanged`,
-             *     `bulkItemRatingChanged`, `itemsRemoved`, or `itemTagsChanged`.
+             * @description `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, or the type of the event it replaces:
+             *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or `itemTagsChanged`.
              * @example revisionGap
              */
             reason: string;

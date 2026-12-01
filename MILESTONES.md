@@ -160,7 +160,7 @@ Last milestone completed: M12y
   - Install through the Velopack releases: the Windows per-user `Setup.exe` and the Linux AppImage, first launch, application menu registration on Linux, and in-app updates through the WebUI admin section.
   - Installing the WebUI as an app on phones and desktops over HTTPS.
   - Runtime prerequisites only (FFmpeg with `ffprobe`, FUSE 2 for the AppImage), with package commands for Debian/Ubuntu, Fedora, and Arch-based distributions (CachyOS as the Arch example).
-  - A user manual covering playback, library browse, tags, presets, filters, WebUI access, the admin section and the recovery page, account setup and login, reverse proxy access, catalog transfer from the admin section, Launch Server on Startup, and tray versus headless behavior.
+  - A user manual covering playback, library browse, tags, presets, filters, WebUI access, the admin section and the recovery page, pairing and the control token, reverse proxy access, catalog transfer from the admin section, Launch Server on Startup, and tray versus headless behavior.
   - Troubleshooting: native dependencies, permissions, display and audio, missing tray, autostart conflicts.
   - The Documentation Map and Third-Party Components sections stay.
   - Text for end users says ReelRoulette, never WebUI, as `AGENTS.md`'s naming rule asks.
@@ -173,7 +173,7 @@ Last milestone completed: M12y
 
 #### Traps
 
-- The accounts release changes first-run setup and how clients connect, which the user manual describes.
+- The accounts release replaces pairing, and WebUI Login Gate then updates the user manual with account setup and login, so this milestone covers neither account setup nor login.
 
 #### Acceptance
 
@@ -527,11 +527,11 @@ Last milestone completed: M12y
 ### P10 - Ordinal Path Identity on Linux
 
 - **Status**: ⏳ Planned
-- **Goal**: On Linux, treat paths that differ only by case as different paths in folder import and in refresh, and keep the ignore-case path compare on Windows.
+- **Goal**: On Linux, treat paths that differ only by case as different paths in refresh, and keep the ignore-case path compare on Windows.
 
 #### Scope
 
-- Folder import and refresh use ordinal path identity on Linux. Windows keeps the ignore-case compare, since an ordinal compare there risks removing and re-adding items.
+- Refresh uses ordinal path identity on Linux. Windows keeps the ignore-case compare, since an ordinal compare there risks removing and re-adding items.
 - A case-only rename on Linux rewrites the stored full path, relative path, and file name together.
 - Two files that differ only by case stay two items.
 - Decides source-root casing in the same change, including two directories that differ only by case on Linux.
@@ -543,15 +543,13 @@ Last milestone completed: M12y
 - An ordinal compare on Windows may treat an operating-system casing difference as a removed file plus a new file (inferred).
 - Path identity is built into the catalog: source and item paths are matched on lowercase `root_path_fold`, `full_path_fold`, and `relative_path_fold` columns, and only those columns are indexed.
 - Source roots have the same case problem: `/Media` and `/media` can be different directories on Linux and are still compared ignoring case.
-- On Linux, for both v0.12.0 import and the current import, after `Clip.mp4` is renamed to `clip.mp4`, the stored full path stays `Clip.mp4` while the relative path and file name become `clip.mp4` (measured).
-- Refresh of that rename then reports 0 added, 0 removed, 0 renamed, and 0 moved, and the thumbnail stage reports 1 missing source (measured).
+- On Linux, refresh after `Clip.mp4` is renamed to `clip.mp4` reported 0 added, 0 removed, 0 renamed, and 0 moved, and the thumbnail stage 1 missing source (measured after a folder import of the rename, before Moves Between Sources and the import's removal).
 - An ignore-case set of a folder that contains both `clip.mp4` and `Clip.mp4` keeps one path; an ordinal set keeps both (measured).
 - A query of a real 48,938-item catalog found no case-only path collisions (measured).
 
 #### Acceptance
 
-- On Linux, importing a case-only rename of an existing file stores the new full path, relative path, and file name, and that full path exists, in Linux import tests of the rename.
-- On Linux, refresh of that rename reports the rename and stores the discovered path, in Linux refresh tests of the rename.
+- On Linux, refresh of a case-only rename of an existing file reports the rename and stores the new full path, relative path, and file name, and that stored full path exists, in Linux refresh tests of the rename.
 - On Linux, two files in one folder that differ only by case both remain in the catalog, in Linux tests of the two files.
 - On Windows, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in tests of the Windows ignore-case compare.
 - Source-root casing is decided in the same change, including two directories that differ only by case on Linux.
@@ -560,7 +558,7 @@ Last milestone completed: M12y
 
 #### Release checks
 
-- Manual: On the Windows VM, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in folder import and in refresh.
+- Manual: On the Windows VM, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in refresh.
 
 ### P27a - Structured Log Schema, Writer, and Ingestion
 
@@ -639,7 +637,6 @@ Last milestone completed: M12y
 - `Microsoft.Hosting.Lifetime`'s startup entries include the content root path (measured).
 - These `ILogger` calls pass a path:
   - "Opened library catalog" in `ServerHostComposition.cs`.
-  - The source read and source enable failures in `ServerStateService.cs`.
   - The item count and eligible query failures in `LibraryPlaybackService.cs`.
   - The backup failure in `LibraryCatalogBackup.cs`.
   - The tray icon warnings in `AvaloniaTrayHostUi.cs`.
@@ -650,7 +647,7 @@ Last milestone completed: M12y
 - The startup and shutdown entries log through `app.Logger` in `ServerApp/Program.cs`.
 - `RestartCoordinator` in `ServerApp/Program.cs` logs a restart request under the same logger category as a stop request and the replacement server's launch.
 - `UpdateService` logs an update being applied under the same logger category as its update checks.
-- These events are logged through `ILogger` and also appended by hand, so routing `ILogger` to the writer would write each twice: running without a library, a catalog migration, a catalog backup failure, a checkpoint failure, the tray ending, a tray UI error, and the tray's failure and rejection warnings.
+- These events are logged through `ILogger` and also appended by hand, so routing `ILogger` to the writer would write each twice: running without a library, a catalog migration, a catalog backup failure, a checkpoint failure, the tray ending, a tray UI error, the tray's failure and rejection warnings, a failed refresh, failed update steps, catalog transfer failures, and a replacement server that doesn't launch.
 - A catalog backup failure (`LibraryCatalogBackup.cs`) and a checkpoint failure (`LibraryOperationsService.cs`) log `Warning` through `ILogger` and `error` by hand.
 - A tray that fails to start logs an error, then a warning that the tray ended, then appends that warning by hand (`AvaloniaTrayHostUi.cs`).
 - `ServerLogService` reports its own append failures through `ILogger`, which would loop back into the writer once the writer takes `ILogger` output.
@@ -773,7 +770,7 @@ Last milestone completed: M12y
 #### Traps
 
 - The source stage lists the sources a second time before it removes missing files' items (`ListSources` in `RefreshPipelineService.cs`). Both listings' walks are timed, each entry says which listing it's from, and a slow walk in either logs the warning.
-- Refresh writes to `last.log` only its warning for a source whose folder lists no media files and an error line with the exception of a run that fails; its progress, and how a run ended, reach the log otherwise only as `status=` lines relayed by connected WebUI clients, once per client, and not at all when none is connected.
+- Refresh writes to `last.log` only its warning for a source whose folder lists no media files, an info line when a source change cancels a run, and an error line with the exception of a run that fails; its progress, and how a run ended, reach the log otherwise only as `status=` lines relayed by connected WebUI clients, once per client, and not at all when none is connected.
 - On a 49,100-item library, a refresh run takes 3.5–6.5 min, the largest source's walk 8.5–15 s, and the file checks 3.4–4.6 min (measured).
 - Kestrel answers `408` only when a request's headers don't finish within 30 s (`RequestHeadersTimeout`) or its body arrives slower than 240 bytes a second after a 5 s grace (`MinRequestBodyDataRate`), in ASP.NET Core 10.0.12's source.
 - A body timeout makes a minimal API answer `408` without running its handler, so the request writes no line of its own, in ASP.NET Core 10.0.12's source.
@@ -781,7 +778,7 @@ Last milestone completed: M12y
 - ServerApp's `appsettings.json` sets `Microsoft.AspNetCore`, which includes Kestrel's categories, to `Warning`, and the writer takes entries from loggers outside the app only at `warn` and above, so Kestrel's Debug timeout entries reach neither the console nor `last.log`.
 - Raising or turning off those timeouts would turn a `408` into a request that hangs (inferred).
 - The refresh warning for a source whose folder lists no media files names the folder in `last.log`.
-- Source import writes the source's root path to `last.log`.
+- Adding a source writes its root path and name to `last.log`, renaming one writes its new name, and removing one writes its root path.
 - A written catalog backup writes the backup's path to `last.log`.
 - A failed refresh's error line carries the exception, whose message can name a file (`ExecuteReservedRunAsync` in `RefreshPipelineService.cs`).
 - A request the pairing middleware rejects writes no line today, and the WebUI's relay of its 401 line is refused too, since `/api/logs/client` needs pairing as every route but `/api/pair` does (`ServerPairingAuthMiddleware.cs`).
@@ -910,7 +907,7 @@ Last milestone completed: M12y
 #### Scope
 
 - One policy takes the request's session context and returns the sources it may see.
-- It is applied on every item path: library list query, random selection, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, and `GET /api/sources`.
+- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, and `GET /api/sources`.
 - The default policy allows every enabled source, so behavior does not change.
 - A request's sources are those the policy allows and its profile shows, so a profile can only narrow what the policy allows.
 
@@ -1049,7 +1046,6 @@ Last milestone completed: M12y
   - `WebRuntimeSettings.AuthMode` is saved by `CoreSettingsService.UpdateWebRuntimeSettings`, but `ServerPairingAuthMiddleware` reads only `RequireAuth`, which the server sets from `AuthMode` only at startup, so setting it to `Off` changes nothing until a restart.
   - `RestartCoordinator.TryLaunchReplacementProcess` in `Program.cs` passes the token to the child as the `CoreServer__PairingToken` environment variable, which other local users can read from `/proc/<pid>/environ` on Linux.
   - The same `reelroulette-dev-token` default is in `src/core/ReelRoulette.ServerApp/appsettings.json` and the `-PairingToken` parameter of `tools/scripts/run-server.ps1`.
-  - The WebUI's pairing request lets a network error reject instead of reporting it in an in-app notice, as the other failed pairing outcomes do.
 
 #### Acceptance
 
@@ -1169,6 +1165,7 @@ Last milestone completed: M12y
 - No session is persisted: the user logs in on every open or reload.
 - API and event stream calls carry the session after login.
 - The login flow logs through the structured log API with the stable operation name `LoginSession`: account tile, PIN, and session start, never the PIN itself.
+- `README.md`'s user manual covers account setup and login in place of pairing.
 
 #### Acceptance
 
@@ -1179,6 +1176,7 @@ Last milestone completed: M12y
 - Reloading or reopening needs a new login, in WebUI tests for reload.
 - API and event stream traffic uses the logged-in session, in WebUI tests for session use.
 - The login flow writes structured `LoginSession` entries with no PIN, shown by a captured entry for a login.
+- `README.md`'s user manual covers first-run account setup and login, and no longer describes pairing, checked by reading it.
 - `npm run verify` passes.
 
 #### Release checks
@@ -1378,7 +1376,7 @@ Last milestone completed: M12y
   - Stalled source: the refresh stops working on a source whose storage stops responding, keeps that source's items as they are, and logs a warning, instead of crawling on. Decides the threshold and whether the rest of the run continues.
   - Two stats per file: the fingerprint stage's check loop stats each file once, or takes each file's size and write time from the walk.
   - Unreadable folder: a subfolder the server can't read no longer fails the refresh. The walk goes folder by folder, keeps the items under a folder it can't read as they are, and logs a warning.
-  - Hidden and recycled files: the walk and source import skip hidden files and folders, AppleDouble `._` files, and the NAS recycle and index folders `#recycle`, `@eaDir`, and `.Trash-*`, so files deleted to a recycle bin and system files never become items.
+  - Hidden and recycled files: the walk skips hidden files and folders, AppleDouble `._` files, and the NAS recycle and index folders `#recycle`, `@eaDir`, and `.Trash-*`, so files deleted to a recycle bin and system files never become items.
 - Needless work:
   - Telemetry reads: `ApiTelemetryService` keeps a ring buffer that reads newest first.
   - Session list under lock: `ServerSessionStore.GetActiveSessions` copies the records under the lock and sorts outside it.
@@ -1398,11 +1396,10 @@ Last milestone completed: M12y
   - Setting `IgnoreInaccessible = true` alone would make the unreadable folder's items look missing, so refresh would remove them.
   - Unreadable folder: the source stage can list the sources twice, and it can move a missing item to another source, not only remove it. So items under a folder that can't be read in either listing must stay out of matching as well as removal. Until then, a folder that can't be read only in the second listing also fails the refresh, before it saves anything.
   - The tests also run on Windows in CI, where a folder can't be made unreadable with Unix permissions (inferred).
-  - Hidden and recycled files: the walk and source import (`Directory.GetFiles` in `LibraryOperationsService.cs`) skip no folders. A walk returned `._d.mp4`, `.hidden/b.mp4`, `#recycle/c.mp4`, and `a.mp4` (measured).
+  - Hidden and recycled files: the walk skips no folders. A walk returned `._d.mp4`, `.hidden/b.mp4`, `#recycle/c.mp4`, and `a.mp4` (measured).
   - A file deleted through the app, or on a NAS whose recycle bin is on, can come back from `#recycle` as a new or moved item, and an AppleDouble `._` file becomes a video that can't play (inferred).
   - On Linux, .NET reports a name starting with a dot as hidden, and `EnumerationOptions` skips hidden and system entries by default, while the `SearchOption` overload the walk uses skips nothing (inferred).
   - On Windows, an AppleDouble `._` file written over SMB isn't marked hidden, so skipping it takes a name rule (inferred).
-  - Admin Source Management replaces source import with adding a source that starts a refresh, so once it lands only the walk lists a source's files.
   - No item in the user's catalog sits in `#recycle`, `.Trash-*`, `@eaDir`, a dot-folder, or a `._` file: 0 of 49,778 (measured), so skipping them removes nothing today.
 - Needless work:
   - Telemetry reads: `ApiTelemetryService.GetIncoming` and `GetOutgoing` call `Reverse()` over the whole queue on every control status poll.
@@ -1413,7 +1410,7 @@ Last milestone completed: M12y
 - A refresh stops working on a source whose storage stops responding, keeps that source's items, and logs a warning, in its finding's tests with a source whose walk stalls and one whose file checks stall.
 - The refresh stats each file once, in the walk or in the check loop, in its finding's test.
 - A refresh with an unreadable subfolder refreshes the rest of the source, keeps that folder's items, and logs a warning, in refresh pipeline tests with an unreadable folder.
-- The walk skips hidden entries, `._` files, and `#recycle`, `@eaDir`, and `.Trash-*` folders, in refresh pipeline tests of each, and so does source import while it exists, in its tests.
+- The walk skips hidden entries, `._` files, and `#recycle`, `@eaDir`, and `.Trash-*` folders, in refresh pipeline tests of each.
 - Each finding above is fixed or explicitly declined with a reason in this entry.
 - Each fixed finding has a test.
 - `dotnet test ReelRoulette.sln` passes.
@@ -1955,7 +1952,7 @@ Last milestone completed: M12y
 - Thumbnails are made one at a time, as the last stage of a refresh, and only when one is missing or its source's revision changed, so raising the size alone leaves existing thumbnails at 480 px (`RefreshPipelineService.cs`).
 - Nothing rebuilds existing thumbnails: no admin action, size marker, or migration does it (measured).
 - The catalog's meta table already holds a version marker that rebuilds every item's name sort key when it differs (`SetNameSortKeyVersion` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`, `NameSortKeyVersionKey` in `LibraryCatalogStore.cs`), which a thumbnail marker can follow.
-- Videos are made with ffmpeg's `scale=480:480:force_original_aspect_ratio=decrease`, which enlarges a smaller source, so a 320×240 video gets a 480×360 thumbnail (measured).
+- Videos are made with ffmpeg's `scale=480:480:force_original_aspect_ratio=decrease:flags=lanczos`, which enlarges a smaller source, so a 320×240 video gets a 480×360 thumbnail (measured).
 - Photos are decoded whole by SkiaSharp, scaled with linear filtering and linear mipmaps without being enlarged, and saved as JPEG at quality 85 (`RefreshPipelineService.cs`).
 - At 100 to 160 px tiles, Skia's linear filter keeps 65 to 90% of a photo's fine detail, where a Lanczos resize to the same 480 px keeps about all of it, for 4 to 10% more bytes (measured).
 - A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a rebuilt thumbnail without further work.
@@ -2248,7 +2245,7 @@ Last milestone completed: M12y
 
 **Traps**
 
-- `tagEditor.ts` is 1,303 lines (measured) and mixes four jobs: the tag editor's state, background saves and their echoes, Auto Tag's dialog and scan state, and `retargetFilters`.
+- `tagEditor.ts` mixes four jobs: the tag editor's state, background saves and their echoes, Auto Tag's dialog and scan state, and `retargetFilters`.
 - `retargetFilters` changes `store.presets` objects in place without setting the signal, and rebuilds the preset dropdown itself.
 - Services are factories wired in `src/state/appServices.ts`, with state in signals and models kept apart from components.
 
@@ -2267,7 +2264,7 @@ Last milestone completed: M12y
 
 **Traps**
 
-- `player.ts` is 1,738 lines (measured), with about 130 lines of favorite and blacklist handling (`toggleFlag`, `takeItemState`, the item-state event handlers, `bulkItemStateText`) and about 280 lines of failure recovery tangled into its timer and loop state.
+- `player.ts` has about 130 lines of favorite and blacklist handling (`toggleFlag`, `takeItemState`, the item-state event handlers, `bulkItemStateText`) and about 280 lines of failure recovery tangled into its timer and loop state.
 - `src/rating/itemRatings.ts` keeps ratings as a model of its own, which the flags can follow.
 
 **Acceptance**
@@ -2362,9 +2359,8 @@ Last milestone completed: M12y
 - `requestPlayItem` (`src/api/coreApi.ts`) takes `AppApi` instead of `api.request` and a URL of its own, so a play goes through `sendRequest` once.
 - One read of `POST /api/library/item`, with its 404 and 401 handling, serves the player, the Info tab, and the library.
 - One loader of `GET /api/library/stats` feeds the Info tab and the library baseline, so the stats load once per event while the Info tab is open.
-- The Filter tab loads `/api/sources` through the library's loader, and loads sources, the tag model, and presets together.
+- The Filter tab loads sources, the tag model, and presets together.
 - One helper builds preset rows from the server's presets, in place of `presetRowsFromApi`, `presetRowsFromHeaderPresets`, and `filterStateForHeaderPresetSelection`'s own copy.
-- The Uncategorized check lives once, in `tagEditorModel.ts`.
 - One `trace` helper serves the player and the library.
 - `absolutizeMediaUrl` uses the API's URL building.
 - `requestVersion` uses `withTimeout` from `api/serverRequest.ts`.
@@ -2372,8 +2368,8 @@ Last milestone completed: M12y
 
 **Traps**
 
-- `infoTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, and `resyncRequired`, and `src/test/screens/info.test.ts` expects both loads.
-- `library.ts` shares a sources load already under way, while `filterDialog.ts` loads sources on its own, and its `loadRemote` loads sources, the tag model, and presets one after another.
+- `infoTab.ts` and `libraryBaseline.ts` both load `/api/library/stats` on `serverReady`, `refreshCompleted`, `itemsRemoved`, `sourceStateChanged`, and `resyncRequired`, and `src/test/screens/info.test.ts` expects both loads.
+- `filterDialog.ts`'s `loadRemote` loads sources, the tag model, and presets one after another.
 - The player, `infoTab.ts`, and `library.ts` each read `/api/library/item` with the same 404 and 401 handling.
 - A screen test whose page ended with a gathered reload pending leaked that query into the next test's page and failed a resync test that passed alone; one test was changed to wait for its reload, and the harness itself still allows it (measured before promotion).
 
@@ -2418,9 +2414,9 @@ Last milestone completed: M12y
 #### Traps
 
 - `getJson` and `postJson` return `any`, and of about 25 places that read a response body, none is tied to its route's schema: about 9 cast with `as`, about 8 go through hand-written parsers, and about 6 stay `any` (measured).
-- 7 of the 13 event types are typed `any` in `ServerConnectionEvents`, although generated payload types exist (measured).
+- 7 of the 17 handlers with a payload are typed `any` in `ServerConnectionEvents`, although generated payload types exist (measured).
 - `verify:contracts` only checks that the generated file is fresh.
-- The server writes camelCase everywhere, and the WebUI has 27 PascalCase fallback reads in 5 files that typed reads won't allow (measured).
+- The server writes camelCase everywhere, and the WebUI has PascalCase fallback reads that typed reads won't allow.
 - Library Refresh Progress and Summary's Contract slice types its own reads of the refresh status with the generated types.
 
 #### Acceptance

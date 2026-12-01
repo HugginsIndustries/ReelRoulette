@@ -1695,7 +1695,7 @@ describe("admin settings", () => {
     expect(server.requests("POST", "/api/web-runtime/settings").map((call) => call.body)).toEqual([
       { port: 45200, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "TokenRequired", sharedToken: "b7e1-29fa" }
     ]);
-    await waitFor(() => expect(popupsShown()).toContain("Web access settings saved. Port and remote connection changes apply at the server's next start."));
+    await waitFor(() => expect(popupsShown()).toContain("Web access settings saved. Port, LAN listening, authentication, and token changes apply at the server's next start."));
     // The acknowledgment pops up; nothing else in the admin view, which has no status line, says it.
     const outsidePopups = [...adminView()!.children].filter((child) => child.id !== "toasts");
     expect(outsidePopups.some((child) => child.textContent?.includes("Web access settings saved"))).toBe(false);

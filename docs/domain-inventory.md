@@ -17,7 +17,9 @@ It is ownership-first and reflects current state only.
 Core/server domain services own business rules and persisted state semantics.
 
 - `src/core/ReelRoulette.Core/*`
-  - filtering/randomization helpers, library path and backup file naming helpers, verification modules.
+  - filtering helpers, library path and backup file naming helpers, verification modules.
+- `src/core/ReelRoulette.Core/Randomization/RandomSelectionEngineCore.cs`
+  - picks a random file for a profile: the filter decides the eligible files, Shuffle leaves out recent picks, Spread by folder leaves out recent folders, Favor and tag spread weigh the rest, and one weighted roll picks.
 - `src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`
   - the video containers a browser can play (`.mp4`, `.m4v`, `.webm`), which the library list filter's `onlyBrowserPlayable` keeps, with every photo.
 - `src/core/ReelRoulette.Core/Filtering/FilterDateRange.cs`
@@ -77,12 +79,18 @@ Core/server domain services own business rules and persisted state semantics.
   - Library stats, a single-item read, auto-tag scan, and duplicate scan are scoped SQL reads.
   - Duplicate apply deletes the files and catalog rows through the delete-files code.
   - Refresh writes its own columns.
+- `src/core/ReelRoulette.Server/Services/LibraryPlaybackService.cs`
+  - random picks, each profile's cycle and its reset, direct play with its refusals, and the media path behind a media token.
+- `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
+  - the open catalog, or why there is none, the library state the control status reports, and reopening the catalog after an import or a restore.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
   - catalog backups. Server startup attaches them when it opens a catalog with a library, which takes a startup backup and then backs up after catalog writes. Backups write `library.db.backup.*` checkpoints under the server backup settings, and an import's or a restore's backup of the library it replaces is written whatever the settings, its name ending `.before-import` or `.before-restore`, and kept apart from the count and the gap, the newest two of them staying. The backup list a restore picks from marks a backup daily by the same keep rule rotation uses. Rotation trims valid current-version backups beyond the count limit, and with daily retention on also keeps the newest current- or older-version backup of each date in its window, dated by the instant in its file name, and deletes the other current- and older-version backups; newer-version backups and other files in `backups/` stay. It takes a clock, which tests set. A refresh's checkpoint is taken after that refresh finishes, and a shorter backup gap applies on the next catalog save.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogTransferService.cs`
   - library import and restore (`POST /api/library/import/upload`, `POST /api/library/import`, `POST /api/library/import/cancel`) and the backup list (`GET /api/library/backups`): stages an upload beside the catalog, refuses one that isn't a library, and replaces the catalog while the server runs, with the source folder remap and a backup of the library it replaces, then has the host, presets, and backups follow the new catalog and publishes `resyncRequired`.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogGate.cs`
   - keeps requests that read or write the catalog apart from an import that replaces it; the request pipeline enters it for every `/api` request but events, media, thumbnails, the export's download, and the import.
+- `src/core/ReelRoulette.Server/Hosting/LibraryRouteGate.cs`
+  - which `/api` routes work without a library, with the 503 and its reason for the others, and which routes enter the catalog gate.
 - `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`
   - unified refresh pipeline stage execution (including `nameSortKeys`, which fills missing name sort keys and recomputes every key after a key version change, and `fingerprintScan` for per-file SHA-256 backfill).
   - Each stage writes its own catalog columns as work finishes, and the source stage gives every file it adds the time the stage started as its date added.
@@ -138,6 +146,7 @@ Boundary:
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
+  - the source routes but `GET /api/sources`, the library export, the import routes, and the backup list, admin actions accepted by the same check (`RefuseNonAdmin`).
   - `POST /api/tag-editor/apply-item-tags` and `POST /api/autotag/apply`, whose `itemTagsChanged` lists the items.
   - an event that would list more than 1,000 items is published as `resyncRequired` in its place (`PublishListingItems` in `ServerStateService`), with one for all of an Auto Tag apply's (`PublishEachListingItems`), as clear-stats' resync is, with the revision before it and its own.
   - A tag rename's or delete's `itemTagsChanged` is published whole, since other devices retarget their filters from it.
@@ -180,6 +189,8 @@ Boundary:
 
 - `src/core/ReelRoulette.ServerApp/Program.cs`
   - single-process host for API + SSE + media + WebUI static assets + `/recovery`.
+- `src/core/ReelRoulette.ServerApp/WebUiMdnsService.cs`
+  - advertises the server's `.local` name over mDNS, as the web access settings say.
 - `src/core/ReelRoulette.ServerApp/Hosting/WebUiStaticServing.cs`
   - where the WebUI's files are served from, the answer for a path no route or file takes (404 under `/api` and `/control`, `index.html`, or a redirect to `/recovery` when it is missing), and the startup warning in `last.log` when the WebUI's folder or `index.html` is missing.
 - `src/core/ReelRoulette.ServerApp/Hosting/RecoveryPage.cs` and `RecoveryPage.html`
@@ -198,6 +209,8 @@ Boundary:
   - Windows startup-launch registration and state reconciliation (`HKCU` Run key) for immediate toggles from the tray and the WebUI's admin section.
 - `src/core/ReelRoulette.ServerApp/Hosting/LinuxXdgStartupLaunchService.cs`
   - Linux startup-launch registration and state reconciliation via XDG autostart (`*.desktop` in the user autostart location, `Path=` + `Exec=` resolved from **`APPIMAGE`** when present for AppImage runs) for immediate toggles from the tray and the WebUI's admin section; complements `Program.cs` content root pinned to `AppContext.BaseDirectory` for session autostart.
+- `src/core/ReelRoulette.ServerApp/Hosting/LinuxAppImageRegistrationService.cs`
+  - the AppImage's application menu entry and icons, registered as the server starts.
 - `src/core/ReelRoulette.ServerApp/Hosting/HeadlessStartupLaunchService.cs`
   - non-Windows startup-launch no-op/unsupported path for host portability.
 - `src/core/ReelRoulette.ServerApp/Hosting/DesktopFileManagerLauncher.cs`
@@ -210,7 +223,7 @@ Boundary:
 Includes:
 
 - control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, log endpoints),
-- control-plane auth in `src/core/ReelRoulette.Server/Auth/ServerPairingAuthMiddleware.cs` (localhost trusted, as `LocalRequest` decides; every other address needs the control token), whose one check `POST /api/library/delete-files` and `POST /api/duplicates/apply` use too, and control token generation in `CoreSettingsService`,
+- control-plane auth in `src/core/ReelRoulette.Server/Auth/ServerPairingAuthMiddleware.cs` (localhost trusted, as `LocalRequest` decides; every other address needs the control token), whose one check the admin actions on `/api` routes use too (deleting files, duplicate apply, every source route but `GET /api/sources`, the library export, the library import, and the backup list), and control token generation in `CoreSettingsService`,
 - startup-launch control surface (`/control/startup`),
 - admin diagnostics.
 
@@ -530,7 +543,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/wheel.ts`
   - telling a mouse wheel's notch from a trackpad's small deltas, for the player's volume and the library grid's zoom, and the page-wide wheel listener that cancels Ctrl+scroll, which a laptop trackpad pinch also sends, so it never zooms the page, leaving Ctrl with + and - to the browser.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Icon.tsx`
-  - a Material Symbols icon by its name, with any classes of its own, for Auto Tag, the tag editor, the selection bar, and the Library tab's Filters and Random lines' chevrons.
+  - a Material Symbols icon by its name, with any classes of its own.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/touch.ts`
   - a finger's place on the screen, for the player's touch gestures and the library grid's pinch.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Admin.tsx`
@@ -539,7 +552,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag, which starts after a few pixels with a mouse and after a hold with a finger, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
   - the Activity tab's Log Viewer beside Connected clients above API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
-  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, Connected clients, and API events, each box with a menu that copies all of it.
+  - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason: Server (its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons), Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern, Sources (each source's row with its switch, name, path, statistics, Edit, and menu; Refresh Sources; a folder to add, whose path the server checks as it is typed, with its media types; and the Edit Source dialog, with its name and media types), Connected clients, and API events, each box with a menu that copies all of it.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
   - admin's library cards: Library refresh (its line, Refresh Now, the refresh settings, and Clear All Playback Stats…), Library transfer (its hint, Export Library, Import Library…, and the import line), Backups (the backup settings and the restore list, each backup's row with its label and Restore…, which its menu holds too), and Duplicates (the scan's scope, Scan, where each group starts, and its line).
@@ -556,7 +569,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LightDismiss.ts`
   - closing a popover, the profile picker, the bell's list, the rating's popover, the Selection actions menu, or the Log Viewer's filters, on a press outside it, which still does what it does, and on Escape, which it takes before the stage except while an in-app dialog it isn't inside is open, both heard from the page in the capture phase.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Reorder.tsx`
-  - reordering by drag handle, which the tag editor's categories and the Filter tab's presets use: a drag starts on the handle only, once the pointer has moved a few pixels, and the dragged row shows lifted, follows the pointer within the list, and is measured after it shows lifted, so a dragged category's tags are already hidden.
+  - reordering by drag handle, which the tag editor's categories and the Filter, Settings, and Randomization tabs' presets use: a drag starts on the handle only, once the pointer has moved a few pixels, and the dragged row shows lifted, follows the pointer within the list, and is measured after it shows lifted, so a dragged category's tags are already hidden.
   - The rows it passes slide out of its way by transforms, the rows stay where they are in the page until the drop, whatever scrolls the list scrolls near its edges, the dragged row is placed again whenever the list scrolls, and the move is set on the drop.
   - After a drop, the list keeps where it was scrolled to once the rows render in their new order.
 - `src/clients/web/ReelRoulette.WebUI/src/reorder/reorder.ts`
@@ -978,7 +991,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Clear playback stats… after its confirmation (`POST /api/playback/clear-stats`).
     - Delete files…, after the control access check and its confirmation, which ends selection when it acts on the selection, so its answer never ends a later one (`POST /api/library/delete-files`), shows a notice for files that couldn't be deleted, and moves the player on, as Next does, when it deleted the playing item.
     - on one item, Show info, whose label and icon the menus on the playing item share, which shows the Info tab with the item as its selected file, and Copy path and Show in File Manager through `fileLocation.ts`.
+  - the menus' items, one list for both: each with its icon, the favorite and blacklist adds and removes only while they would change something, from a summary of what the menu acts on, or all four without one, Clear playback stats… disabled with its reason while nothing has stats to clear, and Delete file… for one item; and the summary of loaded tiles.
   - Each says what it did in a Your actions popup with the count the server answered, under one key, and a failure shows in the notice.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/saveFile.ts`
+  - saves a file as a plain browser download, as the library export does.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/copyText.ts`
   - `copyItem`, a copy's menu item, whose label, popup, and failure notice all come from what it copies, with Copy name and Copy path from it.
   - every menu's copy: with the Clipboard API where the browser has it and otherwise, as over plain HTTP from another device, or when it refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in or else in the fullscreen stage, saying so in a Your actions popup or, when it can't, in the notice.
@@ -987,14 +1003,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Copy name and Copy path, through `src/ui/copyText.ts`.
     - Show in File Manager, `POST /api/show-in-file-manager/{itemId}`, offered while the server lists `api.showInFileManager`, whose refusal shows in the notice with the server's reason.
   - Each pops up as Your actions with the file name as the second line, which `last.log` never gets.
-  - the menus' items, one list for both: each with its icon, the favorite and blacklist adds and removes only while they would change something, from a summary of what the menu acts on, or all four without one, Clear playback stats… disabled with its reason while nothing has stats to clear, and Delete file… for one item; and the summary of loaded tiles.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryQuerySession.ts`
   - list-query window: first page, fill-on-scroll, hide/show, patch or reload, resync, and the filter and search of the query it shows, for Select all, and whether a new query changes them, which ends selection.
   - An event for one item or a batch of them, favorite and blacklist or rating, takes the patch-or-reload rule for each item and then reloads the window once or patches every loaded tile it names.
   - A favorite or blacklist on an item that is not loaded uses the event's previous values, and a rating change the event's rating and previous rating, which under Only unrated or a minimum rating reload only when the change takes a loaded tile out or brings an item in or takes it out, and under the Rating sort always.
   - an item that is not loaded reloads whenever the change could take it out of the results too, so the count follows.
   - Each reload, but not a further page, tells the library, which checks the selection.
-  - Auto-tag scan sends only its scope.
+  - Auto-tag scan sends only its scope and the active profile's `profileId`.
   - Tag save writes the tiles loaded now, updates the stored filter when a tag is renamed or deleted, and reloads that window once when a tag filter can change which files are shown.
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`
   - pending-only tag-editor save plan, a new tag's or category's `onlyProfileId` and the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the same filter retarget, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
@@ -1040,12 +1055,14 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - `noAnswerFailure` words a request the server didn't answer in time: "{what failed}: The server didn't answer in time.", with the time limit in its `last.log` line.
   - `readWithNotice` sends a request and answers what it read, or null once its failure shows, for the bulk actions, and `requestWithNotice`, built on it, sends a change and says whether the server took it, for the rating, Shuffle reset, and Show in File Manager requests.
   - `withTimeout` cancels a request that doesn't settle in time and never uses its late answer, with the 10 s limit a random pick, the range request about a file whose media failed, and every play request, the library's tile play included, wait for.
+- `src/clients/web/ReelRoulette.WebUI/src/api/upload.ts`
+  - posts a file with its progress and a way to cancel, as the library import's upload does, and answers the response as `fetch` would.
 - `src/clients/web/ReelRoulette.WebUI/src/api/controlAccess.ts`
   - whether this device may do an admin action, from `GET /control/access`, and on its 401 the control-token prompt: the token typed, empty disabling Continue quietly, `POST /control/pair` on Continue, an accepted token allowing the action, and a wrong one keeping the prompt open with the server's reason in the field until the token changes.
 - `src/clients/web/ReelRoulette.WebUI/src/api/controlRequest.ts`
-  - admin's JSON requests to the control routes, and the `/api` routes admin uses, web runtime, refresh, and backup settings, the refresh status and start, library stats, the sources, clearing playback stats, and the duplicate scan and apply, around the pairing prompt: a 401 throws `ControlSessionEnded`, and a refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there.
+  - admin's requests to the control routes, and the `/api` routes admin uses, web runtime, refresh, and backup settings, the refresh status and start, library stats, the sources, clearing playback stats, the duplicate scan and apply, the library export, import, and import cancel, and the backup list, JSON but for the library export's download and the import's upload, around the pairing prompt: a 401, or a 403 with `control_token_required`, throws `ControlSessionEnded`, and any other refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
-  - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, refresh, and backup settings, the library's totals, and the last refresh's status), reading the status every 3 seconds and the update status every 15 while it shows, reading the totals again on source changes, finished refreshes, removed items, and resyncs, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, starting a refresh, clearing every item's playback stats, and the saves, the Web access and Control cards' fields reset by their own revisions and the refresh and backup saves sending only the fields that changed.
+  - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, refresh, and backup settings, the library's totals, and the last refresh's status), reading the status every 3 seconds and the update status every 15 while it shows, reading the totals again on source changes, finished refreshes, removed items, and resyncs, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, starting a refresh, checking a source's path, adding a source, saving its name and media types (asking first when that removes items), turning it on or off, and removing it after asking, clearing every item's playback stats, and the saves, the Web access and Control cards' fields reset by their own revisions and the refresh and backup saves sending only the fields that changed.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
   - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
@@ -1124,16 +1141,20 @@ Canonical gates:
 Runtime scripts:
 
 - `tools/scripts/run-server.ps1` (installs the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install, builds the WebUI, and runs ServerApp from the repo on real settings, serving a copy of that build in `artifacts/run-server/webui/`)
-- `tools/scripts/webui-packages.ps1` (that install rule, dot-sourced by `run-server.ps1` and `verify-web-deploy.ps1`)
+- `tools/scripts/webui-packages.ps1` (that install rule, dot-sourced by `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1`)
 - scripts select `net10.0-windows` framework on Windows and `net10.0` on non-Windows for ServerApp startup.
 - `tools/scripts/set-release-version.ps1` (release-aligned version fan-out for OpenAPI/runtime/tests/server project metadata, optional WebUI contract regen and verify gates, plus README/dev-setup release command examples; use `-NoDocUpdates` / `-NoRegenerateContracts` / `-NoRunVerify` to skip pieces)
-- `tools/scripts/stage-webui-assets.ps1` (WebUI build + copy into server publish `wwwroot`; used by `release.yml` and packaged-server smoke)
+- `tools/scripts/stage-webui-assets.ps1` (WebUI package install by that rule, build, and copy into server publish `wwwroot`; used by `release.yml` and packaged-server smoke)
 - `tools/scripts/reset-checklist.ps1` (resets `docs/checklists/testing-checklist.md` metadata/checklist state, fills Release version from `.version` without its `-dev.N` suffix, and removes `Failed:`, `Skipped:`, and `Pending:` notes)
+- `tools/scripts/cut-changelog.ps1` (cuts `[Unreleased]` into a release section, leaves a fresh one, and updates the footer links)
+- `tools/scripts/check-milestones.ps1` (checks `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their rules; read-only)
+- `tools/scripts/copy-live-data.sh` (copies the server's catalog and settings, and its thumbnails or log when asked, into `artifacts/scratch/`, to measure or inspect without touching the originals)
+- `tools/scripts/tests/test-scripts.ps1` (runs the milestones, changelog, and checklist scripts on fixtures, checks `webui-packages.ps1`'s install decision, and runs `copy-live-data.sh` on data folders it creates)
 
 Web verification:
 
 - `tools/scripts/verify-web-deploy.ps1`
-- `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`; checks the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`; checks that a library import's upload over 30 MB isn't refused for its size, and the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
 
 Packaging and release:
 

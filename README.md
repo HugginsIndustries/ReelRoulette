@@ -38,7 +38,7 @@ These paths are for **people who want to run packaged builds**. If you are chang
 ### Windows
 
 1. From the latest **stable** GitHub release (or your dev feed URL), download the **server** **`Setup.exe`** installer produced by Velopack.
-2. Run the installer. Installs are **per-user** under `%LocalAppData%` (no elevation, no MSI, no Program Files layout). Desktop and Start Menu shortcuts are created when the installer offers them.
+2. Run the installer. Installs are **per-user** under `%LocalAppData%` (no elevation, no MSI, no Program Files layout). The installer creates Desktop and Start Menu shortcuts.
 3. Start the **server**. Open **[http://localhost:45123](http://localhost:45123)** in a browser for the WebUI, whose header's **Admin** button opens the admin section. The tray icon (when available) can open ReelRoulette with **Open ReelRoulette**, refresh the library, and toggle “launch on startup.”
 4. **Upgrades:** On a Velopack-installed server, use **Check for Updates** in the WebUI's admin section, or on the recovery page at **[http://localhost:45123/recovery](http://localhost:45123/recovery)** when the WebUI won't load.
    - Download and Apply are separate confirmed steps; the app does not restart until you apply.
@@ -58,7 +58,7 @@ These paths are for **people who want to run packaged builds**. If you are chang
 
    Keeping copies under **`~/Applications`** (or another directory you control) is a common convention; create the folder if you use it. The AppImage works from any location.
 
-   On first launch (and whenever you move the file and run it again), the server **registers itself** in your application menu (`reelroulette-server`) and refreshes the shortcut to point at the current AppImage path. No installer or `--install` step is required.
+   On first launch (and whenever you move the file and run it again), the server **registers itself** in your application menu as **ReelRoulette Server** (`reelroulette-server.desktop`) and refreshes the shortcut to point at the current AppImage path. No installer or `--install` step is required.
 
    **AppImage runtime:** most builds need **FUSE 2** on the host (`libfuse2`, or **`libfuse2t64`** on newer Ubuntu-based releases). If the AppImage will not start, install that package or run with **`--appimage-extract-and-run`**.
 
@@ -104,11 +104,13 @@ It builds the WebUI (`npm run build` in `src/clients/web/ReelRoulette.WebUI`) an
 - tab icon: `assets/logo/favicon.ico` -> `public/favicon.ico`
 - logo and PWA / home-screen icons, copied from `assets/logo/` at their sizes into `public/icons/`: `logo-icon.svg`, `logo-lockup.svg`, and `logo-lockup-dark.svg` for the tab icon and the header; `pwa-192.png` and `pwa-512.png` (manifest purpose `any`); `pwa-maskable-192.png` and `pwa-maskable-512.png` (purpose `maskable`); and `apple-touch-icon.png` (**180×180**).
   - `npm run verify` checks that each PNG's pixel size matches `manifest.webmanifest`
-- PWA metadata: `manifest.webmanifest` and `public/sw.js`, a minimal root-scoped service worker registered from the client in secure contexts.
-  - Chrome installs from the manifest over HTTPS and does not need the worker (see [WebUI over HTTPS](#webui-over-https-install-as-an-app)).
-  - The worker intercepts document navigations only; API calls, the event stream, and media go straight to the server.
-  - The server serves `sw.js` with `Cache-Control: no-store` so updates are not stuck behind caching
 - Material Symbols font: `assets/fonts/MaterialSymbolsOutlined.var.ttf` -> `public/assets/fonts/MaterialSymbolsOutlined.var.ttf`
+
+PWA metadata is kept in `public/` itself, not synced: `manifest.webmanifest` and `sw.js`, a minimal root-scoped service worker registered from the client in secure contexts.
+
+- Chrome installs from the manifest over HTTPS and does not need the worker (see [WebUI over HTTPS](#webui-over-https-install-as-an-app)).
+- The worker intercepts document navigations only; API calls, the event stream, and media go straight to the server.
+- The server serves `sw.js` with `Cache-Control: no-store` so updates are not stuck behind caching.
 
 ## WebUI over HTTPS (install as an app)
 
@@ -116,9 +118,9 @@ On Android, Chrome installs the WebUI as an app only over HTTPS on the default p
 
 - Run the proxy on the server machine and point it at `http://127.0.0.1:45123` (or your port). The server reads forwarded headers only from a proxy that connects from loopback. A proxy on another machine, or one that connects to the server's LAN address, is not supported: the WebUI it serves would call the server over `http://`, which the HTTPS page cannot do.
 - Serve the WebUI at the host root, such as `https://reel.example.com/`, not under a path.
-- The proxy must send `X-Forwarded-For` and `X-Forwarded-Proto`, and either pass the original `Host` or send `X-Forwarded-Host`. Tailscale Serve and Caddy do this by default. Without `X-Forwarded-For`, requests through the proxy look like they come from the server machine.
-- Turn on **Allow remote connections** under Web access in the WebUI's admin section and restart the server. Off, the server answers only the server machine and refuses requests through the proxy. On, it also serves plain HTTP on the LAN at its port.
-- Requests through the proxy count as another device, even from the server machine. With the default auth mode, each device pairs once with the shared token, and the admin section, the recovery page, and the WebUI's Delete files… ask for the control token.
+- The proxy must send `X-Forwarded-For` and `X-Forwarded-Proto`, and either pass the original `Host` or send `X-Forwarded-Host`. Tailscale Serve and Caddy do this by default. Without any forwarding header, requests through the proxy look like they come from the server machine.
+- Under Web access in the WebUI's admin section, turn on **Allow remote connections**, enter a **Shared token** (or choose **No authentication**), press **Save**, and restart the server. Off, the server answers only the server machine and refuses requests through the proxy. On, it also serves plain HTTP on the LAN at its port.
+- Requests through the proxy count as another device, even from the server machine. With the default auth mode, each device pairs with the shared token, and again after a server restart, an update included, or 30 days. The admin section, the recovery page, and the WebUI's Delete files… ask for the control token, which lasts as long.
 - A self-signed certificate that you click through is not expected to be enough for Chrome to offer Install.
 
 ### Tailscale Serve
@@ -165,7 +167,7 @@ Linux runtime note:
 Set release-aligned version surfaces in one step (repo-root `.version` is the source of truth; bare semver is written to consumers):
 
 ```bash
-pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.1
+pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.2
 ```
 
 - Omit `-Version` to read the current value from `.version` and fan out without changing the file.
@@ -223,7 +225,7 @@ Manual test guide:
 1. Set the repo version and align contract/project surfaces:
 
    ```bash
-   pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.1
+   pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.2
    ```
 
 2. Cut the changelog's `[Unreleased]` section into the release:
@@ -232,14 +234,14 @@ Manual test guide:
    pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"
    ```
 
-3. Commit, push, and create/publish the GitHub release notes for the tag.
-4. Push the **`v*`** tag (must match `.version` exactly). The release workflow validates the tag, builds all matrix legs, and uploads to B2 (and GitHub for stable).
+3. Commit and push.
+4. Create and publish the GitHub release for the **`v*`** tag (which must match `.version` exactly), with its notes. That creates the tag, and the release workflow validates it, builds all matrix legs, and uploads to B2 (and GitHub for stable).
 
 Repo-root **`.version`** holds the canonical release version (v-prefixed semver2). **Server** packaging delegates WebUI build and static asset staging to **`stage-webui-assets.ps1`**, copying built assets into published **`wwwroot`**.
 
 ### Local verification
 
-- **Linux packaged server smoke:** `./tools/scripts/verify-linux-packaged-server-smoke.sh` (builds a Velopack server AppImage if you omit a path, then curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly).
+- **Linux packaged server smoke:** `./tools/scripts/verify-linux-packaged-server-smoke.sh` (builds a Velopack server AppImage if you omit a path, then curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly, checks that a library import's upload over 30 MB isn't refused for its size, and checks the menu entry and icons).
 - Windows release legs run on GitHub-hosted runners; local Windows pack is optional.
 
 See `docs/dev-setup.md` for channel names, dev vs stable tiers, and troubleshooting.

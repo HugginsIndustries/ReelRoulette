@@ -270,7 +270,7 @@ ReelRoulette is a thin-client, API-first system:
   - `itemStateChanged`, `itemRatingChanged`, and each item of `bulkItemStateChanged` and `bulkItemRatingChanged` carry the item's `sourceId`, so a client can leave out items in sources its profile hides.
   - `itemStateChanged` also carries `previousIsFavorite` and `previousIsBlacklisted`, and `clientId`, the client whose favorite or blacklist request made the change, which the WebUI sends.
   - `itemRatingChanged`, published only when a rating changed, carries the item's id and path, its `rating` and `previousRating`, in stars or null for none, and the `clientId` of the rating request.
-  - `bulkItemStateChanged` and `bulkItemRatingChanged` carry what the bulk request set, `count`, the named items in the library, the items that changed with their values before and after, and the request's `clientId`, and `itemsRemoved` the ids of the items delete files or duplicate apply removed.
+  - `bulkItemStateChanged` and `bulkItemRatingChanged` carry what the bulk request set, `count`, the named items in the library, the items that changed with their values before and after, and the request's `clientId`, and `itemsRemoved` the ids of the items delete files, duplicate apply, or a source's removal took out of the library.
   - Library items carry `durationSeconds` beside the `duration` string, and a rated item its `rating`, in stars from 0.5 to 5 in half-star steps.
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
   - They also carry the item's `rating`, in stars from 0.5 to 5 in half-star steps, or null for none.
@@ -288,7 +288,7 @@ ReelRoulette is a thin-client, API-first system:
   - Clients send refresh **settings** (for example enable/interval) and consume library state via API/SSE only (no authoritative client-side refresh stages or local ffprobe for catalog duration).
 - Replay-aware SSE envelope with reconnect recovery (`Last-Event-ID`, `resyncRequired`, authoritative requery).
   - The WebUI resumes its event stream with the last event ID, and takes the revision of a `resyncRequired` it receives.
-  - The server also publishes `resyncRequired` to every stream after clear-stats, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, though never a tag rename's or delete's `itemTagsChanged`, which other devices retarget their filters from, with `last.log` saying so.
+  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, though never a tag rename's or delete's `itemTagsChanged`, which other devices retarget their filters from, with `last.log` saying so.
     - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - A stream opened without a last event ID starts with a `streamOpened` event carrying the server's current revision, so a client that receives no other event still resumes from it, including from 0.
   - A last event ID ahead of the server's revision, as after a server restart, gets `resyncRequired`.
@@ -838,7 +838,7 @@ ReelRoulette is a thin-client, API-first system:
   - Reset Layout asks "Reset the layout? Your arrangement on this device will be replaced by the default." with a red Reset, and is disabled with "The layout is already the default." until something is arranged.
 - Server shows Version (`runningVersion`), Running for (from `startedUtc` to the server's time, in its two largest units, such as "3 days, 4 hours"), and Library, the library's items in its enabled sources from `/api/library/stats`, or "None ({reason})" while the server runs without one, with the server's message as its tooltip.
   - Refresh Status reads the status, the update status, and the library's totals again; Restart and Stop ask nothing and pop up "Restarting the server…" or "Stopping the server…".
-  - Updates has one line, "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", or "Restarting on {version}…", with Check for Updates, Download Update, and Apply & Restart always shown, each disabled with its reason.
+  - Updates has one line: "Check for updates to see whether one is available." until a check, then "Up to date.", "{version} is available.", "Downloading {version}…", "{version} is ready to apply.", "Restarting on {version}…", "No releases on this channel.", or "The last update check failed." Check for Updates, Download Update, and Apply & Restart always show, each disabled with its reason while it can't be used.
     - The line ends in an ellipsis where it doesn't fit, with the whole line as its tooltip.
   - Version, Running for, Library, and the update line each have a menu whose Copy copies the text shown.
   - Download and Apply & Restart ask first; while this page's download runs, which the server answers only once it finishes or fails, every update button is disabled with "Wait for the download to finish.", and a download goes on if admin closes.
@@ -1496,7 +1496,7 @@ ReelRoulette is a thin-client, API-first system:
 - A new query resets grid scroll to the top.
 - Playback continues while open.
 - A click on a tile outside selection calls `POST /api/play/{itemId}` (persisted item **id**), closes the panel as the overlay on success, and starts returned media in the WebUI player without duplicate client `record-playback`.
-  - Endpoint errors show in the in-app notice (404/409/415).
+  - A refused play shows in the in-app notice, in its own words when it's about the file (404, 409, 415, or an unreadable file's 503).
   - A play the server doesn't answer within 10 seconds is cancelled with "Playback failed: The server didn't answer in time.", and a tile clicked while one waits does nothing.
 - Escape ends selection while the tab shows, and otherwise closes the panel.
 - Tile active state signed off in light/dark themes.
@@ -1580,7 +1580,7 @@ ReelRoulette is a thin-client, API-first system:
   - The Windows server release bundles a pinned, hash-checked BtbN FFmpeg build with its GPL-3.0 license text, and fails unless its `ffprobe -version` names that build.
 - Release versioning: **`tools/scripts/set-release-version.ps1`** reads/writes repo-root **`.version`** and fans out OpenAPI, project versions, contract fixtures, optional verify gates, and doc examples before tagging.
 - Packaging staging: **`stage-webui-assets.ps1`** (server WebUI in publish output); used by **`release.yml`** and **`verify-linux-packaged-server-smoke.sh`**.
-- Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage and curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly.
+- Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage, curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery` headlessly, checks that a library import's upload over 30 MB isn't refused for its size, and checks the menu entry and icons.
 
 ## Repository Map (High Signal)
 
@@ -1592,7 +1592,7 @@ ReelRoulette is a thin-client, API-first system:
 - `src/clients/`:
   - `web/ReelRoulette.WebUI`: the only client.
 - `shared/api/openapi.yaml`: API contract source of truth.
-- `tools/scripts/`: runtime/verify/release scripts (`run-server.ps1`, `verify-web-deploy*`, `webui-packages.ps1`, which those two share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `reset-checklist.ps1`, `check-milestones.ps1`, `cut-changelog.ps1`, with fixture tests under `tests/`).
+- `tools/scripts/`: runtime/verify/release scripts (`run-server.ps1`, `verify-web-deploy*`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `reset-checklist.ps1`, `check-milestones.ps1`, `cut-changelog.ps1`, with fixture tests under `tests/`).
 
 ## Working Commands (Canonical Set)
 

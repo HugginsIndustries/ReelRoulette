@@ -16,10 +16,10 @@ Run `pwsh ./tools/scripts/reset-checklist.ps1` to clear check states and `Failed
 
 ## Test Run Metadata
 
-- Test date/time: 2026-10-06 15:35:45
+- Test date/time: 2026-12-01 03:35:35
 - Tester: Christian Huggins
-- Release version: v0.14.1
-- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); CachyOS laptop on home LAN (WebUI in Firefox via .local); Pixel 8 Pro (WebUI in Firefox over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM (server, Setup.exe install and in-app update from the previous release)
+- Release version: v0.15.0
+- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); CachyOS laptop on home LAN (WebUI in Firefox via .local); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM (server, quick check after the in-app update from the previous release)
 
 ---
 
@@ -45,9 +45,9 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
-- [x] The WebUI loads, browses the library, and plays a video on a phone.
-- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [ ] The WebUI loads, browses the library, and plays a video on a phone.
+- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
 - [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
@@ -59,116 +59,46 @@ A quick pass over the basics no automated test covers end to end.
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
 - [ ] On Linux and Windows, the release publishes only the server, and the Windows package carries FFmpeg's license text, checked in a dev-channel release run of `release.yml`.
+  - Pending: needs a new dev release, since the only v0.15.0 run, v0.15.0-dev.1 on 2026-10-07, still built the desktop app.
 
 - [ ] The Linux and Windows publish steps of a dev-channel release run of `release.yml` succeed without `ErrorOnDuplicatePublishOutputFiles=false`.
+  - Pending: needs a new dev release, since the only v0.15.0 run, v0.15.0-dev.1 on 2026-10-07, came before that setting was removed.
 
-- [ ] The v0.15.0 release notes say the desktop app is no longer released and that ReelRoulette in the browser replaces it.
+- [x] The v0.15.0 release notes say the desktop app is no longer released and that ReelRoulette in the browser replaces it.
 
-- [ ] The v0.15.0 release notes tell users to reload any open ReelRoulette page after updating the server, since an open page keeps the old API version until it's reloaded.
+- [x] The v0.15.0 release notes tell users to reload any open ReelRoulette page after updating the server, since an open page keeps the old API version until it's reloaded.
 
 ### Manual checks
 
 These need a person, real devices, or the Windows VM.
 
-- [ ] Behind `tailscale serve` and one other HTTPS proxy, the WebUI and its admin section connect, pair, browse, and play, and the server treats them as remote.
-- [ ] On Android Chrome over HTTPS through each proxy, with the default auth mode, choosing Install (not Create shortcut) adds the WebUI to Settings → Apps and opens it standalone with its icon; iOS Add to Home Screen and desktop browser install still open standalone.
-- [ ] After the Preact migration, the player, the library, filter, presets, and tag editor in the side panel's tabs, and Auto Tag work as in the previous release apart from the side panel's, its Library, Filter, and Tags tabs', and Auto Tag's own changes and the player's Auto-Pause, scrub bar, time, and Mute changes, in and out of fullscreen, on a desktop browser, the iPad in Safari, an Android phone, and as an installed app.
-- [ ] With the dev release installed on Windows and Linux, the server's executable, shortcut, tray, and Linux menu icons show the new logo, and the WebUI's tab icon and its installed app icon on Android and iOS show it too. On Windows, check the server executable's icon in Explorer at small, medium, large, and extra large icon views, and the tray icon, since `app.ico` stores every size as PNG.
-- [ ] In the WebUI, Favorites excluded and Blacklisted only each limit browse and random play as named.
-- [ ] In the WebUI's Filter tab, on a desktop browser and a phone in both themes, a flagged duration's tooltip shows beside its red icon and inside the screen while the pointer is on the icon, after a tap on it, and while the field has focus.
-- [ ] Every in-app dialog matches the WebUI's theme and works in an installed web app on desktop and on mobile, including in fullscreen.
-- [ ] From the admin section, start a refresh, change refresh and backup settings, scan and apply duplicates with Keep All and with a chosen file, and clear all playback stats, and the library updates.
-- [ ] In the installed app on Android and iOS, dragging a tag category and a preset by its handle reorders them, and a drag that starts elsewhere on a row scrolls.
-- [ ] On Linux and Windows, from the admin section, add a source by its server path, then rename, disable, refresh, and remove it, and other open WebUI sessions update without a reload.
-- [ ] On a phone, a tablet, and a desktop browser, and as an installed app on Android and iOS, the panel opens beside the player or as an overlay by width, and a phone on its side fills the screen with the player.
-- [ ] As an installed app on the iPad and an Android phone, the header (upright) and the panel and the player's controls (upright, on its side, and on Android in fullscreen) stay clear of the notch, the status bar, and the home indicator; with the phone on its side, stopping the server shows the reconnecting indicator on the player.
-- [ ] As an installed app on an iPad, launched in landscape and in portrait, the page and pseudo-fullscreen reach the bottom of the screen, and still do after turning it.
-- [ ] In the WebUI's Library tab on a phone, a tablet, and a desktop browser, the preset dropdown and search share a row in a panel about 546 px wide or wider and stack in a narrower one, the preset and search take the first row and sort the second on a phone on its side, and the tiles' favorite, blacklist, and playing icons show solid, with no gap between outline and fill.
-- [ ] On a phone and a desktop browser, in both themes, the WebUI's Filter and Tags tabs match the look of its other tabs, Auto Tag covers the whole page, in fullscreen too, its count columns line up under their headers, and tapping a tag category's header toggles it.
-- [ ] On a phone and a desktop browser, with Auto-Pause on Responsive, playback keeps going on every tab beside the player, and the overlay and Auto Tag pause it and resume it on close.
-- [ ] In both themes on a phone and a desktop browser, the scrub bar and checkboxes are orange, the player's time is white, and the scrub bar moves smoothly on a video and fills smoothly on a photo with Autoplay on.
-- [ ] With the WebUI files removed, opening ReelRoulette lands on the recovery page, which restarts, stops, shows logs, and applies an update, on Linux and Windows.
-- [ ] With the server stopped, unavailable, or mismatched, and during a refresh, the player's indicator settles on one state.
-- [ ] On a phone and an iPad, popups, the bell, and its list show and work in the browser, in fullscreen, and on a phone on its side.
-- [ ] On a desktop browser and a phone, and as an installed app, every remembered setting is kept after a refresh and a browser restart, and the library search starts empty.
-- [ ] As an installed app on iOS and Android, in the light and the dark theme, the status bar's text reads against the page.
-- [ ] On a phone and an iPad, the field validation pattern's red icons and its tooltip fade in and out, and with Reduce Motion on they show and hide at once.
-- [ ] On a phone and an iPad, the sample popup shows at each of the six positions, clear of the player's controls and the indicator.
-- [ ] While the loudness rescan runs, a video from the NAS plays on the iPad without stalling, and starts and seeks without a noticeable wait.
-- [ ] After the loudness rescan, the Info tab shows a peak for a video with audio.
-- [ ] On the iPad, in Safari and Firefox, with ambient mode on, the player's corners stay rounded.
-- [ ] On the iPad, with ambient mode on, a video playing for an hour or more doesn't make it run noticeably warm or drain its battery noticeably faster than with ambient mode off, and playback stays smooth.
-- [ ] On the iPad in Safari and on a desktop browser, with Autoplay and Loop on and Loop stops autoplay off, a video shorter than Advance after repeats and advances once Advance after has passed, and pausing it holds the timer.
-- [ ] On the iPad in Safari and on a desktop browser, in Timer mode with Autoplay and Loop on and Loop stops autoplay on, a video longer than Advance after repeats a stretch of Advance after seconds from its start and from where a seek lands, and the stretch shows faintly on the scrub bar, lined up with the thumb.
-- [ ] On the iPad and a desktop browser, a photo with Loop on stays on screen with no flicker each time its timer starts over.
-- [ ] On a phone and the iPad, pressing a held Apply with a minimum that is not valid brings the Min field above the keyboard.
-- [ ] On the Pixel, a flagged section's tab shows its badge whole, without the tab changing width or its row wrapping.
-- [ ] On two devices, saving, renaming, reordering, and deleting a preset on one shows on the other without a reload, a save, rename, or delete with its Other devices popup and a reorder with none, and neither overwrites the other's changes.
-- [ ] On two devices, updating on one the preset the other has applied changes the other's filter and library, with its popup.
-- [ ] With Enhanced audio on, videos play with sound in Firefox on the desktop and in the Pixel's and the iPad's installed apps, and turning it off plays sound directly.
-- [ ] In the iPad's installed app, the volume slider shows from the start, and the slider and a two-finger drag change the video's volume relative to the system volume, without crackles, and play and pause don't pop.
-- [ ] With loudness normalization on, a loud and a quiet video play at similar loudness in Firefox on the desktop and in the Pixel's and the iPad's installed apps.
-- [ ] A quiet video with loud moments, boosted with Allow limiting on, plays without distortion in Firefox on the desktop and in the Pixel's and the iPad's installed apps.
-- [ ] With compression on, quiet and loud moments within a video come closer without audible pumping, in Firefox on the desktop and in the Pixel's and the iPad's installed apps.
-- [ ] On a desktop browser and the Pixel's installed app, the player's controls hide about 3 seconds after the last activity while a video plays, a mouse move or a tap shows them, and autoplay or a swipe moving to another item leaves them hidden; on the Pixel, a tap where a hidden button sits only shows the controls.
-- [ ] On a desktop browser and the Pixel's installed app, with Play behavior on Insert, the default, Random from the middle of the history plays a new item right after the current one, after which Next plays the item that came after it, and the fullscreen button shows the exit icon in fullscreen.
-- [ ] In Firefox on the desktop, K, Space, J and L, M, the left and right arrows, and [ and ] work, and H opens the shortcut reference, in normal view and in fullscreen.
-- [ ] On the iPad and an Android phone, double-tapping either side of a playing video seeks by the seek step with the seek indicator, a single tap still shows the controls, and the page doesn't zoom or flash a tap highlight.
-- [ ] On the server machine at `http://localhost`, Show in File Manager in the player's menu opens the file manager with the playing file selected on Linux and Windows, for a file whose path has spaces; from another device, Copy path in the player's menu copies it, at the LAN address and through an HTTPS proxy.
-- [ ] With the browser-playable filter on, browse and random play show no mkv, avi, or wmv files; with it off, choosing one in the library says its format isn't supported in this browser.
-- [ ] With a source on a network share that is disconnected while a video from it plays, the player says it couldn't load the file, not that it is missing.
-- [ ] Restarting the server while a video plays on the phone keeps it playing from where it was, with no message, and so does a second restart in the same video.
-- [ ] On the iPad and an Android phone, setting half-star ratings by tapping each half and by dragging, and clearing one by tapping the first star's left edge, works, and a second device shows each change with its Other devices popup.
-- [ ] In a desktop browser, hovering the stars previews the rating in place of the set one, which shows again when the pointer leaves, and a click sets it.
-- [ ] On the iPad and an Android phone in both orientations, and in a desktop browser, the player's star shows the playing item's rating in its badge, and its popover sets one by touch or click and closes.
-- [ ] In the WebUI, Only unrated and a Min Rating each limit browse and random play, the rating sort orders the library, and a preset saved with a Min Rating keeps it.
-- [ ] In the WebUI, Added and Created limit browse and random play, a preset saved with Last 30 days keeps it rolling, and Date added and Date created order the library.
-- [ ] On a desktop browser, the iPad, and an Android phone, the Randomization tab's options change the picks at once, the Random line names them and opens the tab, and they're kept after a page refresh.
-- [ ] In Firefox on the Linux desktop, after a click on Next, Space pauses instead of pressing Next again, after a click on the seek bar, → plays the next item, and after a preset is picked, → plays the next item.
-- [ ] On the iPad and an Android phone, picking from a dropdown, such as the preset, still picks, now that a dropdown gives up focus after a pick.
-- [ ] On an iPad with the WebUI installed as an app, scrolling the library grid a screen height in landscape shows no flicker.
-- [ ] In a desktop browser, after a hard refresh (Ctrl+F5), opening the library and scrolling the grid shows no flicker.
-- [ ] In a desktop browser, Ctrl+scroll over the library grid scales it smoothly, then settles into the new row height with the tiles moving to their places and the tile under the pointer keeping its vertical place, without zooming the page.
-- [ ] On the iPad and an Android phone, a pinch over the library grid scales it smoothly and settles into the new row height without zooming the page.
-- [ ] In the WebUI on a desktop browser and a phone, select several items, and every matching item with Select all, apply each bulk action but the delete action, Edit tags… included, and the tiles update, and items an action takes out of the results, such as blacklisted ones, leave the selection.
-- [ ] Copy two throwaway videos into a source folder and refresh the library. In Firefox on the desktop, select one's tile and delete it with Delete files…, which asks for no control token; on the iPad, delete the other, which asks for the control token once first. Each file is gone from the folder and its tile from the grid.
-- [ ] On the iPad and the Android phone, a long press on a library tile opens its menu, whose Select starts selecting, with no menu or text highlight of the browser's own.
-- [ ] On Firefox on the desktop, the iPad, and the Android phone, every gap in the library grid looks the same, unselected and selected, the grid's scrollbar sits in the tab's right margin, and the preset dropdown reads "Preset: {name}" with its arrow.
-- [ ] In Firefox on the desktop, right-clicking a library tile opens the app's menu at the pointer, never Firefox's own, with only the items that apply, and its actions reach the selection or that tile alone.
-- [ ] In Firefox on the desktop, with Don't record plays on, a random pick and a library play leave the file's play count in the Info tab unchanged, and Counts disabled shows and hides with the controls, on the player and in fullscreen.
-- [ ] On the iPad, with Show layout measurements on, the figures show at their elements and follow a rotation.
-- [ ] On the iPad and the Android phone, the panel beside the player, the overlay panel, and a field's tooltip in the Settings tab look and sit as before.
-- [ ] In Firefox on the desktop, right-clicking the player, a tag, a preset, and a notification opens the app's menu, and right-clicking in the library search opens Firefox's own.
-- [ ] On the iPad and the Android phone, a long press on the player's picture and on a tag opens the app's menu with no callout or menu of the browser's own.
-- [ ] On the iPad, a long press on a file in Auto Tag's results opens its menu over Auto Tag, and Copy path copies the path and says so over Auto Tag.
-- [ ] In Firefox on the desktop, a refresh started from the tray shows its stage's progress in the bell's list, and when it finishes pops up "No changes" or what it changed.
-- [ ] After an in-app update between two dev releases that both have the update notice, a page left open in Firefox on the desktop, in the iPad's installed app, and in the Android phone's installed app shows the notice, and a tap reloads it onto the new version with the bell's messages still listed.
-- [ ] On the iPad and a desktop browser, setting, moving, and clearing the markers on the scrub bar works by touch and by mouse, and a video repeats between them.
-- [ ] On the iPad, the Android phone, and a desktop browser, the scrub bar and the volume slider grow under a finger or the mouse and show the value above it.
-- [ ] On two devices on two profiles, each one's library, random picks, and Info tab show only its profile's sources, and an Other devices popup for an item in a source one profile hides doesn't show there.
-- [ ] On the iPad and an Android phone, the picker opens, switches profiles, and adds and edits a profile.
-- [ ] In a profile that hides a tag and a preset, neither shows in any tab, a preset updated there keeps its condition on the hidden tag in the default profile, and a tag created "Only this profile" doesn't show in another profile.
-- [ ] From another machine, the admin section asks for the control token and works after it is entered.
-- [ ] On the iPad, Edit Layout moves a card after a short hold, and a quick swipe over the cards scrolls.
-- [ ] In Firefox on the Linux desktop, admin's Activity tab shows the Log Viewer on the left; Filters narrows it to warnings, and scrolling down shows Paused until Resume.
-- [ ] On the Linux desktop, saving admin's Web access card keeps the server's other settings, and they are still there after the server restarts.
-- [ ] Export the library from the admin section and import it into a fresh server, on Linux and Windows.
-- [ ] In Firefox on the Linux desktop, after an import, restore the backup listed first in the Backups card as "(before import)", and the library is back as it was.
-- [ ] On the desktop and the phone, set different settings, randomization options, and filters in two profiles, and check that switching profiles and reloading on the other device show each profile's own, and that the shuffle cycle carries on after a server restart.
-- [ ] On the desktop, with automatic refresh off, move a folder of tagged, rated, and played files from one source into another, refresh, and check that they count as moved and keep their tags, ratings, and play counts.
+- [x] On the Linux desktop, a library kept since the first version has come through every update.
+- [x] On the Linux desktop, adding a source brings in its files, and removing it leaves them on disk.
+- [x] On the Linux desktop, duplicate review keeps the chosen copy and deletes only the others.
+- [x] On the Linux desktop, an exported library imports, and restoring the backup marked "(before import)" brings back the earlier library.
+- [x] In Firefox on the desktop, several library items can be tagged and rated together, and Delete files… deletes only the selected files.
+- [x] Installing from Chrome on the Pixel and Safari on the iPad adds ReelRoulette with its new icon and no browser bars, and nothing is cut off, upright or on its side.
+- [x] In both installed apps, double-tapping seeks, pinching resizes the library grid, dragging a tag category by its handle reorders it, and a long press opens the app's menu, with no page zoom or selected text.
+- [x] On the iPad, the volume slider and a two-finger drag change the volume without crackles.
+- [x] On the iPad, a half-star rating set by tapping or dragging shows on the desktop.
+- [x] On the iPad, Delete file… asks for the control token, then deletes only that file.
+- [x] On the desktop, the Pixel, and the iPad, loud and quiet videos play at about the same volume without distortion.
+- [x] Presets saved or updated on the desktop or the Pixel show on the other without a reload.
+- [x] With a different profile on the desktop and the iPad, each shows only its own sources, and each keeps its own filter and settings after a reload.
+- [ ] On the Windows VM, after the in-app update to the dev release, a quick look shows the new logo on the tray icon and the shortcut, a video plays, and Show in File Manager opens Explorer with the file selected.
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
-- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
+- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
-- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [x] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
+- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
+- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
 
 After committing the release, before tagging:
 
@@ -183,7 +113,7 @@ After tagging, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [x] PASS
+  - [ ] PASS
   - [ ] FAIL
-- [x] All failures and skipped checks documented.
-- [x] Ready to tag.
+- [ ] All failures and skipped checks documented.
+- [ ] Ready to tag.

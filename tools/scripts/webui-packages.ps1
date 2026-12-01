@@ -1,5 +1,5 @@
 # Installs the WebUI's packages with npm ci when node_modules is missing or package-lock.json changed since the
-# last install. Dot-sourced by run-server.ps1 and verify-web-deploy.ps1.
+# last install. Dot-sourced by run-server.ps1, stage-webui-assets.ps1, and verify-web-deploy.ps1.
 
 # Returns why the WebUI folder's packages need installing, or $null when the last install is current.
 # npm writes node_modules/.package-lock.json at the end of every install, after package-lock.json, so

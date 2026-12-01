@@ -68,7 +68,7 @@ Session/cookie behavior:
 
 - Server issues generated session-id cookies (not raw pairing token values).
 - Cookie policy is runtime-configurable (same-site `Lax` or `Strict`, secure mode, session duration). In the default `Request` secure mode, a cookie is `Secure` when the client used HTTPS, including through a proxy.
-- Auth middleware validates session cookie first; optional legacy fallback paths can be enabled.
+- Auth middleware validates the session cookie first, and then, unless legacy token auth is turned off (it is on by default), the pairing token as a `Bearer` header or a `token` query parameter. A control session also authorizes `/api` requests.
 
 Control-plane auth (`/control/*`):
 
@@ -307,7 +307,8 @@ Reconnect/resync behavior:
 - An item is never both favorite and blacklisted, so `only` for both matches nothing; the server accepts that pairing rather than rejecting it.
 - When both are supplied, the server resolves eligibility from **`filterState` first** (inline wins).
 - A `presetId` of `all-media`, which is never a preset's id, picks with the default filter.
-- Without a `filterState`, any other `presetId` that is no preset's id, a preset's name included, returns **404**.
+- Without a `filterState`, any other non-blank `presetId` that is no preset's id, a preset's name included, returns **404**.
+- A request with neither a `filterState` nor a `presetId` returns **400**.
 - Eligibility is the library list filter for enabled sources and the sources of the request's `profileId`, plus the request's video and photo options.
 - When nothing is eligible, the answer's `item` is null and its cycle numbers are all 0.
 - A library with no items returns **503**, as does one the server can't read, each without a `code`.

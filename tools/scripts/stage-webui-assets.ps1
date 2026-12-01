@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "webui-packages.ps1")
 
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     Write-Error "npm not found in PATH."
@@ -16,13 +17,9 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 $webUiProjectDir = Join-Path $RepoRoot "src" "clients" "web" "ReelRoulette.WebUI"
 $webUiDistPath = Join-Path $webUiProjectDir "dist"
 
+Install-WebUiPackages -WebUiPath $webUiProjectDir
 Push-Location $webUiProjectDir
 try {
-    npm install
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "npm install failed with code $LASTEXITCODE"
-        exit $LASTEXITCODE
-    }
     npm run build
     if ($LASTEXITCODE -ne 0) {
         Write-Error "npm run build failed with code $LASTEXITCODE"

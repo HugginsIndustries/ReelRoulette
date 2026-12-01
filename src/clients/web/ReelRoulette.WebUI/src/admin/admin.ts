@@ -512,7 +512,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
           set({ web });
           webRevision.value++;
         });
-        done("Web access settings saved. Port and remote connection changes apply at the server's next start.");
+        done("Web access settings saved. Port, LAN listening, authentication, and token changes apply at the server's next start.");
         return true;
       } catch (error) {
         failed("Saving web access settings failed", error);

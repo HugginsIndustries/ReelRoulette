@@ -93,7 +93,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 - **What goes wrong**: On the iPad, with Enhanced audio on, a video's sound drifts out of sync with its picture, most of all once the video loops (measured, on the user's iPad). Pause then Play doesn't reliably bring it back in sync (measured).
 - **How to make it happen**: On the iPad's installed app, with Enhanced audio on (its default), play a video with Loop on and let it loop a few times. With Enhanced audio off, the same video stays in sync (measured).
-- **How much it matters**: Moderate. It affects any video that loops on an iPhone or iPad with the default settings (inferred for the iPhone). The workaround is to turn Enhanced audio off in the Settings tab's Audio section on the iPhone or iPad, which gives up the in-app volume, loudness normalization, and compression there.
+- **How much it matters**: Moderate. It affects any video that loops on an iPhone or iPad with the default settings (inferred for the iPhone). The workaround is to turn Enhanced audio off in the Settings tab's Audio section, which is a profile setting, so it gives up loudness normalization and compression on every device that uses the profile. The iPad keeps its volume slider, in iPadOS 26.6 (measured). Where the browser makes the volume read-only, as Apple documents for iOS, the slider hides, and no iPhone has been measured.
 - **Since**: v0.15.0, not yet released, whose WebUI added Enhanced audio.
 - **Where**:
   - `start` in `src/clients/web/ReelRoulette.WebUI/src/playback/audioStage.ts` routes the video's sound through Web Audio with `createMediaElementSource`, on the first tap or key while Enhanced audio is on.
@@ -163,7 +163,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 - **What goes wrong**: When a video's file is replaced by a different one at the same path, refresh hashes the new file but keeps the old file's duration and loudness. The Filter tab's duration limits, the Info tab, and the frame the thumbnail stage picks use the old length, and Loudness normalization sets the new file's volume from the old file's loudness (inferred).
 - **How to make it happen**:
-  - Replace a video in a source folder with a different video under the same name, such as a re-encoded or trimmed copy, then refresh. A forced duration or loudness rescan corrects it, but no ReelRoulette screen offers one yet: it is set through `POST /api/refresh/settings` or in `core-settings.json`.
+  - Replace a video in a source folder with a different video under the same name, such as a re-encoded or trimmed copy, then refresh. Rescan durations on the next refresh and Rescan loudness on the next refresh, in admin's Library refresh card, correct it.
   - Copy a video into a source folder on the NAS while a refresh runs. The refresh adds the partly copied file, the fingerprint stage marks it unstable, and the loudness stage still scans it, since whether it has audio isn't known yet. Once the copy ends, its size changes and it is hashed again, but its loudness is never scanned again (inferred).
 - **How much it matters**: Low. Replacing a file in place is rare, a copy has to overlap a refresh's loudness stage, and the thumbnail still gets made when the old length is wrong (inferred), but the wrong values stay until a forced rescan, with nothing to show they're stale.
 - **Since**: v0.9.0 for the duration and loudness, when the server took over refresh: that release's duration stage already scanned only videos without a duration. The thumbnail's frame since v0.15.0, not yet released, whose thumbnail stage picks frames from the stored duration instead of probing the video again.
@@ -186,6 +186,6 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 
 - **What goes wrong**: Saving the web runtime settings advertises the new port, host name, and LAN setting over mDNS at once, while the server's listen port and LAN binding change only at its next start, so until a restart the `.local` name points at a port nothing listens on (inferred).
 - **How to make it happen**: With Allow remote connections and mDNS on, change the port in the WebUI admin section's Web access, save, and open the `.local` address from another device before restarting the server.
-- **How much it matters**: Low. Admin says port and remote connection changes apply at the server's next start, and the advertisement is right again once the server restarts.
+- **How much it matters**: Low. Admin says port and LAN listening changes apply at the server's next start, and the advertisement is right again once the server restarts.
 - **Since**: v0.9.0.
 - **Where**: `OnWebRuntimeSettingsChanged` in `src/core/ReelRoulette.ServerApp/WebUiMdnsService.cs` reconciles the advertisement with the saved settings rather than the running server's port and binding.

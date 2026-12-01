@@ -80,7 +80,7 @@ flowchart LR
 - Clients issue command/query calls through APIs and project state from API plus SSE.
 - WebUI Auto Tag's matching runs only on the server: a tag matches a file whose name, or path inside its source, contains the tag's name.
   - The web client sends `scanFullLibrary` and applies selected suggestions via API without client-local tag-matching authority.
-- Auto-tag scan and duplicate scan read catalog rows: a full-library scan reads every item, and any other scan reads enabled sources.
+- Auto-tag scan and duplicate scan read catalog rows. A full-library auto-tag scan reads every item in the profile's sources, and any other only those in enabled ones. A duplicate scan reads one source, every enabled source, or every item.
 - Duplicate groups are ready fingerprints, and duplicate apply deletes the other files and catalog rows and leaves the kept item, never deleting the kept file's path or any copy of a group whose kept file is gone.
 - WebUI Library tab grid lays out its own justified rows (`libraryGridLayout.ts`) and scrolls them virtually, a row at a time.
   - Browse is `POST /api/library/query`, in 200-item pages, and a reload of the loaded window is one request for up to 10,000 tiles.
@@ -133,7 +133,7 @@ Reconnect and recovery:
   - On it, the WebUI reloads the loaded library list, and the presets, the Filter tab while it shows, and the Tags tab while it shows without unsaved changes load again.
   - The Tags tab's save session stops waiting for item-tag events the resync may have replaced.
   - The player reads the playing item again (`POST /api/library/item`) for its favorite, blacklist, and rating.
-- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event grows past about 150 KB for every device and the history.
+- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event grows past about 150 KB for every device and the history.
   - A tag rename's or delete's `itemTagsChanged` still lists every item that held the tag, since other devices take the rename from it to retarget their filters.
   - `ServerStateService` takes its revision and its `lastEventId` and `currentRevision` together.
 
@@ -142,11 +142,11 @@ Reconnect and recovery:
 - Pairing and auth are enforced on the server boundary.
 - Session continuity is cookie-based for browser clients.
 - Runtime policy controls cookie behavior.
-- Localhost-friendly development access is supported by policy; other devices are served only with **Allow remote connections** on, and then need pairing.
+- Localhost-friendly development access is supported by policy; other devices are served only with **Allow remote connections** on, and then need pairing for `/api` routes when authentication is on.
 - One check decides what counts as localhost: a direct connection from the server machine. A request through a reverse proxy never counts, even from a proxy on the server machine, and the server takes the client's address, scheme, and host only from a proxy that connects from loopback.
 - Pairing covers `/api` routes only, so the WebUI's files and runtime config load before a device is paired.
 - The control plane trusts localhost and requires the control token from every other address. The token is generated on first start and kept in `core-settings.json`. A control session also authorizes API requests, so the WebUI's admin section and the recovery page work from another machine once the token is entered.
-- The `/api` routes for admin actions, the two that delete files, `POST /api/library/delete-files` and `POST /api/duplicates/apply`, and every source route but `GET /api/sources`, also take the control plane's check, after pairing. A caller it refuses gets 403 with `control_token_required`, not 401, since the WebUI reads every 401 as a device that needs pairing.
+- The `/api` routes for admin actions also take the control plane's check, after pairing: the two that delete files (`POST /api/library/delete-files` and `POST /api/duplicates/apply`), every source route but `GET /api/sources`, the library export (`GET /api/library/catalog-checkpoint`), the import routes under `/api/library/import`, and the backup list (`GET /api/library/backups`). A caller it refuses gets 403 with `control_token_required`, not 401, since the WebUI reads every 401 as a device that needs pairing.
 - `GET /control/access` answers 204 to a caller the control check accepts, so the WebUI asks for the control token, in its control-token prompt on `POST /control/pair`, only when the server wants it, before an admin action such as Delete files…. Its requests to `/control` routes, and pairing's, go around the reading of a 401 as pairing (`requestAroundPairing` in `appApi.ts`).
 
 ## Control Plane and Admin Surfaces
@@ -157,7 +157,7 @@ Control-plane endpoints under `/control/*` provide:
 - pairing and lifecycle operations,
 - server log retrieval for diagnostics.
 
-- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, and settings, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, the source routes and `POST /api/refresh/start` for its Sources card, the refresh status and settings and `POST /api/playback/clear-stats` for Library refresh, the backup settings for Backups, and the duplicate scan and apply for Duplicates, and also owns no domain logic.
+- The WebUI's admin section, an overlay over the whole page opened from the header's admin button, calls the control routes for the server's status, lifecycle, updates, and settings, its logs through the Log Viewer, `GET /api/web-runtime/settings` for web access, the source routes and `POST /api/refresh/start` for its Sources card, the refresh status and settings and `POST /api/playback/clear-stats` for Library refresh, the library export and import routes for Library transfer, the backup settings, the backup list, and `POST /api/library/import`, which restores a backup, for Backups, and the duplicate scan and apply for Duplicates, and also owns no domain logic.
   - It opens behind `GET /control/access`, asking for the control token from another machine, and reads the server's status while it shows.
 - The server's built-in recovery page, `/recovery`, restarts and stops the server, shows the newest lines of `last.log`, and applies updates through the same control routes when the WebUI's files are missing or broken, and also owns no domain logic.
   - It loads none of the WebUI's files: the server builds the WebUI's stylesheet and the logo into it.

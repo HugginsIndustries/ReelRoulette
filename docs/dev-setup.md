@@ -108,7 +108,7 @@ For the pre-release pass, use `docs/checklists/testing-checklist.md` and `pwsh .
 - Localhost means a direct connection from the server machine. A request through a reverse proxy is not localhost, even when the proxy runs on the server machine, and neither is one with no remote address.
 - Control routes trust localhost and need the control token from any other address; see the control-plane auth rules in `docs/api.md`. The token is `controlRuntime.adminSharedToken` in `core-settings.json` under the data folder below, generated on first start when none is set.
 - Browser-client cookie behavior is controlled by `CoreServer` settings. The WebUI and the API share one origin, directly or through a proxy, so the server has no CORS policy.
-- Some settings changes require restart to fully apply (for example listen/auth/WebUI availability changes); use `/control/restart` or restart the process.
+- Some settings changes require restart to fully apply (for example port, remote connection, and authentication changes); use `/control/restart` or restart the process.
 - Requests keep Kestrel's default body limit of about 30 MB, except the library import's upload (`POST /api/library/import/upload`), which sets its own limit of 1 GiB.
 
 ## Reverse proxy and HTTPS
@@ -276,14 +276,14 @@ After local changes that affect server packaging, run:
 
 - With no argument, the script publishes and `vpk pack`s a server AppImage (matching the workflow shape), using the workflow's `vpk` version, which it installs once under `artifacts/velopack-smoke/tools/` without touching a global `vpk` (override with `VPK_VERSION`).
 - It always runs the AppImage headlessly with `--appimage-extract-and-run`, which extracts it to a temporary folder, so it needs no FUSE.
-- It checks `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`.
-- It isolates **`XDG_CONFIG_HOME`** and **`XDG_DATA_HOME`** so menu registration and settings do not touch your real `~/.config` or `~/.local/share` tree.
+- It checks `/health`, `/api/version`, `/control/status`, the WebUI's main page, `/control/access`, and `/recovery`, that a library import's upload over 30 MB isn't refused for its size, and the menu entry and icons.
+- It sets `REELROULETTE_DATA_DIR`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` to temporary folders, so menu registration and settings do not touch your real `~/.config` or `~/.local/share` tree.
 
 ## Release Versioning
 
 Repo-root **`.version`** holds the canonical release version as a single v-prefixed semver2 line (for example `v0.12.0-dev`). Use one command to align release-version surfaces:
 
-- `pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.1`
+- `pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.2`
 - Omit `-Version` to read `.version` and fan out without changing the file.
 - By default, the script also runs `npm run generate:contracts` in WebUI, runs solution build/test plus WebUI verify and `verify-web-deploy.ps1`, and updates release command examples in `README.md` and `docs/dev-setup.md`.
 - Use `-NoDocUpdates` to skip the README/dev-setup example updates.
@@ -301,8 +301,7 @@ GitHub / B2 release flow:
 
 - Run `set-release-version.ps1`, then `pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"` to move `[Unreleased]` into the release section and update the footer compare links. It changes nothing if `[Unreleased]` is empty, the version already exists, or a heading is not one of the standard six.
 - Commit and push.
-- Create/publish the GitHub release notes for the tag.
-- Push the **`v*`** tag matching `.version`. **`release.yml`** builds all matrix legs and publishes to B2 (stable also uploads to GitHub).
+- Create and publish the GitHub release for the **`v*`** tag matching `.version`, on that commit, with its release notes. Publishing it creates the tag, and **`release.yml`** then builds all matrix legs and publishes to B2 (stable also uploads to GitHub).
 
 Reset testing checklist state, including `Failed:`, `Skipped:`, and `Pending:` notes, for a fresh run. Release version is filled from `.version` without its `-dev.N` suffix:
 
@@ -314,7 +313,7 @@ Check `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance ru
 - `pwsh ./tools/scripts/check-milestones.ps1` checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing milestone title; and that active and planned entries follow the structure of the Entry Format in `MILESTONES.md`.
 - `-BaseRef <ref>` also checks that `MILESTONES-COMPLETED.md` only grew by entries moved in from Active or Planned since `<ref>`, newest on top. The skills pass the branch's merge base with main, `$(git merge-base main HEAD)`.
 - `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed entries that were planned after the tag. A base without `MILESTONES-COMPLETED.md` is refused.
-- `pwsh ./tools/scripts/tests/test-scripts.ps1` runs the milestones checker, changelog cut script, and checklist reset script against the fixtures in `tools/scripts/tests/fixtures/`, and checks when `webui-packages.ps1`, which `run-server.ps1` and `verify-web-deploy.ps1` share, decides the WebUI's packages need installing.
+- `pwsh ./tools/scripts/tests/test-scripts.ps1` runs the milestones checker, changelog cut script, and checklist reset script against the fixtures in `tools/scripts/tests/fixtures/`, checks when `webui-packages.ps1`, which `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1` share, decides the WebUI's packages need installing, and runs `copy-live-data.sh` on fixture data folders.
 
 ## Troubleshooting
 
