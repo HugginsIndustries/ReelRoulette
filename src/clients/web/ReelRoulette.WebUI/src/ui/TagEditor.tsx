@@ -16,7 +16,7 @@ import { TagCategory, tagsInUse } from "./TagCategory";
  * dialogs render after it rather than inside, so the editor's own styles don't reach them.
  */
 export function TagEditor() {
-  const { tagEditor } = useApp();
+  const { tagEditor, autoTag } = useApp();
   const view = tagEditor.view.value;
   // Every category shown but Uncategorized, which stays last, moves by its drag handle, the drop counted among them.
   const movable = (view?.categories ?? []).filter((category) => !category.uncategorized);
@@ -31,7 +31,7 @@ export function TagEditor() {
       <div id="tag-editor" class="tag-editor">
         <div class="tag-editor-header">
           <h2>Tag Editor</h2>
-          <button id="tag-editor-autotag-btn" class="icon-btn" type="button" title="Auto Tag" aria-label="Auto Tag" onClick={() => tagEditor.openAutoTag()}><Icon name="auto_awesome" /></button>
+          <button id="tag-editor-autotag-btn" class="icon-btn" type="button" title="Auto Tag" aria-label="Auto Tag" onClick={() => autoTag.open()}><Icon name="auto_awesome" /></button>
         </div>
         <p id="tag-editor-target" class="tags-target" title={view?.editingForTitle ?? undefined} hidden={!view?.editingFor}>
           {view?.editingFor ? <>Editing tags for <b>{view.editingFor}</b></> : null}

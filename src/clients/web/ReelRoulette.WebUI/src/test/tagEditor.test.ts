@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChoiceRequest, ConfirmRequest } from "../dialogs/dialogs";
 import { createDefaultFilterState } from "../filter/filterStateModel";
+import { createRetargetFilters } from "../filter/retargetFilters";
 import { createLibrarySelection } from "../library/librarySelection";
 import type { NotifyRequest } from "../notifications/notifications";
 import { statusLogLine } from "../logging/relayLogLines";
@@ -10,6 +11,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
+import { createAutoTag } from "../tags/autoTag";
 import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import type { TagEditorModel } from "../tags/tagEditorModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
@@ -61,7 +63,10 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-/** `scanFullLibrary` is what this device kept for Scan full library before the page loaded. */
+/**
+ * The tag editor, with Auto Tag and the filter retargeting connected to it as the page connects them. `scanFullLibrary`
+ * is what this device kept for Scan full library before the page loaded.
+ */
 function setup(options: { scanFullLibrary?: boolean } = {}) {
   const steps: string[] = [];
   const server = {
@@ -156,10 +161,15 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     fetch: fetchImpl
   });
 
+  /** Sends each event to every service that listens for it, as the connection does. */
   const listeners: Record<string, (payload: any) => void> = {};
   const connection = {
     on(event: string, listener: (payload: any) => void) {
-      listeners[event] = listener;
+      const before = listeners[event];
+      listeners[event] = (payload) => {
+        before?.(payload);
+        listener(payload);
+      };
     }
   };
 
@@ -203,13 +213,17 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     notices.push(message);
     noticeLogs.push(logText);
   };
+  const device = createDeviceStore(remembered);
+  const library = { session, selection } as never;
+  const autoTag = createAutoTag({ store, api, connection, device, save: (steps, onRefused) => editor.saveAutoTag(steps, onRefused) });
   const editor = createTagEditor({
     store,
     api,
     connection,
-    library: { session, selection } as never,
-    filter: { reviseTags: vi.fn() },
-    device: createDeviceStore(remembered),
+    library,
+    retargetFilters: createRetargetFilters({ store, library, filterDialog: { reviseTags: vi.fn() } }),
+    autoTag,
+    device,
     dialogs: { confirm, notice, choose },
     notifications,
     newId: () => "new-category"
@@ -234,7 +248,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   const modelRequests = () => server.posts.filter((post) => post.path === "/api/tag-editor/model").map((post) => post.body.itemIds);
   /** The requests saves sent, in order. */
   const saveRequests = () => server.posts.filter((post) => post.path !== "/api/tag-editor/model");
-  return { editor, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, choose, models, modelRequests, saveRequests };
+  return { editor, autoTag, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, choose, models, modelRequests, saveRequests };
 }
 
 /** Lets fetch replies finish. */
@@ -401,11 +415,11 @@ describe("opening and closing", () => {
 
   it("keeps its changes, the new tag fields, the Edit Tag dialog's, Auto Tag's, and the categories expanded while it hides", async () => {
     const context = setup();
-    const { editor, confirm } = context;
+    const { editor, autoTag, confirm } = context;
     await openOn(context);
     editor.toggleTag("Bob", "add");
     editor.moveCategory("people", 0);
-    editor.setViewAll(true);
+    autoTag.setViewAll(true);
     editor.typeNewTag("Sun");
     editor.chooseNewTagCategory("people");
     editor.editTag("Beach");
@@ -423,7 +437,7 @@ describe("opening and closing", () => {
       ["people", true],
       ["places", false]
     ]);
-    expect(context.view().autoTag).toMatchObject({ scanFull: false, viewAll: true, hasRun: false, status: "" });
+    expect(autoTag.view.value).toMatchObject({ scanFull: false, viewAll: true, hasRun: false, status: "" });
     expect(context.view()).toMatchObject({ newTagName: "Sun", newTagCategoryId: "people", editing: false });
     expect(context.view().edit).toMatchObject({ name: "Shore", categoryId: "places" });
   });
@@ -1541,10 +1555,10 @@ describe("saving", () => {
     expect(context.notices).toEqual([]);
   });
 
-  it("renames a saved tag in the applied filter, presets with tag lists, and the library's filter, then reloads once", async () => {
+  it("renames a saved tag in the applied filter, the presets, and the library's filter, then reloads once", async () => {
     const context = setup();
     const { editor, store, storedFilter, session } = context;
-    store.presets.value = [structuredClone(BEACH_PRESET), { id: "preset-bare", kind: "filter", name: "Bare", filterState: { selectedTags: ["Beach"] } }];
+    store.presets.value = [BEACH_PRESET];
     store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
     storedFilter.selectedTags.push("Beach");
     store.syncHeaderPresets();
@@ -1557,7 +1571,6 @@ describe("saving", () => {
     await settle();
     expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
     expect((store.presets.value[0]!.filterState as any).selectedTags).toEqual(["Shore"]);
-    expect((store.presets.value[1]!.filterState as any).selectedTags).toEqual(["Beach"]);
     expect(storedFilter.selectedTags).toEqual(["Shore"]);
     expect(store.activePresetId.value).toBe("preset-beach");
     expect(session.reloadLoaded).toHaveBeenCalledTimes(1);
@@ -1623,44 +1636,44 @@ describe("saving", () => {
 describe("Auto Tag", () => {
   it("drops the tab's unsaved changes and the kept scan on a profile switch, and a scan still running then shows nothing", async () => {
     const context = setup();
-    const { editor, server, store } = context;
+    const { editor, autoTag, server, store } = context;
     server.scan = SCAN;
     enterProfile(store, [MAIN_PROFILE, KIDS_PROFILE]);
     await openOn(context);
     editor.toggleTag("Bob", "add");
-    await editor.scan();
-    expect([context.view().savePending, context.view().autoTag.hasRun]).toEqual([true, true]);
+    await autoTag.scan();
+    expect([context.view().savePending, autoTag.view.value.hasRun]).toEqual([true, true]);
 
     store.enterProfile(KIDS_PROFILE.id, profileState());
     await settle();
     expect(context.view().savePending).toBe(false);
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
 
     const replies: Array<() => void> = [];
     server.held.set("/api/autotag/scan", replies);
-    const scanning = editor.scan();
+    const scanning = autoTag.scan();
     await settle();
     store.enterProfile(MAIN_PROFILE.id, profileState());
     replies.forEach((reply) => reply());
     await scanning;
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [], scanning: false });
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [], scanning: false });
     // Each scan keeps to the profile active as it went.
     expect(server.posts.filter((post) => post.path === "/api/autotag/scan").map((post) => post.body.profileId)).toEqual([MAIN_PROFILE.id, KIDS_PROFILE.id]);
   });
 
   it("drops the kept scan when the active profile's sources change, keeping the tab's unsaved changes", async () => {
     const context = setup();
-    const { editor, server, store } = context;
+    const { editor, autoTag, server, store } = context;
     server.scan = SCAN;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
     store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
     editor.toggleTag("Bob", "add");
-    await editor.scan();
-    expect(context.view().autoTag.hasRun).toBe(true);
+    await autoTag.scan();
+    expect(autoTag.view.value.hasRun).toBe(true);
 
     store.takeProfiles([MAIN_PROFILE, { ...KIDS_PROFILE, sourceIds: ["videos", "photos"] }]);
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
     expect(context.view().savePending).toBe(true);
   });
 
@@ -1677,7 +1690,7 @@ describe("Auto Tag", () => {
 
   it("loads, saves, scans, and applies Auto Tag's rows nothing while the server runs without a library, with no notice", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { editor, autoTag, server } = context;
     server.scan = SCAN;
     context.store.libraryState.value = "unreadable";
     await openOn(context);
@@ -1691,18 +1704,18 @@ describe("Auto Tag", () => {
     context.store.libraryState.value = "ready";
     editor.discardChanges();
     await settle();
-    await editor.scan();
-    editor.checkRow(0, true);
+    await autoTag.scan();
+    autoTag.checkRow(0, true);
     editor.addCategory();
     editor.typeNewCategoryName("Food");
     await editor.saveNewCategory();
     expect(context.view().savePending).toBe(true);
-    expect(context.view().autoTagApplyPending).toBe(true);
+    expect(autoTag.view.value.applyPending).toBe(true);
     const posted = server.posts.length;
     context.store.libraryState.value = "unreadable";
     editor.save();
-    editor.applyAutoTag();
-    await editor.scan();
+    autoTag.apply();
+    await autoTag.scan();
     await settle();
 
     expect(server.posts).toHaveLength(posted);
@@ -1712,27 +1725,27 @@ describe("Auto Tag", () => {
 
   it("scans with Scan full library, keeps the box on this device, and applies the selected files with its own Apply, not Save", async () => {
     const context = setup();
-    const { editor, server, remembered, notified } = context;
+    const { editor, autoTag, server, remembered, notified } = context;
     context.server.scan = SCAN;
     await openOn(context);
-    editor.openAutoTag();
-    expect(editor.autoTagOpen.value).toBe(true);
-    editor.setScanFullLibrary(true);
+    autoTag.open();
+    expect(autoTag.isOpen.value).toBe(true);
+    autoTag.setScanFullLibrary(true);
     expect(remembered.values.get("rr_device.tags.scanFullLibrary")).toBe("true");
-    await editor.scan();
+    await autoTag.scan();
     expect(server.posts.at(-1)).toEqual({ path: "/api/autotag/scan", body: { scanFullLibrary: true } });
-    expect(context.view().autoTag.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/1 selected changes.");
-    expect(context.view().autoTagApplyPending).toBe(false);
+    expect(autoTag.view.value.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/1 selected changes.");
+    expect(autoTag.view.value.applyPending).toBe(false);
 
-    editor.checkRow(0, true);
-    expect(context.view().autoTagApplyPending).toBe(true);
+    autoTag.checkRow(0, true);
+    expect(autoTag.view.value.applyPending).toBe(true);
     expect(context.view().savePending).toBe(false);
-    editor.applyAutoTag();
+    autoTag.apply();
     // The file shows as having its tag at once, and Auto Tag stays open.
-    expect(context.view().autoTag.rows[0]!.files[0]).toMatchObject({ needsChange: false, selected: false });
-    expect(context.view().autoTag.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
-    expect(context.view().autoTagApplyPending).toBe(false);
-    expect(editor.autoTagOpen.value).toBe(true);
+    expect(autoTag.view.value.rows[0]!.files[0]).toMatchObject({ needsChange: false, selected: false });
+    expect(autoTag.view.value.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
+    expect(autoTag.view.value.applyPending).toBe(false);
+    expect(autoTag.isOpen.value).toBe(true);
     await settle();
     expect(server.posts.slice(-2)).toEqual([
       { path: "/api/autotag/apply", body: { assignments: [{ tagName: "Sunset", itemPaths: ["C:\\sunset.mp4"] }] } },
@@ -1744,97 +1757,98 @@ describe("Auto Tag", () => {
 
   it("starts with Scan full library as this device last kept it, and scans with it", async () => {
     const context = setup({ scanFullLibrary: true });
+    const { autoTag } = context;
     context.server.scan = SCAN;
     await openOn(context);
-    expect(context.view().autoTag.scanFull).toBe(true);
-    await context.editor.scan();
+    expect(autoTag.view.value.scanFull).toBe(true);
+    await autoTag.scan();
     expect(context.server.posts.at(-1)).toEqual({ path: "/api/autotag/scan", body: { scanFullLibrary: true } });
   });
 
   it("puts the rows back when the server refuses Apply, unless a new scan replaced them", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { autoTag, server } = context;
     server.scan = SCAN;
     server.failures.set("/api/autotag/apply", 500);
     await openOn(context);
-    await editor.scan();
-    editor.checkRow(0, true);
-    editor.applyAutoTag();
-    expect(context.view().autoTag.rows[0]!.files[0]!.needsChange).toBe(false);
+    await autoTag.scan();
+    autoTag.checkRow(0, true);
+    autoTag.apply();
+    expect(autoTag.view.value.rows[0]!.files[0]!.needsChange).toBe(false);
     await settle();
     expect(context.notices).toEqual(["Auto-tag apply failed."]);
     expect(context.notified).toEqual([]);
-    expect(context.view().autoTag.rows[0]!.files[0]).toMatchObject({ needsChange: true, selected: true });
-    expect(context.view().autoTagApplyPending).toBe(true);
+    expect(autoTag.view.value.rows[0]!.files[0]).toMatchObject({ needsChange: true, selected: true });
+    expect(autoTag.view.value.applyPending).toBe(true);
 
     // A refusal that lands after a new scan leaves its rows alone, even a row in the same place listing the same file
     // as already tagged, which the refusal would otherwise mark as needing its tag, selected.
     const replies: Array<() => void> = [];
     server.held.set("/api/autotag/apply", replies);
-    editor.applyAutoTag();
+    autoTag.apply();
     server.scan = {
       rows: [{ ...SCAN.rows[0]!, tagName: "Sun", wouldChangeCount: 0, files: [{ ...SCAN.rows[0]!.files[0]!, needsChange: false }] }]
     };
-    await editor.scan();
+    await autoTag.scan();
     replies.forEach((reply) => reply());
     await settle();
     expect(context.notices).toEqual(["Auto-tag apply failed.", "Auto-tag apply failed."]);
-    expect(context.view().autoTag.rows[0]).toMatchObject({ tagName: "Sun", wouldChangeCount: 0 });
-    expect(context.view().autoTag.rows[0]!.files[0]).toMatchObject({ needsChange: false, selected: false });
-    expect(context.view().autoTagApplyPending).toBe(false);
+    expect(autoTag.view.value.rows[0]).toMatchObject({ tagName: "Sun", wouldChangeCount: 0 });
+    expect(autoTag.view.value.rows[0]!.files[0]).toMatchObject({ needsChange: false, selected: false });
+    expect(autoTag.view.value.applyPending).toBe(false);
   });
 
   it("puts the rows back when the server refuses Apply after a row changed meanwhile, keeping that change", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { autoTag, server } = context;
     server.scan = SCAN;
     server.failures.set("/api/autotag/apply", 500);
     await openOn(context);
-    await editor.scan();
-    editor.checkRow(0, true);
-    editor.applyAutoTag();
-    editor.toggleRowExpanded(0);
+    await autoTag.scan();
+    autoTag.checkRow(0, true);
+    autoTag.apply();
+    autoTag.toggleRowExpanded(0);
     await settle();
-    expect(context.view().autoTag.rows[0]).toMatchObject({ expanded: true, wouldChangeCount: 1 });
-    expect(context.view().autoTag.rows[0]!.files[0]).toMatchObject({ needsChange: true, selected: true });
-    expect(context.view().autoTagApplyPending).toBe(true);
+    expect(autoTag.view.value.rows[0]).toMatchObject({ expanded: true, wouldChangeCount: 1 });
+    expect(autoTag.view.value.rows[0]!.files[0]).toMatchObject({ needsChange: true, selected: true });
+    expect(autoTag.view.value.applyPending).toBe(true);
   });
 
   it("clears a kept scan once a tag is renamed or deleted, by a save here or by another client", async () => {
     const context = setup();
-    const { editor, server, listeners } = context;
+    const { editor, autoTag, server, listeners } = context;
     server.scan = SCAN;
     await openOn(context);
-    editor.openAutoTag();
-    await editor.scan();
-    editor.closeAutoTag();
+    autoTag.open();
+    await autoTag.scan();
+    autoTag.close();
 
     // A save of item tags alone keeps it.
     editor.toggleTag("Bob", "add");
     editor.save();
     await settle();
-    expect(context.view().autoTag.hasRun).toBe(true);
+    expect(autoTag.view.value.hasRun).toBe(true);
 
     editor.editTag("Beach");
     editor.typeEditName("Shore");
     editor.saveEdit();
     editor.save();
     await settle();
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [], status: "" });
-    expect(context.view().results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [], status: "" });
+    expect(autoTag.view.value.results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
 
-    await editor.scan();
-    expect(context.view().autoTag.hasRun).toBe(true);
+    await autoTag.scan();
+    expect(autoTag.view.value.hasRun).toBe(true);
     listeners.itemTagsChanged!({ resolvedItemIds: ["s1"], addedTags: [], removedTags: ["Sunset"], catalogReplacedTag: "Sunset" });
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
   });
 
   it("keeps a kept scan when a save only moves a tag to another category", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { editor, autoTag, server } = context;
     server.scan = SCAN;
     await openOn(context);
-    await editor.scan();
+    await autoTag.scan();
 
     editor.editTag("Beach");
     editor.chooseEditCategory("people");
@@ -1842,51 +1856,51 @@ describe("Auto Tag", () => {
     editor.save();
     await settle();
     expect(server.posts.some((post) => post.path === "/api/tag-editor/rename-tag")).toBe(true);
-    expect(context.view().autoTag).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagName: "Sunset" })] });
+    expect(autoTag.view.value).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagName: "Sunset" })] });
   });
 
   it("clears a kept scan when another client's catalog change drops one of its tags, by name ignoring case", async () => {
     const context = setup();
-    const { editor, server, listeners } = context;
+    const { autoTag, server, listeners } = context;
     server.scan = SCAN;
     await openOn(context);
-    await editor.scan();
+    await autoTag.scan();
     const tags = (...names: string[]) => names.map((name) => ({ name, categoryId: "" }));
 
     // A change that keeps its tags, such as a rename of another tag or one that only changes the case, keeps it.
     listeners.tagCatalogChanged!({ reason: "renameTag", categories: [], tags: tags("Beach", "Bob", "sunset") });
-    expect(context.view().autoTag.hasRun).toBe(true);
+    expect(autoTag.view.value.hasRun).toBe(true);
     // A reply it can't read keeps it too.
     listeners.tagCatalogChanged!({ reason: "renameTag" });
-    expect(context.view().autoTag.hasRun).toBe(true);
+    expect(autoTag.view.value.hasRun).toBe(true);
 
     listeners.tagCatalogChanged!({ reason: "deleteTag", categories: [], tags: tags("Beach", "Bob") });
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [] });
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
   });
 
   it("X closes and keeps the scan, Cancel clears it and closes, and neither does anything while a scan runs", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { autoTag, server } = context;
     server.scan = SCAN;
     await openOn(context);
-    editor.openAutoTag();
-    await editor.scan();
-    editor.closeAutoTag();
-    expect(editor.autoTagOpen.value).toBe(false);
-    editor.openAutoTag();
-    expect(context.view().autoTag).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagName: "Sunset" })] });
+    autoTag.open();
+    await autoTag.scan();
+    autoTag.close();
+    expect(autoTag.isOpen.value).toBe(false);
+    autoTag.open();
+    expect(autoTag.view.value).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagName: "Sunset" })] });
 
-    const scan = editor.scan();
-    editor.closeAutoTag();
-    editor.cancelAutoTag();
-    expect(editor.autoTagOpen.value).toBe(true);
-    expect(context.view().autoTag.scanning).toBe(true);
+    const scan = autoTag.scan();
+    autoTag.close();
+    autoTag.cancel();
+    expect(autoTag.isOpen.value).toBe(true);
+    expect(autoTag.view.value.scanning).toBe(true);
     await scan;
 
-    editor.cancelAutoTag();
-    expect(editor.autoTagOpen.value).toBe(false);
-    expect(context.view().autoTag).toMatchObject({ hasRun: false, rows: [], status: "" });
-    expect(context.view().results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
+    autoTag.cancel();
+    expect(autoTag.isOpen.value).toBe(false);
+    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [], status: "" });
+    expect(autoTag.view.value.results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
   });
 
   it.each([
@@ -1905,64 +1919,65 @@ describe("Auto Tag", () => {
     ]
   ])("shows a failed scan's failure in place, relaying its log line, with nothing to apply, when %s", async (_name, status, reason, type, error, logText) => {
     const context = setup();
-    const { editor, server } = context;
+    const { autoTag, server } = context;
     server.scan = SCAN;
     await openOn(context);
-    editor.openAutoTag();
-    await editor.scan();
-    editor.checkRow(0, true);
-    expect(context.view().autoTagApplyPending).toBe(true);
+    autoTag.open();
+    await autoTag.scan();
+    autoTag.checkRow(0, true);
+    expect(autoTag.view.value.applyPending).toBe(true);
 
     server.scanStatus = status;
     server.failureReason = reason;
     server.replyType = type;
-    await editor.scan();
-    expect(context.view().autoTag).toMatchObject({ scanning: false, hasRun: false, rows: [], status: error });
+    await autoTag.scan();
+    expect(autoTag.view.value).toMatchObject({ scanning: false, hasRun: false, rows: [], status: error });
     expect(context.statuses.filter((line) => line.startsWith("status=Scan failed"))).toEqual(
       logText === null ? [] : [statusLogLine(logText, context.store.current.peek(), 0)]
     );
-    expect(context.view().results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
-    expect(context.view().autoTagApplyPending).toBe(false);
+    expect(autoTag.view.value.results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
+    expect(autoTag.view.value.applyPending).toBe(false);
     expect(context.store.pairingRequired.value).toBe(status === 401);
     expect(context.notices).toEqual([]);
     expect(context.notified).toEqual([]);
 
     // A selection change keeps the error, and Cancel clears it.
-    editor.setViewAll(true);
-    editor.selectAll();
-    expect(context.view().autoTag.status).toBe(error);
-    editor.cancelAutoTag();
-    expect(context.view().autoTag.status).toBe("");
+    autoTag.setViewAll(true);
+    autoTag.selectAll();
+    expect(autoTag.view.value.status).toBe(error);
+    autoTag.cancel();
+    expect(autoTag.view.value.status).toBe("");
   });
 
   it("clears a failed scan's error with the next scan", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { autoTag, server } = context;
     server.scanStatus = 500;
     await openOn(context);
-    await editor.scan();
-    expect(context.view().autoTag.status).toBe("Scan failed.");
+    await autoTag.scan();
+    expect(autoTag.view.value.status).toBe("Scan failed.");
 
     server.scanStatus = 200;
     server.scan = SCAN;
-    const scan = editor.scan();
-    expect(context.view().autoTag.status).toBe("Scanning…");
+    const scan = autoTag.scan();
+    expect(autoTag.view.value.status).toBe("Scanning…");
     await scan;
-    expect(context.view().autoTag.status).toMatch(/^Scan complete: 1 matching tags/);
-    expect(context.view().autoTag.hasRun).toBe(true);
+    expect(autoTag.view.value.status).toMatch(/^Scan complete: 1 matching tags/);
+    expect(autoTag.view.value.hasRun).toBe(true);
   });
 
   it("shows the scan's summary in place of Scanning… when every match already has its tag", async () => {
     const context = setup();
+    const { autoTag } = context;
     context.server.scan = { rows: [{ ...SCAN.rows[0], wouldChangeCount: 0, files: [{ ...SCAN.rows[0]!.files[0], needsChange: false }] }] };
     await openOn(context);
-    await context.editor.scan();
-    expect(context.view().autoTag.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
-    expect(context.view().results).toEqual({ kind: "hint", text: "No rows to show." });
+    await autoTag.scan();
+    expect(autoTag.view.value.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
+    expect(autoTag.view.value.results).toEqual({ kind: "hint", text: "No rows to show." });
 
     // A selection change while no row shows keeps the summary.
-    context.editor.selectAll();
-    expect(context.view().autoTag.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
+    autoTag.selectAll();
+    expect(autoTag.view.value.status).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
   });
 });
 

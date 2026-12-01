@@ -528,7 +528,7 @@ describe("profiles", () => {
       return at >= 0;
     };
 
-    store.reviseFilterTags((selected, excluded) => rename(selected) || rename(excluded));
+    store.reviseDefaultFilters((selected, excluded) => rename(selected) || rename(excluded));
     expect(store.profiles.value!.map((profile) => profile.defaultFilter?.excludedTags ?? null)).toEqual([null, ["Shore"], null]);
   });
 

@@ -158,11 +158,6 @@ export interface LibraryQuerySession {
   resync(): Promise<void>;
 }
 
-/** Auto Tag's scan, of the whole library or the enabled sources, within the active profile's sources. */
-export function createAutoTagScanRequest(scanFullLibrary: boolean, profileId: string | null): components["schemas"]["AutoTagScanRequest"] {
-  return profileId === null ? { scanFullLibrary } : { scanFullLibrary, profileId };
-}
-
 export function isEmptyLibraryResult(totalCount: number, searchBaselineCount: number, searchQuery: string): boolean {
   return totalCount === 0 && searchBaselineCount === 0 && !String(searchQuery || "").trim();
 }

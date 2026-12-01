@@ -1,5 +1,5 @@
 import { compareTagNames } from "../library/tagNameOrder";
-import { planTagEditorSave, type AutoTagSaveAssignment, type TagSaveStep } from "../library/tagSave";
+import { planTagEditorSave, type TagSaveStep } from "../library/tagSave";
 import type { Profile } from "../profiles/profileModel";
 import {
   categoryFold,
@@ -812,22 +812,6 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
     addTags,
     removeTags,
     autoTagAssignments: []
-  });
-}
-
-/** The request that applies Auto Tag's selected files, or none while there are none. */
-export function planAutoTagApply(assignments: readonly AutoTagSaveAssignment[]): TagSaveStep[] {
-  return planTagEditorSave({
-    baselineCategories: [],
-    displayCategories: [],
-    deleteCategoryIds: [],
-    upsertTags: [],
-    renameTags: [],
-    deleteTags: [],
-    itemIds: [],
-    addTags: [],
-    removeTags: [],
-    autoTagAssignments: assignments
   });
 }
 

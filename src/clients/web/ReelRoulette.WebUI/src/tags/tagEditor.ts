@@ -1,11 +1,10 @@
-import { batch, signal, type ReadonlySignal } from "@preact/signals";
-import { noticeRequestFailure, refusalError, requestFailure, UnauthorizedError } from "../api/serverRequest";
+import { signal, type ReadonlySignal } from "@preact/signals";
+import { noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
-import type { FilterDialog } from "../filter/filterDialog";
-import { cloneFilterState } from "../filter/filterStateModel";
+import type { RetargetFilters } from "../filter/retargetFilters";
 import type { BulkTarget } from "../library/bulkActions";
 import type { Library } from "../library/library";
-import { createAutoTagScanRequest, libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
+import { libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import { askWhichProfiles } from "../profiles/profiles";
@@ -13,7 +12,6 @@ import { sameShowIn, tagFold, type ShowInChoice } from "../profiles/profileVisib
 import {
   createTagSaveSession,
   handleIncomingItemTags,
-  retargetTagFilter,
   runTagEditorSave,
   type TagSaveHandle,
   type TagSaveStep,
@@ -22,29 +20,12 @@ import {
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
-import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
-import {
-  AUTO_TAG_SCANNING,
-  autoTagApplyPending,
-  autoTagAssignments,
-  autoTagResults,
-  autoTagRowsAfterApply,
-  autoTagRowsAfterRefusal,
-  autoTagRowsFromScan,
-  autoTagRowsLeftCatalog,
-  autoTagStatusAfterChange,
-  autoTagSummary,
-  collapseEmptyAutoTagRows,
-  selectAllAutoTagFiles,
-  selectFile,
-  selectRowFiles,
-  type AutoTagResults,
-  type AutoTagRow
-} from "./autoTagModel";
+import type { AutoTag } from "./autoTag";
 import type { TagCatalog } from "./tagCatalog";
 import {
   addCategoryToOrder,
@@ -60,7 +41,6 @@ import {
   moveCategoryInOrder,
   moveHeld,
   newTagNameProblem,
-  planAutoTagApply,
   planTagEdits,
   retargetHeldTag,
   savedTagModel,
@@ -83,7 +63,6 @@ import {
 import { UNCATEGORIZED_CATEGORY_ID } from "./uncategorized";
 
 const EXPANDED_CATEGORIES_KEY = "tags.expandedCategories";
-const SCAN_FULL_LIBRARY_KEY = "tags.scanFullLibrary";
 const SAVE_SUCCEEDED = "Tag editor changes applied";
 
 /**
@@ -104,16 +83,6 @@ export interface CategoryEditDraft {
 
 /** Show in choices held for Save, or sent by a save that hasn't landed yet. */
 type HeldShowIn = Pick<PendingTagEdits, "tagShowIn" | "categoryShowIn">;
-
-interface AutoTagState {
-  scanFull: boolean;
-  viewAll: boolean;
-  rows: AutoTagRow[];
-  hasRun: boolean;
-  scanning: boolean;
-  /** The status above the results, updated where the results change. */
-  status: string;
-}
 
 interface TagEditorState {
   /** The last tag model loaded, kept while a new one loads and while the editor is closed. */
@@ -145,7 +114,6 @@ interface TagEditorState {
   categoryEdit: CategoryEditDraft | null;
   /** The New Category dialog's name, or null while it is closed. */
   newCategory: { name: string } | null;
-  autoTag: AutoTagState;
 }
 
 /** What the editor shows. Each change replaces it. */
@@ -160,9 +128,6 @@ export interface TagEditorView extends TagEditorState {
   noModel: boolean;
   /** Save is enabled and marked while there is something to save. */
   savePending: boolean;
-  results: AutoTagResults;
-  /** Auto Tag's Apply is enabled while a file is selected and no scan runs. */
-  autoTagApplyPending: boolean;
   /**
    * The bold part of the line "Editing tags for …": how many items, for the selected items, or the file name of the
    * item being edited while it isn't the one playing; null hides the line.
@@ -190,15 +155,13 @@ export interface TagEditorView extends TagEditorState {
 
 /**
  * The Tags tab's tag editor: the tags of the items it edits and the tag catalog, with Save, which sends their changes
- * in the background; and Auto Tag, which opens over the whole page from the tab to find files whose names hold a tag's
- * name, with its own Apply. The panel shows and hides the tab, and the editor keeps its changes while it is hidden. It
- * follows the playing item unless it holds changes to its items' tags or Edit tags… chose a tile or the selection.
+ * in the background, as it does Auto Tag's Apply. The panel shows and hides the tab, and the editor keeps its changes
+ * while it is hidden. It follows the playing item unless it holds changes to its items' tags or Edit tags… chose a tile
+ * or the selection.
  */
 export interface TagEditor {
   /** Whether the Tags tab shows. */
   readonly isOpen: ReadonlySignal<boolean>;
-  /** Whether Auto Tag shows, over the whole page. */
-  readonly autoTagOpen: ReadonlySignal<boolean>;
   /** Null before the editor first opens. */
   readonly view: ReadonlySignal<TagEditorView | null>;
   /** Moves to the footer's new tag name, which New tag in this category does. */
@@ -234,6 +197,11 @@ export interface TagEditor {
    * loads the tags again. Not while the server runs without a library.
    */
   save(): void;
+  /**
+   * Sends Auto Tag's Apply in the background as a save of its own, and calls `onRefused` if the server refuses it. Once
+   * it lands, the editor follows the playing item and loads the tags again, as after Save.
+   */
+  saveAutoTag(steps: TagSaveStep[], onRefused: () => void): void;
 
   toggleCategory(categoryId: string): void;
   /**
@@ -298,27 +266,6 @@ export interface TagEditor {
   startTagEdits(tagNames: readonly string[]): TagEditDraft[];
   /** Holds the edits until Save, as Edit Tag's Save holds its own. */
   holdTagEdits(edits: readonly TagEditDraft[]): void;
-
-  /** Opens Auto Tag over the whole page, with its last scan. */
-  openAutoTag(): void;
-  /** The X: closes Auto Tag and keeps its last scan. Not while a scan runs. */
-  closeAutoTag(): void;
-  /** Cancel: clears the scan and closes Auto Tag. Not while a scan runs. */
-  cancelAutoTag(): void;
-  /**
-   * Sends the selected files in the background, and shows them as having their tag, until another scan. A refused
-   * apply puts the rows back. Not while a scan runs, nor while the server runs without a library.
-   */
-  applyAutoTag(): void;
-  setScanFullLibrary(checked: boolean): void;
-  setViewAll(checked: boolean): void;
-  /** Selects every file without its tag; a file that has it can't be selected. */
-  selectAll(): void;
-  deselectAll(): void;
-  scan(): Promise<void>;
-  toggleRowExpanded(rowId: number): void;
-  checkRow(rowId: number, checked: boolean): void;
-  checkFile(rowId: number, itemId: string, checked: boolean): void;
 }
 
 export interface TagEditorOptions {
@@ -327,9 +274,11 @@ export interface TagEditorOptions {
   connection: Pick<ServerConnection, "on">;
   /** The library's tiles, which a save changes, and its selection, which Edit tags… can point the tab at. */
   library: Pick<Library, "session" | "selection">;
-  /** The Filter tab, whose unsaved changes take a tag renamed or deleted. */
-  filter: Pick<FilterDialog, "reviseTags">;
-  /** This device's memory, for the categories expanded and Scan full library. */
+  /** Rewrites a tag renamed or deleted in the filters the page holds. */
+  retargetFilters: RetargetFilters;
+  /** Auto Tag, whose kept scan a tag renamed or deleted clears. */
+  autoTag: Pick<AutoTag, "clearKeptScan">;
+  /** This device's memory, for the categories expanded. */
   device: DeviceStore;
   /** The in-app dialogs, for the confirmations, the creation question, and the notices of what failed. */
   dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
@@ -345,16 +294,11 @@ function isIdList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((id) => typeof id === "string");
 }
 
-function emptyAutoTag(scanFull: boolean, viewAll: boolean): AutoTagState {
-  return { scanFull, viewAll, rows: [], hasRun: false, scanning: false, status: "" };
-}
-
 export function createTagEditor(options: TagEditorOptions): TagEditor {
   const { store, api, connection, library, dialogs, notifications } = options;
   const newId = options.newId ?? (() => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}`));
 
   const isOpen = signal(false);
-  const autoTagOpen = signal(false);
   const view = signal<TagEditorView | null>(null);
   const reveal = createFieldReveal<"newTag">();
   let state: TagEditorState = {
@@ -373,8 +317,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     edit: null,
     editing: false,
     categoryEdit: null,
-    newCategory: null,
-    autoTag: emptyAutoTag(options.device.read(SCAN_FULL_LIBRARY_KEY, false, isBoolean), false)
+    newCategory: null
   };
 
   const saves = createTagSaveSession();
@@ -382,8 +325,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   let savesInFlight = 0;
   /** Counts tag model loads, and saves, so only the latest load's reply is taken. */
   let loads = 0;
-  /** Counts Auto Tag scans and their clearing, so a refused Apply only puts back rows a new scan hasn't replaced. */
-  let scans = 0;
   /** What Edit Tag's Save runs, as its opener gave it. */
   let onEditSaved: (() => void) | undefined;
 
@@ -452,8 +393,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       editCategoryOptions: editOptions,
       noModel: !next.model && hasChanges(next),
       savePending: hasChanges(next),
-      results: autoTagResults(next.autoTag.rows, next.autoTag.viewAll, next.autoTag.hasRun),
-      autoTagApplyPending: !next.autoTag.scanning && autoTagApplyPending(next.autoTag.rows, next.autoTag.hasRun),
       editingFor,
       editingForTitle: editsSeveral ? null : editingFor,
       editsSeveral,
@@ -471,12 +410,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
   function update(change: Partial<TagEditorState>): void {
     settle({ ...state, ...change });
-  }
-
-  /** Replaces the Auto Tag rows, and the status as the results now read. */
-  function updateRows(rows: AutoTagRow[], change: Partial<AutoTagState> = {}): void {
-    const autoTag = { ...state.autoTag, ...change, rows };
-    update({ autoTag: { ...autoTag, status: autoTagStatusAfterChange(rows, autoTag.viewAll, autoTag.hasRun, autoTag.status) } });
   }
 
   function cleared(): Pick<TagEditorState, "itemTagChanges" | "pending" | "orderChanged"> {
@@ -597,12 +530,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return true;
   }
 
-  /** Clears Auto Tag's scan, so an Apply sent from it no longer puts its rows back. */
-  function clearScan(): void {
-    scans += 1;
-    update({ autoTag: emptyAutoTag(state.autoTag.scanFull, state.autoTag.viewAll) });
-  }
-
   /**
    * A save or Auto Tag apply landed: the editor follows the playing item, unless it edits a selection that lasts or the
    * target changed since `sent` went, and while it shows, loads the tags again.
@@ -620,7 +547,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
   }
 
-  // Tiles and filters the save changes.
+  // Tiles the save changes.
 
   function loadedTagItems(): TaggedItem[] {
     return library.session.snapshot().items.map((item) => ({ id: item.id, tags: item.tags.slice() }));
@@ -640,40 +567,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Renames or removes a renamed or deleted tag in the presets, in place, then in the applied filter, which is replaced,
-   * so the Filters line follows, and in the library's filter and the Filter tab's unsaved changes, as the server renames
-   * or removes it in what each profile keeps. The preset dropdown is rebuilt.
-   */
-  function retargetFilters(step: TagSaveStep): void {
-    let presetsChanged = false;
-    for (const preset of store.filterPresets.peek()) {
-      const filter = preset?.filterState as { selectedTags?: unknown; excludedTags?: unknown } | undefined;
-      if (!filter || !Array.isArray(filter.selectedTags) || !Array.isArray(filter.excludedTags)) {
-        continue;
-      }
-      presetsChanged = retargetTagFilter(filter.selectedTags, filter.excludedTags, step) || presetsChanged;
-    }
-    const applied = cloneFilterState(store.appliedFilter.peek());
-    const filterChanged = retargetTagFilter(applied.selectedTags, applied.excludedTags, step);
-    // Each profile's default filter takes the tag with the applied filter, so Default stays Default.
-    batch(() => {
-      store.reviseFilterTags((selected, excluded) => retargetTagFilter(selected, excluded, step));
-      if (filterChanged) {
-        store.appliedFilter.value = applied;
-      }
-    });
-    library.session.reviseStoredFilter((selected, excluded) => {
-      retargetTagFilter(selected, excluded, step);
-    });
-    options.filter.reviseTags((selected, excluded) => {
-      retargetTagFilter(selected, excluded, step);
-    });
-    if (filterChanged || presetsChanged) {
-      store.syncHeaderPresets();
-    }
-  }
-
-  /**
    * A tag renamed or deleted, by this page's save or another client: the filters take the change, and a kept Auto Tag
    * scan, which may name the old tag, is cleared, so its Apply can't create the tag again. The editor's held changes
    * take it too, so Save doesn't send the old name back, and while the tab shows the tags load again. Other steps
@@ -688,10 +581,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     if (step.kind === "rename-tag" && step.oldName.trim() === step.newName.trim()) {
       return;
     }
-    retargetFilters(step);
-    if (state.autoTag.hasRun && !state.autoTag.scanning) {
-      clearScan();
-    }
+    options.retargetFilters(step);
+    options.autoTag.clearKeptScan();
     const held = retargetHeldTag(state.itemTagChanges, state.pending, step);
     if (held.itemTagChanges !== state.itemTagChanges || held.pending !== state.pending) {
       update(held);
@@ -773,6 +664,24 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
     savedMessage();
     return true;
+  }
+
+  /**
+   * Updates the loaded tiles and sends the steps in the background. If the server refuses them, `onRefused` runs before
+   * the editor takes the save as landed.
+   */
+  function startSave(steps: TagSaveStep[], onRefused: () => void): void {
+    const loaded = loadedTagItems();
+    const handle = saves.begin(loaded, steps, false, tagFilterCanChangeMembership());
+    writeLoadedTagItems(loaded);
+    const sent = state.target;
+    savesInFlight += 1;
+    void saveInBackground(handle, steps, sent.kind === "selection").then((saved) => {
+      if (!saved) {
+        onRefused();
+      }
+      saveLanded(sent);
+    });
   }
 
   /** An item-tags event: this page's own save, or another client's change, possibly a catalog rename or delete. */
@@ -864,19 +773,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   // A catalog change, this page's own save's or another device's, can leave the tab's tags out of date. While it shows
-  // without changes it loads again; with changes it keeps them, and a hidden tab loads when it next shows. A rename or
-  // delete of a tag no file has comes only as a catalog change, without the old name, so a kept scan that names a tag
-  // no longer in the catalog is cleared, and its Apply can't create the tag again.
-  connection.on("tagCatalogChanged", (payload) => {
-    requestEventLoad();
-    const tags: unknown = payload?.tags ?? payload?.Tags;
-    if (!Array.isArray(tags) || !state.autoTag.hasRun || state.autoTag.scanning) {
-      return;
-    }
-    if (autoTagRowsLeftCatalog(state.autoTag.rows, tags.map((tag) => tag?.name ?? tag?.Name))) {
-      clearScan();
-    }
-  });
+  // without changes it loads again; with changes it keeps them, and a hidden tab loads when it next shows.
+  connection.on("tagCatalogChanged", requestEventLoad);
 
   // Events missed can leave the tab's tags out of date, so it loads again as for a catalog change. The resync may have
   // replaced item-tags events this page's saves wait for, such as one past 1,000 items, so they stop waiting.
@@ -1004,7 +902,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
   const editor: TagEditor = {
     isOpen,
-    autoTagOpen,
     view,
     reveal,
 
@@ -1084,26 +981,22 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         void dialogs.notice("No tag changes to save.");
         return;
       }
-      const loaded = loadedTagItems();
-      const handle = saves.begin(loaded, steps, false, tagFilterCanChangeMembership());
-      writeLoadedTagItems(loaded);
       // The editor shows the changes as saved until the tags load again once the save lands. A load sent before now
       // answers with the tags as they were, so its reply is dropped.
       const before = state.model;
       const model = savedTagModel(state.model, state.pending, state.order, state.itemTagChanges);
-      const sent = state.target;
       loads += 1;
       // Rows a held Show in hides stay hidden until the save lands, when the profile list has the choice.
       update({ model, order: initialCategoryOrder(model), sentShowIn: rowShowIn(state), ...cleared() });
-      savesInFlight += 1;
-      void saveInBackground(handle, steps, sent.kind === "selection").then((saved) => {
+      startSave(steps, () => {
         // A refused save shows the tags as they were, unless they have loaded since, in case they can't load again.
-        if (!saved && state.model === model) {
+        if (state.model === model) {
           update({ model: before, order: before ? initialCategoryOrder(before) : [] });
         }
-        saveLanded(sent);
       });
     },
+
+    saveAutoTag: startSave,
 
     toggleCategory(categoryId) {
       update({ expanded: withExpanded([categoryId], !state.expanded.has(categoryId)) });
@@ -1320,133 +1213,11 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     },
 
     startTagEdits,
-    holdTagEdits: (edits) => holdTagEdits(edits),
-
-    openAutoTag() {
-      autoTagOpen.value = true;
-    },
-
-    closeAutoTag() {
-      if (!state.autoTag.scanning) {
-        autoTagOpen.value = false;
-      }
-    },
-
-    cancelAutoTag() {
-      if (state.autoTag.scanning) {
-        return;
-      }
-      clearScan();
-      autoTagOpen.value = false;
-    },
-
-    applyAutoTag() {
-      const autoTag = state.autoTag;
-      if (autoTag.scanning || !autoTagApplyPending(autoTag.rows, autoTag.hasRun) || store.noLibrary.peek()) {
-        return;
-      }
-      const steps = planAutoTagApply(autoTagAssignments(autoTag.rows));
-      if (steps.length === 0) {
-        return;
-      }
-      const loaded = loadedTagItems();
-      const handle = saves.begin(loaded, steps, false, tagFilterCanChangeMembership());
-      writeLoadedTagItems(loaded);
-      const sent = autoTag.rows;
-      const target = state.target;
-      const scan = scans;
-      const applied = autoTagRowsAfterApply(sent, autoTag.viewAll);
-      update({ autoTag: { ...autoTag, rows: applied, status: autoTagSummary(applied, autoTag.viewAll) } });
-      savesInFlight += 1;
-      void saveInBackground(handle, steps, false).then((saved) => {
-        // Unless a new scan has replaced them, a refused apply shows the files it sent as without their tag again.
-        if (!saved && scans === scan) {
-          const rows = autoTagRowsAfterRefusal(state.autoTag.rows, sent);
-          update({ autoTag: { ...state.autoTag, rows, status: autoTagSummary(rows, state.autoTag.viewAll) } });
-        }
-        saveLanded(target);
-      });
-    },
-
-    setScanFullLibrary(checked) {
-      options.device.write(SCAN_FULL_LIBRARY_KEY, checked);
-      update({ autoTag: { ...state.autoTag, scanFull: checked } });
-    },
-
-    setViewAll(checked) {
-      updateRows(collapseEmptyAutoTagRows(state.autoTag.rows, checked), { viewAll: checked });
-    },
-
-    selectAll() {
-      updateRows(selectAllAutoTagFiles(state.autoTag.rows, true));
-    },
-
-    deselectAll() {
-      updateRows(selectAllAutoTagFiles(state.autoTag.rows, false));
-    },
-
-    async scan() {
-      if (state.autoTag.scanning || store.noLibrary.peek()) {
-        return;
-      }
-      update({ autoTag: { ...state.autoTag, scanning: true, status: AUTO_TAG_SCANNING } });
-      // A profile switch clears the scan while it runs, and its rows, from the old profile's sources, then go unshown.
-      const started = scans;
-      let rows: AutoTagRow[];
-      try {
-        rows = autoTagRowsFromScan(
-          await api.postJson("/api/autotag/scan", createAutoTagScanRequest(state.autoTag.scanFull, store.activeProfileId.peek()))
-        );
-      } catch (error) {
-        if (scans !== started) {
-          return;
-        }
-        // A failed scan shows its failure in place, and relays it, with the results as before any scan and nothing to
-        // apply. A 401 shows nothing there, since the pairing prompt, which the request has asked for, is the only thing
-        // to show.
-        scans += 1;
-        let status = "";
-        if (!(error instanceof UnauthorizedError)) {
-          const failure = requestFailure("Scan failed", error);
-          status = failure.text;
-          store.relayStatus(failure.logText);
-        }
-        update({ autoTag: { ...state.autoTag, rows: [], hasRun: false, scanning: false, status } });
-        return;
-      }
-      if (scans !== started) {
-        return;
-      }
-      scans += 1;
-      // The scan's summary replaces "Scanning…", even when every match already has its tag and no row shows.
-      update({ autoTag: { ...state.autoTag, rows, hasRun: true, scanning: false, status: autoTagSummary(rows, state.autoTag.viewAll) } });
-    },
-
-    toggleRowExpanded(rowId) {
-      updateRows(state.autoTag.rows.map((row) => (row.rowId === rowId ? { ...row, expanded: !row.expanded } : row)));
-    },
-
-    checkRow(rowId, checked) {
-      updateRows(state.autoTag.rows.map((row) => (row.rowId === rowId ? selectRowFiles(row, checked) : row)));
-    },
-
-    checkFile(rowId, itemId, checked) {
-      if (!itemId) {
-        return;
-      }
-      updateRows(state.autoTag.rows.map((row) => (row.rowId === rowId ? selectFile(row, itemId, checked) : row)));
-    }
+    holdTagEdits: (edits) => holdTagEdits(edits)
   };
 
-  // A profile switch drops the tab's unsaved changes, which its "Discard changes?" asked about, and Auto Tag's kept scan,
-  // which covered the old profile's sources.
-  store.on("profileSwitched", () => {
-    editor.discardChanges();
-    clearScan();
-  });
-  // A change to what the active profile shows, its sources or the tags and categories it hides, as another device's
-  // Show in or Edit Profile makes it, drops the kept scan too.
-  store.on("profileViewChanged", clearScan);
+  // A profile switch drops the tab's unsaved changes, which its "Discard changes?" asked about.
+  store.on("profileSwitched", () => editor.discardChanges());
   // The rows show what the active profile shows, whenever what it hides changes: the first profile list, which can
   // come after the tags, another device's change, or the tag catalog placing a hidden category's tags. The tab keeps
   // its unsaved changes.

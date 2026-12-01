@@ -7,7 +7,6 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import {
   LIBRARY_QUERY_RELOAD_LIMIT,
   LIBRARY_QUERY_WINDOW_SIZE,
-  createAutoTagScanRequest,
   createLibraryQuerySession,
   libraryQueryReloadWindows,
   libraryQueryShouldFill,
@@ -987,11 +986,5 @@ describe("library query decisions", () => {
 
     expect(calls).toEqual([{ offset: 0, limit: 5_000 }]);
     expect(session.snapshot().items).toHaveLength(5_000);
-  });
-
-  it("sends auto-tag scan with its scope and the active profile", () => {
-    expect(createAutoTagScanRequest(false, null)).toEqual({ scanFullLibrary: false });
-    expect(createAutoTagScanRequest(true, null)).toEqual({ scanFullLibrary: true });
-    expect(createAutoTagScanRequest(true, "kids")).toEqual({ scanFullLibrary: true, profileId: "kids" });
   });
 });

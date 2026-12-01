@@ -262,6 +262,19 @@ export function headerPresetListAfterPick(
   return headerPresetListForFilter(filter, presets, previousBase, defaultFilter, view);
 }
 
+/**
+ * A copy of a stored filter whose included and excluded tags `revise` has rewritten in place, or null when it says it
+ * changed neither, or without a filter.
+ */
+export function withRevisedTags(
+  filter: ApiFilterState | null | undefined,
+  revise: (selected: string[], excluded: string[]) => boolean
+): ApiFilterState | null {
+  const selectedTags = [...(filter?.selectedTags ?? [])];
+  const excludedTags = [...(filter?.excludedTags ?? [])];
+  return filter && revise(selectedTags, excludedTags) ? { ...filter, selectedTags, excludedTags } : null;
+}
+
 export function cloneFilterState(source: FilterState): FilterState {
   return {
     ...source,

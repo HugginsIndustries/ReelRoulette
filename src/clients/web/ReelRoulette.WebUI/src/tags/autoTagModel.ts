@@ -1,6 +1,7 @@
 import { compareTagNames } from "../library/tagNameOrder";
-import type { AutoTagSaveAssignment } from "../library/tagSave";
+import { planTagEditorSave, type AutoTagSaveAssignment, type TagSaveStep } from "../library/tagSave";
 import { tagFold } from "../profiles/profileVisibility";
+import type { components } from "../types/openapi.generated";
 
 export const AUTO_TAG_SCANNING = "Scanning…";
 export const AUTO_TAG_NO_MATCHES = "Scan complete: no matching tags found.";
@@ -65,6 +66,11 @@ export function shownAutoTagFile(results: AutoTagResults, itemId: string | undef
     }
   }
   return null;
+}
+
+/** Auto Tag's scan, of the whole library or the enabled sources, within the active profile's sources. */
+export function createAutoTagScanRequest(scanFullLibrary: boolean, profileId: string | null): components["schemas"]["AutoTagScanRequest"] {
+  return profileId === null ? { scanFullLibrary } : { scanFullLibrary, profileId };
 }
 
 /** The scan's rows, unselected and collapsed. A tag with no files is left out. */
@@ -182,6 +188,22 @@ export function autoTagAssignments(rows: readonly AutoTagRow[]): AutoTagSaveAssi
     }
   }
   return assignments;
+}
+
+/** The request that applies Auto Tag's selected files, or none while there are none. */
+export function planAutoTagApply(assignments: readonly AutoTagSaveAssignment[]): TagSaveStep[] {
+  return planTagEditorSave({
+    baselineCategories: [],
+    displayCategories: [],
+    deleteCategoryIds: [],
+    upsertTags: [],
+    renameTags: [],
+    deleteTags: [],
+    itemIds: [],
+    addTags: [],
+    removeTags: [],
+    autoTagAssignments: assignments
+  });
 }
 
 /** Selects or clears every file without its tag, which every row shows. */

@@ -6,6 +6,7 @@ import { unauthorizedLogText } from "../api/serverRequest";
 import { createDialogs, DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
+import { createRetargetFilters } from "../filter/retargetFilters";
 import { createInfoTab, type InfoTab } from "../info/infoTab";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
@@ -29,6 +30,7 @@ import { createProfiles, type Profiles } from "../profiles/profiles";
 import { BY_CATEGORY_ID, createRandomizationTab, type RandomizationTab } from "../random/randomizationTab";
 import { createSettings, type Settings } from "../settings/settings";
 import { createLibraryBaseline } from "../stats/libraryBaseline";
+import { createAutoTag, type AutoTag } from "../tags/autoTag";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import { createTagMenus, type TagMenus } from "../tags/tagMenus";
@@ -94,6 +96,8 @@ export interface AppServices {
   library: Library;
   filterDialog: FilterDialog;
   tagEditor: TagEditor;
+  /** Auto Tag, over the whole page. */
+  autoTag: AutoTag;
   tagSelection: TagSelection;
   tagsEdit: TagsEdit;
   infoTab: InfoTab;
@@ -263,12 +267,21 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     showInfo: (item) => infoTab.select(item)
   });
   const filterDialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs, notifications, tagCatalog, sources });
+  const autoTag = createAutoTag({
+    store,
+    api,
+    connection,
+    device,
+    // The tag editor, created after Auto Tag, sends its Apply with its own saves.
+    save: (steps, onRefused) => tagEditor.saveAutoTag(steps, onRefused)
+  });
   const tagEditor = createTagEditor({
     store,
     api,
     connection,
     library,
-    filter: filterDialog,
+    retargetFilters: createRetargetFilters({ store, library, filterDialog }),
+    autoTag,
     device,
     dialogs,
     notifications,
@@ -352,7 +365,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     failed: player.mediaFailed
   });
   // Auto Tag and admin each cover the whole page, the player with it.
-  createAutoPause({ mode: settings.autoPauseMode, ready: store.profileReady, panel, overPage: computed(() => tagEditor.autoTagOpen.value || admin.open.value), player });
+  createAutoPause({ mode: settings.autoPauseMode, ready: store.profileReady, panel, overPage: computed(() => autoTag.isOpen.value || admin.open.value), player });
   // A tab that shows or uses what the profile keeps tries a failed read of it again as it opens.
   panel.connectTabs({
     library: {
@@ -440,6 +453,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     library,
     filterDialog,
     tagEditor,
+    autoTag,
     tagSelection,
     tagsEdit,
     infoTab,

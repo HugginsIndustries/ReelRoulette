@@ -12,6 +12,7 @@ import {
   sameFilterSeen,
   serializeFilterStateForApi,
   withoutAndLocalModes,
+  withRevisedTags,
   type FilterState,
   type FilterView,
   type HeaderPresetList,
@@ -343,7 +344,7 @@ export interface AppStore {
    * Takes a tag renamed or deleted, as `revise` rewrites a filter's included and excluded tags and says whether it
    * changed them, into each profile's default filter, as the server takes it, so a page on Default stays on Default.
    */
-  reviseFilterTags(revise: (selected: string[], excluded: string[]) => boolean): void;
+  reviseDefaultFilters(revise: (selected: string[], excluded: string[]) => boolean): void;
   /** The value of the preset dropdown's selected entry: a preset id, empty for Default, or the starred row. */
   selectedPresetValue(): string;
   /** Sets the Randomization tab's options, which its Apply saves. */
@@ -670,17 +671,12 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       return listsTaken;
     },
 
-    reviseFilterTags(revise) {
+    reviseDefaultFilters(revise) {
       let changed = false;
       const next = (profiles.peek() ?? []).map((profile) => {
-        const filter = profile.defaultFilter;
-        const selected = [...(filter?.selectedTags ?? [])];
-        const excluded = [...(filter?.excludedTags ?? [])];
-        if (!filter || !revise(selected, excluded)) {
-          return profile;
-        }
-        changed = true;
-        return { ...profile, defaultFilter: { ...filter, selectedTags: selected, excludedTags: excluded } };
+        const defaultFilter = withRevisedTags(profile.defaultFilter, revise);
+        changed ||= defaultFilter !== null;
+        return defaultFilter ? { ...profile, defaultFilter } : profile;
       });
       if (changed) {
         profiles.value = next;

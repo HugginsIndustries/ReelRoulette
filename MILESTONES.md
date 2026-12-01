@@ -146,15 +146,15 @@ Last milestone completed: M13b
 
 ### M13c - WebUI Module Split
 
-- **Status**: ⏳ Planned
-- **Goal**: `tagEditor.ts` and `player.ts` each keep one job, with filter retargeting, Auto Tag, favorite and blacklist handling, and failure recovery in modules of their own.
+- **Status**: ✅ Complete
+- **Goal**: Filter retargeting and Auto Tag move out of `tagEditor.ts`, and favorite and blacklist handling out of `player.ts`, into modules of their own.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Tags tab services | ⏳ Planned | Filter retargeting and Auto Tag in services of their own, out of `tagEditor.ts`. |
-| Player modules | ⏳ Planned | Favorite and blacklist handling and failure recovery in modules of their own, out of `player.ts`. |
+| Tags tab services | ✅ Complete | Filter retargeting and Auto Tag in services of their own, out of `tagEditor.ts`. |
+| Item flags | ✅ Complete | Favorite and blacklist handling in a module of its own, out of `player.ts`. |
 
 #### Tags tab services slice
 
@@ -180,27 +180,54 @@ Last milestone completed: M13b
 - A tag rename that only a preset names gives the presets signal a new list with the renamed tag, so an effect that reads the signal runs, in WebUI tests of retargeting that fail when the preset changes in place.
 - The Tags screen tests, which hold Auto Tag's, the Filter screen tests, and the tag save tests pass unchanged, in `npm run verify`.
 
-#### Player modules slice
+**Evidence**
+
+- `retargetFilters.test.ts` renames a tag that only a preset names: an effect on the filter presets runs again with the new name, the old list stays as it was, and the other presets, the Settings and Randomization ones included, stay the same objects.
+- Its other tests check that the preset dropdown is rebuilt when only a preset changes, that the presets, the applied filter, and the default filter change together, that the library's filter and the Filter tab take the change, and that a tag no preset or applied filter names leaves the presets, the applied filter, and the dropdown as they are.
+- With the presets changed in place, the first test fails, and 8 other breaks in `retargetFilters.ts` each fail a test (measured).
+- `tagEditor.test.ts` runs the tag editor, Auto Tag, and retargeting connected as `appServices.ts` connects them. Its Auto Tag tests call the new service and check what they did before. 10 breaks, in how the three connect, in when a scan clears or its rows go back, or in the popup for a save to a selection, each fail a test (measured).
+- A new preset list makes the Settings and Randomization tabs merge their presets again. `presetWrites.test.ts` and `valuesTab.test.ts` already check that a merge keeps unsaved preset changes.
+- Retargeting and the store's `reviseDefaultFilters`, which was `reviseFilterTags`, share `withRevisedTags`. It also rewrites a preset with only one tag list, which the WebUI never saves, so the `tagEditor.test.ts` case that kept one unchanged is gone.
+- Save and Auto Tag's Apply start their background saves with one function.
+- `planAutoTagApply` and `createAutoTagScanRequest`, which only Auto Tag uses, move to `autoTagModel.ts`, and their tests move to `autoTagModel.test.ts` word for word.
+- `CHANGELOG.md` has no entry. Everything that uses a preset's filter reads it when it's needed, so changing presets in place never showed users an old name.
+- `tagEditor.ts` goes from 1,460 lines to 1,231. App code grows by 108 lines net, mostly the new modules' imports, types, and comments, and tests by 114 (measured).
+- `npm run verify` passed with 3268 tests, with the Tags screen, Filter screen, and tag save tests unchanged.
+- Docs updated: `docs/domain-inventory.md`.
+
+#### Item flags slice
 
 **Scope**
 
 - Favorite and blacklist handling, the toggles, the server's answers, the item-state event handlers, and the bulk popup's text, move into an item-flags model beside `src/rating/itemRatings.ts`.
-- Failure recovery moves out of `src/playback/player.ts` into a module of its own, apart from the player's timer and loop state.
 - `createPlayer` and the player's favorite and blacklist API stay as they are, and the player creates the item-flags model itself, so its tests don't change.
-- In `ISSUES.md`, "A video that fails at the same point mid-file may recover without end" names the file the code moved to.
-- `docs/domain-inventory.md` lists the new modules.
+- `docs/domain-inventory.md` lists the new module.
 
 **Traps**
 
 - In `player.ts`, favorite and blacklist handling (`toggleFlag`, `takeItemState`, the item-state event handlers, `bulkItemStateText`) is 86 lines, or 124 with the reads that also set ratings (measured).
-- Failure recovery there is 228 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), tangled into the player's timer and loop state (measured).
-- Play, history steps, and the video's own events also use failure recovery's state.
 - `src/rating/itemRatings.ts` keeps ratings as a model of its own, which the flags can follow.
 
 **Acceptance**
 
-- The item-flags model and the recovery module each have tests of their own, in new WebUI tests of each.
+- The item-flags model has tests of its own, in new WebUI tests of it.
 - The player tests and the player screen tests pass unchanged, in `npm run verify`.
+
+**Evidence**
+
+- `src/rating/itemFlags.ts` holds the toggles, the server's answers, both item-state event handlers, and the bulk popup's text. The player creates it and passes it the favorite and blacklist from its play answers and reads.
+- `itemFlags.test.ts`, 17 new tests, covers the flags following the playing item, each toggle's request, answer, and popup, an answer that comes once another item plays, a change the server doesn't take, and another device's single and bulk changes, with this device's own and hidden sources left out.
+- 21 breaks in the module, such as taking the flags for whichever item plays, showing no notice for a failure, or counting hidden items, each fail one of its own tests (measured).
+- `library/currentItemState.ts` and its 2 tests are gone, since only the item flags used it. The model compares the item ids itself, and `itemFlags.test.ts` covers ids that match and ids that don't.
+- The buttons now update when the playing item changes, not later in the same step when its attempt starts, so users see no difference. An item-state event no longer redraws Play/Pause and the scrub bar, which it doesn't change.
+- `CHANGELOG.md` has no entry, since nothing users see changes.
+- `player.ts` goes from 2,030 lines to 1,922. App code grows by 6 lines net, and tests by 115 (measured).
+- `npm run verify` passed with 3268 tests, with the player tests and the player screen tests unchanged.
+- Docs updated: `docs/domain-inventory.md`.
+
+#### Not included
+
+- Moving failure recovery out of `player.ts`, which is WebUI Playback Cutover and Format Resilience.
 
 ### M13d - Structured Log Schema, Writer, and Ingestion
 
@@ -725,6 +752,7 @@ Last milestone completed: M13b
 - A retry that fails too shows today's format notice, or skips the file during autoplay, Next, Previous, and random picks.
 - Best-quality downloads stay as they are: this retry is what makes the YouTube VP9 MP4 files the iPad rejects play there.
 - The WebUI's seamless loop stays on both progressive and HLS playback.
+- Decides whether failure recovery moves out of `src/playback/player.ts` into a module of its own, since this milestone changes how plays start and retries some failures.
 - Checks long-form buffering, seek, reconnect, and format edge cases.
 
 #### Traps
@@ -733,6 +761,8 @@ Last milestone completed: M13b
 - A file it rejects plays in Chrome on Android and Firefox on Linux (measured).
 - `videoFailed` in `src/playback/player.ts` doesn't read `video.error`, and `probeMedia` in `src/playback/mediaFailure.ts` reads any `200` or `206` as a format the browser can't play, so a decode failure and a source the browser refused look the same.
 - A video that fails at the same point mid-file may get fresh media URLs without end and never reach the probe, which `ISSUES.md` lists as "A video that fails at the same point mid-file may recover without end" (inferred).
+- Failure recovery in `src/playback/player.ts` is 228 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), tangled into the player's timer and loop state (measured).
+- Play, history steps, and the video's own events also use failure recovery's state.
 
 #### Acceptance
 

@@ -15,6 +15,8 @@ import {
   autoTagStatusAfterChange,
   autoTagSummary,
   collapseEmptyAutoTagRows,
+  createAutoTagScanRequest,
+  planAutoTagApply,
   selectAllAutoTagFiles,
   selectFile,
   selectRowFiles,
@@ -211,5 +213,20 @@ describe("selection and save", () => {
       ["beach", true],
       ["Alps", false]
     ]);
+  });
+});
+
+describe("requests", () => {
+  it("sends auto-tag scan with its scope and the active profile", () => {
+    expect(createAutoTagScanRequest(false, null)).toEqual({ scanFullLibrary: false });
+    expect(createAutoTagScanRequest(true, null)).toEqual({ scanFullLibrary: true });
+    expect(createAutoTagScanRequest(true, "kids")).toEqual({ scanFullLibrary: true, profileId: "kids" });
+  });
+
+  it("plans Auto Tag's Apply as one step of its trimmed assignments, and none without files", () => {
+    expect(planAutoTagApply([{ tagName: " Sunset ", itemPaths: ["C:\\sunset.mp4 "], itemIds: ["item-2"] }])).toEqual([
+      { kind: "apply-auto-tag", assignments: [{ tagName: "Sunset", itemPaths: ["C:\\sunset.mp4"], itemIds: ["item-2"] }] }
+    ]);
+    expect(planAutoTagApply([{ tagName: "Sunset", itemPaths: [], itemIds: [] }])).toEqual([]);
   });
 });

@@ -421,6 +421,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - `itemRatingChanged` gives the rating the stars show, unless this device's own change waits or is on its way, and another device's pops up as Other devices under its own key, unless the active profile hides the item's source.
     - `bulkItemRatingChanged` keeps each changed item's rating the same way, and another device's batch pops up one Other devices message under `sync-bulk-rating`, counting the items it changed that the active profile shows, and none when it shows none of them.
     - a resync forgets the ratings the server's answers and the events brought, but one for the playing item also becomes its read, as its favorite does, and a history step's play answer gives the playing item a new read.
+- `src/clients/web/ReelRoulette.WebUI/src/rating/itemFlags.ts`
+  - the playing item's favorite and blacklist, which the player creates and its buttons show and set:
+    - they follow the playing item and whatever the server gives for it, matched by its id: an answer, an event, or the flags the player passes from a play answer or a read.
+    - a toggle's answer, which shows only while the item it was for still plays and pops up as Your actions, or its failure in a notice.
+    - `itemStateChanged`, popping up another device's change with the file name, but not this device's own, whose change already popped up as Your actions, nor one in a source the active profile hides.
+    - `bulkItemStateChanged`, popping up another device's batch as one Other devices message, with no file name, under `sync-bulk`, counting the items it changed that the active profile shows, and none when it shows none of them.
 - `src/clients/web/ReelRoulette.WebUI/src/rating/playerRating.ts`
   - the playing item's rating as the player's star, its popover, and the rating keys show and set it:
     - the rating the ratings this device sets and shows give for the playing item, with the random or play response's `rating` as its read.
@@ -601,7 +607,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - messages' text, and texts that show nothing, relay to `last.log` as `status=` lines, a repeat at most once a second.
   - `keepFilter` sends `filterChosen` with the applied filter, its preset, and whether it is that preset's own, or null on **Default** with the default filter, once the user changed either, from a dropdown pick or the Filter tab's Apply. Nothing else keeps the filter.
   - `takeProfiles` takes a profile list, counted by `profileListsTaken` so a load a newer list overtook is dropped: the first gives a device without an active profile the default one, a page on Default follows its profile's new default filter, a whole list's `newProfiles` is kept, and a change to the active profile's sources, or to the tags and categories it hides, sends `profileViewChanged`.
-  - `takeSavedProfile` takes a profile a write saved, as Edit Profile's save and the Filter tab's Apply of a default filter do, and `reviseFilterTags` takes a renamed or deleted tag into each profile's default filter.
+  - `takeSavedProfile` takes a profile a write saved, as Edit Profile's save and the Filter tab's Apply of a default filter do, and `reviseDefaultFilters` takes a renamed or deleted tag into each profile's default filter.
   - `enterProfile` makes a profile the active one with what it keeps, its values and its current filter and preset, or its default filter, in one batch, and sends `profileRead` the first time and `profileSwitched` after it. The preset dropdown shows "Loading…" until both the presets and the profile's filter are there.
   - The page holds the active profile's values once it has entered it, while the last list has it, and plays count only while it does and Don't record plays is off.
   - It keeps Loop and Autoplay in the per-device store, and in the profile the random pick options, the Settings tab's Advance after, 10 seconds until set, Autoplay mode, Normal until set, Loop stops autoplay, on until set, Play behavior, Insert until set, and Don't record plays, off until set, whose changes relay a `developer=` line to `last.log`, one a page load or a switch brings included.
@@ -657,7 +663,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the library's baseline, loudness normalization on the playing item and that baseline, compression and its settings, the audio stage, which applies normalization's gain and compression's compressor and asks the player for a new video element once Enhanced audio is off.
     - player, the ratings this device sets and shows, the player's rating on them, the playing item, and the audio stage, the player's controls on whether playback waits for the user and on the bell's list or the rating's popover.
     - the file items for the menus that act on a file, ambient mode on the settings, the playing item, and the player's media failure, the context menu, which a library tile's menu opens in.
-    - library, the tag catalog the Filter, Tags, Info, and Randomization tabs and the Library tab's Random line share, filter dialog, tag editor, the profiles, info tab, the playing item's menus, the menus on tags, the menus on the Filter tab, and randomization tab, which shows normalization's adjustment with Enhanced audio and sets ratings through them.
+    - library, the tag catalog the Filter, Tags, Info, and Randomization tabs and the Library tab's Random line share, filter dialog, Auto Tag, the filter retargeting, tag editor, the profiles, info tab, the playing item's menus, the menus on tags, the menus on the Filter tab, and randomization tab, which shows normalization's adjustment with Enhanced audio and sets ratings through them.
     - admin, on the control access, the in-app dialogs, the notifications, and the device store, which keeps its layout.
     - what the profile keeps: its values, their saves, and the profile loader, whose read each play waits for and which a tab that shows the values asks again as it opens.
     - from the runtime config and a page reload when one is given, or the browser's own, for the update notice.
@@ -700,7 +706,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the loop markers (`loopMarks`, `setLoopMark`, `setLoopMarkHere`, `clearLoopMarks`, `dragLoopMark`, `endLoopMarkDrag`), kept for the item playing now, turning Loop on as one is set and cleared as Loop turns off, and sending the video to the start marker when a change leaves it outside the stretch.
     - the stretch between the markers in place of Timer mode's while either is set, with the video's own `loop` off: a video that plays up to the end marker, from where the player last checked it, which every seek it makes sets, or to its end, goes back to the start marker while Loop repeats it, and otherwise autoplay goes on.
     - repeats that restart only a photo's timer or the video's position.
-    - favorite and blacklist.
+    - favorite and blacklist, through `itemFlags.ts`.
     - seek and the time display.
     - the seek of J, L, and a double-tap by a number of seconds within the video's length, which shows the seek indicator the player holds, hiding it and starting its total over as each new item plays.
     - whether a video's length is known so they can seek it (`seekable`), which tells a tap to wait for a double-tap.
@@ -710,8 +716,6 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a photo keeping its time as Loop or Loop stops autoplay changes.
     - the time showing 0:00 / 0:00 while no video or photo timer is active.
     - Auto-Pause's pause and resume, which resume a photo's timer with the time it had left without loading or recording the photo again, and hold playback in between, so an item that starts meanwhile starts paused for the resume to play, while a play, pause, or start the user makes since stands and ends the hold.
-    - item-state events, popping up another device's favorite or blacklist change with the file name, but not this device's own, whose change already popped up as Your actions, nor one in a source the active profile hides.
-    - `bulkItemStateChanged`, which updates the playing item and its buttons when the batch changed it, and pops up another device's batch as one Other devices message, with no file name, under `sync-bulk`, counting the items it changed that the active profile shows, and none when it shows none of them.
   - A play while the server runs without a library shows the in-app notice.
   - Each play records where it came from: a library choice, forward (autoplay, Next, or a random pick), or back (Previous).
   - A step through the history gets a fresh media URL through the play route, which counts its play unless Don't record plays is on, and the rating the route gives becomes the item's read.
@@ -720,7 +724,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
   - It holds Loading… while a pick waits, while a history step waits for its fresh media URL, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or given it a fresh URL.
   - Records a play on start unless the server already did or Don't record plays is on, and relays playback steps to `last.log` without file names.
-  - A favorite or blacklist answer shows on the buttons only while the item it was for, by its id, still plays; each play answer's favorite, blacklist, and rating decide its item's; and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
+  - Each play answer's favorite, blacklist, and rating decide its item's, and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
   - Drops a random pick that answers after the user started another play since it was last asked for, counted as each press that starts one, or a library tile, asks for it, not autoplay or a skip.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/mediaFailure.ts`
   - why a file's media failed, from the server's answer to a `Range: bytes=0-0` request to its media URL (format, missing, or couldn't load), the messages and Skipped files texts for each, and the ten-skip limit.
@@ -931,6 +935,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Each popup and log line names a settings or randomization preset's kind, and compares what one holds whatever the order of its values.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterSummaryModel.ts`
   - the Library tab's Filters line: the applied filters it names, in order, by the Filter tab's labels, with the minimum rating in stars, the chosen sources counted out of those listed, and a custom date range in the device's own date format, and what goes before and between them.
+- `src/clients/web/ReelRoulette.WebUI/src/filter/retargetFilters.ts`
+  - a renamed or deleted tag's rewrite in every filter the page holds: the presets, as a new list that keeps the presets that don't name the tag, each profile's default filter, and the applied filter, all changed together, then the library's filter and the Filter tab's unsaved changes, rebuilding the preset dropdown when the presets or the applied filter change.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts`
   - the Tags tab's tag editor's state and actions:
     - what it edits (`TagEditTarget`), the playing item, which it follows unless it holds an add or remove for its item or a save hasn't landed, a tile's item or the selection that Edit tags… points it at (`editTags`), after asking to discard adds and removes held for other items, a selection followed while it lasts and kept once it ends while adds or removes are held, and a chosen tile's item kept until another item plays, a save sent for it lands, or Discard changes, while none are held.
@@ -946,15 +952,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - New tag in this category, which chooses the category for the new tag and moves to its name.
     - the new tag name's check.
     - Add tag creating a tag without putting it on the playing item and expanding its category.
-    - Auto Tag open or closed, its scan, within the active profile's sources, with Scan full library kept in the per-device store as `tags.scanFullLibrary`, its selections and status.
-      - a profile switch, which drops the tab's unsaved changes and the scan, a scan still running included, and a change to what the active profile shows, which drops the scan.
-      - its Cancel, which clears the scan, as a renamed or deleted tag does, and a tag catalog change that leaves one of its tags out, though not a save that only moves a tag to another category.
-      - its Apply, which posts the selected files in the background as a save of its own and shows them as having their tag, showing the files it sent without their tag again when the server refuses it, unless a new scan replaced them.
+    - a profile switch, which drops the tab's unsaved changes.
+    - Auto Tag's Apply, sent in the background as a save of its own.
     - Save, which drops changes that cancel out and sends nothing, or plans the steps, updates the loaded tiles, shows the changes as saved, dropping a tag model load sent before it, and posts the steps in the background, putting tiles back for a refused step and showing the tags as they were.
     - once a save or apply lands, the editor follows the playing item and loads the tag model again.
-  - It renames or removes a saved tag, or another client's renamed or deleted tag that a file has, in the presets, the applied filter, the library's filter, the Filter tab's unsaved changes, and its own held changes, loading the tag model again while it shows, changing the presets in place, then replacing the applied filter, and skips the tile patch for its own item-tag events.
-  - Another client's rename or delete of a tag no file has comes only as `tagCatalogChanged`, without the old name, and reaches none of those.
-  - Nothing loads, saves, or scans while the server runs without a library, and while the tab shows it loads once the server is ready, keeping its changes.
+  - It renames or removes a saved tag, or another client's renamed or deleted tag that a file has, in the page's filters, through `retargetFilters.ts`, and in its own held changes, clears Auto Tag's kept scan, though not for a save that only moves a tag to another category, and loads the tag model again while it shows. It skips the tile patch for its own item-tag events.
+  - Another client's rename or delete of a tag no file has comes only as `tagCatalogChanged`, without the old name, and changes neither the page's filters nor the held changes. It still clears Auto Tag's kept scan when one of the scan's tags has left the catalog.
+  - Nothing loads or saves while the server runs without a library, and while the tab shows it loads once the server is ready, keeping its changes.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagSelection.ts`
   - the Tags tab's selection, the tags picked by name, through `selection.ts`: what a click on a tag does, Shift+click's range over the tags in expanded categories, and Select all tags, which expands the category.
   - Tags the tab no longer has under that name leave it, and a profile switch ends it.
@@ -971,8 +975,15 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a tag's edit held, each rename or move as one more in the order they were made, and held changes moved to a tag renamed elsewhere or dropped for one deleted.
   - category options, the Edit Tag, category, and new tag name problems, a name only a hidden one has and one free only once Save renames or deletes its tag each worded apart, order moves by the profile's reorder rule.
   - a tag's or category's Show in as saved or as its creation answer gives it, or every profile for a merged tag, and the one visibility request a save sends for the held ones.
-  - the save plan's input, with Uncategorized for a new or moved tag whose category is gone, Auto Tag's apply as a save step, and each save step's request.
+  - the save plan's input, with Uncategorized for a new or moved tag whose category is gone, and each save step's request.
+- `src/clients/web/ReelRoulette.WebUI/src/tags/autoTag.ts`
+  - Auto Tag's state and actions:
+    - whether it is open, its scan, within the active profile's sources, with Scan full library kept in the per-device store as `tags.scanFullLibrary`, its selections and status.
+    - its Cancel, which clears the scan, as do a renamed or deleted tag, a tag catalog change that leaves one of its tags out, a change to what the active profile shows, and a profile switch, the last two clearing a scan still running too.
+    - its Apply, which hands the selected files to the tag editor to send and shows them as having their tag, showing the files it sent without their tag again when the server refuses it, unless a new scan replaced them.
+  - It neither scans nor applies while the server runs without a library.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/autoTagModel.ts`
+  - the scan's request, with only its scope and the active profile's `profileId`, and Apply's, as one save step.
   - Auto Tag rows from the scan, the rows and files shown with and without View all matches, the results with their placeholders and each row's box, where a file that has the tag counts as checked, the summary and status, selection, which only a file without the tag can take, whether Apply has work, the assignments it sends, the rows once Apply has sent them and once the server refuses it, whether a scan's tag has left the catalog, and the file a row shows, which its menu acts on.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryOverlayModel.ts`
   - the Library tab's loading, error, and empty messages, with the timeout message for a load answered 408 or 504 and nothing for a 401, and the message for a search or filter that matches nothing.
@@ -1012,7 +1023,6 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - A favorite or blacklist on an item that is not loaded uses the event's previous values, and a rating change the event's rating and previous rating, which under Only unrated or a minimum rating reload only when the change takes a loaded tile out or brings an item in or takes it out, and under the Rating sort always.
   - an item that is not loaded reloads whenever the change could take it out of the results too, so the count follows.
   - Each reload, but not a further page, tells the library, which checks the selection.
-  - Auto-tag scan sends only its scope and the active profile's `profileId`.
   - Tag save writes the tiles loaded now, updates the stored filter when a tag is renamed or deleted, and reloads that window once when a tag filter can change which files are shown.
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`
   - pending-only tag-editor save plan, a new tag's or category's `onlyProfileId` and the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `FilterTagRevision` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
@@ -1044,8 +1054,6 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the `last.log` line for a playback step, which the player and the library send.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryItemRead.ts`
   - the read of one item with `POST /api/library/item`, null for a 404, for the player, the Info tab, and the library, which each handle other failures their own way.
-- `src/clients/web/ReelRoulette.WebUI/src/library/currentItemState.ts`
-  - the playing item's favorite and blacklist from item-state events, by item id; an item played again takes its play answer's.
 - `src/clients/web/ReelRoulette.WebUI/src/shell.tsx`
   - mounts the page (`renderApp`, which returns an unmount function) and the startup error into `#app`, passing on a page reload when one is given, as tests give.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/appContext.ts`

@@ -15,7 +15,6 @@ import {
   initialCategoryOrder,
   moveCategoryInOrder,
   newTagNameProblem,
-  planAutoTagApply,
   planTagEdits,
   retargetHeldTag,
   savedTagModel,
@@ -764,13 +763,6 @@ describe("saving", () => {
     expect(steps.at(-1)).toMatchObject({
       request: { changes: [{ kind: "category", id: "food", ...toTravel }, { kind: "tag", id: "Sunset", ...toTravel }] }
     });
-  });
-
-  it("plans Auto Tag's Apply as one step of its trimmed assignments, and none without files", () => {
-    expect(planAutoTagApply([{ tagName: " Sunset ", itemPaths: ["C:\\sunset.mp4 "], itemIds: ["item-2"] }])).toEqual([
-      { kind: "apply-auto-tag", assignments: [{ tagName: "Sunset", itemPaths: ["C:\\sunset.mp4"], itemIds: ["item-2"] }] }
-    ]);
-    expect(planAutoTagApply([{ tagName: "Sunset", itemPaths: [], itemIds: [] }])).toEqual([]);
   });
 
   it("sends each step to its route, and Auto Tag files by path", () => {

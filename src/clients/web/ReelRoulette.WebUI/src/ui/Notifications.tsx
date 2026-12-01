@@ -59,9 +59,9 @@ export type PopupHost = "player" | "autotag" | "admin";
  * layer: the host there renders them, and the one beside the player renders nothing.
  */
 export function Popups({ host = "player" }: { host?: PopupHost }) {
-  const { notifications, tagEditor, admin } = useApp();
+  const { notifications, autoTag, admin } = useApp();
   const popups = notifications.popups.value;
-  const shown: PopupHost = tagEditor.autoTagOpen.value ? "autotag" : admin.open.value ? "admin" : "player";
+  const shown: PopupHost = autoTag.isOpen.value ? "autotag" : admin.open.value ? "admin" : "player";
   if (shown !== host) {
     return null;
   }

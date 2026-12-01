@@ -8,20 +8,17 @@ import {
   UnauthorizedError
 } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
-import { applyItemStateToCurrent, type ItemFlags } from "../library/currentItemState";
 import { readLibraryItem } from "../library/libraryItemRead";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { playRefusalFailure } from "../library/libraryPlayModel";
 import { errorType } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
+import { createItemFlags } from "../rating/itemFlags";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, PlayingItem } from "../state/appStore";
 import { playRefusalNotice } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
-import { countText } from "../text/countText";
-import type { components } from "../types/openapi.generated";
-import type { BulkItemStateChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
 import type { AudioStage } from "./audioStage";
 import { createFrameClock, type FramedVideo } from "./frameStep";
 import {
@@ -36,11 +33,10 @@ import {
   type LoopStretch
 } from "./loopMarks";
 import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
-import { basenameFromPath, formatPlaybackPosition, playingFileName } from "./nowPlaying";
+import { formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
 import { createPlaybackTrace } from "./playbackTrace";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
-import { showsSource, shownChangeCount } from "../profiles/profileModel";
 import { currentRandomPickRequest, sendRandomPick, type RandomPickSend } from "./randomPick";
 import { createSeekIndicator, type SeekIndicator } from "./seekIndicator";
 
@@ -339,28 +335,10 @@ interface ArmedAttempt {
 }
 
 /** An item's favorite, blacklist, and rating, as a play answer or a read gives them. */
-interface ItemRead extends ItemFlags {
-  rating: number | null;
-}
-
-/** The server's answer to a favorite or blacklist change: the item's id and both its flags. */
-type LibraryStateResponse = components["schemas"]["LibraryStateResponse"];
+type ItemRead = Pick<PlayingItem, "isFavorite" | "isBlacklisted" | "rating">;
 
 /** The time shown while no video's or photo timer's time is known, so the controls keep their look. */
 const NO_TIME = "0:00 / 0:00";
-
-/** The Other devices popup for a favorite or blacklist set or cleared on `count` items at once. */
-function bulkItemStateText(payload: BulkItemStateChangedPayload, count: number): string {
-  const items = countText(count, "item");
-  if (payload.flag === "favorite") {
-    return payload.value
-      ? `Added ${items} to favorites on another device`
-      : `Removed ${items} from favorites on another device`;
-  }
-  return payload.value
-    ? `Blacklisted ${items} on another device`
-    : `Removed ${items} from the blacklist on another device`;
-}
 
 export function createPlayer(options: PlayerOptions): Player {
   const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings } = options;
@@ -381,8 +359,7 @@ export function createPlayer(options: PlayerOptions): Player {
   const paused = signal(true);
   const seekBar = signal<SeekBarView>({ disabled: true, label: "Seek" });
   const videoKey = signal(0);
-  const favorite = signal(false);
-  const blacklisted = signal(false);
+  const flags = createItemFlags({ store, api, connection, dialogs, notifications });
   const timeText = signal(NO_TIME);
   const mediaFailed = signal(false);
   const loopMarkPlaces = signal<LoopMarks>(NO_LOOP_MARKS);
@@ -769,7 +746,7 @@ export function createPlayer(options: PlayerOptions): Player {
     }
     followLoopChange();
     syncVideo();
-    showToggles();
+    showPlayState();
   }
 
   /** Auto-Pause has nothing of what shows to resume. */
@@ -782,13 +759,6 @@ export function createPlayer(options: PlayerOptions): Player {
   function handBackToUser(): void {
     autoPauseHolds = false;
     dropAutoPaused();
-  }
-
-  function showToggles(): void {
-    const current = store.current.peek();
-    favorite.value = current?.isFavorite === true;
-    blacklisted.value = current?.isBlacklisted === true;
-    showPlayState();
   }
 
   /** Shows Play/Pause and the scrub bar for what plays: a video, a photo, or nothing yet. */
@@ -1005,7 +975,7 @@ export function createPlayer(options: PlayerOptions): Player {
     // The bar starts empty, so it never shows the last item's time, nor the last item's stretch or loop markers.
     setSeekBar("0");
     showStretch();
-    showToggles();
+    showPlayState();
     return attemptId;
   }
 
@@ -1055,7 +1025,7 @@ export function createPlayer(options: PlayerOptions): Player {
         trace("info", "auto-pause", { mediaType: item.mediaType });
       }
     }
-    showToggles();
+    showPlayState();
   }
 
   /** Plays the current item from where `origin` says it came from. */
@@ -1544,48 +1514,10 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
-  /** Shows an item's favorite and blacklist while that item plays. */
-  function takeItemState(itemId: string, flags: ItemFlags): void {
-    if (applyItemStateToCurrent(store.current.peek(), { itemId, ...flags })) {
-      showToggles();
-    }
-  }
-
   /** Takes an item's favorite, blacklist, and rating as a play answer or a read gives them. */
   function takeItemRead(itemId: string, read: ItemRead): void {
-    takeItemState(itemId, { isFavorite: read.isFavorite, isBlacklisted: read.isBlacklisted });
+    flags.take(itemId, read);
     ratings.takeRead(itemId, read.rating);
-  }
-
-  /**
-   * Favoriting clears the blacklist, and blacklisting clears the favorite, as the server answers. The answer goes to
-   * the item the request was for, which may no longer play by then.
-   */
-  async function toggleFlag(flag: "isFavorite" | "isBlacklisted"): Promise<void> {
-    const isFavorite = flag === "isFavorite";
-    const item = store.current.peek();
-    if (!item?.itemId) return;
-    const nextValue = !item[flag];
-    // The item the request acts on, named as the now-playing line names it, though another may play by the answer.
-    const fileName = playingFileName(item);
-    const path = isFavorite ? "/api/favorite" : "/api/blacklist";
-    let answer: LibraryStateResponse;
-    try {
-      // The client id comes back on the change's event, so this device can tell its own change from another's.
-      answer = await api.postJson(path, { itemId: item.itemId, [flag]: nextValue, clientId: store.identity.clientId });
-    } catch (error) {
-      noticeRequestFailure(dialogs, `${isFavorite ? "Favorite" : "Blacklist"} update failed`, error);
-      return;
-    }
-    takeItemState(answer.itemId, { isFavorite: answer.isFavorite, isBlacklisted: answer.isBlacklisted });
-    const text = isFavorite
-      ? nextValue
-        ? "Added to favorites"
-        : "Removed from favorites"
-      : nextValue
-        ? "Blacklisted"
-        : "Removed from blacklist";
-    notifications.notify({ kind: "actions", text, detail: fileName, key: "flag" });
   }
 
   /**
@@ -1608,46 +1540,6 @@ export function createPlayer(options: PlayerOptions): Player {
     if (!read) return;
     takeItemRead(itemId, read);
   }
-
-  connection.on("itemStateChanged", (payload: ItemStateChangedPayload | null | undefined) => {
-    const itemId = payload?.itemId;
-    if (!payload || !itemId) return;
-    takeItemState(itemId, { isFavorite: !!payload.isFavorite, isBlacklisted: !!payload.isBlacklisted });
-    // This device's own change already said so, as Your actions. An event without a client id counts as another
-    // device's.
-    // An item in a source the active profile hides doesn't pop up.
-    if ((payload.clientId && payload.clientId === store.identity.clientId) || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) {
-      return;
-    }
-    const text = payload.isBlacklisted
-      ? "Blacklisted on another device"
-      : payload.isFavorite
-        ? "Added to favorites on another device"
-        : payload.previousIsBlacklisted
-          ? "Removed from blacklist on another device"
-          : "Removed from favorites on another device";
-    // The log leaves the file name out.
-    notifications.notify({ kind: "devices", text, detail: basenameFromPath(payload.path || ""), key: `sync:${itemId}` });
-  });
-
-  connection.on("bulkItemStateChanged", (payload) => {
-    if (!payload) return;
-    const current = store.current.peek();
-    let currentChanged = false;
-    for (const item of payload.items ?? []) {
-      currentChanged = applyItemStateToCurrent(current, item) || currentChanged;
-    }
-    if (currentChanged) {
-      showToggles();
-    }
-    // As for one item's change, this device's own batch already said so, and one without a client id is another's. It
-    // counts only the items it changed that the active profile shows, and with none it doesn't pop up.
-    const count = shownChangeCount(payload.items ?? [], store.profileSourceIds.peek());
-    if ((payload.clientId && payload.clientId === store.identity.clientId) || count === 0) {
-      return;
-    }
-    notifications.notify({ kind: "devices", text: bulkItemStateText(payload, count), key: "sync-bulk" });
-  });
 
   // Events may have been missed, so the playing item's favorite, blacklist, and rating may be out of date, and it is read
   // again.
@@ -1680,8 +1572,8 @@ export function createPlayer(options: PlayerOptions): Player {
     paused,
     seekBar,
     videoKey,
-    favorite,
-    blacklisted,
+    favorite: flags.favorite,
+    blacklisted: flags.blacklisted,
     timeText,
     mediaFailed,
     seekIndicator,
@@ -1814,11 +1706,11 @@ export function createPlayer(options: PlayerOptions): Player {
         }
       }
       syncVideo();
-      showToggles();
+      showPlayState();
     },
 
-    toggleFavorite: () => toggleFlag("isFavorite"),
-    toggleBlacklist: () => toggleFlag("isBlacklisted"),
+    toggleFavorite: flags.toggleFavorite,
+    toggleBlacklist: flags.toggleBlacklist,
 
     seek(value) {
       // A drag has moved the bar itself, so its track's orange follows it at once.
