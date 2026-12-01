@@ -68,14 +68,16 @@ import {
   tagRowsShown,
   tagSaveRequest,
   tagShowInBase,
-  toggleTagSelection,
+  toggleItemTagChange,
+  withTagEdit,
   type CatalogTag,
+  type ItemTagChange,
   type PendingTagEdits,
   type TagAction,
   type TagCategory,
   type TagCategoryRow,
-  type TagEditorModel,
-  type TagSelection
+  type TagEditDraft,
+  type TagEditorModel
 } from "./tagEditorModel";
 import { UNCATEGORIZED_CATEGORY_ID } from "./uncategorized";
 
@@ -91,15 +93,6 @@ const SAVE_SUCCEEDED = "Tag editor changes applied";
 export type TagEditTarget = { kind: "playing" } | { kind: "item" } | { kind: "selection"; live: boolean };
 
 const PLAYING: TagEditTarget = { kind: "playing" };
-
-/** The Edit Tag dialog: the tag as it was, and the name, category, and Show in typed and chosen. */
-export interface TagEditDraft {
-  oldName: string;
-  oldCategoryId: string;
-  name: string;
-  categoryId: string;
-  showIn: ShowInChoice;
-}
 
 /** The Edit Category dialog: the category, and the name and Show in typed and chosen. */
 export interface CategoryEditDraft {
@@ -135,7 +128,7 @@ interface TagEditorState {
   itemName: string;
   order: string[];
   orderChanged: boolean;
-  selections: ReadonlyMap<string, TagSelection>;
+  itemTagChanges: ReadonlyMap<string, ItemTagChange>;
   pending: PendingTagEdits;
   /** The Show in choices saves on their way sent, which the rows follow until the saves land, or null. */
   sentShowIn: HeldShowIn | null;
@@ -158,7 +151,7 @@ interface TagEditorState {
 export interface TagEditorView extends TagEditorState {
   /** The categories the active profile shows, each with the tags it shows, or null before a tag model loads. */
   categories: TagCategoryRow[] | null;
-  /** The categories shown, which a new tag can go in. */
+  /** The categories shown, which a new tag can go in and Edit {n} Tags offers. */
   categoryOptions: TagCategory[];
   /** The categories the Edit Tag dialog offers: the tag's own and the ones shown. */
   editCategoryOptions: TagCategory[];
@@ -288,8 +281,8 @@ export interface TagEditor {
    */
   addTag(): Promise<void>;
 
-  /** Opens the Edit Tag dialog. */
-  editTag(tagName: string): void;
+  /** Opens the Edit Tag dialog, whose Save runs `onSaved`. */
+  editTag(tagName: string, onSaved?: () => void): void;
   typeEditName(text: string): void;
   chooseEditCategory(categoryId: string): void;
   chooseEditShowIn(choice: ShowInChoice): void;
@@ -298,8 +291,12 @@ export interface TagEditor {
   cancelEdit(): void;
   /** Asks first about the tag as it was when the dialog opened, then deletes it and closes the dialog. */
   deleteEditedTag(): Promise<void>;
-  /** Delete… in a tag's menu: asks first, then deletes the tag. */
-  deleteTag(tagName: string): Promise<void>;
+  /** Delete… in a tag's menu and in Edit {n} Tags: asks once, then deletes the tags. */
+  deleteTags(tagNames: readonly string[]): Promise<void>;
+  /** The tags' edits as their dialog starts them, from what the editor shows and holds. */
+  startTagEdits(tagNames: readonly string[]): TagEditDraft[];
+  /** Holds the edits until Save, as Edit Tag's Save holds its own. */
+  holdTagEdits(edits: readonly TagEditDraft[]): void;
 
   /** Opens Auto Tag over the whole page, with its last scan. */
   openAutoTag(): void;
@@ -367,7 +364,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     itemName: "",
     order: [],
     orderChanged: false,
-    selections: new Map(),
+    itemTagChanges: new Map(),
     pending: createPendingTagEdits(),
     sentShowIn: null,
     expanded: new Set(options.device.read(EXPANDED_CATEGORIES_KEY, [] as string[], isIdList)),
@@ -387,9 +384,11 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   let loads = 0;
   /** Counts Auto Tag scans and their clearing, so a refused Apply only puts back rows a new scan hasn't replaced. */
   let scans = 0;
+  /** What Edit Tag's Save runs, as its opener gave it. */
+  let onEditSaved: (() => void) | undefined;
 
   function hasChanges(current: TagEditorState): boolean {
-    return current.orderChanged || current.selections.size > 0 || hasPendingTagEdits(current.pending);
+    return current.orderChanged || current.itemTagChanges.size > 0 || hasPendingTagEdits(current.pending);
   }
 
   /** The Show in choices the rows follow: those held for Save, over those saves on their way sent. */
@@ -419,7 +418,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       const display = tagEditorDisplay(next.model, next.pending, next.order);
       tags = display.tags;
       allCategories = display.categories;
-      categories = tagCategoryRows(display, next.expanded, next.selections, next.model, { shown, held: next.pending });
+      categories = tagCategoryRows(display, next.expanded, next.itemTagChanges, next.model, { shown, held: next.pending });
       const offered = categoryOptions(display.categories);
       options = offered.filter((option) => shown.category(option.id));
       const ownCategoryId = next.edit?.oldCategoryId;
@@ -480,8 +479,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     update({ autoTag: { ...autoTag, status: autoTagStatusAfterChange(rows, autoTag.viewAll, autoTag.hasRun, autoTag.status) } });
   }
 
-  function cleared(): Pick<TagEditorState, "selections" | "pending" | "orderChanged"> {
-    return { selections: new Map(), pending: createPendingTagEdits(), orderChanged: false };
+  function cleared(): Pick<TagEditorState, "itemTagChanges" | "pending" | "orderChanged"> {
+    return { itemTagChanges: new Map(), pending: createPendingTagEdits(), orderChanged: false };
   }
 
   /** Closes the Edit Tag, Edit Category, and New Category dialogs. Edit Tag keeps its fields. */
@@ -529,7 +528,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
       target = { kind: "selection", live: false };
     }
-    if (state.selections.size > 0 || (target.kind !== "playing" && !mayLeaveChosen)) {
+    if (state.itemTagChanges.size > 0 || (target.kind !== "playing" && !mayLeaveChosen)) {
       if (target !== state.target) {
         note({ target });
       }
@@ -693,8 +692,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     if (state.autoTag.hasRun && !state.autoTag.scanning) {
       clearScan();
     }
-    const held = retargetHeldTag(state.selections, state.pending, step);
-    if (held.selections !== state.selections || held.pending !== state.pending) {
+    const held = retargetHeldTag(state.itemTagChanges, state.pending, step);
+    if (held.itemTagChanges !== state.itemTagChanges || held.pending !== state.pending) {
       update(held);
     }
     // A deleted tag's add or remove may have been the last one holding the item.
@@ -905,9 +904,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return view.peek()?.categories?.find((category) => category.id === categoryId);
   }
 
-  /** Asks before deleting a tag, as Edit Tag's Delete and a tag's menu do. */
-  function askToDeleteTag(tagName: string): Promise<boolean> {
-    return dialogs.confirm({ message: `Delete tag "${tagName}"?`, confirmLabel: "Delete", danger: true });
+  /** Asks once before deleting one tag or several. */
+  function askToDeleteTags(tagNames: readonly string[]): Promise<boolean> {
+    const message = tagNames.length === 1 ? `Delete tag "${tagNames[0]}"?` : `Delete ${countText(tagNames.length, "tag")}?`;
+    return dialogs.confirm({ message, confirmLabel: "Delete", danger: true });
   }
 
   /** Asks before deleting a category, as Edit Category's Delete and a category's menu do. */
@@ -917,29 +917,57 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Deletes a tag, with any change held for it, its Show in included, as part of `change`, or only drops it while Save
-   * hasn't created it.
+   * Deletes tags, each with any change held for it, its Show in included, as part of `change`, or only drops one while
+   * Save hasn't created it.
    */
-  function deleteTag(tagName: string, change: Partial<TagEditorState>): void {
-    const key = normalizeTagKey(tagName);
+  function holdTagDeletes(tagNames: readonly string[], change: Partial<TagEditorState>): void {
+    const saved = new Set((state.model?.tags ?? []).map((tag) => normalizeTagKey(tag.name)));
     const upsertTags = new Map(state.pending.upsertTags);
-    upsertTags.delete(key);
     const renameTags = new Map(state.pending.renameTags);
-    renameTags.delete(key);
     const tagShowIn = new Map(state.pending.tagShowIn);
-    tagShowIn.delete(key);
-    const selections = new Map(state.selections);
-    selections.delete(key);
-    // A tag Save hasn't created yet is only dropped: the server has no tag to delete.
-    const created = state.pending.upsertTags.has(key) && !(state.model?.tags ?? []).some((tag) => normalizeTagKey(tag.name) === key);
-    const deleteTags = created ? state.pending.deleteTags : new Map(state.pending.deleteTags).set(key, { name: tagName });
+    const itemTagChanges = new Map(state.itemTagChanges);
+    const deleteTags = new Map(state.pending.deleteTags);
+    for (const name of tagNames) {
+      const key = normalizeTagKey(name);
+      // A tag Save hasn't created yet is only dropped: the server has no tag to delete.
+      if (!upsertTags.has(key) || saved.has(key)) {
+        deleteTags.set(key, { name });
+      }
+      for (const held of [upsertTags, renameTags, tagShowIn, itemTagChanges]) {
+        held.delete(key);
+      }
+    }
     update({
       ...change,
       pending: { ...state.pending, deleteTags, upsertTags, renameTags, tagShowIn },
-      selections
+      itemTagChanges
     });
     // A deleted tag's add or remove may have been the last one holding the item.
     settleAndLoad(false);
+  }
+
+  function startTagEdits(tagNames: readonly string[]): TagEditDraft[] {
+    const tags = state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags : [];
+    return tagNames.flatMap((tagName) => {
+      const tag = tags.find((candidate) => candidate.name === tagName);
+      if (!tag) {
+        return [];
+      }
+      const { name, categoryId } = tag;
+      const showIn =
+        state.pending.tagShowIn.get(normalizeTagKey(name))?.choice ??
+        tagShowInBase(state.model, state.pending, name, profileList(), store.newProfiles.peek());
+      return [{ oldName: name, oldCategoryId: categoryId, name, categoryId, showIn }];
+    });
+  }
+
+  /** Holds `edits` until Save, as part of `change`. The category a tag moves into expands, so the change is visible. */
+  function holdTagEdits(edits: readonly TagEditDraft[], change: Partial<TagEditorState> = {}): void {
+    const profiles = profileList();
+    const newProfiles = store.newProfiles.peek();
+    const pending = edits.reduce((held, edit) => withTagEdit(state.model, held, edit, profiles, newProfiles), state.pending);
+    const movedInto = edits.filter((edit) => edit.categoryId !== edit.oldCategoryId).map((edit) => edit.categoryId);
+    update({ ...change, pending, ...(movedInto.length > 0 ? { expanded: withExpanded(movedInto, true) } : {}) });
   }
 
   /**
@@ -995,12 +1023,12 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       const same = several
         ? state.target.kind === "selection" && state.target.live
         : state.target.kind !== "selection" && state.itemIds.length === 1 && state.itemIds[0] === bulk.itemId;
-      if (state.selections.size > 0 && !same) {
+      if (state.itemTagChanges.size > 0 && !same) {
         if (!(await dialogs.confirm(DISCARD_CHANGES))) {
           return false;
         }
         // The catalog changes and the category order stay.
-        update({ selections: new Map() });
+        update({ itemTagChanges: new Map() });
       }
       const itemIds = several ? library.selection.ids() : [bulk.itemId];
       const tile = several ? undefined : library.session.snapshot().items.find((item) => item.id === bulk.itemId);
@@ -1036,7 +1064,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         model: state.model,
         pending: state.pending,
         order: state.order,
-        selections: state.selections,
+        itemTagChanges: state.itemTagChanges,
         itemIds: state.itemIds.slice(),
         profiles: profileList(),
         newProfiles: store.newProfiles.peek(),
@@ -1055,7 +1083,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       // The editor shows the changes as saved until the tags load again once the save lands. A load sent before now
       // answers with the tags as they were, so its reply is dropped.
       const before = state.model;
-      const model = savedTagModel(state.model, state.pending, state.order, state.selections);
+      const model = savedTagModel(state.model, state.pending, state.order, state.itemTagChanges);
       const sent = state.target;
       loads += 1;
       // Rows a held Show in hides stay hidden until the save lands, when the profile list has the choice.
@@ -1191,7 +1219,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     },
 
     toggleTag(tagName, action) {
-      update({ selections: toggleTagSelection(state.selections, tagName, action) });
+      update({ itemTagChanges: toggleItemTagChange(state.itemTagChanges, tagName, action) });
       // Undoing the last add or remove ends the hold on the playing item; a chosen tile or selection stays.
       settleAndLoad(false);
     },
@@ -1229,17 +1257,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       update({ pending: { ...state.pending, deleteTags, upsertTags }, expanded, newTagName: "" });
     },
 
-    editTag(tagName) {
-      const tag = state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags.find((candidate) => candidate.name === tagName) : null;
-      if (!view.peek() || !tag) {
-        return;
-      }
-      const categoryId = String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID);
-      const showIn =
-        state.pending.tagShowIn.get(normalizeTagKey(tag.name))?.choice ??
-        tagShowInBase(state.model, state.pending, tag.name, profileList(), store.newProfiles.peek());
+    editTag(tagName, onSaved) {
       // The dialog offers the tag's own category and the ones shown.
-      update({ edit: { oldName: tag.name, oldCategoryId: categoryId, name: tag.name, categoryId, showIn }, editing: true });
+      const [edit] = startTagEdits([tagName]);
+      if (edit) {
+        onEditSaved = onSaved;
+        update({ edit, editing: true });
+      }
     },
 
     typeEditName(text) {
@@ -1262,39 +1286,11 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
     saveEdit() {
       const edit = state.edit;
-      if (!edit || !state.editing) {
+      if (!edit || !state.editing || editTagNameProblem(edit.name)) {
         return;
       }
-      if (editTagNameProblem(edit.name)) {
-        return;
-      }
-      const name = edit.name.trim();
-      const categoryId = edit.categoryId || UNCATEGORIZED_CATEGORY_ID;
-      const key = normalizeTagKey(edit.oldName);
-      // The Show in is held under the tag's new name, and a choice put back as it was saved holds nothing.
-      const base = tagShowInBase(state.model, state.pending, edit.oldName, profileList(), store.newProfiles.peek());
-      const tagShowIn = new Map(state.pending.tagShowIn);
-      tagShowIn.delete(key);
-      if (!sameShowIn(edit.showIn, base)) {
-        tagShowIn.set(normalizeTagKey(name), { name, choice: edit.showIn });
-      }
-      // A change of capitals alone is a rename too; the held change is still found by the folded name.
-      const nameChanged = name !== edit.oldName.trim();
-      const categoryChanged = categoryId !== edit.oldCategoryId;
-      if (!nameChanged && !categoryChanged) {
-        update({ pending: { ...state.pending, tagShowIn }, editing: false });
-        return;
-      }
-      const deleteTags = new Map(state.pending.deleteTags);
-      deleteTags.delete(key);
-      const renameTags = new Map(state.pending.renameTags).set(key, {
-        oldName: edit.oldName,
-        newName: name,
-        newCategoryId: categoryChanged ? categoryId : null
-      });
-      // The category a tag moves into expands, so the change is visible.
-      const expanded = categoryChanged && !state.expanded.has(categoryId) ? withExpanded([categoryId], true) : state.expanded;
-      update({ pending: { ...state.pending, deleteTags, renameTags, tagShowIn }, expanded, editing: false });
+      holdTagEdits([edit], { editing: false });
+      onEditSaved?.();
     },
 
     cancelEdit() {
@@ -1303,20 +1299,23 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
     async deleteEditedTag() {
       const edit = state.edit;
-      if (!edit || !state.editing || !(await askToDeleteTag(edit.oldName))) {
+      if (!edit || !state.editing || !(await askToDeleteTags([edit.oldName]))) {
         return;
       }
       // The dialog may have closed while it asked.
       if (state.editing) {
-        deleteTag(edit.oldName, { editing: false });
+        holdTagDeletes([edit.oldName], { editing: false });
       }
     },
 
-    async deleteTag(tagName) {
-      if (await askToDeleteTag(tagName)) {
-        deleteTag(tagName, {});
+    async deleteTags(tagNames) {
+      if (await askToDeleteTags(tagNames)) {
+        holdTagDeletes(tagNames, {});
       }
     },
+
+    startTagEdits,
+    holdTagEdits: (edits) => holdTagEdits(edits),
 
     openAutoTag() {
       autoTagOpen.value = true;

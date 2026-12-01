@@ -231,7 +231,7 @@ export function EditPresetDialog({ prefix, edit, view, actions }: EditPresetDial
       onCancel={() => actions.cancelPresetEdit()}
       onDelete={() => void actions.deleteEditedPreset()}
     >
-      <ShowIn kind="preset" choice={edit.showIn} onChange={(choice) => actions.choosePresetShowIn(choice)} />
+      <ShowIn kind="preset" choices={[edit.showIn]} onPress={(press) => actions.choosePresetShowIn(press(edit.showIn))} />
     </NameDialog>
   );
 }

@@ -2399,7 +2399,7 @@ describe("presets in a profile", () => {
     dialog.savePresetEdit();
     await dialog.apply();
     expect(server.fakePresets.summaries()).toEqual([`visibility ${RECENT.id} kids`]);
-    expect(server.fakePresets.writes[0]!.body).toEqual({ kind: "preset", id: RECENT.id, showsInNewProfiles: false, profileIds: [KIDS.id], clientId: "client-1" });
+    expect(server.fakePresets.writes[0]!.body).toEqual({ changes: [{ kind: "preset", id: RECENT.id, showsInNewProfiles: false, profileIds: [KIDS.id] }], clientId: "client-1" });
     expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
   });
 

@@ -125,7 +125,8 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
 
   function write(path: string, body: any): Response {
     if (path === VISIBILITY_ROUTE) {
-      return fake.list.some((preset) => preset.id === body?.id) ? new Response(null, { status: 200 }) : refused(404, PRESET_GONE);
+      const found = body.changes.some((change: any) => fake.list.some((preset) => preset.id === change.id));
+      return found ? new Response(null, { status: 200 }) : refused(404, PRESET_GONE);
     }
     if ((path === "/api/presets/add" || path === "/api/presets/reorder") && !KINDS.includes(body?.kind)) {
       return refused(400, "kind must be filter, settings, or randomization");
@@ -177,8 +178,10 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
 
   function summary(write: PresetWrite): string {
     if (write.path === VISIBILITY_ROUTE) {
-      const profiles: string[] = write.body?.profileIds ?? [];
-      const text = `visibility ${write.body?.id} ${profiles.length > 0 ? profiles.join(",") : "none"}${write.body?.showsInNewProfiles ? " later" : ""}`;
+      // A preset tab's Apply sends one choice in each request.
+      const [change] = write.body.changes;
+      const profiles: string[] = change.profileIds ?? [];
+      const text = `visibility ${change.id} ${profiles.length > 0 ? profiles.join(",") : "none"}${change.showsInNewProfiles ? " later" : ""}`;
       return write.status >= 400 ? `${text} (${write.status})` : text;
     }
     const route = /^\/api\/presets\/(?:([^/]+)\/)?([a-z]+)$/.exec(write.path);
@@ -207,7 +210,7 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
       if (path === "/api/presets" && method === "GET") {
         return json(fake.list);
       }
-      const presetVisibility = path === VISIBILITY_ROUTE && body?.kind === "preset";
+      const presetVisibility = path === VISIBILITY_ROUTE && body?.changes?.every((change: any) => change.kind === "preset");
       if (method !== "POST" || !(path.startsWith("/api/presets/") || presetVisibility)) {
         return null;
       }

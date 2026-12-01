@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refreshStatus } from "../refreshStatus";
 import {
+  chooseProfile,
   CLEAR_EDGE_X,
   COMPATIBLE_VERSION,
   contextMenuShown,
@@ -220,13 +221,6 @@ function cards(): Array<[string, string]> {
 
 function tagChips(part = infoBody()): string[] {
   return [...part.querySelectorAll(".info-tag")].map((chip) => chip.textContent ?? "");
-}
-
-/** Switches to the profile with `name` in the header's picker. */
-async function chooseProfile(name: string): Promise<void> {
-  fireEvent.click(document.getElementById("profile-btn")!);
-  await settle();
-  fireEvent.click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
 }
 
 function emit(page: MountedPage, eventType: string, payload: unknown): void {

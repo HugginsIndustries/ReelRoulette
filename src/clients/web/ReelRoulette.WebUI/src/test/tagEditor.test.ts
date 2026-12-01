@@ -315,7 +315,7 @@ describe("opening and closing", () => {
     listeners.serverReady!(undefined);
     await settle();
     expect(context.modelRequests()).toEqual([["item-1"], ["item-1"]]);
-    expect(context.view().selections.get("bob")).toEqual({ action: "add", name: "Bob" });
+    expect(context.view().itemTagChanges.get("bob")).toEqual({ action: "add", name: "Bob" });
     expect(context.view().savePending).toBe(true);
 
     // Hidden, it loads as it shows again.
@@ -418,7 +418,7 @@ describe("opening and closing", () => {
     expect(confirm).not.toHaveBeenCalled();
 
     await openOn(context);
-    expect(context.view().selections.get("bob")).toEqual({ action: "add", name: "Bob" });
+    expect(context.view().itemTagChanges.get("bob")).toEqual({ action: "add", name: "Bob" });
     expect(context.view().savePending).toBe(true);
     expect(context.titles()).toEqual(["People", "Places"]);
     expect(context.view().categories?.map((category) => [category.id, category.collapsed])).toEqual([
@@ -467,7 +467,7 @@ describe("opening and closing", () => {
     editor.discardChanges();
     expect(context.server.posts.at(-1)?.path).toBe("/api/tag-editor/model");
     expect(context.server.posts).toHaveLength(2);
-    expect(context.view().selections.size).toBe(0);
+    expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().savePending).toBe(false);
     await settle();
     expect(confirm).not.toHaveBeenCalled();
@@ -643,7 +643,7 @@ describe("following the playing item", () => {
     await settle();
 
     editor.save();
-    expect(context.view().selections.size).toBe(0);
+    expect(context.view().itemTagChanges.size).toBe(0);
     // Until the save lands, the editor stays on its item.
     expect(context.view().itemIds).toEqual(["item-1"]);
     expect(context.view().editingFor).toBe("clip.mp4");
@@ -824,11 +824,11 @@ describe("Edit tags…", () => {
     expect(await context.editor.editTags({ kind: "selection" })).toBe(false);
     expect(context.confirm.mock.calls).toEqual([[asked("Discard changes?", "Discard")]]);
     expect(context.view()).toMatchObject({ target: { kind: "item" }, itemIds: ["item-1"] });
-    expect([...context.view().selections.keys()]).toEqual(["bob"]);
+    expect([...context.view().itemTagChanges.keys()]).toEqual(["bob"]);
 
     expect(await editTags(context, { kind: "selection" })).toBe(true);
     expect(context.confirm).toHaveBeenCalledTimes(2);
-    expect(context.view().selections.size).toBe(0);
+    expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().itemIds).toEqual(["item-2", "item-3"]);
     expect(chip(context, "Sunset")).toBeDefined();
     expect(context.view().savePending).toBe(true);
@@ -837,7 +837,7 @@ describe("Edit tags…", () => {
     context.editor.toggleTag("Beach", "add");
     expect(await editTags(context, { kind: "selection" })).toBe(true);
     expect(context.confirm).toHaveBeenCalledTimes(2);
-    expect([...context.view().selections.keys()]).toEqual(["beach"]);
+    expect([...context.view().itemTagChanges.keys()]).toEqual(["beach"]);
   });
 
   it("follows the playing item once a save for the chosen tile lands, but not one sent before Edit tags… chose another", async () => {
@@ -998,7 +998,7 @@ describe("Edit Tags dialogs", () => {
     await editor.deleteEditedTag();
     expect(context.view().editing).toBe(false);
     expect([...context.view().pending.deleteTags.values()]).toEqual([{ name: "Bob" }]);
-    expect(context.view().selections.size).toBe(0);
+    expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.[1]?.chips).toEqual([]);
   });
 
@@ -1124,7 +1124,7 @@ describe("Edit Tags dialogs", () => {
     editor.typeNewTag("  Sunset ");
     await editor.addTag();
     expect(context.view().pending.upsertTags.get("sunset")).toEqual({ name: "Sunset", categoryId: "people", onlyProfileId: null });
-    expect(context.view().selections.size).toBe(0);
+    expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.find((category) => category.id === "people")?.collapsed).toBe(false);
     expect(remembered.values.get("rr_device.tags.expandedCategories")).toBe('["people"]');
     expect(context.view().newTagName).toBe("");
@@ -1235,7 +1235,7 @@ describe("profiles", () => {
     await settle();
     expect([...context.view().pending.tagShowIn]).toEqual([["shore", { name: "Shore", choice: nowhere }]]);
 
-    await editor.deleteTag("Shore");
+    await editor.deleteTags(["Shore"]);
     expect(context.view().pending.tagShowIn.size).toBe(0);
   });
 
@@ -1898,7 +1898,7 @@ describe("server events", () => {
     await serverEvents(context, [event]);
 
     expect(context.modelRequests()).toHaveLength(loads);
-    expect(context.view().selections.get("bob")).toEqual({ action: "add", name: "Bob" });
+    expect(context.view().itemTagChanges.get("bob")).toEqual({ action: "add", name: "Bob" });
     expect(context.titles()).toEqual(["People", "Places"]);
     expect(context.view().savePending).toBe(true);
     expect(context.view().categories?.find((category) => category.id === "people")?.chips.map((chip) => chip.name)).toEqual(["Bob"]);

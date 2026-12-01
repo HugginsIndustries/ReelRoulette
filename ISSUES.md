@@ -51,7 +51,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 - **How much it matters**: Moderate. It's rare, but the file ends up with a tag the user just renamed away, without an error.
 - **Since**: v0.9.0 (inferred): every release's WebUI sends renames before the item's adds and removes.
 - **Where**:
-  - `saveEdit` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts` renames the tag without carrying its waiting add or remove to the new name.
+  - `withTagEdit` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`, which Edit Tag's Save uses, holds the rename without carrying the tag's waiting add or remove to the new name.
   - `planTagEditorSave` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` sends renames before the item's adds and removes.
   - `LibraryCatalogSession.ApplyItemTagEdits` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs` adds a tag the catalog doesn't have.
 - **Intended fix**: The Tags tab blocks renaming a tag with an add or remove waiting, and adding or removing a tag with a rename waiting, with a clear reason, such as a disabled control with a tooltip. The server's behavior stays.

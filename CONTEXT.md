@@ -144,6 +144,7 @@ ReelRoulette is a thin-client, API-first system:
 - Library stats include the loudness baseline and the count of rated items.
 - An empty stored source display name is omitted.
 - Tag-editor model reads, item-tag add and remove, category and tag upsert, rename, and delete, and auto-tag apply update catalog rows.
+  - A tag's move to another category, which the WebUI sends as a rename to the same name, writes no item's row.
 - Favorite, blacklist, rating, record-playback, and clear-stats update those rows, finding items by catalog id only, matched exactly, so a full path or an id in other casing finds no item; auto-tag apply alone finds its files by full path.
   - `POST /api/bulk/item-state` sets or clears favorite or blacklist, with the same rule, and `POST /api/bulk/rating` sets or clears one rating, on many items in one write, skipping ids no item has.
   - Each publishes one event for the request when any named item is in the library.
@@ -250,7 +251,8 @@ ReelRoulette is a thin-client, API-first system:
   - A tag rename or delete rewrites each profile's current filter too, and deleting a profile deletes what it keeps.
 - Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
   - A tag, category, or preset created with `onlyProfileId`, on `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/add`, for "Only this profile", shows only in that profile and the default one; created without one, such as a tag Auto Tag applies, it shows in every profile.
-  - `POST /api/profiles/visibility` sets whether new profiles show a tag, category, or preset and which other profiles show it, and a profile's create and update take what it hides, `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
+  - `POST /api/profiles/visibility` takes a list of tags, categories, and presets and sets, for each, whether new profiles show it and which other profiles show it, in one write that skips any the catalog doesn't have.
+  - A profile's create and update take what it hides, `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
   - A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own.
   - Each visibility write, each creation with `onlyProfileId`, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
   - In a profile, the library query and both its counts, the ids-only query, and random picks and their cycle numbers leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides, by the rule `shared/fixtures/profile-filter-projection.json` locks.
@@ -474,7 +476,7 @@ ReelRoulette is a thin-client, API-first system:
   - While the Filter, Settings, or Randomization tab's Apply is saving, the picker's profiles are disabled with "Saving changes…". While a switch is loading, those tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
   - When they can't be read, it stays, and the notice says "Switching profile failed: {why}".
   - What each device keeps, such as the volume, Mute, and the panel's width, stays as it is.
-  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, clears the Info tab's selected file, and ends a selection, leaving the playing item and the history as they are.
+  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, clears the Info tab's selected file, and ends the Library and Tags tabs' selections, leaving the playing item and the history as they are.
   - It does all of this for a profile chosen before any values have been read too.
   - It pops up nothing and relays `profile=switched`.
 - The library query and its ids-only query, random picks and the cycle, the Info tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
@@ -496,9 +498,11 @@ ReelRoulette is a thin-client, API-first system:
 - The creation question: once a second profile exists, Add tag, a category's New tag in this category, New Category, once its dialog closes, and Add Preset ask `Which profiles show the new {tag|category|preset} "{name}"?` with "Only this profile" and "All profiles".
   - "Only this profile" creates it with the active profile's `onlyProfileId`, the default profile's included, which keeps it out of the others, and "All profiles" shows it in every profile, those added later included.
   - Escape or a press outside cancels the creation.
-- Show in, in Edit Tag, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset}.`
+- Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset}.`
   - It starts from the profile list, or for one not saved yet from its creation answer.
   - A change is held with the dialog's other changes until the Tags tab's Save or the preset's tab's Apply, which send it as `POST /api/profiles/visibility` after the creates, and Discard changes drops it.
+  - Save sends every held choice, tags' and categories' alike, in one request, and Apply one choice in each.
+  - In Edit {n} Tags, a box only some of the tags have checked shows a dash. Left alone, it keeps each tag's own choice, and a press sets it for all of them, checked at first.
   - A held Show in that leaves the active profile out hides the row until then, and after Save until the server's answer lands.
 - In a profile, the tags, categories, and presets it hides don't show:
   - in the Tags tab, an item's hidden tags included, and its category lists;
@@ -535,7 +539,7 @@ ReelRoulette is a thin-client, API-first system:
 - Discard changes, a preset row's Apply, and the Tags tab's Save leave it open at every width.
 - The Filter, Tags, Settings, and Randomization tabs keep their unsaved changes while hidden, through another tab and the panel closing.
   - While one holds them an orange dot marks its tab icon, and the panel button while any does, and their accessible names and tooltips add "unsaved changes".
-- Escape closes the top in-app dialog when one is open, otherwise the panel, and otherwise leaves pseudo-fullscreen.
+- Escape closes the top in-app dialog when one is open, otherwise ends the Library or Tags tab's selection while that tab shows, otherwise closes the panel, and otherwise leaves pseudo-fullscreen.
 - However the panel closes, focus inside it goes to the page, so keys don't go to a text field it hides.
 - The panel, its handle, and its tab pages are shown and hidden by their `hidden` before a tab starts, so the library grid measures itself shown.
 - A per-device store (`localStorage` entries `rr_device.<key>` as JSON, read with a fallback) remembers whether the panel is open, its tab, and width across a page refresh.
@@ -690,7 +694,7 @@ ReelRoulette is a thin-client, API-first system:
   - Over the library grid it zooms the grid's rows.
 - A shortcut takes focus off the focused control before it runs, so Space's release can't press a button.
 - A dropdown gives up focus right after a pick, so → after a preset pick plays the next item.
-- Escape is the profile picker's, the bell's list's, the rating's popover's, the Selection actions menu's, a tile's menu's, and the stage's, not a shortcut: an open dialog takes it, then a context menu, then it closes the profile picker, the bell's list, the rating's popover, the Selection actions menu, or a tile's menu, then ends the Library tab's selection while that tab shows, then closes the panel, then leaves pseudo-fullscreen.
+- Escape is the profile picker's, the bell's list's, the rating's popover's, the Selection actions menu's, a tile's menu's, and the stage's, not a shortcut: an open dialog takes it, then a context menu, then it closes the profile picker, the bell's list, the rating's popover, the Selection actions menu, or a tile's menu, then ends the Library or Tags tab's selection while that tab shows, then closes the panel, then leaves pseudo-fullscreen.
 
 #### Enhanced audio
 
@@ -1083,10 +1087,13 @@ ReelRoulette is a thin-client, API-first system:
 - Tag chips keep white glyphs/text and shadow treatment in both themes.
 - Chips show only the add and remove that would change something for the items being edited: Add to item while some of them lack the tag, and Remove from item while some have it, or "items" while the tab edits a selection, so one item's tag shows one of them, a tag only some of the selected items have shows both, and none shows while none of the items is in the library.
   - A button whose change is held stays, so a press undoes it.
+  - While selecting tags, a check icon takes their place, as Selecting tags below describes.
 - Categories have a drag handle at their start.
   - Uncategorized's handle is dimmed and disabled.
 - Tags and categories have no edit button: Edit Tag (name, category, Show in, and Delete) and Edit Category (name, Show in, and Delete) open from Edit… in their menus.
-  - They, and New Category, from the add category button, are in-app dialogs.
+  - Edit {n} Tags (category, Show in, and Delete, with no name) opens from several selected tags' menu. Category starts on the category they share, or on Keep current, its first entry while they differ, which leaves each tag in its own.
+  - A rename keeps a move to another category held for the tag.
+  - Edit Tag, Edit {n} Tags, Edit Category, and New Category, from the add category button, are in-app dialogs.
   - Delete asks first in one stacked above, with the tag or category as it was when the dialog opened.
   - New Category and Edit Category flag a name another category has, or Uncategorized's even while its row is hidden, ignoring case.
   - The New tag name flags another tag's name, which disables Add tag.
@@ -1097,7 +1104,7 @@ ReelRoulette is a thin-client, API-first system:
 - Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, after the creation question once a second profile exists, expanding the category, without putting it on the playing item.
 - Tag categories, here and in the Filter tab's Tags section, expand and collapse when their header's name or padding is tapped or clicked, with no arrows, while the drag handle and the Filter tab's match mode select keep their own actions.
   - They start collapsed, new ones included, and each tab remembers per device which are expanded (`tags.expandedCategories` and `filter.expandedTagCategories` in the per-device store).
-  - A category expands when a tag is added to it or moved into it, and Uncategorized when a deleted category's tags move into it.
+  - A category expands when a tag is added to it or moved into it, or its tags are all selected, and Uncategorized when a deleted category's tags move into it.
   - A category's header, expanded or collapsed, shows how many of its tags the item has, or the Filter tab's filter uses, while any do, and the orange unsaved-changes dot while it holds changes, and its toggle's accessible name says both while they show: a held add or remove on one of its tags, or a name or tags unlike the saved ones, or in the Filter tab a tag included or excluded differently from the applied filter.
 - The Filter, Tags, Settings, and Randomization tabs and Auto Tag use the shared `.btn`, `.ctl`, and `.icon-btn` controls, and the Tags tab's footer has two rows.
 
@@ -1112,6 +1119,14 @@ ReelRoulette is a thin-client, API-first system:
   - On the selection, it reads "Editing tags for {n} items", follows the selection while it lasts, and once selection ends keeps those items while it holds adds or removes and follows the playing item otherwise.
   - On one tile's item, it reads "Editing tags for {file name}" unless that item is playing, and keeps it, through an undo too, until another item plays, a save lands, or Discard changes, while it holds no adds or removes.
   - Choosing Edit tags… while the tab holds adds or removes for other items asks "Discard changes?" with a red Discard, which drops them and keeps the catalog changes.
+- Selecting tags:
+  - Select in a tag's menu, Select all tags in a category's, or a Ctrl, Cmd, or Shift+click on a tag, its buttons aside, starts a selection.
+  - While selecting:
+    - A click or tap anywhere on a tag selects or deselects it, under a pointer cursor, and Select in its menu adds it.
+    - Shift+click adds every tag from the last one chosen to the one clicked, leaving out collapsed categories, or only that one when the last doesn't show.
+    - Every tag shows a white filled check (`check_circle`), faded unless it's selected, in place of its add and remove. It isn't a button, so a long press on it opens the tag's menu. Held adds and removes stay held.
+  - It ends when the last tag is deselected, on Clear selection in a selected tag's menu, on Escape while the tab shows, on a profile switch, and when a selected tag's menu filters by the tags, or its edit is saved or its delete confirmed. Canceling either keeps it.
+  - It stays through another tab, the panel closing, a category collapsing, and Save, while a tag deleted, renamed, or hidden, here or on another device, leaves it.
 - The tab reads its items' tags as counts from `POST /api/tag-editor/model`, one item's too:
   - A chip is green when every item has its tag and orange when only some do.
   - A category's count tooltip names "the selected items" for a selection.
@@ -1305,13 +1320,17 @@ ReelRoulette is a thin-client, API-first system:
   - The Info tab's file name's and path's, in Current file and Selected file, hold the file items.
 - The menus on tags (`src/tags/tagMenus.ts`) don't close when another item plays:
   - A Tags tab tag's holds:
-    - Filter by this tag (`filter_alt`), shown while the Filter tab's filter, its working copy while it holds unsaved changes and otherwise the applied filter, doesn't include the tag, ignoring case, and disabled with "Save this tag first" on a tag Save hasn't created or renamed yet.
+    - Select (`check_circle`), or on a selected tag Clear selection (`deselect`).
+    - Then Filter by this tag (`filter_alt`), shown while the Filter tab's filter, its working copy while it holds unsaved changes and otherwise the applied filter, doesn't include the tag, ignoring case, and disabled with "Save this tag first" on a tag Save hasn't created or renamed yet.
     - Then Edit… (`edit_note`), which opens Edit Tag.
     - Copy name.
     - Delete… (`delete`), which asks as Edit Tag's Delete does and waits for Save.
-  - A category's holds New tag in this category (`new_label`), which chooses the category in the footer and moves to New tag name at once, so a phone opens its keyboard, then Edit…, Copy name, and Delete…, Edit… and Delete… as Edit Category's, which Uncategorized's leaves out.
+  - A selected tag's acts on every selected tag, and any other's on that tag alone, leaving the selection as it is. With several selected:
+    - Its filter item is Filter by these tags, shown while the filter doesn't include every one, and disabled with "Save these tags first" while one isn't saved.
+    - Its Edit… opens Edit {n} Tags, it has no Copy name, and its Delete…, as the dialog's Delete, asks once, "Delete {n} tags?".
+  - A category's holds Select all tags (`select_all`), shown while one of its tags isn't selected, which selects them and expands the category, then New tag in this category (`new_label`), which chooses the category in the footer and moves to New tag name at once, so a phone opens its keyboard, then Edit…, Copy name, and Delete…, Edit… and Delete… as Edit Category's, which Uncategorized's leaves out.
   - An Info tab tag's, in Current file and Selected file, holds Filter by this tag, shown while the filter doesn't include the tag, then Copy name.
-  - Filter by this tag shows the Filter tab on its Tags section, once the load it starts as it shows has landed, with the tag included in the working filter, and taken out of its excluded tags, until Apply, and the category that lists it expanded.
+  - Filter by this tag, or these tags, shows the Filter tab on its Tags section, once the load it starts as it shows has landed, with each tag included in the working filter, and taken out of its excluded tags, until Apply, and the categories that list them expanded. The match modes stay as they are.
 - The menus on the Filter tab (`src/filter/filterMenus.ts`):
   - A preset row's opens anywhere on it but its drag handle and holds:
     - Apply (`filter_alt`), which applies the preset at once, as picking it in the Library tab's preset dropdown does, shown while the dropdown doesn't name the preset unstarred, and disabled with "Apply or discard the Filter tab's changes first" while the tab holds unsaved changes.
@@ -1341,7 +1360,7 @@ ReelRoulette is a thin-client, API-first system:
 
 #### In-app dialogs
 
-- Confirmations, choices, name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
+- Confirmations, choices, edit and name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
 - Each opens above any already open.
 - Escape or a click outside closes only the top one.
 - Enter in a dialog's name field saves it.

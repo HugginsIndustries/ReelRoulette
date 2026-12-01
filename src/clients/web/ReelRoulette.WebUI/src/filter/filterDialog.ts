@@ -24,7 +24,6 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
-import { namesEqualIgnoringCase } from "../text/names";
 import { localDayText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 import { createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
@@ -218,15 +217,16 @@ export interface FilterDialog extends PresetActions {
   /** Expands or collapses a tag category, which this device remembers. */
   toggleCategory(collapseKey: string): void;
   /**
-   * Whether the filter the tab shows includes the tag, ignoring case: its working copy while it holds unsaved changes,
-   * and otherwise the applied filter, which it starts over from when it next shows.
+   * Whether the filter the tab shows includes every one of the tags, ignoring case: its working copy while it holds
+   * unsaved changes, and otherwise the applied filter, which it starts over from when it next shows.
    */
-  includesTag(name: string): boolean;
+  includesTags(names: readonly string[]): boolean;
   /**
-   * Filter by this tag, in a tag's menu: shows the tab on its Tags section, once the load it starts as it shows has
-   * landed, with the tag included in the working filter, until Apply, and the category that lists it expanded.
+   * Filter by this tag, or these tags, in a tag's menu: shows the tab on its Tags section, once the load it starts as it
+   * shows has landed, with the tags included in the working filter, until Apply, and the categories that list them
+   * expanded.
    */
-  filterByTag(name: string): Promise<void>;
+  filterByTags(names: readonly string[]): Promise<void>;
   /**
    * Load into filter, in a preset row's menu: loads the filter of the preset with this id into the tab, as Load does for
    * the chosen preset, keeping Choose Preset's choice. Nothing while the working filter is already that preset's.
@@ -250,7 +250,7 @@ export interface FilterDialogOptions {
   api: AppApi;
   connection: Pick<ServerConnection, "loadPresets" | "on">;
   library: Pick<Library, "commitQuery">;
-  /** Apply closes the panel as the overlay; beside the player it stays open. Filter by this tag shows the tab. */
+  /** Apply closes the panel as the overlay; beside the player it stays open. Filter by this tag, or these tags, shows the tab. */
   panel: Pick<PanelHost, "closeIfOverlay" | "showTab">;
   /** This device's memory, for the tag categories expanded. */
   device: DeviceStore;
@@ -272,7 +272,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   const view = signal<FilterDialogView | null>(null);
   const applying = signal(false);
   const reveal = createFieldReveal<FilterField>();
-  /** The load the tab started as it showed, until it ends, which Filter by this tag waits for. */
+  /** The load the tab started as it showed, until it ends, which Filter by this tag, or these tags, waits for. */
   let opening: Promise<boolean> | null = null;
   const drafts = createPresetDrafts<PresetRow>({
     store,
@@ -904,28 +904,29 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       setExpanded(expanded);
     },
 
-    includesTag(name) {
+    includesTags(names) {
       const current = view.peek();
       const shown = current?.unsaved ? current.working : store.shownApplied.peek();
-      return containsIgnoringCase(shown.selectedTags, name);
+      return names.every((name) => containsIgnoringCase(shown.selectedTags, name));
     },
 
-    async filterByTag(name) {
+    async filterByTags(names) {
       dialog.showTab("tags");
-      // Showing the tab starts it over from the applied filter while it holds no changes, and loads it, so the tag's
-      // category comes from the catalog as it is now, which a tag saved since it last showed has changed.
+      // Showing the tab starts it over from the applied filter while it holds no changes, and loads it, so the tags'
+      // categories come from the catalog as it is now, which a tag saved since it last showed has changed.
       await panel.showTab("filter");
       await opening;
       const current = view.peek();
       if (!current) {
         return;
       }
-      const included = containsIgnoringCase(current.working.selectedTags, name);
-      const working = included ? current.working : toggleFilterTag(current.working, name, "include");
-      const holder = filterTagCategories(current.tagModel, working, current.expanded, working, store.profileHidden.peek()).find((category) =>
-        category.chips.some((chip) => chip.included && namesEqualIgnoringCase(chip.name, name))
-      );
-      setExpanded(holder ? new Set(current.expanded).add(holder.collapseKey) : current.expanded, { working });
+      const working = names
+        .filter((name) => !containsIgnoringCase(current.working.selectedTags, name))
+        .reduce((filter, name) => toggleFilterTag(filter, name, "include"), current.working);
+      const holders = filterTagCategories(current.tagModel, working, current.expanded, working, store.profileHidden.peek())
+        .filter((category) => category.chips.some((chip) => containsIgnoringCase(names, chip.name)))
+        .map((category) => category.collapseKey);
+      setExpanded(new Set([...current.expanded, ...holders]), { working });
     },
 
     reviseTags(revise) {

@@ -147,7 +147,7 @@ Last milestone completed: M12t
 
 ### M12x - Tag Multi-Select
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: Several tags can be selected in the Tags tab, then filtered by, edited, or deleted together from their context menu.
 - **Depends on**: WebUI Multi-Select and Bulk Actions, WebUI Context Menus, and Profile Tag and Preset Visibility
 
@@ -157,9 +157,10 @@ Last milestone completed: M12t
   - Select (`check_circle`), first in the menu of a tag that isn't selected, or a Ctrl, Cmd, or Shift+click on a tag, starts a selection with that tag.
   - While selecting, a click or a tap anywhere on a tag selects or deselects it, and Select in a tag's menu adds it.
   - Shift+click selects every tag from the last one chosen to the one clicked, leaving out tags in collapsed categories, or only the one clicked when the last one chosen doesn't show.
-  - Select all tags (`select_all`), in a category's menu while the category has a tag that isn't selected, selects all its tags, starting a selection if there is none, and expands the category, so they show.
+  - Select all tags (`select_all`), first in a category's menu while the category has a tag that isn't selected, selects all its tags, starting a selection if there is none, and expands the category, so they show.
 - While selecting, every tag shows a check icon (`check_circle`) in place of its Add to item and Remove from item buttons, so a press can't change an item's tags by accident.
-  - The icon is white, since a tag can already be orange, and faded on a tag that isn't selected.
+  - The icon is filled, the size of a library tile's check in the width of one button, and white, since a tag can already be orange, and faded on a tag that isn't selected.
+  - A mouse shows the pointer cursor over a tag, as over a library tile.
   - It is not a button, so a press on it selects the tag and a long press on it opens the tag's menu, as elsewhere on the tag.
   - Adds and removes already held for Save stay held.
 - The selection ends when any of these happens:
@@ -184,9 +185,11 @@ Last milestone completed: M12t
 - Delete… (`delete`), and Delete in the dialog, ask once, "Delete {n} tags?", with a red Delete, and hold the deletes for the Tags tab's Save, as one tag's Delete does.
 - In place of one change, `POST /api/profiles/visibility` takes a list of them, each with its own `kind`, `id`, `showsInNewProfiles`, and `profileIds`, and one `clientId` for them all.
   - It makes them in one write and publishes one `profilesChanged`.
-  - It skips a tag, category, or preset the catalog doesn't have, and refuses the request only when the catalog has none of them.
+  - It skips a tag, category, or preset the catalog doesn't have, and refuses the request only when the catalog has none of them, with the first one's reason, such as "That tag no longer exists."
   - The Tags tab's Save sends every Show in choice it holds, tags' and categories' alike, in one request. A preset tab's Apply still sends one choice in each request.
-- The Tags tab's Save sends a tag's move to another category without a rename as `POST /api/tag-editor/upsert-tag`, which changes only the tag's own row, for one tag's edit too. A rename, with a move or without one, stays `rename-tag`.
+  - When it fails in the Tags tab's Save, the notice says "Visibility update failed", with the server's reason, for tags and categories alike.
+- The Tags tab's Save still sends a tag's move to another category as `rename-tag`, to the same name when only the category changes. Such a move writes no item's row (`RenameTag` in `LibraryCatalogSession.cs`).
+- A rename made in a later edit, before Save, keeps the move already held for the tag.
 - The code the Library's selection and the tags' selection have in common, which is picking, ranges, adding several, and clearing, is in one module, which `src/library/librarySelection.ts` and the Tags tab both use.
 - The tags' selection and the edit of several tags are in modules of their own under `src/tags/`, not in `tagEditor.ts`.
 - `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change.
@@ -199,8 +202,6 @@ Last milestone completed: M12t
 - `ShowInChoice` (`src/profiles/profileVisibility.ts`) holds only checked and unchecked, and Edit Tag, Edit Category, and Edit Preset share the `ShowIn` component.
 - Auto Tag already shows a dash in a native checkbox with its `indeterminate` property (`src/ui/AutoTag.tsx`).
 - A move without a rename is sent today as a `rename-tag` to the same name, which rewrites every `item_tags` row that holds the tag (`RenameTag` in `LibraryCatalogSession.cs`).
-- `UpsertTag` (`LibraryCatalogSession.cs`) creates a tag the catalog doesn't have, and changes nothing for a tag already in the category named, which the route refuses with "A tag named "{name}" already exists."
-- `retargetTag` in `tagEditor.ts` leaves out a rename to the same name, which is how a move is sent today, so it won't need to once moves are sent as `upsert-tag` (inferred).
 - The filter matches tags with AND across categories and, in a category with no mode of its own, within it, so Filter by these tags finds only items that have every tag until the user changes a match mode.
 - A click on a tag outside its buttons does nothing today, and a long press that starts on a button opens no menu (`LONG_PRESS_SKIPS` in `src/ui/menuOpener.ts`).
 - Escape ends the Library's selection in `src/ui/Stage.tsx`, only while the Library tab shows, before it closes the panel.
@@ -217,10 +218,22 @@ Last milestone completed: M12t
 - Edit {n} Tags starts on the tags' shared category or on Keep current, shows a dash for a mixed checkbox, and changes only what the user changed, with each tag's other choices kept, in WebUI tests of the dialog and its save requests.
 - Delete… asks once and holds every delete for Save, and Discard changes drops them, in WebUI tests of the Tags tab.
 - One Save of several tags' Show in sends one `POST /api/profiles/visibility`, in WebUI tests of its requests. The route makes every change in one write, publishes one `profilesChanged`, skips what the catalog doesn't have, and refuses a request when it has none of it, in server tests of the route.
-- A move without a rename sends `upsert-tag`, and a rename with a move sends `rename-tag`, in WebUI tests of the save requests.
+- A move to another category writes no `item_tags` row and still moves the tag, in a Core test of `RenameTag`.
+- A tag moved and then renamed in a later edit sends one `rename-tag` with the new category, in WebUI tests of the save requests.
 - The Library's selection tests and the preset tabs' Show in tests pass, changed only for the shared module and the new request, in `npm run verify`.
 - The checks on the tags and the dialog look right, in the user's spot check on the desktop and the iPad or the Android phone.
 - `pwsh ./tools/scripts/check-milestones.ps1`, `dotnet test ReelRoulette.sln`, and `npm run verify` pass.
+
+#### Evidence
+
+- `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln` (1,022 Core and 35 ServerApp tests), `npm run verify` (3,243 tests), and `check-milestones.ps1` pass. SystemChecks wasn't run, since it calls neither `RenameTag` nor `SetVisibility`.
+- `screens/tags.test.ts` covers selecting, what ends a selection and what keeps it, the menus, Filter by these tags and its match modes, Edit {n} Tags, the deletes, and the save requests, a move followed by a rename in a later edit among them.
+- `selection.test.ts` covers the shared selection, and `librarySelection.test.ts` the Library's menu. The Library's selection tests changed only for the shared module, whose `addAll` can start a selection, and the preset tabs' Show in tests only for the new request.
+- `VisibilityRouteTests` and `LibraryProfileVisibilityTests` cover the route's one write, checked by the catalog's revision going up by one, its one `profilesChanged`, what it skips, and what it refuses. `LibraryCatalogSessionTests` covers the move that writes no item row, with a trigger that refuses such a write, and the change of case alone that still does.
+- The code was broken in 21 ways, one at a time: 18 in the WebUI's new behavior, and on the server the one write, every item row written on a move, and a change of case alone skipped. A test failed each time.
+- Moves were first planned as `upsert-tag`, to leave item rows alone. The server refuses an `upsert-tag` that changes nothing, as after a tag is moved and moved back before Save, and creates a tag that is gone, so it needed several special cases. One condition in `RenameTag` leaves item rows alone without them, so moves stay `rename-tag`.
+- The held adds and removes were renamed from `TagSelection` and `selections` to `ItemTagChange` and `itemTagChanges`, apart from the new selection, and the page tests that switch profiles from the picker share one `chooseProfile` in `pageHarness.ts`, which opens the picker unless it is open.
+- `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change. Its bullet on renaming a tag takes the kept move, which v0.14.1 dropped too.
 
 #### Not included
 

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakePreset, FakePresets } from "../fakePresetServer";
 import {
   buttonIn,
+  chooseProfile,
   click,
   closeNotices,
   COMPATIBLE_VERSION,
@@ -257,11 +258,6 @@ async function openPicker(): Promise<void> {
   if (byId("profile-picker").hidden) {
     await click(byId("profile-btn"));
   }
-}
-
-async function chooseProfile(name: string): Promise<void> {
-  await openPicker();
-  await click(Array.from(document.querySelectorAll("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
 }
 
 function profileShown(): string {

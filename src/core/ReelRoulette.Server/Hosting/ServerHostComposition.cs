@@ -665,23 +665,33 @@ public static class ServerHostComposition
 
     private static IResult ProfileGone() => Results.NotFound(new { error = LibraryProfileService.ProfileGone });
 
-    /// <summary>Sets a tag's, category's, or preset's visibility, answering an empty 200.</summary>
+    /// <summary>Sets the visibility of the tags, categories, and presets named, answering an empty 200.</summary>
     internal static IResult SetVisibility(SetVisibilityRequest request, LibraryProfileService profiles)
     {
-        LibraryCatalogVisibilityKind? kind = request.Kind?.Trim().ToLowerInvariant() switch
+        if (request.Changes is not { Count: > 0 } changes)
         {
-            "tag" => LibraryCatalogVisibilityKind.Tag,
-            "category" => LibraryCatalogVisibilityKind.Category,
-            "preset" => LibraryCatalogVisibilityKind.Preset,
-            _ => null
-        };
-        if (kind is not { } known)
-        {
-            return Results.BadRequest(new { error = "kind must be tag, category, or preset" });
+            return Results.BadRequest(new { error = "changes is required" });
         }
 
-        var result = profiles.SetVisibility(known, request.Id, request.ShowsInNewProfiles, request.ProfileIds, NormalizeOptionalIdentity(request.ClientId));
-        return ProfileWritten(result, answersWithProfile: false);
+        var writes = new List<VisibilityWrite>();
+        foreach (var change in changes)
+        {
+            LibraryCatalogVisibilityKind? kind = change.Kind?.Trim().ToLowerInvariant() switch
+            {
+                "tag" => LibraryCatalogVisibilityKind.Tag,
+                "category" => LibraryCatalogVisibilityKind.Category,
+                "preset" => LibraryCatalogVisibilityKind.Preset,
+                _ => null
+            };
+            if (kind is not { } known)
+            {
+                return Results.BadRequest(new { error = "kind must be tag, category, or preset" });
+            }
+
+            writes.Add(new VisibilityWrite(known, change.Id?.Trim() ?? string.Empty, change.ShowsInNewProfiles, change.ProfileIds ?? []));
+        }
+
+        return ProfileWritten(profiles.SetVisibility(writes, NormalizeOptionalIdentity(request.ClientId)), answersWithProfile: false);
     }
 
     /// <summary>A profile write's hidden lists, or null when the request names none, which keeps every kind.</summary>

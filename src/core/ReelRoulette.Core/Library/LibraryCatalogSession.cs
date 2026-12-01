@@ -2503,8 +2503,9 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// Renames a tag, merging it into the tag that has the new name, if any, and moving it to the new category when one
-    /// is named. Its visibility follows it, and a merge leaves the tag shown in every profile, with no profile differing,
-    /// so it shows everywhere rather than vanishing. <paramref name="changedItemIds"/> are the items that held it.
+    /// is named, as a rename to the same name does alone, writing no item's row. Its visibility follows it, and a merge
+    /// leaves the tag shown in every profile, with no profile differing, so it shows everywhere rather than vanishing.
+    /// <paramref name="changedItemIds"/> are the items that held it.
     /// </summary>
     public bool RenameTag(string oldName, string newName, string? newCategoryId, out List<string> changedItemIds)
     {
@@ -2583,7 +2584,7 @@ public sealed class LibraryCatalogSession
             changed |= LibraryCatalogStore.Execute(
                 connection,
                 transaction,
-                "UPDATE item_tags SET name = $name, name_fold = $fold WHERE name_fold = $old;",
+                "UPDATE item_tags SET name = $name, name_fold = $fold WHERE name_fold = $old AND name <> $name;",
                 ("$name", trimmed),
                 ("$fold", newFold),
                 ("$old", oldFold)) > 0;

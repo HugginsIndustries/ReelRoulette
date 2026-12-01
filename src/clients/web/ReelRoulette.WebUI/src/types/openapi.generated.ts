@@ -588,10 +588,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Set a tag's, category's, or preset's visibility
-         * @description Sets whether new profiles show it and which profiles besides the default show it; every other profile hides
-         *     it, and the default profile always shows it. Publishes `profilesChanged` with every profile and the request's
-         *     `clientId`.
+         * Set the visibility of tags, categories, and presets
+         * @description Sets, for each change, whether new profiles show its tag, category, or preset and which profiles besides the
+         *     default show it; every other profile hides it, and the default profile always shows it. Makes every change in
+         *     one write, skipping one the catalog doesn't have, and publishes one `profilesChanged` with every profile and
+         *     the request's `clientId`.
          */
         post: operations["postProfilesVisibility"];
         delete?: never;
@@ -1375,8 +1376,9 @@ export interface paths {
          * Rename tag and optionally move category
          * @description Renames the tag in the catalog and on every item, merging it into a tag with the new name, and publishes one
          *     `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
-         *     from it. The tag keeps its visibility, a merge shows the result in every profile, and the route publishes
-         *     `profilesChanged` too when a profile hid either tag.
+         *     from it. A rename to the same name, as for a move to another category, writes no item's row and publishes no
+         *     `itemTagsChanged`. The tag keeps its visibility, a merge shows the result in every profile, and the route
+         *     publishes `profilesChanged` too when a profile hid either tag.
          */
         post: operations["postTagEditorRenameTag"];
         delete?: never;
@@ -2822,6 +2824,12 @@ export interface components {
             filter: components["schemas"]["ProfileFilter"] | null;
         };
         SetVisibilityRequest: {
+            /** @description The changes to make, at least one. */
+            changes: components["schemas"]["VisibilityChange"][];
+            /** @description The client making the changes, which `profilesChanged` carries back. */
+            clientId?: string | null;
+        };
+        VisibilityChange: {
             /** @enum {string} */
             kind: "tag" | "category" | "preset";
             /** @description The tag's name, or the category's or preset's id. */
@@ -2830,8 +2838,6 @@ export interface components {
             showsInNewProfiles: boolean;
             /** @description The profiles besides the default that show it; every other profile hides it. */
             profileIds?: string[] | null;
-            /** @description The client making the change, which `profilesChanged` carries back. */
-            clientId?: string | null;
         };
         TagCategorySnapshot: {
             id: string;
@@ -4894,14 +4900,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The visibility is set */
+            /** @description The visibility of every one the catalog has is set */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description The kind isn't `tag`, `category`, or `preset` */
+            /** @description The request has no changes, or a change's kind isn't `tag`, `category`, or `preset` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4919,7 +4925,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The catalog has no such tag, category, or preset */
+            /** @description The catalog has none of the tags, categories, and presets */
             404: {
                 headers: {
                     [name: string]: unknown;

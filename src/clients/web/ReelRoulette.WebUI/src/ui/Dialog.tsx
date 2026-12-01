@@ -121,74 +121,32 @@ export function Dialog(props: DialogProps) {
   );
 }
 
-export interface NameDialogProps {
+export interface EditDialogProps {
   title: string;
-  /** The name field's label. */
-  label: string;
-  fieldId: string;
   saveId: string;
   /** Save's label, such as Continue for a step before an action. Defaults to Save. */
   saveLabel?: string;
-  /** "password" for a secret, such as the control token. Defaults to "text". */
-  inputType?: "text" | "password";
-  value: string;
-  /** The name's problem, from the field validation pattern. Any problem disables Save, since the field is beside it. */
-  problem: FieldProblem | null;
-  /** Whether the field shows its problem, from `isFlagged`. */
-  flagged: boolean;
-  onInput: (text: string) => void;
-  /**
-   * Save, or Enter in the field, while the name has no problem. The caller closes the dialog, or keeps it open with
-   * the server's refusal as the name's problem.
-   */
+  saveDisabled?: boolean;
   onSave: () => void;
   onCancel: () => void;
   /** Shows a red Delete, which should ask first in a dialog stacked above. */
   onDelete?: () => void;
   /** Delete's label, such as Remove for a source, whose files stay on disk. Defaults to Delete. */
   deleteLabel?: string;
-  /** Fields after the name, such as Edit Tag's category. */
-  children?: ComponentChildren;
+  /** The field that takes focus, with its text selected, as it opens, in place of Cancel. */
+  initialField?: RefObject<HTMLInputElement | null>;
+  children: ComponentChildren;
 }
 
-/**
- * A dialog with a name field using the field validation pattern, any fields after it, an optional Delete on the left,
- * and Cancel and Save. It opens with the name focused and selected.
- */
-export function NameDialog(props: NameDialogProps) {
-  const { title, label, fieldId, saveId, saveLabel = "Save", deleteLabel = "Delete", inputType = "text", value, problem, flagged } = props;
-  const { onInput, onSave, onCancel, onDelete, children } = props;
+/** A dialog that edits something: its title, its fields, an optional Delete on the left, and Cancel and Save. */
+export function EditDialog(props: EditDialogProps) {
+  const { title, saveId, saveLabel = "Save", saveDisabled = false, onSave, onCancel, onDelete, deleteLabel = "Delete", initialField, children } = props;
   const titleId = useId();
-  const name = useRef<HTMLInputElement>(null);
-  // The name is a field of the dialog Save is in, so any problem in it disables Save.
-  const saveDisabled = actionBlock(["name"], { name: problem }, ["name"]).disabled;
+  const cancel = useRef<HTMLButtonElement>(null);
   return (
-    <Dialog labelledBy={titleId} onCancel={onCancel} initialFocus={name} selectInitial>
+    <Dialog labelledBy={titleId} onCancel={onCancel} initialFocus={initialField ?? cancel} selectInitial>
       <div class="dialog-body">
         <h3 id={titleId}>{title}</h3>
-        <label for={fieldId}>{label}</label>
-        <ValidatedField problem={problem} flagged={flagged} controlRef={name}>
-          {(control) => (
-            <input
-              {...control}
-              // Preact types each input type's attributes apart, so the type is spread.
-              {...(inputType === "password" ? { type: "password" } : { type: "text" })}
-              id={fieldId}
-              class="ctl"
-              autocomplete="off"
-              value={value}
-              onInput={(event) => onInput(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.isComposing) {
-                  event.preventDefault();
-                  if (!saveDisabled) {
-                    onSave();
-                  }
-                }
-              }}
-            />
-          )}
-        </ValidatedField>
         {children}
         <div class="dialog-actions">
           {onDelete ? (
@@ -197,7 +155,7 @@ export function NameDialog(props: NameDialogProps) {
             </button>
           ) : null}
           <span class="dialog-spacer" />
-          <button type="button" class="btn" onClick={onCancel}>
+          <button ref={cancel} type="button" class="btn" onClick={onCancel}>
             Cancel
           </button>
           <HeldButton id={saveId} class="btn" disabled={saveDisabled} heldReason={null} onClick={onSave}>
@@ -206,6 +164,64 @@ export function NameDialog(props: NameDialogProps) {
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * `onSave` is also Enter in the name, while it has no problem. The caller closes the dialog, or keeps it open with the
+ * server's refusal as the name's problem.
+ */
+export interface NameDialogProps extends Omit<EditDialogProps, "saveDisabled" | "initialField" | "children"> {
+  /** The name field's label. */
+  label: string;
+  fieldId: string;
+  /** "password" for a secret, such as the control token. Defaults to "text". */
+  inputType?: "text" | "password";
+  value: string;
+  /** The name's problem, from the field validation pattern. Any problem disables Save, since the field is beside it. */
+  problem: FieldProblem | null;
+  /** Whether the field shows its problem, from `isFlagged`. */
+  flagged: boolean;
+  onInput: (text: string) => void;
+  /** Fields after the name, such as Edit Tag's category. */
+  children?: ComponentChildren;
+}
+
+/**
+ * An edit dialog with a name field using the field validation pattern, and any fields after it. It opens with the name
+ * focused and selected.
+ */
+export function NameDialog({ label, fieldId, inputType = "text", value, problem, flagged, onInput, children, ...dialog }: NameDialogProps) {
+  const name = useRef<HTMLInputElement>(null);
+  // The name is a field of the dialog Save is in, so any problem in it disables Save.
+  const saveDisabled = actionBlock(["name"], { name: problem }, ["name"]).disabled;
+  return (
+    <EditDialog {...dialog} saveDisabled={saveDisabled} initialField={name}>
+      <label for={fieldId}>{label}</label>
+      <ValidatedField problem={problem} flagged={flagged} controlRef={name}>
+        {(control) => (
+          <input
+            {...control}
+            // Preact types each input type's attributes apart, so the type is spread.
+            {...(inputType === "password" ? { type: "password" } : { type: "text" })}
+            id={fieldId}
+            class="ctl"
+            autocomplete="off"
+            value={value}
+            onInput={(event) => onInput(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                if (!saveDisabled) {
+                  dialog.onSave();
+                }
+              }
+            }}
+          />
+        )}
+      </ValidatedField>
+      {children}
+    </EditDialog>
   );
 }
 

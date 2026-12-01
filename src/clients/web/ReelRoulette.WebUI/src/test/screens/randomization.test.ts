@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
+  chooseProfile,
   click,
   COMPATIBLE_VERSION,
   FakeServer,
@@ -333,24 +334,20 @@ describe("cycle card", () => {
     server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE])));
     const answers: ((response: Response) => void)[] = [];
     server.on("POST", "/api/random/cycle", () => new Promise<Response>((resolve) => answers.push(resolve)));
-    const switchTo = async (name: string) => {
-      await click(document.getElementById("profile-btn")!);
-      await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
-    };
     await mount(server);
     await openTab();
     await waitFor(() => expect(answers).toHaveLength(1));
 
     // Hidden, the tab reads nothing for the profile it switches to.
     await click(document.getElementById("panel-tab-settings")!);
-    await switchTo("Travel");
+    await chooseProfile("Travel");
     answers[0]!(json({ picked: 9, eligible: 10, remaining: 1 }));
     await settle();
     await openTab();
     expect(cards()).toEqual({});
     expect(answers).toHaveLength(2);
 
-    await switchTo("Main");
+    await chooseProfile("Main");
     expect(answers).toHaveLength(3);
     answers[2]!(json({ picked: 2, eligible: 5, remaining: 3 }));
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" }));
@@ -359,7 +356,7 @@ describe("cycle card", () => {
     expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" });
 
     // The numbers shown are Main's, so they go with the switch, before Travel's come.
-    await switchTo("Travel");
+    await chooseProfile("Travel");
     expect(cards()).toEqual({});
   });
 
@@ -374,8 +371,7 @@ describe("cycle card", () => {
     await click(screen.getByRole("button", { name: "Random" }));
     await waitFor(() => expect(picks(server)).toHaveLength(1));
 
-    await click(document.getElementById("profile-btn")!);
-    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Travel"))!);
+    await chooseProfile("Travel");
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "2", "Eligible now": "5", Remaining: "3" }));
 
     answerPick(json({ item: null, cycle: { picked: 9, eligible: 10, remaining: 1 } }));
@@ -586,8 +582,7 @@ describe("Spread by tags", () => {
     expect(categoryLabels()).toEqual(["People"]);
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and People");
 
-    await click(document.getElementById("profile-btn")!);
-    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Main"))!);
+    await chooseProfile("Main");
     await waitFor(() => expect(categoryLabels()).toEqual(["People", "Places"]));
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder, People, and Places");
   });

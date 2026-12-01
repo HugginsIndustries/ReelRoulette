@@ -120,7 +120,10 @@ describe("planTagEditorSave", () => {
 
 describe("planTagEditorSave in profiles", () => {
   it("gives a category or tag its creation answer only when one was chosen, and sends Show in after the deletes, before the item tags", () => {
-    const visibility = { kind: "tag" as const, id: "Night", showsInNewProfiles: false, profileIds: ["kids"], clientId: "client-1" };
+    const visibility = {
+      changes: [{ kind: "tag" as const, id: "Night", showsInNewProfiles: false, profileIds: ["kids"] }],
+      clientId: "client-1"
+    };
     const steps = planTagEditorSave({
       baselineCategories: [people],
       displayCategories: [people, { ...places, onlyProfileId: "kids" }, { ...years, onlyProfileId: null }],
@@ -131,7 +134,7 @@ describe("planTagEditorSave in profiles", () => {
       ],
       renameTags: [],
       deleteTags: [{ name: "Dusk" }],
-      visibility: [visibility],
+      visibility,
       itemIds: ["item-1"],
       addTags: ["Night"],
       removeTags: [],
@@ -151,7 +154,7 @@ describe("planTagEditorSave in profiles", () => {
 
   it("leaves a Show in step out of the tiles, which it doesn't change", () => {
     const items = [item("a", ["Day"])];
-    applyTagSaveLocally(items, [{ kind: "set-visibility", request: { kind: "tag", id: "Day", showsInNewProfiles: true, profileIds: [], clientId: "c" } }]);
+    applyTagSaveLocally(items, [{ kind: "set-visibility", request: { changes: [{ kind: "tag", id: "Day", showsInNewProfiles: true, profileIds: [] }], clientId: "c" } }]);
     expect(items[0]!.tags).toEqual(["Day"]);
   });
 });

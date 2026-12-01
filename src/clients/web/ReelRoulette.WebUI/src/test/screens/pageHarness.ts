@@ -1523,6 +1523,14 @@ export async function click(element: Element): Promise<void> {
   await flush();
 }
 
+/** Switches to the profile with `name` in the header's picker, which it opens unless it is open. */
+export async function chooseProfile(name: string): Promise<void> {
+  if (document.getElementById("profile-picker")!.hidden) {
+    await click(document.getElementById("profile-btn")!);
+  }
+  await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
+}
+
 /** Lets fetch replies and the renders they cause finish, with real or fake timers. */
 export async function flush(): Promise<void> {
   if (vi.isFakeTimers()) {

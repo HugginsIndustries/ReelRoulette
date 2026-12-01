@@ -6,6 +6,7 @@ import type { Profile } from "../../profiles/profileModel";
 import type { NewProfiles } from "../../profiles/profileVisibility";
 import { NOTHING_HIDDEN } from "../profileFixtures";
 import {
+  chooseProfile,
   click,
   buttonIn,
   closeNotices,
@@ -206,11 +207,6 @@ function profileRow(name: string): HTMLElement {
 function checkedProfile(): string | null {
   const row = Array.from(picker().querySelectorAll<HTMLElement>(".profile-row")).find((each) => each.querySelector(".profile-check"));
   return row?.querySelector(".profile-name")?.textContent ?? null;
-}
-
-async function chooseProfile(name: string): Promise<void> {
-  await openPicker();
-  await click(profileRow(name).querySelector(".profile-choose")!);
 }
 
 /** The circle's letter and the letter's color, as the button shows the active profile. */

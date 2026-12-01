@@ -83,37 +83,45 @@ public sealed class VisibilityRouteTests : IDisposable
     [Fact]
     public void VisibilityRoute_SetsWhichProfilesShowIt_AndAnswersAsItsSchemaSays()
     {
-        var request = new SetVisibilityRequest { Kind = "Tag", Id = "ann", ShowsInNewProfiles = false, ProfileIds = [_kids], ClientId = " client-2 " };
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "SetVisibilityRequest");
-        var revision = _state.GetCurrentRevision();
+        var request = new SetVisibilityRequest
+        {
+            Changes =
+            [
+                new VisibilityChange { Kind = "Tag", Id = " ann ", ShowsInNewProfiles = false, ProfileIds = [_kids] },
+                new VisibilityChange { Kind = "tag", Id = "Zed" },
+                new VisibilityChange { Kind = "category", Id = "places", ShowsInNewProfiles = true, ProfileIds = [_travel] },
+                new VisibilityChange { Kind = "preset", Id = PresetId("Night"), ShowsInNewProfiles = true }
+            ],
+            ClientId = " client-2 "
+        };
+        var json = OpenApiSpec.SerializeAsServer(request);
+        OpenApiSpec.AssertMatchesSchema(json, "SetVisibilityRequest");
+        OpenApiSpec.AssertMatchesSchema(json.GetProperty("changes")[0], "VisibilityChange");
 
-        var result = ServerHostComposition.SetVisibility(request, _profiles);
-        Assert.Equal(StatusCodes.Status200OK, Status(result));
+        IResult? result = null;
+        var published = PublishedBy(() => result = ServerHostComposition.SetVisibility(request, _profiles));
         Assert.IsNotAssignableFrom<IValueHttpResult>(result);
-        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.SetVisibility(
-            new SetVisibilityRequest { Kind = "category", Id = "places", ShowsInNewProfiles = true, ProfileIds = [_travel] },
-            _profiles)));
-        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.SetVisibility(
-            new SetVisibilityRequest { Kind = "preset", Id = PresetId("Night"), ShowsInNewProfiles = true, ProfileIds = [] },
-            _profiles)));
-
+        Assert.Equal("client-2", published.ClientId);
         Assert.Equal(["category places", "preset Night"], Hides(_kids));
         Assert.Equal(["preset Night", "tag Ann"], Hides(_travel));
-        Assert.Equal(["client-2", null, null], ProfileEvents(revision).Select(payload => payload.ClientId));
     }
 
     [Fact]
     public void VisibilityRoute_AnswersARefusalWithItsStatusAndTheServersReason()
     {
+        (int? Status, string? Error) Refused(params VisibilityChange[] changes) =>
+            Refusal(ServerHostComposition.SetVisibility(new SetVisibilityRequest { Changes = [.. changes] }, _profiles));
+        var revision = _state.GetCurrentRevision();
+
+        Assert.Equal((StatusCodes.Status400BadRequest, "changes is required"), Refused());
+        // A kind that isn't one refuses the whole request.
         Assert.Equal(
             (StatusCodes.Status400BadRequest, "kind must be tag, category, or preset"),
-            Refusal(ServerHostComposition.SetVisibility(new SetVisibilityRequest { Kind = "source", Id = "src-a" }, _profiles)));
-        Assert.Equal(
-            (StatusCodes.Status404NotFound, "That tag no longer exists."),
-            Refusal(ServerHostComposition.SetVisibility(new SetVisibilityRequest { Kind = "tag", Id = "Zed" }, _profiles)));
-        Assert.Equal(
-            (StatusCodes.Status404NotFound, "That preset no longer exists."),
-            Refusal(ServerHostComposition.SetVisibility(new SetVisibilityRequest { Kind = "preset", Id = "Night" }, _profiles)));
+            Refused(new VisibilityChange { Kind = "tag", Id = "Ann" }, new VisibilityChange { Kind = "source", Id = "src-a" }));
+        Assert.Equal((StatusCodes.Status404NotFound, "That tag no longer exists."), Refused(new VisibilityChange { Kind = "tag", Id = "Zed" }));
+        Assert.Equal((StatusCodes.Status404NotFound, "That preset no longer exists."), Refused(new VisibilityChange { Kind = "preset", Id = "Night" }));
+        Assert.Empty(Hides(_kids));
+        Assert.Empty(ProfileEvents(revision));
     }
 
     [Fact]
@@ -145,9 +153,9 @@ public sealed class VisibilityRouteTests : IDisposable
     [Fact]
     public void TheProfileListAndProfilesChanged_CarryWhatEachProfile_AndAProfileAddedLater_Hides()
     {
-        ServerHostComposition.SetVisibility(new SetVisibilityRequest { Kind = "tag", Id = "Ann", ShowsInNewProfiles = false, ProfileIds = [_kids] }, _profiles);
+        _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Tag, "Ann", false, [_kids])], null);
         var revision = _state.GetCurrentRevision();
-        ServerHostComposition.SetVisibility(new SetVisibilityRequest { Kind = "category", Id = "places", ShowsInNewProfiles = true, ProfileIds = [] }, _profiles);
+        _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Category, "places", true, [])], null);
 
         var list = _profiles.GetProfileList();
         Assert.Equal(

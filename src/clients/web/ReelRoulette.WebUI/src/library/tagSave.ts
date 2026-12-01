@@ -35,8 +35,8 @@ export type TagSavePlanInput = {
   upsertTags: readonly { name: string; categoryId: string; onlyProfileId?: string | null }[];
   renameTags: readonly { oldName: string; newName: string; newCategoryId: string | null }[];
   deleteTags: readonly { name: string }[];
-  /** The Show in choices to save, sent once the catalog's tags and categories have their final names. */
-  visibility?: readonly SetVisibilityRequest[];
+  /** The Show in choices to save, sent once the catalog's tags and categories have their final names, or none. */
+  visibility?: SetVisibilityRequest | null;
   itemIds: readonly string[];
   addTags: readonly string[];
   removeTags: readonly string[];
@@ -162,8 +162,8 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
     steps.push({ kind: "delete-tag", name });
   }
 
-  for (const request of input.visibility ?? []) {
-    steps.push({ kind: "set-visibility", request });
+  if (input.visibility) {
+    steps.push({ kind: "set-visibility", request: input.visibility });
   }
 
   const itemIds = input.itemIds.map((id) => id.trim()).filter(Boolean);

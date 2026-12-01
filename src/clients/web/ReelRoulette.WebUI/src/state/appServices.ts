@@ -32,6 +32,8 @@ import { createLibraryBaseline } from "../stats/libraryBaseline";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import { createTagMenus, type TagMenus } from "../tags/tagMenus";
+import { createTagsEdit, type TagsEdit } from "../tags/tagsEdit";
+import { createTagSelection, type TagSelection } from "../tags/tagSelection";
 import type { RuntimeConfig } from "../types/runtimeConfig";
 import { createCopyText, type CopyText } from "../ui/copyText";
 import { createContextMenu, type ContextMenu } from "../ui/menuModel";
@@ -92,6 +94,8 @@ export interface AppServices {
   library: Library;
   filterDialog: FilterDialog;
   tagEditor: TagEditor;
+  tagSelection: TagSelection;
+  tagsEdit: TagsEdit;
   infoTab: InfoTab;
   randomization: RandomizationTab;
   /** The profiles the header's picker switches between, and Add Profile and Edit Profile. */
@@ -330,7 +334,9 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     fileLocation,
     contextMenu
   });
-  const tagMenus = createTagMenus({ tagEditor, filterDialog, fileLocation, copyText });
+  const tagSelection = createTagSelection({ store, tagEditor });
+  const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
+  const tagMenus = createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog, fileLocation, copyText });
   const filterMenus = createFilterMenus({ filterDialog, store, copyText });
   const notificationMenus = createNotificationMenus({ notifications, copyText });
   const settings = createSettings({ device, values });
@@ -439,6 +445,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     library,
     filterDialog,
     tagEditor,
+    tagSelection,
+    tagsEdit,
     infoTab,
     randomization,
     valuesTabs,

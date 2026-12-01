@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
+import { NOTHING_HIDDEN } from "../profileFixtures";
 import { noTagNamed } from "../serverReasons";
 import {
+  chooseProfile,
   click,
   closeNotices,
   COMPATIBLE_VERSION,
@@ -526,6 +528,37 @@ function appDialogs(): HTMLDialogElement[] {
   return Array.from(document.querySelectorAll<HTMLDialogElement>("dialog.app-dialog"));
 }
 
+/** Clicks a tag's name, with the keys held. */
+async function clickTag(name: string, keys: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean } = {}): Promise<void> {
+  fireEvent.click(chip(name).querySelector(".tag-chip-label")!, keys);
+  await settle();
+}
+
+/** Selects the tags with a Ctrl+click on each. */
+async function selectTags(...names: string[]): Promise<void> {
+  for (const name of names) {
+    await clickTag(name, { ctrlKey: true });
+  }
+}
+
+/** The tags selected. While any is, every tag shows its check and no buttons, and otherwise none shows a check. */
+function selectedTags(): string[] {
+  const chips = Array.from(body().querySelectorAll<HTMLElement>(".tag-chip"));
+  const selected = chips.filter((element) => element.classList.contains("is-selected"));
+  for (const element of chips) {
+    const checked = element.querySelector(".tag-chip-check") !== null;
+    if (checked !== selected.length > 0 || (checked && element.querySelector("button"))) {
+      throw new Error(`${element.textContent} shows the wrong controls.`);
+    }
+  }
+  return selected.map((element) => element.querySelector(".tag-chip-label")!.textContent!);
+}
+
+async function pressEscape(): Promise<void> {
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await settle();
+}
+
 type NameDialogTitle = "Edit Tag" | "Edit Category" | "New Category";
 
 function findNameDialog(title: NameDialogTitle): HTMLDialogElement | null {
@@ -586,6 +619,17 @@ function modalCategory(): HTMLSelectElement {
 
 function modalButton(name: "Cancel" | "Save" | "Delete"): HTMLButtonElement {
   return dialogButton(modal(), name);
+}
+
+/** Edit {n} Tags, or null while it is closed. */
+function findTagsDialog(): HTMLDialogElement | null {
+  return appDialogs().find((dialog) => /^Edit \d+ Tags$/.test(dialog.querySelector("h3")?.textContent ?? "")) ?? null;
+}
+
+/** Edit {n} Tags, opened from the selected tag's Edit…. */
+async function editSelected(name: string): Promise<HTMLDialogElement> {
+  await editTag(name);
+  return findTagsDialog()!;
 }
 
 /** The confirmation on top, which asks before an action. */
@@ -1840,6 +1884,246 @@ describe("Edit Tags", () => {
   });
 });
 
+describe("selecting tags", () => {
+  it("starts with Select or a Ctrl, Cmd, or Shift+click, then any click on a tag changes it, and deselecting the last one ends it", async () => {
+    await mountTags();
+    await openEditor();
+    await clickTag("Beach");
+    expect(selectedTags()).toEqual([]);
+    for (const keys of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      await clickTag("Beach", keys);
+      expect(selectedTags()).toEqual(["Beach"]);
+      await clickTag("Beach");
+      expect(selectedTags()).toEqual([]);
+    }
+
+    await openTagMenu("Beach");
+    await pick("Select");
+    await openTagMenu("Calm");
+    await pick("Select");
+    await click(chip("Bob").querySelector(".tag-chip-check")!);
+    expect(selectedTags()).toEqual(["Beach", "Calm", "Bob"]);
+  });
+
+  it("shows checks in place of Add and Remove, keeping what is held for Save, and a press on a button only presses it", async () => {
+    await mountTags();
+    await openEditor();
+    fireEvent.click(chipButton("Alice", "Add"), { ctrlKey: true });
+    await settle();
+    expect([selectedTags(), chipState("Alice").pending]).toEqual([[], "add"]);
+
+    await selectTags("Beach", "Alice");
+    expect(selectedTags()).toEqual(["Beach", "Alice"]);
+    await openTagMenu("Alice");
+    await pick("Clear selection");
+    expect([selectedTags(), chipState("Alice").pending, savePending()]).toEqual([[], "add", true]);
+  });
+
+  it("by touch, a tap on a tag's check changes it, and a long press there opens its menu", async () => {
+    await mountTags();
+    await openEditor();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await fingerPress(chip("Beach").querySelector(".tag-chip-label")!, 500);
+    fireEvent.click(menuItemIn(shownMenu(), "Select"));
+    await vi.advanceTimersByTimeAsync(0);
+    await fingerPress(chip("Bob").querySelector(".tag-chip-check")!, 50);
+    expect(selectedTags()).toEqual(["Beach", "Bob"]);
+
+    await fingerPress(chip("Bob").querySelector(".tag-chip-check")!, 500);
+    expect(menuLabels(shownMenu())).toContain("Clear selection");
+    expect(selectedTags()).toEqual(["Beach", "Bob"]);
+  });
+
+  it("Shift+click selects from the last tag chosen, leaving out collapsed categories, or one tag when the last one doesn't show", async () => {
+    await mountTags();
+    await openEditor();
+    await click(categoryToggle("Places"));
+    await click(categoryToggle("People"));
+    await selectTags("Beach");
+    await clickTag("Bob", { shiftKey: true });
+    // Mood, between them, is collapsed.
+    expect(selectedTags()).toEqual(["Beach", "Alice", "Bob"]);
+
+    await pressEscape();
+    await selectTags("Bob");
+    await click(categoryToggle("People"));
+    await clickTag("alps", { shiftKey: true });
+    expect(selectedTags()).toEqual(["alps", "Bob"]);
+  });
+
+  it("Select all tags selects a category's tags and expands it, until all are selected", async () => {
+    await mountTags();
+    await openEditor();
+    await openCategoryMenu("People");
+    await pick("Select all tags");
+    expect([selectedTags(), categoryGrid("People").hidden]).toEqual([["Alice", "Bob"], false]);
+    expect(menuLabels(await openCategoryMenu("People")).has("Select all tags")).toBe(false);
+
+    await clickTag("Alice");
+    await openCategoryMenu("People");
+    await pick("Select all tags");
+    expect([selectedTags(), categoryGrid("People").hidden]).toEqual([["Alice", "Bob"], false]);
+    await openCategoryMenu("Uncategorized");
+    await pick("Select all tags");
+    expect(selectedTags()).toEqual(["Alice", "Bob", "Loose"]);
+  });
+
+  it("ends with Escape while the tab shows, before the panel closes, and stays through another tab, the panel closing, and Save", async () => {
+    await mountTags();
+    await openEditor();
+    await click(chipButton("Alice", "Add"));
+    await selectTags("Beach", "Bob");
+    await click(panelTab("Filter"));
+    await pressEscape();
+    expect(panel().hidden).toBe(true);
+    await openEditor();
+    await save();
+    await expectSaved();
+    expect(selectedTags()).toEqual(["Beach", "Bob"]);
+
+    await pressEscape();
+    expect([selectedTags(), isOpen()]).toEqual([[], true]);
+    await pressEscape();
+    expect(panel().hidden).toBe(true);
+  });
+
+  it("drops a tag another device renames or deletes", async () => {
+    const { page, tags } = await mountTags();
+    await openEditor();
+    await selectTags("Beach", "Calm", "Alice");
+    tags.model.tags = tags.model.tags.filter((tag) => tag.name !== "Alice").map((tag) => (tag.name === "Beach" ? { ...tag, name: "Shore" } : tag));
+    page.stream().emit("tagCatalogChanged", 2, { categories: tags.model.categories, tags: tags.model.tags });
+    await waitForEventLoad();
+    expect(chipNames("Places")).toEqual(["alps", "Shore"]);
+    expect(selectedTags()).toEqual(["Calm"]);
+  });
+
+  it("one selected tag's menu is its usual one with Clear selection, and only its own filter, Edit…'s Save, or confirmed Delete… ends selection", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await selectTags("Beach");
+    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Clear selection", "Filter by this tag", "Edit…", "Copy name", "Delete…"]));
+
+    // Another tag's edit and delete leave the selection.
+    await editTag("Bob");
+    await click(modalButton("Save"));
+    await deleteTag("Loose");
+    expect(selectedTags()).toEqual(["Beach"]);
+
+    await editTag("Beach");
+    expect(modalName().value).toBe("Beach");
+    await click(modalButton("Cancel"));
+    expect(selectedTags()).toEqual(["Beach"]);
+    await editTag("Beach");
+    await click(modalButton("Save"));
+    expect(selectedTags()).toEqual([]);
+
+    await selectTags("Beach");
+    await openTagMenu("Beach");
+    await pick("Filter by this tag");
+    await waitFor(() => expect(isOpen()).toBe(false));
+    await openEditor();
+    expect(selectedTags()).toEqual([]);
+
+    await selectTags("Calm");
+    await openTagMenu("Calm");
+    await pick("Delete…");
+    expect(confirmMessage()).toBe('Delete tag "Calm"?');
+    await answer("Cancel");
+    expect(selectedTags()).toEqual(["Calm"]);
+    await openTagMenu("Calm");
+    await pick("Delete…");
+    await answer("Delete");
+    expect(selectedTags()).toEqual([]);
+    await save();
+    expect(tags.saves().map((call) => call.body.name)).toEqual(["Loose", "Calm"]);
+  });
+
+  it("several selected tags' menu deletes them, asking once, until Save, and Discard changes brings them back", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await selectTags("Beach", "Bob");
+    expect(menuLabels(await openTagMenu("Bob"))).toEqual(new Set(["Clear selection", "Filter by these tags", "Edit…", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Alice"))).toEqual(new Set(["Select", "Filter by this tag", "Edit…", "Copy name", "Delete…"]));
+
+    const deleteBoth = async () => {
+      await openTagMenu("Bob");
+      await pick("Delete…");
+      expect([confirmMessage(), dialogButton(confirmation(), "Delete").classList.contains("btn-danger")]).toEqual(["Delete 2 tags?", true]);
+    };
+    await deleteBoth();
+    await answer("Cancel");
+    expect(selectedTags()).toEqual(["Beach", "Bob"]);
+    await deleteBoth();
+    await answer("Delete");
+    expect([appDialogs(), selectedTags(), chipNames("Places"), chipNames("People"), tags.saves()]).toEqual([[], [], ["alps"], ["Alice"], []]);
+    await click(discardButton());
+    expect([chipNames("Places"), chipNames("People")]).toEqual([["alps", "Beach"], ["Alice", "Bob"]]);
+
+    // Delete in the dialog asks the same, above it.
+    await selectTags("Beach", "Bob");
+    const dialog = await editSelected("Beach");
+    await press(dialogButton(dialog, "Delete"));
+    expect(confirmMessage()).toBe("Delete 2 tags?");
+    await answer("Cancel");
+    expect(findTagsDialog()).toBe(dialog);
+    await press(dialogButton(dialog, "Delete"));
+    await answer("Delete");
+    expect([appDialogs(), selectedTags()]).toEqual([[], []]);
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/delete-tag", body: { name: "Beach" } },
+      { path: "/api/tag-editor/delete-tag", body: { name: "Bob" } }
+    ]);
+  });
+
+  it("Edit {n} Tags starts on the tags' shared category, and Cancel keeps the selection and changes nothing", async () => {
+    await mountTags();
+    await openEditor();
+    await selectTags("Alice", "Bob");
+    const dialog = await editSelected("Bob");
+    expect(dialog.querySelector("h3")?.textContent).toBe("Edit 2 Tags");
+    expect([within(dialog).queryByRole("textbox"), within(dialog).queryByText("Show in")]).toEqual([null, null]);
+    const select = within(dialog).getByLabelText("Category") as HTMLSelectElement;
+    expect([select.value, optionLabels(select)]).toEqual(["cat-people", ["Places", "Mood", "People", "Uncategorized"]]);
+    await choose(select, "cat-mood");
+    await press(dialogButton(dialog, "Cancel"));
+    expect([findTagsDialog(), selectedTags(), savePending(), chipNames("People")]).toEqual([null, ["Alice", "Bob"], false, ["Alice", "Bob"]]);
+  });
+
+  it("Edit {n} Tags keeps each tag's own category until one is chosen, then moves every tag there, and a later rename keeps its move", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    const open = async () => {
+      await selectTags("alps", "Beach", "Alice");
+      const dialog = await editSelected("Alice");
+      return { dialog, select: within(dialog).getByLabelText("Category") as HTMLSelectElement };
+    };
+    let { dialog, select } = await open();
+    expect([select.value, new Set(optionLabels(select))]).toEqual(["", new Set(["Keep current", "Places", "Mood", "People", "Uncategorized"])]);
+    await choose(select, "cat-mood");
+    await choose(select, "");
+    await press(dialogButton(dialog, "Save"));
+    expect([findTagsDialog(), selectedTags(), savePending()]).toEqual([null, [], false]);
+
+    ({ dialog, select } = await open());
+    await choose(select, "cat-people");
+    await press(dialogButton(dialog, "Save"));
+    expect([selectedTags(), chipNames("People"), categoryGrid("People").hidden, savePending()]).toEqual([[], ["Alice", "alps", "Beach", "Bob"], false, true]);
+
+    await editTag("Beach");
+    await typeInto(modalName(), "Shore");
+    await click(modalButton("Save"));
+    expect(chipNames("People")).toEqual(["Alice", "alps", "Bob", "Shore"]);
+    await save();
+    // Alice is in People already.
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/rename-tag", body: { oldName: "alps", newName: "alps", newCategoryId: "cat-people" } },
+      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: "cat-people" } }
+    ]);
+  });
+});
+
 describe("menus", () => {
   /** The tags the Filter tab's filter includes, in order. */
   function filterIncluded(): string[] {
@@ -1878,7 +2162,7 @@ describe("menus", () => {
   it("a tag's menu filters by it, edits it, or deletes it, on the tag tinted while it is open", async () => {
     await mountTags();
     await openEditor();
-    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Filter by this tag", "Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Select", "Filter by this tag", "Edit…", "Copy name", "Delete…"]));
     expect(menuItemIn(shownMenu(), "Filter by this tag").disabled).toBe(false);
     expect(chip("Beach").classList.contains("is-menu-target")).toBe(true);
 
@@ -1891,7 +2175,7 @@ describe("menus", () => {
     // A right-click on a tag's button opens the tag's menu, and presses nothing.
     rightClick(chipButton("Alice", "Add"));
     await settle();
-    expect(menuLabels(shownMenu())).toEqual(new Set(["Filter by this tag", "Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(shownMenu())).toEqual(new Set(["Select", "Filter by this tag", "Edit…", "Copy name", "Delete…"]));
     expect(chipState("Alice").pending).toBeNull();
     expect(await copiedBy("Copy name")).toEqual(["Alice"]);
     expect(popupsShown()).toEqual(["Name copied. | Alice"]);
@@ -1933,7 +2217,7 @@ describe("menus", () => {
 
     // A tag the filter includes has no Filter by this tag.
     await openEditor();
-    expect(menuLabels(await openTagMenu("Calm"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Calm"))).toEqual(new Set(["Select", "Edit…", "Copy name", "Delete…"]));
   });
 
   it("Filter by this tag keeps the Filter tab's changes, taking the tag out of the excluded tags, and goes by them", async () => {
@@ -1950,7 +2234,7 @@ describe("menus", () => {
 
     await click(panelTab("Tags"));
     // The tab's unsaved filter includes Beach already.
-    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(await openTagMenu("Beach"))).toEqual(new Set(["Select", "Edit…", "Copy name", "Delete…"]));
     await openTagMenu("Bob");
     await pick("Filter by this tag");
     await waitFor(() => expect(filterTabOn()).toBe("tags"));
@@ -1992,10 +2276,55 @@ describe("menus", () => {
     expect(menuItemIn(await openTagMenu("Beach"), "Filter by this tag").disabled).toBe(false);
   });
 
+  it("Filter by these tags includes every selected tag, taking them out of the excluded tags, keeps the match modes, and ends selection", async () => {
+    const filterState = {
+      selectedTags: ["Beach"],
+      excludedTags: ["Bob", "Loose"],
+      includedSourceIds: [],
+      globalMatchMode: false,
+      categoryLocalMatchModes: { "cat-people": 1 }
+    };
+    const { server } = await mountTags({ setup: (fake) => fake.on("GET", "/api/presets", () => json([{ ...BEACH_PRESET, filterState }])) });
+    await pickPreset("preset-beach");
+    await openEditor();
+    await selectTags("Beach", "Bob", "Calm");
+    // Another tag's filter leaves the selection.
+    await openTagMenu("Alice");
+    await pick("Filter by this tag");
+    await waitFor(() => expect(filterIncluded()).toEqual(["Beach", "Alice"]));
+    await click(panelTab("Tags"));
+    expect(selectedTags()).toEqual(["Beach", "Calm", "Bob"]);
+
+    await openTagMenu("Beach");
+    await pick("Filter by these tags");
+    await waitFor(() => expect(filterIncluded()).toEqual(["Beach", "Calm", "Alice", "Bob"]));
+    expect([filterTabOn(), filterExcluded(), filterExpanded()]).toEqual(["tags", ["Loose"], ["Places", "Mood", "People"]]);
+    await click(byId("filter-apply-btn"));
+    const applied = (await nextPick(server)).filterState;
+    expect([applied.excludedTags, applied.globalMatchMode, applied.categoryLocalMatchModes]).toEqual([["Loose"], false, { "cat-people": 1 }]);
+
+    // It shows while the filter leaves out one of the selected tags.
+    await openEditor();
+    expect(selectedTags()).toEqual([]);
+    await selectTags("Beach", "Bob");
+    expect(menuLabels(await openTagMenu("Bob"))).toEqual(new Set(["Clear selection", "Edit…", "Delete…"]));
+    await selectTags("alps");
+    expect(menuLabels(await openTagMenu("Bob"))).toContain("Filter by these tags");
+  });
+
+  it("Filter by these tags waits for Save while one of them isn't saved, saying so", async () => {
+    await mountTags();
+    await openEditor();
+    await addTag("Sunset", "cat-places");
+    await selectTags("Beach", "Sunset");
+    const item = menuItemIn(await openTagMenu("Beach"), "Filter by these tags");
+    expect([item.disabled, item.title]).toEqual([true, "Save these tags first"]);
+  });
+
   it("a category's menu adds a new tag to it, edits it, copies its name, or deletes it, and Uncategorized's adds a new tag or copies its name", async () => {
     await mountTags();
     await openEditor();
-    expect(menuLabels(await openCategoryMenu("Mood"))).toEqual(new Set(["New tag in this category", "Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(await openCategoryMenu("Mood"))).toEqual(new Set(["Select all tags", "New tag in this category", "Edit…", "Copy name", "Delete…"]));
     expect(header("Mood").classList.contains("is-menu-target")).toBe(true);
     expect(await copiedBy("Copy name")).toEqual(["Mood"]);
     await openCategoryMenu("Mood");
@@ -2012,7 +2341,7 @@ describe("menus", () => {
     expect(nameField("Edit Category").value).toBe("Mood");
     await press(dialogButton(nameDialog("Edit Category"), "Cancel"));
 
-    expect(menuLabels(await openCategoryMenu("Uncategorized"))).toEqual(new Set(["New tag in this category", "Copy name"]));
+    expect(menuLabels(await openCategoryMenu("Uncategorized"))).toEqual(new Set(["Select all tags", "New tag in this category", "Copy name"]));
     expect(await copiedBy("Copy name")).toEqual(["Uncategorized"]);
     await openCategoryMenu("Uncategorized");
     await pick("New tag in this category");
@@ -2042,12 +2371,12 @@ describe("menus", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     await fingerPress(chip("Beach").querySelector(".tag-chip-label")!, 500);
-    expect(menuLabels(shownMenu())).toEqual(new Set(["Filter by this tag", "Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(shownMenu())).toEqual(new Set(["Select", "Filter by this tag", "Edit…", "Copy name", "Delete…"]));
 
     // The click a long press on the category's name or its header's padding ends with doesn't expand it.
     for (const target of [category("Mood").querySelector(".tag-category-name")!, header("Mood")]) {
       await fingerPress(target, 500);
-      expect(menuLabels(shownMenu())).toEqual(new Set(["New tag in this category", "Edit…", "Copy name", "Delete…"]));
+      expect(menuLabels(shownMenu())).toEqual(new Set(["Select all tags", "New tag in this category", "Edit…", "Copy name", "Delete…"]));
       expect(categoryGrid("Mood").hidden).toBe(true);
     }
 
@@ -2720,7 +3049,7 @@ describe("profiles", () => {
     expect(tags.saves()).toEqual([
       {
         path: "/api/profiles/visibility",
-        body: { kind: "tag", id: "Beach", showsInNewProfiles: true, profileIds: [KIDS.id], clientId: page.clientId() }
+        body: { changes: [{ kind: "tag", id: "Beach", showsInNewProfiles: true, profileIds: [KIDS.id] }], clientId: page.clientId() }
       }
     ]);
   });
@@ -2768,7 +3097,7 @@ describe("profiles", () => {
     await save();
     expect(tags.saves()).toEqual([
       { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } },
-      { path: "/api/profiles/visibility", body: { kind: "tag", id: "Shore", showsInNewProfiles: true, profileIds: [], clientId: page.clientId() } }
+      { path: "/api/profiles/visibility", body: { changes: [{ kind: "tag", id: "Shore", showsInNewProfiles: true, profileIds: [] }], clientId: page.clientId() } }
     ]);
   });
 
@@ -2793,9 +3122,75 @@ describe("profiles", () => {
       { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } },
       {
         path: "/api/profiles/visibility",
-        body: { kind: "tag", id: "Sunset", showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id], clientId: page.clientId() }
+        body: { changes: [{ kind: "tag", id: "Sunset", showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] }], clientId: page.clientId() }
       }
     ]);
+  });
+
+  it("Edit {n} Tags shows a dash where the tags differ, changes only the boxes pressed, and Save sends one request, categories included", async () => {
+    const { page, tags } = await mountIn(MAIN_PROFILE, [], (server) =>
+      server.on("GET", "/api/profiles", () =>
+        json(profileList([MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTags: ["Beach"] }, TRAVEL_PROFILE], { ...NOTHING_HIDDEN, hiddenTags: ["Bob"] }))
+      )
+    );
+    await selectTags("Beach", "Bob");
+    let dialog = await editSelected("Bob");
+    const boxes = () =>
+      ["Kids", "Travel", "Profiles added later"].map((name) => (showIn(dialog, name).indeterminate ? "dash" : showIn(dialog, name).checked));
+    expect(boxes()).toEqual(["dash", true, "dash"]);
+    expect(within(dialog).getByText("Main shows every tag.")).toBeTruthy();
+
+    // A press on a dash checks the box for every tag, and the next one unchecks it.
+    await toggleShowIn(dialog, "Kids");
+    expect(boxes()).toEqual([true, true, "dash"]);
+    await toggleShowIn(dialog, "Kids");
+    expect(boxes()).toEqual([false, true, "dash"]);
+    await press(dialogButton(dialog, "Save"));
+    expect([selectedTags(), savePending()]).toEqual([[], true]);
+    await click(discardButton());
+    expect(savePending()).toBe(false);
+
+    await selectTags("Beach", "Bob");
+    dialog = await editSelected("Bob");
+    expect(boxes()).toEqual(["dash", true, "dash"]);
+    await toggleShowIn(dialog, "Travel");
+    expect(boxes()).toEqual(["dash", false, "dash"]);
+    await press(dialogButton(dialog, "Save"));
+    await editCategory("Mood");
+    await toggleShowIn(nameDialog("Edit Category"), "Travel");
+    await press(dialogButton(nameDialog("Edit Category"), "Save"));
+
+    await save();
+    expect(tags.saves()).toEqual([
+      {
+        path: "/api/profiles/visibility",
+        body: {
+          changes: [
+            { kind: "category", id: "cat-mood", showsInNewProfiles: true, profileIds: [KIDS_PROFILE.id] },
+            { kind: "tag", id: "Beach", showsInNewProfiles: true, profileIds: [] },
+            { kind: "tag", id: "Bob", showsInNewProfiles: false, profileIds: [KIDS_PROFILE.id] }
+          ],
+          clientId: page.clientId()
+        }
+      }
+    ]);
+  });
+
+  it("a profile switch ends selection, and a tag hidden here or on another device leaves it", async () => {
+    const { page } = await mountIn(KIDS, [MAIN_PROFILE, KIDS]);
+    await selectTags("Beach", "alps", "Alice");
+    await editCategory("People");
+    await toggleShowIn(nameDialog("Edit Category"), "Kids");
+    await press(dialogButton(nameDialog("Edit Category"), "Save"));
+    expect(selectedTags()).toEqual(["alps", "Beach"]);
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, { ...KIDS, hiddenTags: ["Beach"] }]), clientId: "another-client" });
+    await settle();
+    expect(selectedTags()).toEqual(["alps"]);
+
+    await click(discardButton());
+    await chooseProfile("Main");
+    await waitFor(() => expect(chipNames("Mood")).toEqual(["Calm"]));
+    expect(selectedTags()).toEqual([]);
   });
 
   it("Edit Category's Show in holds the category's profiles until Save, which sends them", async () => {
@@ -2812,12 +3207,12 @@ describe("profiles", () => {
     expect(tags.saves()).toEqual([
       {
         path: "/api/profiles/visibility",
-        body: { kind: "category", id: "cat-places", showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id], clientId: page.clientId() }
+        body: { changes: [{ kind: "category", id: "cat-places", showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] }], clientId: page.clientId() }
       }
     ]);
   });
 
-  it("a Show in the server refuses says which failed, with its reason", async () => {
+  it("a Show in the server refuses says so, with its reason", async () => {
     const { server, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS], (_server, fake) => {
       fake.failures.set("/api/profiles/visibility", 409);
       fake.failureReason = "No profile has that id.";
@@ -2826,13 +3221,13 @@ describe("profiles", () => {
     await toggleShowIn(modal(), "Kids");
     await click(modalButton("Save"));
     await save();
-    await expectNotice(server, "Tag visibility update failed: No profile has that id.", "Tag visibility update failed (HTTP 409).");
+    await expectNotice(server, "Visibility update failed: No profile has that id.", "Visibility update failed (HTTP 409).");
 
     await editCategory("Places");
     await toggleShowIn(nameDialog("Edit Category"), "Kids");
     await press(dialogButton(nameDialog("Edit Category"), "Save"));
     await save();
-    await expectNotice(server, "Category visibility update failed: No profile has that id.", "Category visibility update failed (HTTP 409).");
+    await expectNotice(server, "Visibility update failed: No profile has that id.", "Visibility update failed (HTTP 409).");
     expect(tags.saves()).toHaveLength(2);
   });
 

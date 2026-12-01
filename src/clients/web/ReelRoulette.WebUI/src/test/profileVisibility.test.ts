@@ -15,7 +15,7 @@ import {
   showsPreset,
   showsTag,
   showsTagIn,
-  visibilityRequest
+  visibilityChange
 } from "../profiles/profileVisibility";
 import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 
@@ -147,15 +147,14 @@ describe("Show in", () => {
     expect(showInIncludes(choice, MAIN_PROFILE)).toBe(true);
   });
 
-  it("compares choices with their profiles in any order and writes the request", () => {
+  it("compares choices with their profiles in any order and writes the change", () => {
     expect(sameShowIn({ showsInNewProfiles: true, profileIds: ["a", "b"] }, { showsInNewProfiles: true, profileIds: ["b", "a"] })).toBe(true);
     expect(sameShowIn({ showsInNewProfiles: true, profileIds: ["a"] }, { showsInNewProfiles: false, profileIds: ["a"] })).toBe(false);
-    expect(visibilityRequest("category", "people", { showsInNewProfiles: false, profileIds: ["kids"] }, "client-1")).toEqual({
+    expect(visibilityChange("category", "people", { showsInNewProfiles: false, profileIds: ["kids"] })).toEqual({
       kind: "category",
       id: "people",
       showsInNewProfiles: false,
-      profileIds: ["kids"],
-      clientId: "client-1"
+      profileIds: ["kids"]
     });
   });
 });

@@ -73,9 +73,9 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     {
         var revision = _state.GetCurrentRevision();
 
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", false, [_kids], "client-1").Status);
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(LibraryCatalogVisibilityKind.Category, "PLACES", false, [_travel], null).Status);
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", false, [_kids], "client-1").Status);
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Category, "PLACES", false, [_travel], null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null).Status);
 
         Assert.Equal(["category places"], Hides(_kids));
         Assert.Equal(["preset Night", "tag Ann"], Hides(_travel));
@@ -83,7 +83,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["client-1", null, null], ProfileEvents(revision).Select(payload => payload.ClientId));
 
         // Shown in new profiles, a profile it doesn't name differs, and hides it.
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null).Status);
         Assert.Equal(["preset Night", "tag Ann"], Hides(_travel));
         Assert.Equal(["category places"], NewProfilesHide());
     }
@@ -95,20 +95,44 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 
         Assert.Equal(
             (ProfileWriteStatus.NotFound, "That tag no longer exists."),
-            Refusal(_profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Zed", false, [], null)));
+            Refusal(SetVisibility(LibraryCatalogVisibilityKind.Tag, "Zed", false, [], null)));
         Assert.Equal(
             (ProfileWriteStatus.NotFound, "That category no longer exists."),
-            Refusal(_profiles.SetVisibility(LibraryCatalogVisibilityKind.Category, "pets", false, [], null)));
+            Refusal(SetVisibility(LibraryCatalogVisibilityKind.Category, "pets", false, [], null)));
         Assert.Equal(
             (ProfileWriteStatus.NotFound, "That preset no longer exists."),
-            Refusal(_profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, "Night", false, [], null)));
+            Refusal(SetVisibility(LibraryCatalogVisibilityKind.Preset, "Night", false, [], null)));
         Assert.Empty(ProfileEvents(revision));
+    }
+
+    [Fact]
+    public void SetVisibility_MakesEveryChangeInOneWriteAndOneEvent_SkippingWhatTheCatalogDoesntHave()
+    {
+        var revision = _state.GetCurrentRevision();
+        var catalogRevision = _host.Session.Revision;
+
+        var result = _profiles.SetVisibility(
+            [
+                new(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids]),
+                new(LibraryCatalogVisibilityKind.Tag, "Zed", false, []),
+                new(LibraryCatalogVisibilityKind.Tag, "Bob", false, [_travel]),
+                new(LibraryCatalogVisibilityKind.Category, "places", true, [_travel]),
+                new(LibraryCatalogVisibilityKind.Preset, _night, false, [_kids])
+            ],
+            "client-1");
+
+        Assert.Equal(ProfileWriteStatus.Done, result.Status);
+        Assert.Equal(["category places", "tag Bob"], Hides(_kids));
+        Assert.Equal(["preset Night", "tag Ann"], Hides(_travel));
+        Assert.Equal(["preset Night", "tag Bob"], NewProfilesHide());
+        Assert.Equal(catalogRevision + 1, _host.Session.Revision);
+        Assert.Equal("client-1", Assert.Single(ProfileEvents(revision)).ClientId);
     }
 
     [Fact]
     public void AProfilesHiddenLists_HideExactlyWhatTheyName_AndAKindLeftOutKeepsItsVisibility()
     {
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, _clips, false, [], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Preset, _clips, false, [], null);
 
         var pets = _profiles.CreateProfile(
             "Pets",
@@ -162,14 +186,14 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     [Fact]
     public void RenamingATag_KeepsItsVisibility_AndAMergeShowsTheResultEverywhere()
     {
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", false, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", false, [_kids], null);
 
         Assert.True(_operations.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }));
         Assert.Empty(Hides(_kids));
         Assert.Equal(["tag Anna"], Hides(_travel));
         Assert.Equal(["tag Anna"], NewProfilesHide());
 
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_travel], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_travel], null);
         Assert.Equal(["tag Bob"], Hides(_kids));
 
         // Anna, which new profiles don't show, keeps its row and takes Bob's name.
@@ -183,11 +207,11 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     [Fact]
     public void DeletingATagCategoryPresetOrProfile_RemovesItsVisibility_AndACategorysTagsKeepTheirOwn()
     {
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null);
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Paris", true, [_travel], null);
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, _clips, true, [_travel], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Paris", true, [_travel], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Preset, _clips, true, [_travel], null);
 
         Assert.True(_operations.DeleteTag(new DeleteTagRequest { Name = "Ann" }));
         Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Ann", CategoryId = "people" }));
@@ -209,9 +233,9 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     [Fact]
     public void TagCategoryAndPresetWrites_PublishProfilesChanged_WhenTheyChangeWhatAProfileHides()
     {
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null);
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
-        _profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
         var revision = _state.GetCurrentRevision();
         int Published() => ProfileEvents(revision).Count;
 
@@ -238,7 +262,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         var filter = Filter("""{"selectedTags":["Paris"],"excludedTags":["bob"]}""");
         Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(_kids, new ProfileUpdate { DefaultFilter = filter }, null).Status);
         // Travel hides Bob, so the rename changes a hidden tag and a default filter, which publish once together.
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_kids], null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_kids], null).Status);
         Assert.Equal(["tag Bob"], Hides(_travel));
         var revision = _state.GetCurrentRevision();
 
@@ -284,6 +308,10 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     private string DatabasePath => Path.Combine(_tempDir, LibraryCatalogStore.DatabaseFileName);
 
     private string PresetId(string name) => _presets.GetPresets(LibraryPresetKind.Filter).Single(preset => preset.Name == name).Id;
+
+    /// <summary>Sets one tag's, category's, or preset's visibility.</summary>
+    private ProfileWriteResult SetVisibility(LibraryCatalogVisibilityKind kind, string id, bool showsInNewProfiles, string[] profileIds, string? clientId) =>
+        _profiles.SetVisibility([new(kind, id, showsInNewProfiles, profileIds)], clientId);
 
     /// <summary>A profile's default filter as the catalog keeps it, or null for the built-in one.</summary>
     private string? DefaultFilterOf(string profileId) => _host.Session.ReadProfile(profileId)!.DefaultFilterJson;

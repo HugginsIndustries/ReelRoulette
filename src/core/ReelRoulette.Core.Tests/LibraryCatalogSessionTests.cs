@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Library;
 using Xunit;
 
@@ -425,7 +426,12 @@ public sealed class LibraryCatalogSessionTests
             Tags = ["Day"]
         }));
 
-        Assert.True(session.RenameTag("Night", "Late", null, out var renamed));
+        // A change of case alone is written to the item's row too.
+        Assert.True(session.RenameTag("Night", "night", null, out var recased));
+        Assert.Equal(["kept"], recased);
+        Assert.Equal(["night"], session.ReadListedItem("kept")!.Tags);
+
+        Assert.True(session.RenameTag("night", "Late", null, out var renamed));
         Assert.Equal(["kept"], renamed);
         Assert.False(session.RenameTag("Missing", "Nope", null, out var missingRename));
         Assert.Empty(missingRename);
@@ -434,6 +440,34 @@ public sealed class LibraryCatalogSessionTests
         Assert.Equal(["kept"], deleted);
         Assert.False(session.DeleteTag("Missing", out var missingDelete));
         Assert.Empty(missingDelete);
+    }
+
+    [Fact]
+    public void RenameTag_ToTheSameNameInAnotherCategory_MovesTheTag_WritingNoItemTagRow()
+    {
+        using var dir = new TempDirectory();
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        Assert.True(session.UpsertTag("Night", "mood"));
+        Assert.True(session.InsertItem(new LibraryCatalogItem
+        {
+            Id = "kept",
+            FullPath = "/clips/kept.mp4",
+            FileName = "kept.mp4",
+            Tags = ["Night"]
+        }));
+        // Refuses any write to an item's row.
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(dir.Path, LibraryCatalogStore.DatabaseFileName)};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TRIGGER no_item_write BEFORE UPDATE ON item_tags BEGIN SELECT RAISE(ABORT, 'an item row was written'); END;";
+            command.ExecuteNonQuery();
+        }
+
+        Assert.True(session.RenameTag("Night", "Night", "places"));
+
+        Assert.Equal("places", Assert.Single(session.ReadTagEditor(null).Tags).CategoryId);
+        Assert.Equal(["Night"], session.ReadListedItem("kept")!.Tags);
     }
 
     [Fact]

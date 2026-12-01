@@ -2,7 +2,7 @@ import { useRef } from "preact/hooks";
 import type { TagEditorView } from "../tags/tagEditor";
 import type { TagCategory as CatalogCategory, TagCategoryRow, TagChipRow } from "../tags/tagEditorModel";
 import { useApp } from "./appContext";
-import { NameDialog } from "./Dialog";
+import { EditDialog, NameDialog } from "./Dialog";
 import { ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
@@ -11,9 +11,9 @@ import { ShowIn } from "./ShowIn";
 import { TagCategory, tagsInUse } from "./TagCategory";
 
 /**
- * The Tags tab's tag editor, with its Edit Tag, Edit Category, and New Category dialogs, and the button that opens
- * Auto Tag over the whole page. The panel shows and hides the tab, which is empty until it first opens. The dialogs
- * render after it rather than inside, so the editor's own styles don't reach them.
+ * The Tags tab's tag editor, with its Edit Tag, Edit {n} Tags, Edit Category, and New Category dialogs, and the button
+ * that opens Auto Tag over the whole page. The panel shows and hides the tab, which is empty until it first opens. The
+ * dialogs render after it rather than inside, so the editor's own styles don't reach them.
  */
 export function TagEditor() {
   const { tagEditor } = useApp();
@@ -80,6 +80,7 @@ export function TagEditor() {
         </div>
       </div>
       {view?.editing && view.edit ? <EditTagDialog view={view} /> : null}
+      <EditTagsDialog options={view?.categoryOptions ?? []} />
       {view?.categoryEdit ? <EditCategoryDialog view={view} /> : null}
       {view?.newCategory ? <NewCategoryDialog view={view} /> : null}
     </>
@@ -98,8 +99,8 @@ function CategoryOptions({ options }: { options: readonly CatalogCategory[] }) {
 
 /**
  * A category, which moves by its drag handle; Uncategorized's handle is dimmed, since it stays last. Its header's menu
- * adds a new tag to it, edits it, copies its name, or deletes it. Its count's tooltip says whose tags they are: the
- * selected items' while `several`, or the item's.
+ * selects its tags, adds a new one to it, edits it, copies its name, or deletes it. Its count's tooltip says whose tags
+ * they are: the selected items' while `several`, or the item's.
  */
 function Category({ category, reorder, several }: { category: TagCategoryRow; reorder: Reorder; several: boolean }) {
   const { tagEditor, tagMenus } = useApp();
@@ -126,21 +127,36 @@ function Category({ category, reorder, several }: { category: TagCategoryRow; re
 
 /**
  * A tag: green when every item being edited has it and orange when only some do, with only the add and remove that
- * would change something for them, and a menu that filters by it, edits it, copies its name, or deletes it. They say
- * "items" while the tab edits the selected items, `several`.
+ * would change something for them, and a menu that selects it, filters by it, edits it, copies its name, or deletes
+ * it. They say "items" while the tab edits the selected items, `several`. While selecting tags, a click anywhere on it
+ * selects or deselects it, and a check icon takes the place of its add and remove.
  */
 function Chip({ chip, several }: { chip: TagChipRow; several: boolean }) {
-  const { tagEditor, tagMenus } = useApp();
+  const { tagEditor, tagMenus, tagSelection } = useApp();
   const element = useRef<HTMLDivElement>(null);
   useMenuSurface(element, () => tagMenus.tagGroups(chip));
   const noun = several ? "items" : "item";
+  const selecting = tagSelection.active.value;
+  // Renders again with each change to what is selected.
+  tagSelection.version.value;
+  const selected = tagSelection.has(chip.name);
   return (
-    <div class={`tag-chip ${chip.state} menu-surface`} ref={element}>
+    <div
+      class={["tag-chip", chip.state, "menu-surface", selecting ? "is-selecting" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      ref={element}
+      onClick={(event) => {
+        // Add and Remove keep their own click.
+        if (!(event.target as Element).closest("button")) {
+          tagSelection.click(chip.name, event);
+        }
+      }}
+    >
       <span class="tag-chip-label">{chip.name}</span>
-      {chip.canAdd ? (
+      {selecting ? <Icon name="check_circle" class="is-filled tag-chip-check" /> : null}
+      {!selecting && chip.canAdd ? (
         <button class={chip.pending === "add" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Add to ${noun}`} aria-label={`Add to ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "add")}><Icon name="add" /></button>
       ) : null}
-      {chip.canRemove ? (
+      {!selecting && chip.canRemove ? (
         <button class={chip.pending === "remove" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Remove from ${noun}`} aria-label={`Remove from ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "remove")}><Icon name="remove" /></button>
       ) : null}
     </div>
@@ -164,12 +180,48 @@ function EditTagDialog({ view }: { view: TagEditorView }) {
       onCancel={() => tagEditor.cancelEdit()}
       onDelete={() => void tagEditor.deleteEditedTag()}
     >
-      <label for="tag-edit-category">Category</label>
-      <select id="tag-edit-category" class="ctl" value={edit.categoryId} onChange={(event) => tagEditor.chooseEditCategory(event.currentTarget.value)}>
-        <CategoryOptions options={view.editCategoryOptions} />
-      </select>
-      <ShowIn kind="tag" choice={edit.showIn} onChange={(choice) => tagEditor.chooseEditShowIn(choice)} />
+      <CategoryField value={edit.categoryId} options={view.editCategoryOptions} onChange={(id) => tagEditor.chooseEditCategory(id)} />
+      <ShowIn kind="tag" choices={[edit.showIn]} onPress={(press) => tagEditor.chooseEditShowIn(press(edit.showIn))} />
     </NameDialog>
+  );
+}
+
+/** Edit {n} Tags, for the selected tags: their category and their Show in, with no name, while it is open. */
+function EditTagsDialog({ options }: { options: readonly CatalogCategory[] }) {
+  const { tagsEdit } = useApp();
+  const view = tagsEdit.view.value;
+  return view ? (
+    <EditDialog
+      title={`Edit ${view.count} Tags`}
+      saveId="tag-edit-save-btn"
+      onSave={tagsEdit.save}
+      onCancel={tagsEdit.cancel}
+      onDelete={() => void tagsEdit.deleteTags()}
+    >
+      <CategoryField value={view.categoryId ?? ""} options={options} keepsCurrent={view.keepsCurrent} onChange={(id) => tagsEdit.chooseCategory(id || null)} />
+      <ShowIn kind="tag" choices={view.showIn} onPress={tagsEdit.pressShowIn} />
+    </EditDialog>
+  ) : null;
+}
+
+interface CategoryFieldProps {
+  value: string;
+  options: readonly CatalogCategory[];
+  /** Keep current, an empty value, comes first. */
+  keepsCurrent?: boolean;
+  onChange: (categoryId: string) => void;
+}
+
+/** Category, in Edit Tag and Edit {n} Tags. */
+function CategoryField({ value, options, keepsCurrent, onChange }: CategoryFieldProps) {
+  return (
+    <>
+      <label for="tag-edit-category">Category</label>
+      <select id="tag-edit-category" class="ctl" value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+        {keepsCurrent ? <option value="">Keep current</option> : null}
+        <CategoryOptions options={options} />
+      </select>
+    </>
   );
 }
 
@@ -190,7 +242,7 @@ function EditCategoryDialog({ view }: { view: TagEditorView }) {
       onCancel={() => tagEditor.cancelCategoryEdit()}
       onDelete={() => void tagEditor.deleteEditedCategory()}
     >
-      <ShowIn kind="category" choice={edit.showIn} onChange={(choice) => tagEditor.chooseCategoryShowIn(choice)} />
+      <ShowIn kind="category" choices={[edit.showIn]} onPress={(press) => tagEditor.chooseCategoryShowIn(press(edit.showIn))} />
     </NameDialog>
   );
 }

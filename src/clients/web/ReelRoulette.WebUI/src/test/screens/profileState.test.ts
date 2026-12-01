@@ -5,6 +5,7 @@ import { createDefaultFilterState, serializeFilterStateForApi } from "../../filt
 import type { KeptFilter } from "../../state/appStore";
 import {
   buttonIn,
+  chooseProfile,
   click,
   closeNotices,
   COMPATIBLE_VERSION,
@@ -100,12 +101,6 @@ async function pressPlay(): Promise<void> {
 /** Saves the Settings or the Randomization tab's changes. */
 async function apply(tab: "settings" | "randomization"): Promise<void> {
   await click(document.getElementById(`${tab}-apply-btn`)!);
-}
-
-async function chooseProfile(name: string): Promise<void> {
-  await click(document.getElementById("profile-btn")!);
-  await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
-  await settle();
 }
 
 function indicatorText(): string {
@@ -411,6 +406,7 @@ describe("switching profile", () => {
     await openTab("Settings");
 
     await chooseProfile("Kids");
+    await settle();
     expect(document.documentElement.classList.contains("theme-light")).toBe(true);
     expect(field("Settings", "textbox", "Advance after").value).toBe("42");
     expect(field("Randomization", "checkbox", "Shuffle").checked).toBe(false);
@@ -424,6 +420,7 @@ describe("switching profile", () => {
     expect(saves(server)).toEqual([]);
 
     await chooseProfile("Main");
+    await settle();
     expect([document.documentElement.classList.contains("theme-dark"), field("Settings", "textbox", "Advance after").value]).toEqual([true, "10"]);
   });
 
@@ -472,6 +469,7 @@ describe("switching profile", () => {
     expect(before).toEqual({ profile: "Profile: Main", kept: MAIN_PROFILE.id, light: true, advanceAfter: "33", shuffle: false, filter: "Default*", cycle: ["3", "10", "7"] });
 
     await chooseProfile("Kids");
+    await settle();
     expect(openNotices()).toEqual([`Switching profile failed: ${NOT_OPEN}`]);
     expect(shown()).toEqual(before);
 

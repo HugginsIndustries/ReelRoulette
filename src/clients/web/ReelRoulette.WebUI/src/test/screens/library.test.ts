@@ -10,6 +10,7 @@ import type { RefreshKeptSource } from "../../types/serverContracts";
 import { refreshStatus } from "../refreshStatus";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
+  chooseProfile,
   click,
   API_BASE_URL,
   buttonIn,
@@ -1484,12 +1485,6 @@ function randomLine(): HTMLButtonElement {
   return document.getElementById("library-random-line") as HTMLButtonElement;
 }
 
-/** Makes the profile `name` the active one from the header's picker. */
-async function chooseProfile(name: string): Promise<void> {
-  await click(document.getElementById("profile-btn")!);
-  await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
-}
-
 /** The preset dropdown's entries, by their labels. */
 function presetLabels(): string[] {
   return Array.from(presetSelect().options).map((option) => option.textContent ?? "");
@@ -2199,8 +2194,7 @@ describe("selection", () => {
     // Kids starts on the default filter, so only the profile changes.
     await pickPreset("");
     await click(check("item-1"));
-    await click(document.getElementById("profile-btn")!);
-    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes("Kids"))!);
+    await chooseProfile("Kids");
     expect(selecting()).toBe(false);
     await waitFor(() => expect(library.queries().at(-1)).toMatchObject({ profileId: "kids" }));
   });

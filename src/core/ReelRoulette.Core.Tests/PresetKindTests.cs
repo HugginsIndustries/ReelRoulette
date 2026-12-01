@@ -113,7 +113,7 @@ public sealed class PresetKindTests : IDisposable
         var later = AddProfile("Later");
         Assert.Equal([kidsOnly], Hidden(later));
 
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(LibraryCatalogVisibilityKind.Preset, kidsOnly, true, [travel], null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Preset, kidsOnly, true, [travel])], null).Status);
         Assert.Equal([kidsOnly], Hidden(kids));
         Assert.Empty(Hidden(travel));
         Assert.Equal([kidsOnly], Hidden(later));

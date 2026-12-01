@@ -7,6 +7,7 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "../fakePresetServer";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
+  chooseProfile,
   click,
   CLEAR_EDGE_X,
   closeNotices,
@@ -3524,12 +3525,6 @@ describe("in a profile", () => {
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
   });
 
-  /** Chooses the profile named `name` in the header's profile picker. */
-  async function chooseProfile(name: string): Promise<void> {
-    await click(byId("profile-btn"));
-    await click(Array.from(document.querySelectorAll<HTMLElement>("#profile-picker .profile-choose")).find((row) => row.textContent?.includes(name))!);
-  }
-
   /** The creation question for the new preset `name`. */
   function creationQuestion(name: string): HTMLDialogElement {
     return dialogWith(`Which profiles show the new preset "${name}"?`);
@@ -3749,7 +3744,7 @@ describe("in a profile", () => {
     await press(byId("filter-preset-edit-save-btn"));
     await apply();
     await waitFor(() => expect(presets.summaries()).toEqual(["visibility preset-beach travel later"]));
-    expect(presets.writes[0]!.body).toEqual({ kind: "preset", id: BEACH_PRESET.id, showsInNewProfiles: true, profileIds: ["travel"], clientId: page.clientId() });
+    expect(presets.writes[0]!.body).toEqual({ changes: [{ kind: "preset", id: BEACH_PRESET.id, showsInNewProfiles: true, profileIds: ["travel"] }], clientId: page.clientId() });
     expect(applyShowsChanges()).toBe(false);
 
     // On the default profile, "Only this profile" keeps the new preset out of every other profile.

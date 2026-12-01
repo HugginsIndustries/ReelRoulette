@@ -437,8 +437,9 @@ Reconnect/resync behavior:
 - `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` take an optional `onlyProfileId`, for "Only this profile": a new tag, category, or preset then shows only in that profile and the default one, and the route publishes `profilesChanged` too.
   - The default profile's id, or one the library doesn't have, shows it only in the default profile.
   - Without one, as for a tag Auto Tag applies or a tag added to a file by a new name, it shows in every profile.
-- `POST /api/profiles/visibility` (`{ kind, id, showsInNewProfiles, profileIds?, clientId? }`) sets a tag's, category's, or preset's visibility: `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
-  - It answers 200 with no body and publishes `profilesChanged`, and answers **404** for a tag, category, or preset the library doesn't have, **400** for another `kind`, and **500** for a write the catalog doesn't take.
+- `POST /api/profiles/visibility` (`{ changes: [{ kind, id, showsInNewProfiles, profileIds? }], clientId? }`) sets the visibility of each change's tag, category, or preset: `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
+  - It makes every change in one write, skipping one the library doesn't have, answers 200 with no body, and publishes one `profilesChanged`.
+  - It answers **404** when the library has none of them, with the reason for the first, **400** for no changes or any with another `kind`, which makes none of them, and **500** for a write the catalog doesn't take.
 - A profile's create and update take `hiddenTags`, by name, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and names the library doesn't have are ignored.
 - A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility, while a deleted category's tags keep their own.
   - The rename, delete, and preset delete routes publish `profilesChanged` too when what a profile hides changed.
@@ -617,7 +618,7 @@ Reconnect/resync behavior:
   - Every `itemTagsChanged` event carries `resolvedItemIds`.
   - The save's own exact `itemTagsChanged` event updates the tiles loaded now and does not apply that delta a second time.
   - `POST /api/tag-editor/rename-tag` publishes `itemTagsChanged` for the files that had the tag when the visible name changes, with the new name added and the old name removed, `catalogReplacedTag` set to the old name, and `catalogReplacementTag` set to the new name, and still publishes `tagCatalogChanged`.
-  - A rename that keeps the same display name publishes only `tagCatalogChanged`.
+  - A rename that keeps the same display name, as the WebUI sends a tag's move to another category, writes no item's row and publishes only `tagCatalogChanged`.
   - `POST /api/tag-editor/delete-tag` publishes `itemTagsChanged` for the files that had the tag, with that name removed and `catalogReplacedTag` set to it, and still publishes `tagCatalogChanged`.
   - A per-item edit leaves both catalog fields unset.
   - `POST /api/tag-editor/apply-item-tags` (`{ itemIds, addTags, removeTags }`) adds and removes the tags on every named item in one write, skipping ids no item has, answers `{ count }`, how many named items are in the library, as the bulk routes do, and publishes one `itemTagsChanged` listing every named item in the library, or `resyncRequired` in its place past 1,000.

@@ -539,11 +539,19 @@ public sealed class UpdateProfileRequest
     public string? ClientId { get; set; }
 }
 
+/// <summary>Sets the visibility of tags, categories, and presets, in one write.</summary>
+public sealed class SetVisibilityRequest
+{
+    public List<VisibilityChange>? Changes { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
 /// <summary>
-/// Sets a tag's, category's, or preset's visibility: whether new profiles show it, and which profiles besides the
+/// A tag's, category's, or preset's new visibility: whether new profiles show it, and which profiles besides the
 /// default show it; every other profile hides it.
 /// </summary>
-public sealed class SetVisibilityRequest
+public sealed class VisibilityChange
 {
     /// <summary><c>tag</c>, <c>category</c>, or <c>preset</c>.</summary>
     public string? Kind { get; set; }
@@ -555,8 +563,6 @@ public sealed class SetVisibilityRequest
 
     /// <summary>The profiles besides the default that show it.</summary>
     public List<string>? ProfileIds { get; set; }
-
-    public string? ClientId { get; set; }
 }
 
 public sealed class DeleteProfileRequest

@@ -9,7 +9,7 @@ import {
   shownWithHeld,
   showsPreset,
   startingShowIn,
-  visibilityRequest,
+  visibilityChange,
   type ShowInChoice
 } from "../profiles/profileVisibility";
 import type { AppApi } from "../state/appApi";
@@ -464,8 +464,12 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
       }
       for (const change of showIn) {
         const id = createdIds.get(change.id) ?? change.id;
+        const body = {
+          changes: [visibilityChange("preset", id, change.choice)],
+          clientId: store.identity.clientId
+        } satisfies Schemas["SetVisibilityRequest"];
         sent = await sendAndTake(
-          (request) => api.post("/api/profiles/visibility", visibilityRequest("preset", id, change.choice, store.identity.clientId), request),
+          (request) => api.post("/api/profiles/visibility", body, request),
           async () => {
             // The row follows the profile list again, which `profilesChanged` brings over the event stream, in no set
             // order with this answer, so it can show as it was until that arrives.

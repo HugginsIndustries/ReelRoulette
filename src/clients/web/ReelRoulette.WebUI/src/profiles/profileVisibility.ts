@@ -7,11 +7,14 @@ import type { Profile } from "./profileModel";
 /** What a profile added later would hide, as `GET /api/profiles` and `profilesChanged` give it. */
 export type NewProfiles = components["schemas"]["NewProfilesResponse"];
 
-/** `POST /api/profiles/visibility`: whether new profiles show a tag, category, or preset, and which profiles do. */
+/** `POST /api/profiles/visibility`: the changes to make, in one write. */
 export type SetVisibilityRequest = components["schemas"]["SetVisibilityRequest"];
 
+/** One of its changes: whether new profiles show a tag, category, or preset, and which profiles do. */
+export type VisibilityChange = components["schemas"]["VisibilityChange"];
+
 /** What Show in and the creation question choose for: a tag, by name, or a category or preset, by id. */
-export type VisibilityKind = SetVisibilityRequest["kind"];
+export type VisibilityKind = VisibilityChange["kind"];
 
 /** A tag in the catalog, with the id of its category, empty for none. */
 interface CatalogTagLike {
@@ -183,6 +186,9 @@ export interface ShowInChoice {
   profileIds: string[];
 }
 
+/** What a press on one of Show in's checkboxes changes in a choice. */
+export type ShowInPress = (choice: ShowInChoice) => ShowInChoice;
+
 function hiddenList(kind: VisibilityKind, lists: { hiddenTags: string[]; hiddenCategoryIds: string[]; hiddenPresetIds: string[] }, id: string): boolean {
   if (kind === "tag") {
     return lists.hiddenTags.some((name) => tagFold(name) === tagFold(id));
@@ -250,7 +256,7 @@ export function sameShowIn(a: ShowInChoice, b: ShowInChoice): boolean {
   return a.showsInNewProfiles === b.showsInNewProfiles && a.profileIds.length === b.profileIds.length && a.profileIds.every((id) => b.profileIds.includes(id));
 }
 
-/** The request that saves a Show in choice for the tag named `id`, or the category or preset with that id. */
-export function visibilityRequest(kind: VisibilityKind, id: string, choice: ShowInChoice, clientId: string): SetVisibilityRequest {
-  return { kind, id, showsInNewProfiles: choice.showsInNewProfiles, profileIds: [...choice.profileIds], clientId };
+/** The change that saves a Show in choice for the tag named `id`, or the category or preset with that id. */
+export function visibilityChange(kind: VisibilityKind, id: string, choice: ShowInChoice): VisibilityChange {
+  return { kind, id, showsInNewProfiles: choice.showsInNewProfiles, profileIds: [...choice.profileIds] };
 }

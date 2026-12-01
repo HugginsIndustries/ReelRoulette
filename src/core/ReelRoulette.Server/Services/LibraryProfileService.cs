@@ -225,42 +225,39 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
-    /// Sets whether new profiles show a tag (by name), a category, or a preset, and which profiles besides the default
-    /// show it, <paramref name="profileIds"/>; any other profile hides it. It is refused for one the catalog doesn't have.
+    /// Makes every one of <paramref name="changes"/> in one write and publishes once, skipping a tag, category, or
+    /// preset the catalog doesn't have. It is refused, as its first change, when the catalog has none of them.
     /// </summary>
-    public ProfileWriteResult SetVisibility(
-        LibraryCatalogVisibilityKind kind,
-        string? id,
-        bool showsInNewProfiles,
-        IReadOnlyList<string>? profileIds,
-        string? clientId)
+    public ProfileWriteResult SetVisibility(IReadOnlyList<VisibilityWrite> changes, string? clientId)
     {
         lock (_writeLock)
         {
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                return VisibilityTargetMissing(kind);
-            }
-
-            var described = $"{kind.ToString().ToLowerInvariant()} {id.Trim()}";
-            string reason;
+            var session = _catalog.Session;
+            var anyFound = false;
             try
             {
-                if (_catalog.Session.SetVisibility(kind, id, showsInNewProfiles, profileIds ?? []))
+                session.RunInTransaction(() =>
                 {
-                    PublishProfiles(clientId);
-                    return new ProfileWriteResult { Status = ProfileWriteStatus.Done };
-                }
-
-                return VisibilityTargetMissing(kind);
+                    foreach (var change in changes)
+                    {
+                        anyFound |= session.SetVisibility(change.Kind, change.Id, change.ShowsInNewProfiles, change.ProfileIds);
+                    }
+                });
             }
             catch (Exception ex)
             {
-                reason = ex.Message;
+                var described = string.Join(", ", changes.Select(change => $"{change.Kind.ToString().ToLowerInvariant()} {change.Id}"));
+                _serverLog?.Append("warn", $"Visibility of {described} was not saved: {ex.Message}");
+                return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
             }
 
-            _serverLog?.Append("warn", $"Visibility of {described} was not saved: {reason}");
-            return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
+            if (!anyFound)
+            {
+                return VisibilityTargetMissing(changes[0].Kind);
+            }
+
+            PublishProfiles(clientId);
+            return new ProfileWriteResult { Status = ProfileWriteStatus.Done };
         }
     }
 
@@ -532,6 +529,16 @@ public sealed class LibraryProfileService
         _state.PublishExternal("profilesChanged", new ProfilesChangedPayload { Profiles = list.Profiles, NewProfiles = list.NewProfiles, ClientId = clientId });
     }
 }
+
+/// <summary>
+/// A visibility to set: whether new profiles show the tag named <paramref name="Id"/>, or the category or preset with
+/// that id, and which profiles besides the default show it, <paramref name="ProfileIds"/>; any other profile hides it.
+/// </summary>
+public sealed record VisibilityWrite(
+    LibraryCatalogVisibilityKind Kind,
+    string Id,
+    bool ShowsInNewProfiles,
+    IReadOnlyCollection<string> ProfileIds);
 
 /// <summary>What a profile update changes: each field left null keeps the profile's own.</summary>
 public sealed class ProfileUpdate
