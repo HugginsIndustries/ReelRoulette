@@ -13,9 +13,9 @@ export interface TagSelection extends Selection {
   tags(): TagChipRow[];
   /**
    * A click on a tag: Shift adds the range to it, leaving out tags in collapsed categories, and Ctrl, Cmd, or any click
-   * while selecting toggles it. Otherwise it does nothing.
+   * while it shows its check toggles it. Otherwise it does nothing.
    */
-  click(name: string, keys: Pick<MouseEvent, "shiftKey" | "ctrlKey" | "metaKey">): void;
+  click(name: string, keys: Pick<MouseEvent, "shiftKey" | "ctrlKey" | "metaKey">, showsCheck: boolean): void;
   /** Select all tags, in a category's menu: picks its tags and expands it, so they show. */
   selectCategory(category: TagCategoryRow): void;
 }
@@ -49,11 +49,11 @@ export function createTagSelection({ store, tagEditor }: TagSelectionOptions): T
     // Two tags show one name while a rename that merges them is held, which is one row.
     tags: () => allTags().filter((tag, index, all) => selection.has(tag.name) && all.findIndex((each) => each.name === tag.name) === index),
 
-    click(name, keys) {
+    click(name, keys, showsCheck) {
       if (keys.shiftKey) {
         const shown = categories().filter((category) => !category.collapsed);
         selection.addRange(name, shown.flatMap((category) => category.chips.map((tag) => tag.name)));
-      } else if (keys.ctrlKey || keys.metaKey || selection.active.peek()) {
+      } else if (keys.ctrlKey || keys.metaKey || showsCheck) {
         selection.toggle(name);
       }
     },

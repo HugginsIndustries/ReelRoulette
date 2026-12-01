@@ -1671,9 +1671,10 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .tag-chip-label { font-weight: 700; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); color: #fff; margin-right: 4px; }
 .icon-btn-on-color { color: #fff; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); }
 .icon-btn-on-color.is-selected { color: var(--huggins-orange); }
-/* While selecting, a click anywhere on a tag selects or deselects it, and a check as wide as one button takes the place
-   of its Add and Remove, faded until the tag is selected. It's white, since the tag itself can be orange. */
-.tag-chip.is-selecting { cursor: pointer; }
+/* While selecting, or while a tag has no Add or Remove, it shows a check as wide as one button in their place, faded
+   until the tag is selected, and a click anywhere on it selects or deselects it. It's white, since the tag itself can
+   be orange. */
+.tag-chip.shows-check { cursor: pointer; }
 .tag-chip-check { width: 44px; font-size: 26px; color: #fff; text-shadow: 0 0 8px rgba(0, 0, 0, 0.62); opacity: 0.6; }
 .tag-chip.is-selected .tag-chip-check { opacity: 1; }
 

@@ -1087,7 +1087,7 @@ ReelRoulette is a thin-client, API-first system:
 - Tag chips keep white glyphs/text and shadow treatment in both themes.
 - Chips show only the add and remove that would change something for the items being edited: Add to item while some of them lack the tag, and Remove from item while some have it, or "items" while the tab edits a selection, so one item's tag shows one of them, a tag only some of the selected items have shows both, and none shows while none of the items is in the library.
   - A button whose change is held stays, so a press undoes it.
-  - While selecting tags, a check icon takes their place, as Selecting tags below describes.
+  - While selecting tags, and on a tag that shows neither, a check icon is in their place, as Selecting tags below describes.
 - Categories have a drag handle at their start.
   - Uncategorized's handle is dimmed and disabled.
 - Tags and categories have no edit button: Edit Tag (name, category, Show in, and Delete) and Edit Category (name, Show in, and Delete) open from Edit… in their menus.
@@ -1121,10 +1121,12 @@ ReelRoulette is a thin-client, API-first system:
   - Choosing Edit tags… while the tab holds adds or removes for other items asks "Discard changes?" with a red Discard, which drops them and keeps the catalog changes.
 - Selecting tags:
   - Select in a tag's menu, Select all tags in a category's, or a Ctrl, Cmd, or Shift+click on a tag, its buttons aside, starts a selection.
+  - While selecting, every tag shows a white filled check (`check_circle`), as wide as one button and faded unless the tag is selected, in place of its add and remove. It isn't a button, so a long press on it opens the tag's menu. Held adds and removes stay held.
+    - A tag with neither add nor remove, as while nothing plays, shows the same check outside selecting too, so its width doesn't change when a selection starts or a file plays.
+  - A click or tap anywhere on a tag that shows its check selects or deselects it, under a pointer cursor, so it starts a selection on a tag with neither button. A plain click on any other tag does nothing.
   - While selecting:
-    - A click or tap anywhere on a tag selects or deselects it, under a pointer cursor, and Select in its menu adds it.
+    - Select in a tag's menu adds it.
     - Shift+click adds every tag from the last one chosen to the one clicked, leaving out collapsed categories, or only that one when the last doesn't show.
-    - Every tag shows a white filled check (`check_circle`), faded unless it's selected, in place of its add and remove. It isn't a button, so a long press on it opens the tag's menu. Held adds and removes stay held.
   - It ends when the last tag is deselected, on Clear selection in a selected tag's menu, on Escape while the tab shows, on a profile switch, and when a selected tag's menu filters by the tags, or its edit is saved or its delete confirmed. Canceling either keeps it.
   - It stays through another tab, the panel closing, a category collapsing, and Save, while a tag deleted, renamed, or hidden, here or on another device, leaves it.
 - The tab reads its items' tags as counts from `POST /api/tag-editor/model`, one item's too:

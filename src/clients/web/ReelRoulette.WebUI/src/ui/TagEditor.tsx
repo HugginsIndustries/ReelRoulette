@@ -128,35 +128,35 @@ function Category({ category, reorder, several }: { category: TagCategoryRow; re
 /**
  * A tag: green when every item being edited has it and orange when only some do, with only the add and remove that
  * would change something for them, and a menu that selects it, filters by it, edits it, copies its name, or deletes
- * it. They say "items" while the tab edits the selected items, `several`. While selecting tags, a click anywhere on it
- * selects or deselects it, and a check icon takes the place of its add and remove.
+ * it. They say "items" while the tab edits the selected items, `several`. While selecting tags, or while it has neither,
+ * it shows a check icon in their place, as wide as one of them, and a click anywhere on it selects or deselects it.
  */
 function Chip({ chip, several }: { chip: TagChipRow; several: boolean }) {
   const { tagEditor, tagMenus, tagSelection } = useApp();
   const element = useRef<HTMLDivElement>(null);
   useMenuSurface(element, () => tagMenus.tagGroups(chip));
   const noun = several ? "items" : "item";
-  const selecting = tagSelection.active.value;
+  const showsCheck = tagSelection.active.value || (!chip.canAdd && !chip.canRemove);
   // Renders again with each change to what is selected.
   tagSelection.version.value;
   const selected = tagSelection.has(chip.name);
   return (
     <div
-      class={["tag-chip", chip.state, "menu-surface", selecting ? "is-selecting" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      class={["tag-chip", chip.state, "menu-surface", showsCheck ? "shows-check" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
       ref={element}
       onClick={(event) => {
         // Add and Remove keep their own click.
         if (!(event.target as Element).closest("button")) {
-          tagSelection.click(chip.name, event);
+          tagSelection.click(chip.name, event, showsCheck);
         }
       }}
     >
       <span class="tag-chip-label">{chip.name}</span>
-      {selecting ? <Icon name="check_circle" class="is-filled tag-chip-check" /> : null}
-      {!selecting && chip.canAdd ? (
+      {showsCheck ? <Icon name="check_circle" class="is-filled tag-chip-check" /> : null}
+      {!showsCheck && chip.canAdd ? (
         <button class={chip.pending === "add" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Add to ${noun}`} aria-label={`Add to ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "add")}><Icon name="add" /></button>
       ) : null}
-      {!selecting && chip.canRemove ? (
+      {!showsCheck && chip.canRemove ? (
         <button class={chip.pending === "remove" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Remove from ${noun}`} aria-label={`Remove from ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "remove")}><Icon name="remove" /></button>
       ) : null}
     </div>

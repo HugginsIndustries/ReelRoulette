@@ -155,12 +155,14 @@ Last milestone completed: M12t
 
 - Tags are selected in the Tags tab as files are in the Library tab, but with no selection bar, since the context menu is enough:
   - Select (`check_circle`), first in the menu of a tag that isn't selected, or a Ctrl, Cmd, or Shift+click on a tag, starts a selection with that tag.
-  - While selecting, a click or a tap anywhere on a tag selects or deselects it, and Select in a tag's menu adds it.
+  - While a tag shows its check, a click or a tap anywhere on it selects or deselects it, so one on a tag with no button starts a selection. Outside selecting, a plain click on a tag with a button does nothing.
+  - While selecting, Select in a tag's menu adds it.
   - Shift+click selects every tag from the last one chosen to the one clicked, leaving out tags in collapsed categories, or only the one clicked when the last one chosen doesn't show.
   - Select all tags (`select_all`), first in a category's menu while the category has a tag that isn't selected, selects all its tags, starting a selection if there is none, and expands the category, so they show.
 - While selecting, every tag shows a check icon (`check_circle`) in place of its Add to item and Remove from item buttons, so a press can't change an item's tags by accident.
   - The icon is filled, the size of a library tile's check in the width of one button, and white, since a tag can already be orange, and faded on a tag that isn't selected.
-  - A mouse shows the pointer cursor over a tag, as over a library tile.
+  - A tag with neither button, as while nothing plays and the tab isn't editing other items, shows the same check outside selecting too, so starting a selection, or playing a file, doesn't change its width. It goes by whether the tag has a button (`canAdd` and `canRemove`).
+  - A mouse shows the pointer cursor over a tag that shows its check, as over a library tile.
   - It is not a button, so a press on it selects the tag and a long press on it opens the tag's menu, as elsewhere on the tag.
   - Adds and removes already held for Save stay held.
 - The selection ends when any of these happens:
@@ -231,6 +233,7 @@ Last milestone completed: M12t
 - `selection.test.ts` covers the shared selection, and `librarySelection.test.ts` the Library's menu. The Library's selection tests changed only for the shared module, whose `addAll` can start a selection, and the preset tabs' Show in tests only for the new request.
 - `VisibilityRouteTests` and `LibraryProfileVisibilityTests` cover the route's one write, checked by the catalog's revision going up by one, its one `profilesChanged`, what it skips, and what it refuses. `LibraryCatalogSessionTests` covers the move that writes no item row, with a trigger that refuses such a write, and the change of case alone that still does.
 - The code was broken in 21 ways, one at a time: 18 in the WebUI's new behavior, and on the server the one write, every item row written on a move, and a change of case alone skipped. A test failed each time.
+- In the spot check, the user asked for the check on a tag with neither button, so the layout shifts less. A click there starting a selection was suggested with it, and they approved both. In `screens/tags.test.ts`, "shows which tags the playing item has, …" covers both with nothing playing, and with a file playing that each tag checked there shows no check and a plain click starts nothing. The code was broken in four more ways, and a test failed each time.
 - Moves were first planned as `upsert-tag`, to leave item rows alone. The server refuses an `upsert-tag` that changes nothing, as after a tag is moved and moved back before Save, and creates a tag that is gone, so it needed several special cases. One condition in `RenameTag` leaves item rows alone without them, so moves stay `rename-tag`.
 - The held adds and removes were renamed from `TagSelection` and `selections` to `ItemTagChange` and `itemTagChanges`, apart from the new selection, and the page tests that switch profiles from the picker share one `chooseProfile` in `pageHarness.ts`, which opens the picker unless it is open.
 - `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change. Its bullet on renaming a tag takes the kept move, which v0.14.1 dropped too.

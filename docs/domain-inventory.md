@@ -339,7 +339,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - header with Auto Tag.
     - the "Editing tags for" line naming the item it edits while that isn't the one playing, or how many items for a selection.
     - "No tags yet." while no tag shows, then its categories, those the active profile shows, each with the shared category header holding its drag handle (Uncategorized's is disabled), whose menu opens on the header, its name included, and tag chips, green for a tag every item being edited has and orange for one only some have, each with its menu and only the Add to item and Remove from item that would change something, or "items" for a selection, a held one staying.
-    - while selecting tags, a check on each tag in place of those buttons, and a click anywhere on a tag selecting or deselecting it.
+    - a check on each tag in place of those buttons while selecting tags, and on a tag with neither at any time, and a click anywhere on a tag that shows its check selecting or deselecting it.
     - the footer's two rows, add category and the new tag's category, then the new tag name with the field validation pattern, where Enter adds the tag while Add tag is enabled, Add tag, disabled while the name is empty or taken, Discard changes, disabled without changes, and Save, orange with the unsaved-changes dot while there are changes.
     - the Edit Tag, Edit {n} Tags, Edit Category, and New Category dialogs, which render after the editor, not inside it, so the dialog's own styles apply.
   - It renders from the tag editor service, and its panels stay empty until it first opens.

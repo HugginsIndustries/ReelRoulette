@@ -541,13 +541,18 @@ async function selectTags(...names: string[]): Promise<void> {
   }
 }
 
-/** The tags selected. While any is, every tag shows its check and no buttons, and otherwise none shows a check. */
+/** Whether a tag shows its check. */
+function showsCheck(name: string): boolean {
+  return chip(name).querySelector(".tag-chip-check") !== null;
+}
+
+/** The tags selected. Every tag shows its check while any is, and otherwise only a tag with no buttons does. */
 function selectedTags(): string[] {
   const chips = Array.from(body().querySelectorAll<HTMLElement>(".tag-chip"));
   const selected = chips.filter((element) => element.classList.contains("is-selected"));
   for (const element of chips) {
     const checked = element.querySelector(".tag-chip-check") !== null;
-    if (checked !== selected.length > 0 || (checked && element.querySelector("button"))) {
+    if (checked === (element.querySelector("button") !== null) || (selected.length > 0 && !checked)) {
       throw new Error(`${element.textContent} shows the wrong controls.`);
     }
   }
@@ -1139,11 +1144,16 @@ describe("Edit Tags", () => {
     expect(optionLabels(footerCategory())).toEqual(["Places", "Mood", "People", "Uncategorized"]);
   });
 
-  it("shows which tags the playing item has, and no Add or Remove when nothing plays", async () => {
+  it("shows which tags the playing item has, and when nothing plays a check in place of Add and Remove, where a plain click starts a selection", async () => {
     await mountTags({ play: false });
     await openEditor();
     expect(chipState("Beach")).toEqual({ has: "none", pending: null });
     expect([chipButtons("Beach"), chipButtons("Alice")]).toEqual([[], []]);
+    expect([selectedTags(), showsCheck("Beach"), showsCheck("Alice")]).toEqual([[], true, true]);
+    await clickTag("Beach");
+    expect(selectedTags()).toEqual(["Beach"]);
+    await clickTag("Beach");
+    expect(selectedTags()).toEqual([]);
     await click(closeButton());
 
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
@@ -1153,6 +1163,8 @@ describe("Edit Tags", () => {
     expect(chipState("Alice").has).toBe("none");
     expect(chipButtons("Beach")).toEqual(["Remove from item"]);
     expect(chipButtons("Alice")).toEqual(["Add to item"]);
+    await clickTag("Beach");
+    expect([selectedTags(), showsCheck("Beach"), showsCheck("Alice")]).toEqual([[], false, false]);
   });
 
   it("shows only the button that would change something, Add to item on a tag the item lacks and Remove from item on one it has", async () => {
