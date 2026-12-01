@@ -3,7 +3,7 @@
 The advisor session follows these on top of the advisor skill, which stays generic across projects.
 
 - The WebUI is the only client: the OpenAPI contract can add, rename, or remove fields and routes, as long as the WebUI and its generated types change in the same commit.
-- Check SystemChecks for anything renamed or removed. It is outside the solution, so the build won't catch it.
+- Check SystemChecks for anything renamed or removed. The solution build compiles it, but its checks run only when it's started.
 - These are risky by default and get a report first: the OpenAPI contract, Core filtering and randomization, library scanning, fingerprints and path remapping, SSE event flow, auth, logging privacy, audio, and packaging and CI. Changes that cross the server and the WebUI count as wide-reaching.
 - For each change, note whether it needs a Windows VM check at release, and if so, that it is in the testing checklist's Manual checks.
 - `MILESTONES.md` uses its Entry Format. Shared planning files have a single writer, the session doing the work. This session edits them only for small docs edits the user asks for and for completing a milestone after its spot check.
