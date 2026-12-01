@@ -237,6 +237,8 @@ Last milestone completed: M12t
 - Moves were first planned as `upsert-tag`, to leave item rows alone. The server refuses an `upsert-tag` that changes nothing, as after a tag is moved and moved back before Save, and creates a tag that is gone, so it needed several special cases. One condition in `RenameTag` leaves item rows alone without them, so moves stay `rename-tag`.
 - The held adds and removes were renamed from `TagSelection` and `selections` to `ItemTagChange` and `itemTagChanges`, apart from the new selection, and the page tests that switch profiles from the picker share one `chooseProfile` in `pageHarness.ts`, which opens the picker unless it is open.
 - `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change. Its bullet on renaming a tag takes the kept move, which v0.14.1 dropped too.
+- The user's spot check on main after `f40c32f3` passed, with one request: to show the check on tags while nothing plays.
+- Their check of that change on main after `0f5fa709` passed too.
 
 #### Not included
 
