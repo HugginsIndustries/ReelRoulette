@@ -282,7 +282,7 @@ After local changes that affect server packaging, run:
 
 Repo-root **`.version`** holds the canonical release version as a single v-prefixed semver2 line (for example `v0.12.0-dev`). Use one command to align release-version surfaces:
 
-- `pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0`
+- `pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.1-dev.1`
 - Omit `-Version` to read `.version` and fan out without changing the file.
 - By default, the script also runs `npm run generate:contracts` in WebUI, runs solution build/test plus WebUI verify and `verify-web-deploy.ps1`, and updates release command examples in `README.md` and `docs/dev-setup.md`.
 - Use `-NoDocUpdates` to skip the README/dev-setup example updates.
