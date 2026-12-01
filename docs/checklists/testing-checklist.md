@@ -19,7 +19,7 @@ Run `pwsh ./tools/scripts/reset-checklist.ps1` to clear check states and `Failed
 - Test date/time: 2026-12-01 03:35:35
 - Tester: Christian Huggins
 - Release version: v0.15.0
-- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); CachyOS laptop on home LAN (WebUI in Firefox via .local); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM (server, quick check after the in-app update from the previous release)
+- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM (server, quick check after the in-app update from the previous release)
 
 ---
 
@@ -45,10 +45,10 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
-- [ ] The WebUI loads, browses the library, and plays a video on a phone.
-- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
+- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [x] The WebUI loads, browses the library, and plays a video on a phone.
+- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -58,11 +58,9 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [ ] On Linux and Windows, the release publishes only the server, and the Windows package carries FFmpeg's license text, checked in a dev-channel release run of `release.yml`.
-  - Pending: needs a new dev release, since the only v0.15.0 run, v0.15.0-dev.1 on 2026-10-07, still built the desktop app.
+- [x] On Linux and Windows, the release publishes only the server, and the Windows package carries FFmpeg's license text, checked in a dev-channel release run of `release.yml`.
 
-- [ ] The Linux and Windows publish steps of a dev-channel release run of `release.yml` succeed without `ErrorOnDuplicatePublishOutputFiles=false`.
-  - Pending: needs a new dev release, since the only v0.15.0 run, v0.15.0-dev.1 on 2026-10-07, came before that setting was removed.
+- [x] The Linux and Windows publish steps of a dev-channel release run of `release.yml` succeed without `ErrorOnDuplicatePublishOutputFiles=false`.
 
 - [x] The v0.15.0 release notes say the desktop app is no longer released and that ReelRoulette in the browser replaces it.
 
@@ -85,20 +83,20 @@ These need a person, real devices, or the Windows VM.
 - [x] On the desktop, the Pixel, and the iPad, loud and quiet videos play at about the same volume without distortion.
 - [x] Presets saved or updated on the desktop or the Pixel show on the other without a reload.
 - [x] With a different profile on the desktop and the iPad, each shows only its own sources, and each keeps its own filter and settings after a reload.
-- [ ] On the Windows VM, after the in-app update to the dev release, a quick look shows the new logo on the tray icon and the shortcut, a video plays, and Show in File Manager opens Explorer with the file selected.
+- [x] On the Windows VM, after the in-app update to the dev release, a quick look shows the new logo on the tray icon and the shortcut, a video plays, and Show in File Manager opens Explorer with the file selected.
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
-- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
+- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
-- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
+- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
+- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [x] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
 
 After committing the release, before tagging:
 
@@ -113,7 +111,7 @@ After tagging, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [ ] PASS
+  - [x] PASS
   - [ ] FAIL
-- [ ] All failures and skipped checks documented.
-- [ ] Ready to tag.
+- [x] All failures and skipped checks documented.
+- [x] Ready to tag.

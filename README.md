@@ -167,7 +167,7 @@ Linux runtime note:
 Set release-aligned version surfaces in one step (repo-root `.version` is the source of truth; bare semver is written to consumers):
 
 ```bash
-pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.2
+pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0
 ```
 
 - Omit `-Version` to read the current value from `.version` and fan out without changing the file.
@@ -225,7 +225,7 @@ Manual test guide:
 1. Set the repo version and align contract/project surfaces:
 
    ```bash
-   pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0-dev.2
+   pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.0
    ```
 
 2. Cut the changelog's `[Unreleased]` section into the release:

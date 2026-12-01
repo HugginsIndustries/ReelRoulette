@@ -9,6 +9,22 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+---
+
+## [0.15.0] — One for All (2026-12-01)
+
+### Added
+
 - **Install the WebUI as an app on Android:** The server now works behind an HTTPS reverse proxy on the server machine, such as Tailscale Serve or Caddy, so Chrome on Android can install the WebUI as an app that opens without browser bars. The README shows how to set one up.
 - **Profiles:** The header's profile button switches between named, colored views of the library, each showing only the sources, tags, categories, and presets chosen for it, everywhere from browsing and random picks to the library's totals. Favorites, ratings, tags, presets, and play history are shared, while each profile has its own filter, default filter, settings, and random pick options on every device that uses it. The first profile, Main, always shows everything, and once there are two, a new tag, category, or preset can go to one profile or all. Switching leaves the playing file playing, and each device remembers its profile.
 - **Settings tab:** The side panel's new Settings tab shows each change right away, and Apply saves them in the profile. Another open device picks them up when it reloads or switches profile. It sets the theme (the system's, dark, or light, with a readable status bar in the installed app), whether tiles show file names, now off by default, when Auto-Pause pauses, and which popups show, where, for how long, and in fullscreen or not, with a sample. Photo duration moves there from the header as Advance after, now 10 seconds by default and up to an hour. Diagnostics shows a device's connection details on every browser, and each device keeps its own Autoplay, Loop, and Mute after a page refresh.
@@ -61,8 +77,6 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 - **Allow remote connections:** **Bind on LAN** is now **Allow remote connections**, in admin's Web access card. Off, only the server machine connects, and other devices are refused, including through a proxy. On, other devices connect over the LAN or through a proxy.
 - **True peak loudness scan:** The loudness scan now measures each video's true peak, so the first refresh after updating scans every video with audio again, which can take a few hours on a network share. Videos still start and seek promptly while it runs. Videos with silent audio now count as having none.
 - **Source order in the Filter tab:** Sources with the same name are listed by folder, and a drive without a name, such as `D:\`, by its path. A source turned off on the server says so in its tooltip.
-
-### Deprecated
 
 ### Removed
 
@@ -1166,7 +1180,8 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 ---
 
-[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.12.0...v0.13.0

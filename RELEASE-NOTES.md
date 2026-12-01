@@ -57,12 +57,23 @@ v0.15.0 retires the desktop app and rebuilds ReelRoulette in the browser, with a
 - Playback that picks the right format for each device and remembers where you were.
 - Accounts and a PIN, with control over who sees which sources.
 - More polish, with animations and shortcuts you can change.
-- Finding the people in your photos and videos.
+- Finding the faces in your photos and videos.
 - An optional desktop app that adds what a browser can't do, such as browsing for a folder.
 
 ## Verification
 
-<!-- TODO: manual validation -->
+The full build and all the automated tests passed on v0.15.0, along with a smoke test of the packaged Linux server.
+
+Most of the hands-on testing happened while v0.15.0 was being built, through everyday use and separate checks:
+
+- **CachyOS desktop, running the server, with Firefox:** A library kept since the first version came through every update. Adding and removing sources, cleaning up duplicates, exporting, importing, and restoring a library, and tagging, rating, or deleting several files at once all worked.
+- **Pixel 8 Pro and iPad Pro, both over Tailscale:** Installing ReelRoulette from Chrome and Safari, its layout upright and sideways, and its touch gestures.
+- **iPad Pro only:** Changing the volume without crackles, half-star ratings that show on the desktop, and deleting a file with the control token.
+- **Across devices:** Matched loudness on all three, presets staying in step between the desktop and the Pixel, and separate profiles on the desktop and the iPad.
+
+The last test build, v0.15.0-dev.2, got a shorter check. On the desktop, the in-app update worked, and so did the app menu entry afterward. The tray's restart and stop, the admin section, and playing videos in a desktop browser and on a phone worked too. The Windows 11 VM got only a quick check after its in-app update: the new logo, playing a video, and **Show in File Manager**.
+
+Nothing failed.
 
 ## Notes
 
@@ -74,6 +85,7 @@ v0.15.0 retires the desktop app and rebuilds ReelRoulette in the browser, with a
 - **Moving files between sources?** Add the new folder as a source first, check that it takes the types of files you're moving, and turn off automatic refresh while you move them. Files of a type it doesn't take leave your library without asking and lose their tags, ratings, and play history, but stay on disk. Leave at least one video or photo in the old source. If you move everything out, the moved files come in as new, without their tags, ratings, and play history, so don't remove the old source, which still holds them.
 - **Using a proxy such as Tailscale Serve?** If **Bind on LAN** was off, devices that come through the proxy are refused after the update. On the server machine, open `http://localhost:45123` (or your own port), then **Admin**. Under **Web access**, turn on **Allow remote connections**, its new name. If authentication is on, enter a **Shared token** too if there isn't one. Save, then restart the server. Devices on your local network can then connect too. With the default authentication, each device has to pair with that token, and again after each server restart. Admin asks other devices for the control token.
 - **Sound can drift on iPhone and iPad.** With Enhanced audio on, which is the default, a looping video's sound can fall out of step with its picture. Turning it off in Settings, under Audio, fixes that. It also turns off the matched loudness and the compression on every device that uses that profile. The volume slider stays on iPad, but may go away on iPhone.
+- **On KDE, the app menu may show the old icon after you update.** Logging out and back in should refresh it.
 
 ---
 

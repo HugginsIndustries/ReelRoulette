@@ -31,7 +31,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
   - Save one preset including Bob and another including Robert, otherwise the same, rename Bob to Robert in Edit Tag and save, then choose the second preset (inferred). Deleting a tag does the same when that tag was all that set one preset apart from another (inferred).
   - Save a preset including both Bob and Robert, rename Bob to Robert in Edit Tag and save, then choose the preset (inferred).
 - **How much it matters**: Low. Each preset applies what it now holds and keeps its name in the Filter tab's preset list, where it can be renamed or deleted (inferred).
-- **Since**: v0.15.0, not yet released, for a preset that shows as Default, which WebUI Tweaks named None before Profile Settings and Presets renamed it. A preset that shows as another one is in v0.12.0 at least, whose WebUI also named the first preset whose filter matches. A tag delete has left presets with no conditions since v0.9.0.
+- **Since**: v0.15.0 for a preset that shows as Default, which WebUI Tweaks named None before Profile Settings and Presets renamed it. A preset that shows as another one is in v0.12.0 at least, whose WebUI also named the first preset whose filter matches. A tag delete has left presets with no conditions since v0.9.0.
 - **Where**:
   - `RemoveTag` and `RenameTag` in `src/core/ReelRoulette.Server/Services/LibraryPresetService.cs`, which `/api/tag-editor/delete-tag` and `/api/tag-editor/rename-tag` call, remove or rename the tag in each preset's included and excluded tags.
   - `RenameIn` in `src/core/ReelRoulette.Server/Services/FilterTagRevision.cs` replaces each match with the new name and never removes a name the array already holds, and so does `retargetTagFilter` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts` for the page's own filters.
@@ -43,7 +43,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 - **What goes wrong**: Renaming a category saves the position it shows on this device as its sort order. After a category above it was deleted, that position can equal the sort order another category still has stored, so the two share a place, sort by name between themselves, and can swap places in the Tags tab, the Filter tab, and the profile dialog (inferred).
 - **How to make it happen**: With categories A, B, C, and D in that order, delete A on another device and save. Then, on this device, rename D in Edit Category and save: D is saved with sort order 2, which C still has (inferred from the code, not reproduced).
 - **How much it matters**: Low. It takes a category deleted and another renamed afterwards, and the result is two categories in name order rather than the order the user set, which reordering them puts right.
-- **Since**: Not in a release yet: Edit Category has saved a rename this way since it arrived during v0.15.0's development.
+- **Since**: v0.15.0, whose Edit Category saves a rename this way.
 - **Where**:
   - `saveCategoryEdit` in `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts` sets a renamed category's `sortOrder` to its index in the order this device shows.
   - The Tags tab's model numbers the shown categories 0, 1, 2, and so on (`src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`), while the catalog keeps each category's stored `sort_order` (`UpsertCategory` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`), which a delete leaves with a gap.
@@ -56,7 +56,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 - **What goes wrong**: An emptied Min or Max duration still counts as a change. The Filter tab's heading stays "Preset: Default*", the orange dot stays, and Apply and Discard changes stay enabled, while the field shows no red icon. An empty duration should be no limit (measured, on the user's iPad).
 - **How to make it happen**: On the iPad, in Safari or the installed app, type a duration in Min or Max, such as "1:00" or "abc", leave the field by tapping elsewhere, tap the field again, and erase it. Leaving with the keyboard's hide button instead works correctly, and so do other devices and other General changes put back (measured, on the user's devices).
 - **How much it matters**: Low. It takes a duration typed, left with a tap, and erased on the iPad, and Discard changes puts the filter back (inferred).
-- **Since**: v0.15.0, not yet released, where the Filter tab's dot compares the tab with the applied filter.
+- **Since**: v0.15.0, where the Filter tab's dot compares the tab with the applied filter.
 - **Where**:
   - `DurationRow` in `src/clients/web/ReelRoulette.WebUI/src/ui/FilterDialog.tsx` reads each keystroke with `typeDuration` and the field's change event with `changeGeneral`.
   - `filterAsFieldsRead` in `src/clients/web/ReelRoulette.WebUI/src/filter/filterDialogModel.ts` reads each duration as its field's text for the dot, the heading's star, and Apply.
@@ -72,7 +72,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
   - Compression settings' Custom values.
 - **How to make it happen**: On the iPad's installed app, type a value that isn't valid into one of those fields, such as −5 in Loudness normalization settings' Manual target (measured).
 - **How much it matters**: Moderate. The field is flagged and keeps the value in use, but the user can't see what it expects without trying values.
-- **Since**: v0.15.0, not yet released, whose WebUI added the field validation pattern.
+- **Since**: v0.15.0, whose WebUI added the field validation pattern.
 - **Where**:
   - `placeTip` in `src/clients/web/ReelRoulette.WebUI/src/ui/FieldValidation.tsx` places the fixed tooltip from its icon's `getBoundingClientRect`. When the keyboard opens, iOS shifts the visual viewport to keep a low field in view, and the tooltip's position likely doesn't account for that shift (inferred).
   - Rendering the tooltip outside the field's containers, in the page, the open dialog, or the fullscreen stage, didn't help (measured).
@@ -84,7 +84,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 - **What goes wrong**: A video that fails after it has played gets a fresh media URL and plays on from where it failed. The flag that allows one recovery clears on every `playing` event, so when the video plays again from there and fails at the same point, it recovers again, without end, and never reaches the range request that shows a message or skips the file (inferred).
 - **How to make it happen**: Play a video whose decoding fails at a fixed point after it has started, in a browser that plays it up to there (inferred). The files measured so far all failed at load, before they played.
 - **How much it matters**: Low. It takes a file that fails partway through, but then the player keeps reloading it from that point, sending `POST /api/play/{itemId}` each time, instead of showing a message or moving on (inferred).
-- **Since**: v0.15.0, not yet released, whose WebUI recovers a video that fails after it has played.
+- **Since**: v0.15.0, whose WebUI recovers a video that fails after it has played.
 - **Where**:
   - `mediaFailedNow` in `src/clients/web/ReelRoulette.WebUI/src/playback/player.ts` recovers a video that has played while `recovered` is false.
   - `recover` sets `recovered` and plays the fresh URL from the failed position, and `videoPlaying` clears `recovered` on every `playing` event.
@@ -94,7 +94,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 - **What goes wrong**: On the iPad, with Enhanced audio on, a video's sound drifts out of sync with its picture, most of all once the video loops (measured, on the user's iPad). Pause then Play doesn't reliably bring it back in sync (measured).
 - **How to make it happen**: On the iPad's installed app, with Enhanced audio on (its default), play a video with Loop on and let it loop a few times. With Enhanced audio off, the same video stays in sync (measured).
 - **How much it matters**: Moderate. It affects any video that loops on an iPhone or iPad with the default settings (inferred for the iPhone). The workaround is to turn Enhanced audio off in the Settings tab's Audio section, which is a profile setting, so it gives up loudness normalization and compression on every device that uses the profile. The iPad keeps its volume slider, in iPadOS 26.6 (measured). Where the browser makes the volume read-only, as Apple documents for iOS, the slider hides, and no iPhone has been measured.
-- **Since**: v0.15.0, not yet released, whose WebUI added Enhanced audio.
+- **Since**: v0.15.0, whose WebUI added Enhanced audio.
 - **Where**:
   - `start` in `src/clients/web/ReelRoulette.WebUI/src/playback/audioStage.ts` routes the video's sound through Web Audio with `createMediaElementSource`, on the first tap or key while Enhanced audio is on.
   - `syncVideo` in `src/clients/web/ReelRoulette.WebUI/src/playback/player.ts` sets the browser's own `loop`, which seeks back to the start at the video's end. `repeatStretch` repeats Timer mode's stretch by setting `currentTime` while the video plays.
@@ -166,7 +166,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
   - Replace a video in a source folder with a different video under the same name, such as a re-encoded or trimmed copy, then refresh. Rescan durations on the next refresh and Rescan loudness on the next refresh, in admin's Library refresh card, correct it.
   - Copy a video into a source folder on the NAS while a refresh runs. The refresh adds the partly copied file, the fingerprint stage marks it unstable, and the loudness stage still scans it, since whether it has audio isn't known yet. Once the copy ends, its size changes and it is hashed again, but its loudness is never scanned again (inferred).
 - **How much it matters**: Low. Replacing a file in place is rare, a copy has to overlap a refresh's loudness stage, and the thumbnail still gets made when the old length is wrong (inferred), but the wrong values stay until a forced rescan, with nothing to show they're stale.
-- **Since**: v0.9.0 for the duration and loudness, when the server took over refresh: that release's duration stage already scanned only videos without a duration. The thumbnail's frame since v0.15.0, not yet released, whose thumbnail stage picks frames from the stored duration instead of probing the video again.
+- **Since**: v0.9.0 for the duration and loudness, when the server took over refresh: that release's duration stage already scanned only videos without a duration. The thumbnail's frame since v0.15.0, whose thumbnail stage picks frames from the stored duration instead of probing the video again.
 - **Where**: In `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`:
   - The fingerprint stage marks a changed file's fingerprint stale (`FingerprintStatus = 3`) and clears neither its duration nor its loudness.
   - `RunDurationStageAsync` scans only videos without a stored duration, unless the rescan is forced.

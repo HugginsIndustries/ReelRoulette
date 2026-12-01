@@ -61,7 +61,7 @@ public sealed class ServerStateService
     {
         return ApiContractMapper.MapVersion(
             "2",
-            assetsVersion: "0.15.0-dev.2",
+            assetsVersion: "0.15.0",
             minimumCompatibleApiVersion: "2",
             supportedApiVersions: SupportedApiVersions,
             capabilities: Capabilities);
