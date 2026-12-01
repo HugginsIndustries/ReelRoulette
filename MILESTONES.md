@@ -219,6 +219,7 @@ Last milestone completed: M12x
 - `screens/admin.test.ts` and `adminModel.test.ts` cover the add row, Edit Source, its question, and the rows.
 - The code was broken in 29 ways, one at a time, 19 on the server and 10 in the WebUI, and a test failed each time. Without the cancel check in the loop that removes the items their source doesn't take, only the test of switching back to All failed, of the 64 source stage and source route tests run: the photo came back as another item, no longer a favorite. The others include the checks for a source that is off, missing, or lists no media files in either listing, the types a source takes, matching before removing, and removing an item only while its file is there. Seven of the server's were repeated after the tests of an offline source changed, and a test failed each time.
 - `CONTEXT.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change. It has a changelog bullet of its own, after the one on managing sources, since it can remove items and their data.
+- The user's spot check on main after `5d511b38` passed. They set every source they wanted to Videos only, and a few hundred photos left the library with their files unaffected.
 
 #### Not included
 
