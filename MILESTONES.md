@@ -9,7 +9,7 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12w, M12t, M12x.
+- **v0.15.0 — WebUI overhaul**: Make the WebUI the only client: installable, redesigned, with everything the desktop did and an admin section in place of the Operator page. M12a, M12b, M12c, M12d, M12e, M12f1, M12f2, M12f3, M12f4, M12f5, M12f6, M12f7, M12f8, M12g, M12h, M12i1, M12i2, M12i3, M12i4, M12i5, M12i6, M12i7, M12i8, M12i9, M12i10, M12j, M12k1, M12k2, M12k3, M12k4, M12k5, M12k6, M12k7, M12l, M12m, M12n1, M12n2, M12n3, M12n4, M12n5, M12n6, M12n7, M12o1, M12o2, M12o3, M12p, M12q, M12r, M12s, M12u, M12v, M12w, M12t, M12x, M12y.
 - **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, and tidy the code, the release workflow, and the docs. P27a, P27b, P63, P64, P65, P66, P1.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
@@ -144,6 +144,70 @@ Every active and planned entry uses this shape. `check-milestones.ps1` enforces 
 ## Active Milestones
 
 Last milestone completed: M12x
+
+### M12y - Source Media Types
+
+- **Status**: ⏳ Planned
+- **Goal**: Each source can take videos only, photos only, or both, so files that don't belong in it, such as the posters in a movies folder, never enter the library.
+- **Depends on**: Admin Source Management, and Moves Between Sources
+
+#### Scope
+
+- Each source has media types, kept in the catalog: `all`, `videos`, or `photos`. The catalog moves to the next schema version, whose upgrade step sets every existing source to `all`.
+- A file's type is the one the app already gives it, from its extension, so a GIF is a photo.
+- A refresh still lists every media file in each source, and treats the ones a source doesn't take this way:
+  - It never adds a new one, and never matches one to a missing item as a move, so moving photos to a Videos only source takes them out of the library, as deleting them would.
+  - It removes an item it lists whose type the source doesn't take, with its tags, flags, rating, and plays, and leaves the file on disk. Such items count as removed in the refresh's status.
+  - An item whose file is gone is still matched with the files it could have moved to before it is removed, whatever its type. So posters moved to a source that takes photos keep their data, if no refresh has removed them yet.
+  - A source counts as listing no media files only when it lists none of either type, so every item of a source whose drive isn't mounted still stays. Every item of a source that is off or whose folder is missing stays too.
+- Saving a change to a source's media types cancels a running refresh and starts a new one, or starts one when none runs, as adding a source does. Saving anything else doesn't.
+- `POST /api/sources/add` takes `mediaTypes` with `rootPath`, in a request of its own, so `POST /api/sources/check-path` doesn't take it.
+- `POST /api/sources/{sourceId}/update` replaces `rename`. It takes `displayName` and `mediaTypes` and saves both in one write.
+- Both routes refuse a missing or unknown `mediaTypes` with 400.
+- `sourceUpdated` replaces `sourceRenamed`. It carries the source and is published when either value changed. A change to the media types also writes a `last.log` line with the source's id and the new value, and no name or path.
+- `GET /api/sources` and each source in the library stats give `mediaTypes`.
+- The admin section's Sources card:
+  - Edit Source has a Media Type select under the name, with the Filter tab's labels: "All (Videos and Photos)", "Videos only", and "Photos only". Its Save sends both values.
+  - Adding a folder has the same select beside the path and Add Source. It starts on All (Videos and Photos), and goes back to it once the source is added, so a new source never adds files of a type it doesn't take.
+  - A source's row ends its statistics with "Videos only" or "Photos only" when it takes only one type.
+- When Edit Source's Save would make the source stop taking a type it has items of, by the row's counts, it asks first:
+  - It asks "Remove {n} photos from the library? Their tags, favorites, ratings, and play history will be lost. Their files stay on disk.", or the same for videos, with a red Remove. For one item, it says "Remove 1 photo from the library? Its tags, favorites, rating, and play history will be lost. Its file stays on disk."
+  - Cancel goes back to Edit Source with its changes kept, and saves nothing.
+  - Any other change saves without asking.
+- `CONTEXT.md`, `docs/api.md`, `docs/domain-inventory.md`, `shared/api/openapi.yaml` with its generated types, and `CHANGELOG.md`'s `[Unreleased]` match the change.
+
+#### Traps
+
+- `RunSourceRefreshAsync` in `RefreshPipelineService.cs` leaves an item alone while its file exists, even when it isn't listed, and its save deletes an item only once its file is gone. So leaving files out of the listing would never remove the items already in the library.
+- A source that lists no media files keeps its items, which protects an unmounted drive. It is checked on the first listing and again before missing items are removed, so leaving files out of the listing would make a source with only files it doesn't take look unmounted.
+- A missing item is also kept while a new file that could be it is unmatched, so files a source doesn't take must be left out of the new files and the files that appeared since (`FindNewFiles` gives both), not just out of what is added.
+- Items have their type in `media_type` (0 for a video, 1 for a photo), as `FoundFile.MediaType` does.
+- A run reads the sources at its start. `RestartForSourceChange` in `RefreshPipelineService.cs`, with `startWhenIdle` on, does what adding a source does.
+- The sources are read in four places that need the new column: `ReadRefreshSources`, `ReadSources`, and `BuildSourceStats` in `LibraryCatalogSession.cs`, and `ReadSourceRows` in `LibraryCatalogStore.cs`.
+- `ReadUploadSources` in `LibraryCatalogStore.cs` reads an uploaded library before its upgrade, when it may not have the column, so it must not read it.
+- Tests call `InsertSource` about 38 times, so a default of `all` there keeps them as they are.
+- A refresh deletes each item in a write of its own, so removing thousands at once takes longer than removing a source (inferred).
+- The Filter tab, the Library tab, and the source list reload on `sourceRenamed`, and admin reads the library's totals again, so all of them, and admin's list of source events, need `sourceUpdated`.
+
+#### Acceptance
+
+- An upgraded catalog has every source on `all` and keeps its data, a new catalog has the column, and a library from before the change can be imported, in Core tests of the catalog upgrade and import.
+- In a Videos only source, a refresh adds no photos, removes the photos already in the library while their files stay on disk, and leaves the videos alone, and the same holds with the types swapped, in server tests of the refresh.
+- A photo moved to a Videos only source leaves the library, and one moved from there to a source that takes photos keeps its data, in server tests of the refresh.
+- No item leaves a Videos only source that is off, whose folder is missing, or that lists no media files, and a Videos only source with only photos isn't reported as listing no media files, in server tests of the refresh.
+- Changing the media types saves them, publishes one `sourceUpdated`, and starts a refresh or restarts a running one, in server tests of the source routes. A rename publishes one `sourceUpdated` and starts no refresh, a save that changes nothing publishes nothing, and an unknown value is refused, in the same tests.
+- Adding a source with a media type keeps it, in server tests of the source routes, and the Sources card sends the one chosen, in WebUI admin tests.
+- Edit Source starts on the source's name and media type and sends both. It asks before it saves only when items would be removed, with their number and type, and Cancel sends nothing and keeps the dialog's changes, in WebUI admin tests.
+- A row says when its source takes only one type, in WebUI admin tests.
+- The Sources card and Edit Source look right, and setting a movies folder to Videos only takes its posters out of the library and leaves them on disk, in the user's spot check.
+- `pwsh ./tools/scripts/check-milestones.ps1`, `dotnet build ReelRoulette.sln`, `dotnet test ReelRoulette.sln`, and `npm run verify` pass.
+
+#### Not included
+
+- Leaving out files by name, folder, or pattern, or only some types of photo or video.
+- Hiding the files a source doesn't take instead of removing their items, or keeping the removed items' data for when the source takes them again.
+- Choosing media types while importing a library. Each imported source keeps its own, and is on `all` when the library is from before the change.
+- Faster removal of many items in one refresh, which is Catalog Write Speed.
 
 ## Planned Milestones
 
