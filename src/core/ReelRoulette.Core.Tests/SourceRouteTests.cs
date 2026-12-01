@@ -176,7 +176,7 @@ public sealed class SourceRouteTests : IDisposable
 
         var added = Assert.IsType<SourceResponse>(Value(AddSource(sources, photos)));
 
-        var status = await WaitForRefreshAsync(refresh);
+        var status = await TestWait.ForRefreshToCompleteAsync(refresh);
         Assert.False(status.Failed);
         Assert.Equal("manual", status.Trigger);
         var items = LibraryCatalogStore.Read(host.Session.DatabasePath).Items;
@@ -271,7 +271,7 @@ public sealed class SourceRouteTests : IDisposable
         {
             refresh.HoldNextFingerprintWrite(hold.Task);
             canceled = refresh.TryStartManual().RunId;
-            await refresh.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+            await refresh.FingerprintWriteEntered.WaitAsync(TestWait.Limit);
         }
 
         var revision = _state.GetCurrentRevision();
@@ -279,7 +279,7 @@ public sealed class SourceRouteTests : IDisposable
         hold.TrySetResult();
 
         Assert.Equal(("Films", "videos"), (updated.DisplayName, updated.MediaTypes));
-        var status = await WaitForRefreshAsync(refresh);
+        var status = await TestWait.ForRefreshToCompleteAsync(refresh);
         Assert.NotEqual(canceled, status.RunId);
         Assert.Equal((false, 1), (status.Failed, status.Stages.SourceRefresh.Removed));
         Assert.Equal(["movie"], LibraryCatalogStore.Read(host.Session.DatabasePath).Items.Select(item => item.Id));
@@ -313,12 +313,12 @@ public sealed class SourceRouteTests : IDisposable
         refresh.HoldNextDiscoveredInsert(hold.Task);
         var first = refresh.TryStartManual();
         // It holds at its only insert, so it next checks for a cancel just before it removes the poster's item.
-        await refresh.DiscoveredInsertEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await refresh.DiscoveredInsertEntered.WaitAsync(TestWait.Limit);
 
         Assert.Equal(StatusCodes.Status200OK, Status(UpdateSource(sources, "src-1", "Movies", SourceMediaTypes.All)));
         hold.TrySetResult();
 
-        Assert.NotEqual(first.RunId, (await WaitForRefreshAsync(refresh)).RunId);
+        Assert.NotEqual(first.RunId, (await TestWait.ForRefreshToCompleteAsync(refresh)).RunId);
         // Had the old run removed it, the new one would have added its file as another item.
         var kept = Assert.Single(LibraryCatalogStore.Read(host.Session.DatabasePath).Items, item => item.FullPath == poster);
         Assert.Equal(("poster", true), (kept.Id, kept.IsFavorite));
@@ -449,12 +449,12 @@ public sealed class SourceRouteTests : IDisposable
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         refresh.HoldNextFingerprintWrite(hold.Task);
         var first = refresh.TryStartManual();
-        await refresh.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await refresh.FingerprintWriteEntered.WaitAsync(TestWait.Limit);
 
         Assert.Equal(StatusCodes.Status200OK, Status(RemoveSource(sources, "src-gone")));
         hold.TrySetResult();
 
-        var final = await WaitForRefreshAsync(refresh);
+        var final = await TestWait.ForRefreshToCompleteAsync(refresh);
         Assert.NotEqual(first.RunId, final.RunId);
         Assert.False(final.Failed);
         var items = LibraryCatalogStore.Read(host.Session.DatabasePath).Items;
@@ -479,12 +479,12 @@ public sealed class SourceRouteTests : IDisposable
         refresh.HoldNextDiscoveredInsert(hold.Task);
         var first = refresh.TryStartManual();
         // The source stage holds inside its insert loop, past its cancel check, with the source's files found.
-        await refresh.DiscoveredInsertEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await refresh.DiscoveredInsertEntered.WaitAsync(TestWait.Limit);
 
         Assert.Equal(StatusCodes.Status200OK, Status(RemoveSource(sources, "src-added")));
         hold.TrySetResult();
 
-        var final = await WaitForRefreshAsync(refresh);
+        var final = await TestWait.ForRefreshToCompleteAsync(refresh);
         Assert.NotEqual(first.RunId, final.RunId);
         var catalog = LibraryCatalogStore.Read(host.Session.DatabasePath);
         Assert.Empty(catalog.Sources);
@@ -617,23 +617,6 @@ public sealed class SourceRouteTests : IDisposable
         ServerHostComposition.RemoveSource(context ?? Local(), id, _options, _sessions, _settings, Log(), sources);
 
     private ServerLogService Log() => new(_dataDir);
-
-    private static async Task<RefreshStatusSnapshot> WaitForRefreshAsync(RefreshPipelineService refresh)
-    {
-        var started = DateTime.UtcNow;
-        while (DateTime.UtcNow - started < TimeSpan.FromSeconds(30))
-        {
-            var status = refresh.GetStatus();
-            if (!status.IsRunning && status.CompletedUtc.HasValue)
-            {
-                return status;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException("The refresh did not complete in time.");
-    }
 
     private static DefaultHttpContext Local() => Request(IPAddress.Loopback, IPAddress.Loopback);
 

@@ -75,6 +75,10 @@ jobs:
         run: dotnet build ReelRoulette.sln --configuration Release
 
       - name: Test solution
+        env:
+          # Puts the tests' temp files in the runner's own temp folder, on the checkout's drive.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: dotnet test ReelRoulette.sln --configuration Release --no-build
 
   web-verify:

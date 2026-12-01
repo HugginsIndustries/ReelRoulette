@@ -297,7 +297,7 @@ public sealed partial class RefreshPipelineServiceTests
         });
 
         Assert.True(service.TryStartManual().Accepted);
-        var stopped = await WaitForStopAsync(service, TimeSpan.FromSeconds(30));
+        var stopped = await TestWait.ForRefreshToStopAsync(service);
 
         Assert.Null(stopped.CompletedUtc);
         Assert.Equal(1, reads);
@@ -671,8 +671,7 @@ public sealed partial class RefreshPipelineServiceTests
     {
         service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
-        await WaitForRunLoopIdleAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
         Assert.False(final.Failed);
         return final.Stages.SourceRefresh;
     }

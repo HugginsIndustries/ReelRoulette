@@ -205,7 +205,7 @@ public sealed class LibraryImportTests : IDisposable
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         server.Refresh.HoldNextToolCheck(hold.Task);
         Assert.True(server.Refresh.TryStartManual().Accepted);
-        await server.Refresh.ToolCheckEntered.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.Refresh.ToolCheckEntered.WaitAsync(TestWait.Limit);
 
         var refused = await server.Transfer.ImportAsync(null);
 
@@ -246,7 +246,7 @@ public sealed class LibraryImportTests : IDisposable
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         LibraryCatalogBackup.HoldNextAttempt(server.Host.Session.DatabasePath, hold.Task, entered);
         server.Host.Session.SetItemsFlag(["x1"], CatalogItemFlag.Favorite, true);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await entered.Task.WaitAsync(TestWait.Limit);
 
         var import = Task.Run(() => server.Transfer.ImportAsync(null));
         await Task.Delay(150);
@@ -255,7 +255,7 @@ public sealed class LibraryImportTests : IDisposable
         Assert.DoesNotContain(BackupNames(), name => name.EndsWith(".before-import", StringComparison.Ordinal));
 
         hold.SetResult();
-        Assert.Equal(StatusCodes.Status204NoContent, (await import.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
+        Assert.Equal(StatusCodes.Status204NoContent, (await import.WaitAsync(TestWait.Limit)).StatusCode);
 
         // The scheduled backup copied the library it was started for, the favorite included, before the import replaced it.
         var scheduled = Assert.Single(BackupNames(), name => name != startup && !name.EndsWith(".before-import", StringComparison.Ordinal));
@@ -357,8 +357,7 @@ public sealed class LibraryImportTests : IDisposable
         SeedServerLibrary();
         var server = Server();
         Assert.True(server.Refresh.TryStartManual().Accepted);
-        var ran = await WaitForRefreshAsync(server.Refresh);
-        Assert.NotNull(ran.CompletedUtc);
+        await TestWait.ForRefreshToCompleteAsync(server.Refresh);
         await UploadAsync(server.Transfer, ExportOtherLibrary());
         var revision = server.State.GetCurrentRevision();
 
@@ -402,8 +401,8 @@ public sealed class LibraryImportTests : IDisposable
         Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1"]).Select(item => item.Id));
 
         inFlight.Dispose();
-        Assert.Equal(StatusCodes.Status204NoContent, (await import.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
-        using (await arriving.WaitAsync(TimeSpan.FromSeconds(10)))
+        Assert.Equal(StatusCodes.Status204NoContent, (await import.WaitAsync(TestWait.Limit)).StatusCode);
+        using (await arriving.WaitAsync(TestWait.Limit))
         {
             Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
         }
@@ -427,7 +426,7 @@ public sealed class LibraryImportTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.IncomingFileName)));
         Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogTransferService.UploadFileName)));
         // A request that comes after goes straight in.
-        using var entry = await server.Gate.EnterAsync(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+        using var entry = await server.Gate.EnterAsync(CancellationToken.None).AsTask().WaitAsync(TestWait.Limit);
     }
 
     [Fact]
@@ -639,24 +638,6 @@ public sealed class LibraryImportTests : IDisposable
         using var command = connection.CreateCommand();
         command.CommandText = $"PRAGMA user_version = {version};";
         command.ExecuteNonQuery();
-    }
-
-    private static async Task<RefreshStatusSnapshot> WaitForRefreshAsync(RefreshPipelineService refresh)
-    {
-        for (var attempt = 0; attempt < 200; attempt++)
-        {
-            var status = refresh.GetStatus();
-            if (!status.IsRunning && status.CompletedUtc != null)
-            {
-                // The run's own end, which lets an import hold refreshes again.
-                await Task.Delay(50);
-                return status;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException("The refresh didn't finish.");
     }
 
     private static async Task<LibraryTransferOutcome> UploadAsync(LibraryCatalogTransferService transfer, string file)

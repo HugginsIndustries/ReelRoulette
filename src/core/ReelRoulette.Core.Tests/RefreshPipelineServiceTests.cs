@@ -30,7 +30,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.False(second.Accepted);
         Assert.Equal("A refresh is already running.", second.Message);
 
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public sealed partial class RefreshPipelineServiceTests
         var started = service.TryStartManual();
         Assert.True(started.Accepted);
 
-        var final = await WaitForStopAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToStopAsync(service);
         Assert.False(final.IsRunning);
         Assert.False(final.Failed);
         Assert.Null(final.CompletedUtc);
@@ -69,10 +69,10 @@ public sealed partial class RefreshPipelineServiceTests
 
         var started = service.TryStartManual();
         Assert.True(started.Accepted);
-        await service.ToolCheckEntered.WaitAsync(TimeSpan.FromSeconds(10));
+        await service.ToolCheckEntered.WaitAsync(TestWait.Limit);
         service.CancelRunsForShutdown();
 
-        var final = await WaitForStopAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToStopAsync(service);
         Assert.False(final.IsRunning);
         Assert.False(final.Failed);
         Assert.Null(final.CompletedUtc);
@@ -102,7 +102,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         service.CancelRunsForShutdown();
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForStopAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToStopAsync(service);
         Assert.False(final.IsRunning);
         Assert.False(final.Failed);
         Assert.Null(final.CompletedUtc);
@@ -123,7 +123,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         var canceled = service.TryStartManual();
         Assert.True(canceled.Accepted);
-        await service.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.FingerprintWriteEntered.WaitAsync(TestWait.Limit);
         var databasePath = Path.Combine(scope.RootPath, LibraryCatalogStore.DatabaseFileName);
         var savedRows = CatalogSeed.ReadDatesAdded(databasePath);
         Assert.Equal(3, savedRows.Count);
@@ -133,8 +133,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.RestartForSourceChange("a source was removed", startWhenIdle: true);
         hold.TrySetResult();
 
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
-        await WaitForRunLoopIdleAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
         Assert.NotEqual(canceled.RunId, final.RunId);
         Assert.False(final.Failed);
         Assert.Equal("manual", final.Trigger);
@@ -174,7 +173,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Null(service.GetStatus().RunId);
 
         service.RestartForSourceChange("a source was added", startWhenIdle: true);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
         Assert.NotNull(final.RunId);
         Assert.Equal("manual", final.Trigger);
         Assert.False(final.Failed);
@@ -194,13 +193,12 @@ public sealed partial class RefreshPipelineServiceTests
 
         var started = service.TryStartManual();
         Assert.True(started.Accepted);
-        await service.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.FingerprintWriteEntered.WaitAsync(TestWait.Limit);
         service.RestartForSourceChange("a source was added", startWhenIdle: false);
         service.CancelRunsForShutdown();
         hold.TrySetResult();
 
-        await WaitForRunLoopIdleAsync(service, TimeSpan.FromSeconds(10));
-        var final = service.GetStatus();
+        var final = await TestWait.ForRefreshToStopAsync(service);
         Assert.Equal(started.RunId, final.RunId);
         Assert.False(final.IsRunning);
         Assert.False(final.Failed);
@@ -250,7 +248,7 @@ public sealed partial class RefreshPipelineServiceTests
         var response = service.TryStartManual();
         Assert.True(response.Accepted);
 
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
         Assert.False(final.IsRunning);
         Assert.False(final.Failed);
         Assert.Null(final.CurrentStage);
@@ -292,7 +290,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.SetDurationProbe((_, _) => throw new IOException("Cannot read /media/private/clip.mp4"));
 
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         Assert.True(final.Failed);
         Assert.Equal("durationScan", final.CurrentStage);
@@ -347,7 +345,7 @@ public sealed partial class RefreshPipelineServiceTests
         var state = new ServerStateService();
         var service = CreateService(state, scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         var itemList = LoadCatalog(scope.RootPath).Items;
         var kept = Assert.Single(itemList);
@@ -391,7 +389,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var added = LoadCatalog(scope.RootPath).Items
             .Select(item => $"{item.FileName} mediaType={item.MediaType}")
@@ -430,7 +428,7 @@ public sealed partial class RefreshPipelineServiceTests
         var service = CreateService(new ServerStateService(), scope.RootPath);
         var before = DateTime.UtcNow;
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        await TestWait.ForRefreshToCompleteAsync(service);
         var after = DateTime.UtcNow;
 
         var dates = CatalogSeed.ReadDatesAdded(Path.Combine(scope.RootPath, LibraryCatalogStore.DatabaseFileName));
@@ -494,7 +492,7 @@ public sealed partial class RefreshPipelineServiceTests
         var state = new ServerStateService();
         var service = CreateService(state, scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         var itemList = LoadCatalog(scope.RootPath).Items;
         Assert.Equal(
@@ -530,7 +528,7 @@ public sealed partial class RefreshPipelineServiceTests
         // The next run starts its own list, so a folder that lists files again is no longer kept.
         await File.WriteAllTextAsync(Path.Combine(emptyDir, "one.mp4"), "one");
         Assert.True(service.TryStartManual().Accepted);
-        var next = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        var next = await TestWait.ForRefreshToCompleteAsync(service);
         Assert.NotEqual(final.RunId, next.RunId);
         Assert.Empty(next.KeptSources);
     }
@@ -554,7 +552,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var items = LoadCatalog(scope.RootPath).Items;
         var hasLoudness = items.Single(i => i.Id == "has-loudness");
@@ -814,7 +812,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var thumbPath = service.GetThumbnailPath("thumb-1");
         Assert.True(File.Exists(thumbPath));
@@ -826,7 +824,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.True(catalog.Session!.SetFingerprint("thumb-1", "fp-b", "SHA-256", 1, 1, DateTime.UtcNow));
 
         Assert.True(service.TryStartManual().Accepted);
-        var completed = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var completed = await TestWait.ForRefreshToCompleteAsync(service);
 
         var secondWrite = File.GetLastWriteTimeUtc(thumbPath);
         Assert.True(secondWrite > firstWrite);
@@ -852,14 +850,14 @@ public sealed partial class RefreshPipelineServiceTests
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
         var thumbPath = service.GetThumbnailPath("thumb-reuse-1");
         Assert.True(File.Exists(thumbPath));
         var firstWrite = File.GetLastWriteTimeUtc(thumbPath);
 
         await Task.Delay(20);
         Assert.True(service.TryStartManual().Accepted);
-        var completed = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var completed = await TestWait.ForRefreshToCompleteAsync(service);
         var secondWrite = File.GetLastWriteTimeUtc(thumbPath);
         Assert.Equal(firstWrite, secondWrite);
         Assert.Equal(0, completed.Stages.ThumbnailGeneration.Failed);
@@ -919,7 +917,7 @@ public sealed partial class RefreshPipelineServiceTests
         var host = LibraryCatalogHost.Open(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var stored = Assert.Single(host.Session.ReadRefreshItems());
         Assert.StartsWith("fp-meta-a|", stored.ThumbnailRevision, StringComparison.Ordinal);
@@ -950,13 +948,13 @@ public sealed partial class RefreshPipelineServiceTests
         var host = LibraryCatalogHost.Open(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var stored = Assert.Single(host.Session.ReadRefreshItems());
         Assert.True(host.Session.SetThumbnail(stored.Id, stored.ThumbnailRevision, null, null));
 
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var filled = Assert.Single(host.Session.ReadRefreshItems());
         Assert.Equal(stored.ThumbnailRevision, filled.ThumbnailRevision);
@@ -1029,7 +1027,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.SetMediaToolsAvailable();
 
         Assert.True(service.TryStartManual().Accepted);
-        var completed = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var completed = await TestWait.ForRefreshToCompleteAsync(service);
 
         // A forced rescan counts the video that has a duration too.
         Assert.True(completed.Stages.DurationScan.Forced);
@@ -1132,7 +1130,7 @@ public sealed partial class RefreshPipelineServiceTests
         var now = DateTimeOffset.UtcNow;
         service.SetProgressClock(() => now);
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         var source = final.Stages.SourceRefresh;
         Assert.Equal(
@@ -1331,7 +1329,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
 
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         Assert.False(final.Failed);
         Assert.True(final.FfmpegNotFound);
@@ -1354,7 +1352,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.SetDurationProbe((_, _) => Task.FromResult<TimeSpan?>(TimeSpan.FromSeconds(1)));
         service.SetLoudnessAnalyzer((_, _, _) => Measured(-20.0, -1.0));
         Assert.True(service.TryStartManual().Accepted);
-        var next = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var next = await TestWait.ForRefreshToCompleteAsync(service);
 
         Assert.True(next.Stages.DurationScan.Forced);
         Assert.True(next.Stages.LoudnessScan.Forced);
@@ -1392,7 +1390,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
 
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         Assert.False(final.FfmpegNotFound);
         Assert.False(final.FfprobeNotFound);
@@ -1546,7 +1544,7 @@ public sealed partial class RefreshPipelineServiceTests
             scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var after = coreSettings.GetRefreshSettings();
         Assert.False(after.ForceRescanDuration);
@@ -1576,7 +1574,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(20));
+        await TestWait.ForRefreshToCompleteAsync(service);
 
         var item = Assert.Single(LoadCatalog(scope.RootPath).Items);
         Assert.True(item.HasAudio);
@@ -1602,7 +1600,7 @@ public sealed partial class RefreshPipelineServiceTests
         var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(10));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
         var nextAutoRunUtc = GetNextAutoRunUtc(service);
         Assert.NotNull(final.CompletedUtc);
         Assert.True(nextAutoRunUtc >= final.CompletedUtc.Value.AddMinutes(4));
@@ -1650,7 +1648,7 @@ public sealed partial class RefreshPipelineServiceTests
         var state = new ServerStateService();
         var service = CreateService(state, scope.RootPath);
         Assert.True(service.TryStartManual().Accepted);
-        var final = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         var only = Assert.Single(LoadCatalog(scope.RootPath).Items);
         Assert.Equal("item-1", only.Id);
@@ -1801,7 +1799,7 @@ public sealed partial class RefreshPipelineServiceTests
         var host = LibraryCatalogHost.Open(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         Assert.True(service.TryStartManual().Accepted);
-        var completed = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(90));
+        var completed = await TestWait.ForRefreshToCompleteAsync(service);
         Assert.False(completed.Failed);
 
         var items = LibraryCatalogStore.Read(host.Session.DatabasePath).Items;
@@ -1841,6 +1839,8 @@ public sealed partial class RefreshPipelineServiceTests
 
         var state = new ServerStateService();
         var service = CreateService(state, scope.RootPath);
+        var frozen = DateTimeOffset.UtcNow;
+        service.SetProgressClock(() => frozen);
         await service.RunFingerprintStageAsync(CancellationToken.None);
 
         var stage = service.GetStatus().Stages.FingerprintScan;
@@ -1880,12 +1880,12 @@ public sealed partial class RefreshPipelineServiceTests
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldNextFingerprintWrite(hold.Task);
         Assert.True(service.TryStartManual().Accepted);
-        await service.FingerprintWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.FingerprintWriteEntered.WaitAsync(TestWait.Limit);
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-1"], CatalogItemFlag.Favorite, true)).Changed);
         Assert.True(host.Session.ApplyItemTagEdits(["hold-1"], ["Night"], [], out _));
         hold.TrySetResult();
 
-        await WaitForCompletionAsync(service, TimeSpan.FromSeconds(20));
+        await TestWait.ForRefreshToCompleteAsync(service);
         var state = host.Session.ReadItemState("hold-1");
         Assert.NotNull(state);
         Assert.True(state!.IsFavorite);
@@ -2053,7 +2053,7 @@ public sealed partial class RefreshPipelineServiceTests
         var orphanThumb = service.GetThumbnailPath("never-in-catalog");
         await File.WriteAllBytesAsync(orphanThumb, TinyPngBytes);
         Assert.True(service.TryStartManual().Accepted);
-        var completed = await WaitForCompletionAsync(service, TimeSpan.FromSeconds(30));
+        var completed = await TestWait.ForRefreshToCompleteAsync(service);
 
         Assert.False(completed.Failed);
         var items = LibraryCatalogStore.Read(host.Session.DatabasePath).Items;
@@ -2092,13 +2092,13 @@ public sealed partial class RefreshPipelineServiceTests
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldNextThumbnailWrite(hold.Task);
         var run = service.RunThumbnailStageAsync(CancellationToken.None);
-        await service.ThumbnailWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.ThumbnailWriteEntered.WaitAsync(TestWait.Limit);
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-a"], CatalogItemFlag.Favorite, true)).Changed);
         Assert.True(host.Session.ApplyItemTagEdits(["hold-a"], ["Night"], [], out _));
         Assert.NotNull(host.Session.RecordPlayback("hold-a"));
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-b"], CatalogItemFlag.Blacklist, true)).Changed);
         hold.TrySetResult();
-        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        await run.WaitAsync(TestWait.Limit);
 
         var first = host.Session.ReadItemState("hold-a");
         Assert.NotNull(first);
@@ -2144,7 +2144,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.HoldAfterNextThumbnailWrite(afterWrite.Task);
         using var writeCancel = new CancellationTokenSource();
         var writeRun = service.RunThumbnailStageAsync(writeCancel.Token);
-        await service.ThumbnailAfterWriteEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.ThumbnailAfterWriteEntered.WaitAsync(TestWait.Limit);
         writeCancel.Cancel();
         afterWrite.TrySetResult();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writeRun);
@@ -2159,7 +2159,7 @@ public sealed partial class RefreshPipelineServiceTests
         service.HoldNextThumbnailCleanup(cleanupHold.Task);
         using var cleanupCancel = new CancellationTokenSource();
         var cleanupRun = service.RunThumbnailStageAsync(cleanupCancel.Token);
-        await service.ThumbnailCleanupEntered.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.ThumbnailCleanupEntered.WaitAsync(TestWait.Limit);
         Assert.Equal(RefreshThumbnailStage.Cleanup, service.GetStatus().Stages.ThumbnailGeneration.Phase);
         Assert.True(File.Exists(orphan));
         cleanupCancel.Cancel();
@@ -2371,66 +2371,12 @@ public sealed partial class RefreshPipelineServiceTests
         return (DateTimeOffset)(field!.GetValue(service) ?? DateTimeOffset.MinValue);
     }
 
-    private static Task<ReelRoulette.Server.Contracts.RefreshStatusSnapshot> WaitForCompletionAsync(
-        RefreshPipelineService service,
-        TimeSpan timeout)
-    {
-        return WaitForStatusAsync(service, timeout, requireCompletedUtc: true, "Refresh pipeline did not complete in time.");
-    }
-
-    private static Task<ReelRoulette.Server.Contracts.RefreshStatusSnapshot> WaitForStopAsync(
-        RefreshPipelineService service,
-        TimeSpan timeout)
-    {
-        return WaitForStatusAsync(service, timeout, requireCompletedUtc: false, "Refresh pipeline did not stop in time.");
-    }
-
-    private static async Task<ReelRoulette.Server.Contracts.RefreshStatusSnapshot> WaitForStatusAsync(
-        RefreshPipelineService service,
-        TimeSpan timeout,
-        bool requireCompletedUtc,
-        string timeoutMessage)
-    {
-        var started = DateTime.UtcNow;
-        while (DateTime.UtcNow - started < timeout)
-        {
-            var status = service.GetStatus();
-            if (!status.IsRunning && (!requireCompletedUtc || status.CompletedUtc.HasValue))
-            {
-                return status;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException(timeoutMessage);
-    }
-
     private static List<RefreshStatusSnapshot> PublishedRefreshStatuses(ServerStateService state) =>
         state.GetReplayAfter(0).Events
             .Select(e => e.Payload)
             .OfType<RefreshStatusChangedPayload>()
             .Select(payload => payload.Snapshot)
             .ToList();
-
-    /// <summary>Waits until no run is reserved, after which no restart can start a run.</summary>
-    private static async Task WaitForRunLoopIdleAsync(RefreshPipelineService service, TimeSpan timeout)
-    {
-        var field = typeof(RefreshPipelineService).GetField("_isRunLoopActive", BindingFlags.NonPublic | BindingFlags.Instance);
-        Assert.NotNull(field);
-        var started = DateTime.UtcNow;
-        while (DateTime.UtcNow - started < timeout)
-        {
-            if (!(bool)field!.GetValue(service)!)
-            {
-                return;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException("The refresh run loop did not go idle in time.");
-    }
 
     private static string[] ReadRefreshRunLogLines(string appDataDirectory)
     {

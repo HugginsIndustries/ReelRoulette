@@ -11,8 +11,6 @@ namespace ReelRoulette.Core.Tests;
 
 public sealed class EventStreamTests
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
-
     [Fact]
     public async Task QuietServerRestart_AClientThatGotNoEventsStillGetsTheChangeMadeAfterTheRestart()
     {
@@ -102,13 +100,13 @@ public sealed class EventStreamTests
         var context = NewStreamContext(body, aborted.Token);
 
         var stream = ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, stopping.Token);
-        await body.WaitForFramesAsync(1).WaitAsync(Wait);
+        await body.WaitForFramesAsync(1).WaitAsync(TestWait.Limit);
         Assert.Single(clients.GetActiveSseClients());
 
         stopping.Cancel();
 
         // Ends without an error and without the client disconnecting.
-        await stream.WaitAsync(Wait);
+        await stream.WaitAsync(TestWait.Limit);
         Assert.False(aborted.IsCancellationRequested);
         Assert.Empty(clients.GetActiveSseClients());
     }
@@ -124,7 +122,7 @@ public sealed class EventStreamTests
         var context = NewStreamContext(body, aborted.Token);
 
         await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, stopping.Token)
-            .WaitAsync(Wait);
+            .WaitAsync(TestWait.Limit);
 
         Assert.Empty(clients.GetActiveSseClients());
     }
@@ -138,7 +136,7 @@ public sealed class EventStreamTests
         var context = NewStreamContext(new FrameCapture(), aborted.Token);
 
         await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), new ConnectedClientTracker(), stopping.Token)
-            .WaitAsync(Wait);
+            .WaitAsync(TestWait.Limit);
 
         Assert.Equal("no", context.Response.Headers["X-Accel-Buffering"].ToString());
     }
@@ -158,15 +156,9 @@ public sealed class EventStreamTests
 
         await Assert.ThrowsAsync<IOException>(() =>
             ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), CancellationToken.None)
-                .WaitAsync(Wait));
+                .WaitAsync(TestWait.Limit));
 
-        var deadline = DateTime.UtcNow + Wait;
-        while (state.SubscriberCount > 0 && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
-
-        Assert.Equal(0, state.SubscriberCount);
+        await TestWait.UntilAsync(() => state.SubscriberCount == 0, "The stream kept its subscription.");
         Assert.False(aborted.IsCancellationRequested);
     }
 
@@ -197,11 +189,11 @@ public sealed class EventStreamTests
         }
 
         var stream = ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), CancellationToken.None);
-        await body.WaitForFramesAsync(frames).WaitAsync(Wait);
+        await body.WaitForFramesAsync(frames).WaitAsync(TestWait.Limit);
         aborted.Cancel();
         try
         {
-            await stream.WaitAsync(Wait);
+            await stream.WaitAsync(TestWait.Limit);
         }
         catch (OperationCanceledException)
         {

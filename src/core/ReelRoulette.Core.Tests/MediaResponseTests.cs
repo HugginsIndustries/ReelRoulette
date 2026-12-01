@@ -10,7 +10,6 @@ namespace ReelRoulette.Core.Tests;
 
 public sealed class MediaResponseTests : IDisposable
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private readonly string _appData = Path.Combine(Path.GetTempPath(), "reelroulette-media-response", Guid.NewGuid().ToString("N"));
 
     public MediaResponseTests()
@@ -39,13 +38,13 @@ public sealed class MediaResponseTests : IDisposable
 
         var result = ServerHostComposition.ServeMedia(context, token, playback, stopping.Token);
         var sending = result.ExecuteAsync(context);
-        await player.WriteStarted.WaitAsync(Wait);
+        await player.WriteStarted.WaitAsync(TestWait.Limit);
         Assert.False(sending.IsCompleted);
         Assert.False(connection.Aborted);
 
         stopping.Cancel();
 
-        var ended = await Record.ExceptionAsync(() => sending.WaitAsync(Wait));
+        var ended = await Record.ExceptionAsync(() => sending.WaitAsync(TestWait.Limit));
         Assert.True(ended is null or OperationCanceledException, $"Sending ended with {ended}");
         Assert.True(connection.Aborted);
     }
