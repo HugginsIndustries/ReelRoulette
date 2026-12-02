@@ -192,9 +192,15 @@ Control-plane endpoints under `/control/*` provide:
   - An exception logged through `ILogger` is written only as its root cause's type, its code, and where in the app's own code it happened, never its message or stack trace.
 - A restart keeps the log, and rotation limits its size:
   - An entry that would take `last.log` past 25 MB (26,214,400 bytes) makes it `last.log.1` and starts a new `last.log`. The ten newest of those are kept, `last.log.1` the newest, so the log takes up to 275 MB.
-  - The older ones move up one number only as far as the first unused one, or over `last.log.10` when there is none. So a rotation that fails part way, as while something reads `last.log` on Windows, loses no more of them when the next entry tries again.
+  - The older ones move up one number only as far as the first unused one, or over `last.log.10` when there is none. So a rotation that fails part way, as while another program holds `last.log` open on Windows, loses no more of them when the next entry tries again.
   - Startup deletes any past `last.log.10`, before the first entry.
 - One process-wide lock covers an entry's time, the size check, the rotation, and the append, so the file's order is the order of its times, and no append meets a rotation part way. Each append opens and closes the file.
+- `ServerLogReader` reads the entries for admin's Log Viewer (`GET /control/log-viewer`):
+  - It reads from `last.log`'s end back through the archives, one file at a time, and stops once a page is full, it reaches the time window's start, or it reaches a live poll's position, so a request reads only what its page needs.
+  - The file's order is the entries' order, so nothing is sorted.
+  - It names each file by a hash of its first 64 bytes, which a rename doesn't change, so a cursor finds its file after a rotation, and a file renamed while it reads is read once.
+  - It opens each file letting the writer append to it, rename it, and delete it, as Windows otherwise wouldn't.
+  - It reads only the fields its filters need from each line, and checks that each line it answers with is whole JSON. It answers with the lines as they are, so a client copies them exactly as the log holds them.
 - A line is up to 16 KB. A server entry that would be longer has its message cut, ending in `…`, and a client's is refused.
 - The writer reports its own failures on standard error, never through `ILogger`, whose entries come back to it, and drops the entry.
 - Each run starts with a `lifecycle` entry giving its version, process id, and listen URL, before the library opens. A failure to start is logged as an error, by `ServerAppHost` before the .NET host runs and by the host after that, such as for a listen port already in use.

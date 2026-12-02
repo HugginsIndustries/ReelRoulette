@@ -78,6 +78,25 @@ public sealed class OpenApiRouteContractTests : IDisposable
             OpenApiSpec.ReadSchemaEnum("FilterDateRangePreset"));
     }
 
+    // The log entry in the spec is the one the server writes, which the Log Viewer reads through the generated WebUI types.
+    [Fact]
+    public void LogEntry_MatchesWhatTheServerWrites()
+    {
+        Directory.CreateDirectory(_tempDir);
+        new ServerLogService(_tempDir).Append(ServerLogLevel.Info, "Only what every entry has.");
+        var written = JsonDocument.Parse(File.ReadLines(Path.Combine(_tempDir, "last.log")).Single()).RootElement;
+
+        Assert.Equal(
+            new SortedSet<string>(typeof(ServerLogEntry).GetProperties().Select(property => JsonNamingPolicy.CamelCase.ConvertName(property.Name)), StringComparer.Ordinal),
+            OpenApiSpec.ReadSchemaProperties("LogEntry"));
+        Assert.Equal(
+            new SortedSet<string>(written.EnumerateObject().Select(field => field.Name), StringComparer.Ordinal),
+            OpenApiSpec.ReadSchemaRequired("LogEntry"));
+        Assert.Equal(ServerLogEntry.ValuesOf<ServerLogLevel>(), OpenApiSpec.ReadSchemaPropertyEnum("LogEntry", "lvl"));
+        Assert.Equal(ServerLogEntry.ValuesOf<ServerLogCategory>(), OpenApiSpec.ReadSchemaPropertyEnum("LogEntry", "cat"));
+        Assert.Equal(ServerLogEntry.ValuesOf<ServerLogOrigin>(), OpenApiSpec.ReadSchemaPropertyEnum("LogEntry", "svc"));
+    }
+
     // The client log entry in the spec is the one the server takes, so the generated WebUI types allow no other.
     [Fact]
     public void ClientLogRequest_MatchesWhatTheServerTakes()

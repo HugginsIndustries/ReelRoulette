@@ -234,7 +234,8 @@ Boundary:
   - the checks on a client's log entry, its limits, and its error codes.
 - `src/core/ReelRoulette.Server/Services/ServerLogService.cs`
   - the one writer of `last.log` entries: their time and id, the minimum level, the line limit, rotation, and retention.
-  - splitting lines in v0.15.0's format, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer.
+- `src/core/ReelRoulette.Server/Services/ServerLogReader.cs`
+  - reading `last.log` and its archives for admin's Log Viewer: from the newest line back, one file at a time, with the writer still able to append, rename, and delete; each file named by an id a rename doesn't change; the position format of a page's cursor and a live poll's start, and its version; and the filters by level, category, source, component, text, and time window.
 
 Includes:
 
@@ -587,7 +588,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the import dialog, which asks where an uploaded library's sources are on this server: a field for each, under the source's name, empty at first, with the source's old folder as its hint, which an empty field keeps.
   - The server checks a path once typing rests, and Import, which Enter in a field does too, is disabled while a path waits for that check or is refused, which flags its field.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LogViewer.tsx`
-  - the Log Viewer's card: its toolbar with Filters, the four chips, the live indicator, Resume, and Copy; its filters over it, closed by light dismiss; and its rows, newest first, rendering more as the list nears its end, each expanding to the whole line, with one menu surface for every row and its expanded line, whose Copy line copies it.
+  - the Log Viewer's card: its toolbar with Filters, the six chips, the live indicator, Resume, and Copy; its filters over it, closed by light dismiss, with the Category and Source dropdowns of checkboxes; and its rows, newest first, asking for the next older page as the list nears its end, each expanding to its entry's JSON, pretty-printed, with one menu surface for every row and its expanded entry, whose Copy line copies the entry's line.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/reducedMotion.ts`
   - whether the system asks for reduced motion, for the field validation pattern's fades and the library grid's tile moves.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LightDismiss.ts`
@@ -1098,7 +1099,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
   - the library transfer service: Export Library, which reads the whole file before saving it; an import, from its upload and the notice for a file that isn't a library, through its source folders, to the replace after its confirmation, and its cancel, which asks the server to drop the upload; the backups a restore can open, and Restore after its confirmation; and the wording of the import line, of why an import can't start, and of each backup's label.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
-  - the Log Viewer's service: splitting a line in v0.15.0's format, held with the server's parser to `shared/fixtures/log-lines.json`, its filters and the levels and sources offered, reading the newest matching lines once for its filters, polling for newer ones while it is live and Activity shows, the lines after the newest held, dropping those held from before the time window's start, its chips, and a row's time.
+  - the Log Viewer's service: its filters and the levels, categories, and sources offered, reading the first page for its filters, the next older page as the list nears its end, polling for the entries written since while it is live and Activity shows, replacing the rows held when more than a page came, dropping those from before the time window's start, its chips, and an entry's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
   - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`

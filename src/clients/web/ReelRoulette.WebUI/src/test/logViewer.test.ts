@@ -1,51 +1,35 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { checkedText, linesAfter, logChips, logTimeText, parseLogLine, withinWindow, type LogEntry, type LogFilters, type LogLineParts } from "../admin/logViewer";
+import { checkedText, entryMs, logChips, logTimeText, withinWindow, type LogEntry, type LogFilters, type LogRow } from "../admin/logViewer";
 
-// The server's ServerLogService.ParseLine reads the same fixture.
-const fixture: Array<{ line: string; parts: LogLineParts | null }> = JSON.parse(
-  readFileSync(new URL("../../../../../../shared/fixtures/log-lines.json", import.meta.url), "utf8")
-);
-
-describe("parseLogLine", () => {
-  it("splits each line of the shared fixture as the server does", () => {
-    expect(fixture.length).toBeGreaterThan(0);
-    for (const { line, parts } of fixture) {
-      expect(parseLogLine(line), line).toEqual(parts);
-    }
-  });
-});
-
-describe("linesAfter", () => {
-  it("returns the lines after the newest line held, or null when a poll doesn't reach it", () => {
-    expect(linesAfter("b", ["a", "b", "c", "d"])).toEqual(["c", "d"]);
-    expect(linesAfter("d", ["a", "b", "c", "d"])).toEqual([]);
-    // More new lines than the poll asked for, a restart that started the log again, or a window that moved past it.
-    expect(linesAfter("x", ["a", "b"])).toBeNull();
-  });
-
-  it("asks for every line again when lines come while none were held, and for nothing while none come", () => {
-    expect(linesAfter(null, [])).toEqual([]);
-    expect(linesAfter(null, ["a"])).toBeNull();
+describe("entryMs", () => {
+  it("reads an entry's time, written with seven digits after the second, to the millisecond", () => {
+    expect(entryMs("2026-12-01T10:00:00.1239999Z")).toBe(Date.UTC(2026, 11, 1, 10, 0, 0, 123));
   });
 });
 
 describe("withinWindow", () => {
-  const entry = (id: number, line: string): LogEntry => ({ id, line, parts: parseLogLine(line) });
-  const held = [
-    entry(3, "[2026-11-29 10:00:00.001] [server] [info] newest"),
-    entry(2, "[2026-11-29 10:00:00.000] [server] [info] at the start"),
-    entry(1, "[2026-11-29 09:59:59.999] [server] [info] before the start")
-  ];
+  const row = (id: number, ts: string): LogRow => {
+    const entry: LogEntry = { ts, lvl: "info", cat: "general", svc: "server", comp: "server", op: "Log", msg: `row ${id}`, ingestReqId: String(id) };
+    return { id, entry, line: JSON.stringify(entry) };
+  };
+  const held = [row(3, "2026-12-01T10:00:00.0010000Z"), row(2, "2026-12-01T10:00:00.0004000Z"), row(1, "2026-12-01T09:59:59.9996000Z")];
 
-  it("keeps the lines written at or after the window's start, and every line without a window", () => {
-    expect(withinWindow(held, "2026-11-29 10:00:00.000").map((kept) => kept.id)).toEqual([3, 2]);
-    expect(withinWindow(held, null)).toBe(held);
+  it("keeps the rows written at or after the window's start, as the server does, and every row without a window", () => {
+    expect(withinWindow(held, "2026-12-01T10:00:00.000Z").map((kept) => kept.id)).toEqual([3, 2]);
+    expect(withinWindow(held, undefined)).toBe(held);
   });
 });
 
 describe("the Log Viewer's chips", () => {
-  const filters = (patch: Partial<LogFilters> = {}): LogFilters => ({ hiddenLevels: new Set(), hiddenSources: new Set(), text: "", window: "day", ...patch });
+  const filters = (patch: Partial<LogFilters> = {}): LogFilters => ({
+    hiddenLevels: new Set(),
+    hiddenCategories: new Set(),
+    hiddenSources: new Set(),
+    component: "",
+    text: "",
+    window: "day",
+    ...patch
+  });
 
   it("says All, None, or the values checked in the order offered", () => {
     expect(checkedText(["info", "warn", "error"], new Set())).toBe("All");
@@ -53,23 +37,30 @@ describe("the Log Viewer's chips", () => {
     expect(checkedText(["info", "warn", "error"], new Set(["info", "warn", "error"]))).toBe("None");
   });
 
-  it("always shows the same four chips, with Message: any while no text is entered", () => {
-    expect(logChips(filters(), ["info", "warn", "error"], ["server", "webui"])).toEqual(["Levels: All", "Source: All", "Message: any", "Last 24 hours"]);
-    expect(logChips(filters({ hiddenLevels: new Set(["info"]), hiddenSources: new Set(["webui"]), text: " failed ", window: "hour" }), ["info", "warn", "error"], ["server", "webui"])).toEqual([
-      "Levels: warn, error",
-      "Source: server",
-      "Message: “failed”",
-      "Last hour"
-    ]);
-    expect(logChips(filters({ text: "   ", window: "all" }), ["info"], ["server"])[2]).toBe("Message: any");
+  it("always shows the same six chips, with Component: any and Search: any while nothing is typed", () => {
+    expect(logChips(filters())).toEqual(["Levels: All", "Category: All", "Source: All", "Component: any", "Search: any", "Last 24 hours"]);
+    expect(
+      logChips(
+        filters({
+          hiddenLevels: new Set(["trace", "debug", "info"]),
+          hiddenCategories: new Set(["action", "access", "connection", "general"]),
+          hiddenSources: new Set(["webui"]),
+          component: " legacy ",
+          text: " failed ",
+          window: "hour"
+        })
+      )
+    ).toEqual(["Levels: warn, error, fatal", "Category: job, lifecycle", "Source: server", "Component: legacy", "Search: “failed”", "Last hour"]);
+    expect(logChips(filters({ component: "  ", text: "   ", window: "all" })).slice(3)).toEqual(["Component: any", "Search: any", "All"]);
   });
 });
 
 describe("logTimeText", () => {
-  it("shows a line's time of day with its milliseconds, with MM-DD before it for another day", () => {
+  it("shows an entry's time of day on this device's clock, with its milliseconds, and MM-DD before it for another day", () => {
+    const at = (local: Date, ms: string) => `${new Date(local.getTime()).toISOString().slice(0, 20)}${ms}0000Z`;
     const now = new Date(2026, 10, 29, 12, 30).getTime();
-    expect(logTimeText("2026-11-29 09:05:07.042", now)).toBe("09:05:07.042");
-    expect(logTimeText("2026-11-28 23:59:59.999", now)).toBe("11-28 23:59:59.999");
-    expect(logTimeText("2025-11-29 09:05:07.000", now)).toBe("11-29 09:05:07.000");
+    expect(logTimeText(at(new Date(2026, 10, 29, 9, 5, 7), "042"), now)).toBe("09:05:07.042");
+    expect(logTimeText(at(new Date(2026, 10, 28, 23, 59, 59), "999"), now)).toBe("11-28 23:59:59.999");
+    expect(logTimeText(at(new Date(2025, 10, 29, 9, 5, 7), "000"), now)).toBe("11-29 09:05:07.000");
   });
 });

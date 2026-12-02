@@ -1,66 +1,55 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { checkedText, LOG_LINES_READ, LOG_WINDOWS, logChips, logTimeText, type LogEntry, type LogWindow } from "../admin/logViewer";
+import { checkedText, LOG_CATEGORIES, LOG_LEVELS, LOG_SOURCES, LOG_WINDOWS, logChips, logTimeText, type LogRow, type LogWindow } from "../admin/logViewer";
 import { useApp } from "./appContext";
 import { copyItem } from "./copyText";
 import { Icon } from "./Icon";
 import { useLightDismiss } from "./LightDismiss";
 
-/** Rows rendered at first, and added each time the list nears its end. */
-const ROWS_STEP = 100;
 /** How far from its top the list can scroll and still show its newest lines. */
 const LIVE_SLACK_PX = 24;
-/** How near its end the list renders more rows. */
-const MORE_SLACK_PX = 40;
 const NEWEST_SHOWN_REASON = "Already showing the newest lines.";
 
 /**
- * The Log Viewer, on admin's Activity tab: Filters, which opens its filters over it under its toolbar, the four chips
- * that say what they are, the live indicator with Resume, and Copy; then the matching lines, newest first, each
- * expanding to the whole line, with a menu that copies it. Older lines render as the list nears its end, from the lines
- * already read.
+ * The Log Viewer, on admin's Activity tab: Filters, which opens its filters over it under its toolbar, the chips that
+ * say what they are, the live indicator with Resume, and Copy; then the matching entries, newest first, each expanding to
+ * its JSON, with a menu that copies it. The next older page is asked for while less than a screen of rows is left below.
  */
 export function LogViewer({ shown }: { shown: boolean }) {
   const { admin, copyText, contextMenu } = useApp();
   const log = admin.logViewer;
-  const entries = log.entries.value;
+  const held = log.rows.value;
   const filters = log.filters.value;
-  const levels = log.levels.value;
-  const sources = log.sources.value;
   const live = log.live.value;
   const open = log.filtersOpen.value;
-  const [rowsShown, setRowsShown] = useState(ROWS_STEP);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const toolbar = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const sourceList = useRef<HTMLDetailsElement>(null);
   const rows = useRef<HTMLDivElement>(null);
   const copy = useRef<HTMLButtonElement>(null);
-
-  // Other filters read other lines, which start again from the first rows.
-  useLayoutEffect(() => setRowsShown(ROWS_STEP), [filters]);
 
   // As it shows again, the list is at its newest lines.
   useLayoutEffect(() => {
     if (shown && rows.current) rows.current.scrollTop = 0;
   }, [shown]);
 
-  // The filters open over the Log Viewer, under its toolbar, so it keeps its size; the Source list closes with them.
+  // The filters open over the Log Viewer, under its toolbar, so it keeps its size; the Category and Source lists close
+  // with them.
   useLayoutEffect(() => {
     if (open) panel.current!.style.top = `${toolbar.current!.offsetTop + toolbar.current!.offsetHeight + 4}px`;
-    else if (sourceList.current) sourceList.current.open = false;
+    else for (const list of panel.current!.querySelectorAll("details")) list.open = false;
   }, [open]);
 
-  // One surface for every row, which can number thousands, finding the row under the press, or its expanded line, as Auto
-  // Tag's results do: Copy line copies the whole line.
+  // One surface for every row, which can number thousands, finding the row under the press, or its expanded entry, as
+  // Auto Tag's results do: Copy line copies the entry's line as the log holds it.
   useLayoutEffect(
     () =>
       contextMenu.addSurface({
         element: rows.current!,
         menuAt(target) {
           const row = target.closest<HTMLElement>(".log-line, .log-raw");
-          const entry = row ? log.entries.peek()?.find((held) => String(held.id) === row.dataset.id) : undefined;
-          return row && entry ? { row, line: entry.line } : null;
+          const found = row ? log.rows.peek()?.find((one) => String(one.id) === row.dataset.id) : undefined;
+          return row && found ? { row, line: found.line } : null;
         },
         open: ({ row, line }, point) => contextMenu.open({ point, target: row, groups: [[copyItem(copyText, "line", line)]] }),
         pressOn: ".log-line"
@@ -76,12 +65,18 @@ export function LogViewer({ shown }: { shown: boolean }) {
     onEscape: () => log.showFilters(false)
   });
 
-  function onScroll(): void {
+  /** Asks for the next older page while less than a screen of rows is left below. */
+  function loadNearEnd(): void {
     const list = rows.current!;
-    log.setLive(list.scrollTop <= LIVE_SLACK_PX);
-    if (entries && rowsShown < entries.length && list.scrollTop + list.clientHeight >= list.scrollHeight - MORE_SLACK_PX) {
-      setRowsShown(rowsShown + ROWS_STEP);
-    }
+    if (list.scrollTop + 2 * list.clientHeight >= list.scrollHeight) log.loadOlder();
+  }
+
+  // Rows that replace others while the list is near its end, as for a filter change, send no scroll event.
+  useLayoutEffect(loadNearEnd, [held]);
+
+  function onScroll(): void {
+    log.setLive(rows.current!.scrollTop <= LIVE_SLACK_PX);
+    loadNearEnd();
   }
 
   function resume(): void {
@@ -108,7 +103,7 @@ export function LogViewer({ shown }: { shown: boolean }) {
           Filters
         </button>
         <div class="chips" id="admin-log-chips">
-          {logChips(filters, levels, sources).map((text, index) => (
+          {logChips(filters).map((text, index) => (
             <span key={index} class="chip">
               {text}
             </span>
@@ -136,7 +131,7 @@ export function LogViewer({ shown }: { shown: boolean }) {
         <fieldset class="log-filter">
           <legend class="setting-label">Level</legend>
           <div class="choice-row">
-            {levels.map((level) => (
+            {LOG_LEVELS.map((level) => (
               <label key={level}>
                 <input type="checkbox" checked={!filters.hiddenLevels.has(level)} onChange={(event) => log.setLevel(level, event.currentTarget.checked)} />
                 {level}
@@ -144,23 +139,25 @@ export function LogViewer({ shown }: { shown: boolean }) {
             ))}
           </div>
         </fieldset>
+        <CheckList id="admin-log-categories" label="Category" offered={LOG_CATEGORIES} hidden={filters.hiddenCategories} onChange={log.setCategory} />
+        <CheckList id="admin-log-sources" label="Source" offered={LOG_SOURCES} hidden={filters.hiddenSources} onChange={log.setSource} />
         <div class="log-filter">
-          <span class="setting-label">Source</span>
-          <details class="multi" id="admin-log-sources" ref={sourceList}>
-            <summary class="ctl">{checkedText(sources, filters.hiddenSources)} ▾</summary>
-            <div class="multi-list choice-stack">
-              {sources.map((source) => (
-                <label key={source}>
-                  <input type="checkbox" checked={!filters.hiddenSources.has(source)} onChange={(event) => log.setSource(source, event.currentTarget.checked)} />
-                  {source}
-                </label>
-              ))}
-            </div>
-          </details>
+          <label class="setting-label" for="admin-log-component">
+            Component
+          </label>
+          <input
+            class="ctl"
+            type="search"
+            id="admin-log-component"
+            placeholder="Any"
+            autocomplete="off"
+            value={filters.component}
+            onInput={(event) => log.setComponent(event.currentTarget.value)}
+          />
         </div>
         <div class="log-filter">
           <label class="setting-label" for="admin-log-text">
-            Message
+            Search
           </label>
           <input class="ctl" type="search" id="admin-log-text" placeholder="Contains…" autocomplete="off" value={filters.text} onInput={(event) => log.setText(event.currentTarget.value)} />
         </div>
@@ -178,36 +175,58 @@ export function LogViewer({ shown }: { shown: boolean }) {
         </div>
       </div>
       <div class="log-rows mono themed-scrollbar card-fill" id="admin-log-rows" ref={rows} onScroll={onScroll}>
-        {entries?.slice(0, rowsShown).map((entry) => (
-          <LogRow key={entry.id} entry={entry} nowMs={nowMs} expanded={expanded.has(entry.id)} onToggle={() => toggleRow(entry.id)} />
+        {held?.map((row) => (
+          <EntryRow key={row.id} row={row} nowMs={nowMs} expanded={expanded.has(row.id)} onToggle={() => toggleRow(row.id)} />
         ))}
-        {entries ? <div class="log-more">{rowsShown < entries.length ? "Loading older lines…" : `No older lines. The server returns up to the newest ${LOG_LINES_READ}.`}</div> : null}
+        {held ? <div class="log-more">{log.hasOlder.value ? "Loading older lines…" : "No older lines."}</div> : null}
       </div>
     </section>
   );
 }
 
 /**
- * A line's row: its time, level, source, and message, which a press expands to the whole line under it. A right-click or
- * a long press on either opens its menu.
+ * A filter of fixed values: a dropdown of checkboxes whose box says which are checked. Opening one closes the other, as
+ * they share a name.
  */
-function LogRow({ entry, nowMs, expanded, onToggle }: { entry: LogEntry; nowMs: number; expanded: boolean; onToggle: () => void }) {
-  const parts = entry.parts;
+function CheckList(props: { id: string; label: string; offered: readonly string[]; hidden: ReadonlySet<string>; onChange: (value: string, checked: boolean) => void }) {
+  const { id, label, offered, hidden, onChange } = props;
+  return (
+    <div class="log-filter">
+      <span class="setting-label">{label}</span>
+      <details class="multi" id={id} name="admin-log-lists">
+        <summary class="ctl">{checkedText(offered, hidden)} ▾</summary>
+        <div class="multi-list choice-stack">
+          {offered.map((value) => (
+            <label key={value}>
+              <input type="checkbox" checked={!hidden.has(value)} onChange={(event) => onChange(value, event.currentTarget.checked)} />
+              {value}
+            </label>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/**
+ * An entry's row: its time, level, source, and message, which a press expands to its JSON, pretty-printed, under it. A
+ * right-click or a long press on either opens its menu.
+ */
+function EntryRow({ row, nowMs, expanded, onToggle }: { row: LogRow; nowMs: number; expanded: boolean; onToggle: () => void }) {
+  const { entry } = row;
   return (
     <div class="log-row">
-      <button type="button" class="log-line menu-surface" data-id={entry.id} onClick={onToggle}>
-        {parts ? (
-          <>
-            <span class="log-time">{logTimeText(parts.timestamp, nowMs)}</span>
-            <span class={`log-level log-level-${parts.level}`}>{parts.level}</span>
-            <span class="log-source">{parts.source}</span>
-            <span class="log-message">{parts.message}</span>
-          </>
-        ) : (
-          <span class="log-message">{entry.line}</span>
-        )}
+      <button type="button" class="log-line menu-surface" data-id={row.id} onClick={onToggle}>
+        <span class="log-time">{logTimeText(entry.ts, nowMs)}</span>
+        <span class={`log-level log-level-${entry.lvl}`}>{entry.lvl}</span>
+        <span class="log-source">{entry.svc}</span>
+        <span class="log-message">{entry.msg}</span>
       </button>
-      {expanded ? <pre class="log-raw menu-surface" data-id={entry.id}>{entry.line}</pre> : null}
+      {expanded ? (
+        <pre class="log-raw menu-surface" data-id={row.id}>
+          {JSON.stringify(entry, null, 2)}
+        </pre>
+      ) : null}
     </div>
   );
 }

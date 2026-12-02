@@ -212,7 +212,7 @@ public static class ServerHostComposition
             return UpdateControlSettings(context, snapshot, options, settings, sessions);
         });
 
-        app.MapGet("/control/logs/server", GetServerLogs);
+        app.MapGet("/control/log-viewer", GetLogViewer);
 
         app.MapGet("/api/presets", GetPresets);
 
@@ -428,12 +428,39 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// <c>GET /control/logs/server</c>: the newest lines of <c>last.log</c> that match its filters. <c>level</c> and
-    /// <c>source</c> each take several values as repeated query keys, and <c>from</c> is an instant with its offset.
+    /// <c>GET /control/log-viewer</c>: a page of the entries in <c>last.log</c> and its archives that match every filter
+    /// given, newest first. <c>lvl</c>, <c>cat</c>, and <c>svc</c> each take several values as repeated query keys,
+    /// <c>from</c> is an instant with its offset, and <c>before</c> and <c>after</c> are positions an earlier answer gave.
     /// </summary>
-    internal static IResult GetServerLogs(int? tail, string? contains, string[]? level, string[]? source, DateTimeOffset? from, ServerLogService logs)
+    internal static IResult GetLogViewer(
+        string[]? lvl,
+        string[]? cat,
+        string[]? svc,
+        string? comp,
+        string? text,
+        DateTimeOffset? from,
+        string? before,
+        string? after,
+        int? limit,
+        ServerLogService logs)
     {
-        return Results.Ok(logs.Read(tail ?? 200, contains, level, source, from));
+        if (!LogPosition.TryParse(before, out var start) || !LogPosition.TryParse(after, out var stop))
+        {
+            return Results.BadRequest(new { error = "The log position asked for isn't one this server gives." });
+        }
+
+        return Results.Ok(logs.Read(new LogViewerQuery
+        {
+            Lvl = lvl,
+            Cat = cat,
+            Svc = svc,
+            Comp = comp,
+            Text = text,
+            From = from,
+            Before = start,
+            After = stop,
+            Limit = limit ?? LogViewerQuery.DefaultLimit
+        }));
     }
 
     /// <summary>

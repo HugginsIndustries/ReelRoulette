@@ -55,7 +55,7 @@ Runtime notes:
   - `/control/pair`
   - `/control/restart`
   - `/control/stop`
-  - `/control/logs/server`
+  - `/control/log-viewer`
 
 ## Verification Workflow
 
@@ -146,7 +146,7 @@ server {
 
 ## Logging and Diagnostics
 
-- Server diagnostics are available through `last.log`, admin's Log Viewer, and `/control/logs/server`.
+- Server diagnostics are available through `last.log` and its archives, admin's Log Viewer, and `/control/log-viewer`.
 - The server console shows what the server logs through its loggers (`ILogger`) as warnings and errors, with each error's full exception, and only these `info` entries:
   - `Microsoft.Hosting.Lifetime`'s, such as the address it listens on.
   - The server starting, with the listen URL, shutting down, restarting, and applying an update.
@@ -161,7 +161,7 @@ server {
 - `last.log` holds one JSON object per line, from the server and its clients alike, written by one writer. `docs/api.md` describes the entries.
   - It's kept across restarts. At 25 MB it becomes `last.log.1`, and the ten newest of those are kept, as `docs/architecture.md` describes.
   - Each run starts with a `lifecycle` entry whose `op` is `Start`. Only warnings about `core-settings.json`, which it loads first, can come before it.
-  - The Log Viewer can't split or filter these entries, so its default view leaves them out. With Time set to All and every level and source checked, they show as raw lines.
+  - The Log Viewer shows these entries, newest first, back through the archives, and skips the lines v0.15.0 wrote, which stay in the file until rotation removes them.
 - To change the lowest level `last.log` keeps, stop the server, set `logging.minimumLevel` in `core-settings.json`, and start it again:
   - It's `trace`, `debug`, `info`, `warn`, `error`, or `fatal`, ignoring case, and applies to server and client entries alike. With `debug`, the log also gets the app's own debug entries, from the server and the WebUI.
   - Loggers outside the app, such as ASP.NET Core's, still write only `warn` and above.

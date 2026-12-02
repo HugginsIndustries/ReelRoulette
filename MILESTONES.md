@@ -355,7 +355,7 @@ Last milestone completed: M13c
 
 ### M13e - Admin Log Viewer
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: The admin section can filter and page structured logs by field, text, and time without shell access.
 - **Depends on**: Structured Log Schema, Writer, and Ingestion, and Log Viewer Redesign.
 
@@ -373,7 +373,8 @@ Last milestone completed: M13c
 - The route skips lines that aren't structured entries, such as v0.15.0's, which stay in the file until rotation removes them.
 - The route stays read-only; logs are still written directly to `last.log`.
 - Server-side filters: `svc`, `lvl`, `cat`, `comp`, text, and a time window.
-- The text filter searches the whole entry, ignoring case, so an id or an operation name finds its entries. This milestone's plan decides how the search handles JSON escapes.
+- The text filter searches the whole entry, ignoring case, so an id or an operation name finds its entries.
+- The search text is escaped as the writer escapes text and found in the stored line, so a quote, a backslash, or an emoji is found as typed, and field names match too.
 - `lvl`, `cat`, and `svc` each take several values.
 - Client-side filtering only refines results already fetched.
 - The Log Viewer moves to structured entries:
@@ -381,19 +382,27 @@ Last milestone completed: M13c
   - Next to them, a multi-select filter by category, one option per `cat` value, and a filter by component (`comp`).
   - The source multi-select takes one option per `svc` value (`server` and `webui`).
   - A row shows its `ts` as the device's local time, in the format rows use now.
-- Newest first by `ts`, tie-broken by `ingestReqId` and then a stable row sequence, with a versioned cursor and defined `from` and `to` bounds, so paging never repeats or skips rows.
+- Newest first in the file's order, which is `ts` order because one lock covers each entry's time and its append, with the byte position as the stable row sequence, so nothing is sorted.
+- `from` includes its time; a page's cursor and a live poll's position exclude theirs, so paging never repeats or skips rows.
+- A position is `1.{file id}.{byte offset}`: the version, a hash of the file's first 64 bytes, which a rename doesn't change, and the offset. A position of another version gets a 400.
 - The route reads from the end of the file and across rotated archives instead of walking every line on each request.
 - The list asks for the next page as it nears its end, in place of one read of up to 5,000 lines.
 - The admin section view keeps the design Log Viewer Redesign gives it: filters that open over it with chips that show them, and auto-refresh that pauses while scrolled away from the newest rows, with a resume control.
 - Its rows expand to raw JSON, which Copy line and Copy copy.
-- This milestone's plan describes how the category and component filters, the text filter's new name, and the raw JSON rows look.
+- The filters are, in order: Level; Category and Source, each a dropdown of checkboxes like Source's; Component, a text box with the placeholder "Any" that matches the whole name, ignoring case; Search, which replaces Message, with the placeholder "Contains…"; and Time.
+- The six chips follow that order: Levels, Category, Source, Component, Search, and the time window.
+- Rows are unchanged, with the time on the device's clock; component and category show only in the expanded JSON.
+- An expanded row shows the JSON pretty-printed with two-space indents, in the existing grey box. Copy line and Copy copy the stored line exactly.
+- `fatal` is a violet badge (`--violet`) with white text.
+- The end of the list says "Loading older lines…", then "No older lines.".
+- Polls that would take the list past 5,000 rows read its newest page again in their place, keeping v0.15.0's bound.
 - The old format's code goes: `ServerLogService.ParseLine` and `ServerLogLine`, the WebUI's `parseLogLine`, and `shared/fixtures/log-lines.json`.
 
 #### Traps
 
 - Log Viewer Redesign already gives the Log Viewer this view's design on v0.15.0's line format, with level checkboxes, a source multi-select, a text filter, a time window, a live indicator with Resume, and rows that expand to the full line.
-- `ServerLogService.Read` walks the entire log on every request.
-- Today's text filter searches only the message, and it and its chip are called Message (`LogViewer.tsx`, `logChips`).
+- `ServerLogService.Read` walks all of `last.log` on every request and never reads an archive.
+- Today's text filter searches the message of v0.15.0's lines and the whole of any other line, and it and its chip are called Message (`LogViewer.tsx`, `logChips`).
 - Only the log route, the Log Viewer, and their tests use the old format's parsers and `shared/fixtures/log-lines.json` (measured).
 - The Log Viewer reads up to 5,000 lines once for its filters and never asks for older ones. The end of its list says "No older lines. The server returns up to the newest 5000." (`logViewer.ts`, `LogViewer.tsx`).
 - While live, it asks for the newest 200 matching lines every 3 seconds and finds where it left off by comparing whole lines (`linesAfter`).
@@ -402,7 +411,7 @@ Last milestone completed: M13c
 - The Level and Source filters start with the values v0.15.0 wrote and add any others the Log Viewer finds (`KNOWN_LEVELS`, `KNOWN_SOURCES`, `offerFound`). Each schema field has a fixed list instead.
 - `styles.css` colors only the `warn` and `error` levels, so `fatal` has no color.
 - `File.ReadLines` doesn't let other code write or rename the file while it reads, so on Windows an append or a rotation during a read fails (inferred).
-- Until Server Instrumentation and WebUI Instrumentation, most entries have `cat` `general` and either the server's default `comp` or `legacy`, so the category and component filters find little.
+- Until Server Instrumentation and WebUI Instrumentation, most entries have `cat` `general` and the server's default `comp`, an `ILogger` entry's class name, or `legacy`, so the category and component filters find little.
 
 #### Acceptance
 
@@ -417,6 +426,42 @@ Last milestone completed: M13c
 - Filters open over the view and its chips show them; rows expand to raw JSON; auto-refresh pauses and resumes as described, in admin section UI tests for the view.
 - The Log Viewer shows the server's and the WebUI's new entries, and the new filters and the raw JSON rows look as this milestone's plan describes, checked in the shared spot check in a desktop browser.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Evidence
+
+- `dotnet build ReelRoulette.sln` had 0 warnings, and `dotnet test ReelRoulette.sln` passed: 1,133 core and 61 server app tests.
+- `npm run verify` passed (3,269 tests), as did SystemChecks, `pwsh ./tools/scripts/verify-web-deploy.ps1`, which ran no `npm ci`, and `check-milestones.ps1`.
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh` built and smoked the packaged server once, before review, with this milestone and Structured Log Schema, Writer, and Ingestion in it, and passed. Review's fixes don't change the packaging. Its server stopped, its port was free, and it left nothing of its own in `/tmp`. The publish step left eight empty `MSBuildTemp` folders there, as every build does.
+- `LogViewerRouteTests`, which replaces `ServerLogRouteTests`, covers the filters, the search with its escapes, the time window, skipped and exact lines, entries a stopped server cut off, paging across pages, archives, and the reader's chunks with replays, a page after a rotation, a read that a rotation interrupts, the bytes a page and a poll read, live polls, a line still being written, refused positions, the route's binding, and its answer's schema.
+- `OpenApiRouteContractTests` holds `LogEntry`'s fields, its required ones, and its levels, categories, and sources to what the server writes.
+- The Log Viewer's tests in `admin.test.ts` and `logViewer.test.ts` cover the filters and chips, paging as the list nears its end and after new rows replace others there, polls with `after`, a failed first read, replacing the rows after more than a page, the 5,000-row bound, the window trim, the time, the expanded JSON, and exact copies.
+- The code behind each new or rewritten test was broken to show that the test fails, 17 times on the server and 22 in the WebUI, and 10 more for review's fixes, and each file was restored from a scratch copy.
+  - The test of entries across the reader's chunks first paged only 7 at a time, which never crossed a chunk within one read, so it passed with the carry-over between chunks removed. It now also pages 500 at a time, and fails.
+  - A WebUI list missing a level, category, or source fails the typecheck.
+  - Linux doesn't enforce file sharing, so the read that a rotation interrupts checks the sharing only on Windows CI. On Linux it checks that the renamed file is read once.
+  - Node reads `ts`'s seven digits, so the trim to milliseconds, which is for Safari, can't fail there. Its test fails when the trim is wrong.
+- Read cost, with a release build, on a generated 275 MB log in `artifacts/scratch/` (`last.log` half full and ten full archives, 927,135 entries), the medians of seven runs:
+  - Before, the route read only `last.log`, 12.5 MB: a first read and a live poll with filters that match nothing took 7–9 ms each. It never read an archive or an older page.
+  - After, a first page that matches nothing took 25 ms with Last 24 hours and 114 ms with All, which reads all eleven files.
+  - A first page with no filters took 0.2 ms, and a later page 0.2–0.7 ms, one 62 pages back included.
+  - A live poll that matches nothing, after 20 new entries, took under 0.1 ms.
+  - Paging through all 1,855 pages returned each of the 927,155 entries once, newest first.
+  - Reading each line whole in one pass, in place of reading only the fields the filters need and checking whole only the lines answered, took 245 ms for a first page that matches nothing with All, against 113 ms, on a log generated the same way, 21 runs each. So the reader keeps reading only what its filters need. With Last 24 hours both took 20–37 ms, which varied between runs.
+- In the tests, a full first page of a 20 MB `last.log` reads at most two 64 KB chunks, and a live poll that matches nothing at most 8 KB.
+- The branch adds 393 net lines of app code, 107 of OpenAPI, and 337 of tests, comments and blank lines included.
+- `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, `CONTEXT.md`, `CHANGELOG.md`, OpenAPI, and the generated WebUI types were updated and read back.
+- Differences from the plan:
+  - `entries` are the stored lines, as strings, not JSON objects, so Copy and Copy line copy them exactly, and the WebUI parses each once. As objects, the WebUI rebuilt each line with `JSON.stringify`, which writes an emoji that the log escapes, and control characters' escapes, differently.
+  - Category and Source share one dropdown component, and a name, so opening one closes the other.
+  - `ServerDataPathsTests` no longer reads the log's path from the route's answer, which no longer gives it. Its check of the log's contents in the data folder stays.
+- After review:
+  - The list checks again whether it is near its end after its rows change, since rows that replace others there send no scroll event.
+  - A failed first read clears the rows and the poll's position, so the next poll reads the new filters' newest page.
+  - A failed older page still waits for a scroll to try again.
+  - OpenAPI names `LogLevel`, `LogCategory`, and `LogSource` once, for `LogEntry`, `ClientLogRequest`, and the route's query, and the WebUI's lists of them fail the typecheck when one is missing.
+  - The server no longer trims `comp` and `text` or drops blank values, which the WebUI never sends.
+- Not run: anything on Windows, which CI's tests cover.
+  - When all ten archives exist, a rotation replaces `last.log.10`, which Windows may refuse while a read is inside that file, dropping the entries written meanwhile, for a fraction of a second. It is left as it is, as Windows is best effort.
 
 #### Not included
 
@@ -539,6 +584,7 @@ Last milestone completed: M13c
 - Some callers put ids or a query into the path, or pass it in a variable, so the typed helpers need the route apart from the path they request.
 - `verify:contracts` only checks that the generated file is fresh.
 - The server writes camelCase everywhere, and the WebUI has PascalCase fallback reads of 12 fields, in `tagEditor.ts`, `tagCatalog.ts`, and `tagEditorModel.ts`, that typed reads won't allow (measured).
+- The Log Viewer's `JSON.parse(line) as LogEntry` (`src/admin/logViewer.ts`) stays a cast on purpose: the log route's `entries` are the lines exactly as `last.log` holds them, so Copy and Copy line copy them exactly, and each is parsed once on arrival.
 
 **Acceptance**
 

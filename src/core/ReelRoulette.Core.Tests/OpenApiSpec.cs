@@ -15,6 +15,7 @@ internal static class OpenApiSpec
     private static readonly Regex MethodLine = new(@"^    (get|post|put|patch|delete):\s*$", RegexOptions.Compiled);
     private static readonly Regex SchemaPropertyLine = new(@"^        ([A-Za-z0-9_]+):\s*$", RegexOptions.Compiled);
     private static readonly Regex ResponseCodeLine = new(@"^        ""(\d{3})"":\s*$", RegexOptions.Compiled);
+    private static readonly Regex SchemaReference = new(@"\$ref: ""#/components/schemas/([A-Za-z0-9_]+)""", RegexOptions.Compiled);
 
     public static JsonSerializerOptions ServerJsonOptions { get; } =
         new Microsoft.AspNetCore.Http.Json.JsonOptions().SerializerOptions;
@@ -228,11 +229,13 @@ internal static class OpenApiSpec
 
     /// <summary>
     /// Returns the values listed under <c>components.schemas.{name}.properties.{property}.enum</c>, in order, without the
-    /// quotes a value such as <c>"off"</c> needs so older YAML readers don't take it for a boolean.
+    /// quotes a value such as <c>"off"</c> needs so older YAML readers don't take it for a boolean; or, for a property that
+    /// refers to an enum's schema, directly or through <c>allOf</c>, that schema's values.
     /// </summary>
     public static List<string> ReadSchemaPropertyEnum(string schemaName, string propertyName)
     {
         var values = new List<string>();
+        string? referred = null;
         var inProperty = false;
         var inEnum = false;
         foreach (var line in ReadSchemaLines(schemaName))
@@ -243,6 +246,10 @@ internal static class OpenApiSpec
                 inProperty = line == $"        {propertyName}:";
                 inEnum = false;
             }
+            else if (inProperty && SchemaReference.Match(line) is { Success: true } reference)
+            {
+                referred = reference.Groups[1].Value;
+            }
             else if (indent == 10)
             {
                 inEnum = inProperty && line == "          enum:";
@@ -251,6 +258,11 @@ internal static class OpenApiSpec
             {
                 values.Add(line.TrimStart()[2..].Trim('"'));
             }
+        }
+
+        if (referred is not null)
+        {
+            return ReadSchemaEnum(referred);
         }
 
         Assert.True(values.Count > 0, $"openapi.yaml lists no enum values for {schemaName}.{propertyName}.");

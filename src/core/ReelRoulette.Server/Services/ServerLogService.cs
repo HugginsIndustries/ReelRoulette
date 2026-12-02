@@ -2,16 +2,9 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using ReelRoulette.Server.Contracts;
 
 namespace ReelRoulette.Server.Services;
-
-/// <summary>
-/// A line of v0.15.0's <c>last.log</c> format split into its parts: when it was written, in the server's local time,
-/// its source and level, lowercased, and its message.
-/// </summary>
-public sealed record ServerLogLine(DateTime Timestamp, string Source, string Level, string Message);
 
 /// <summary>
 /// Writes every <c>last.log</c> entry, from server code and from clients, as one JSON object per line, and keeps the
@@ -37,8 +30,6 @@ public sealed class ServerLogService
     /// <summary>How many full files are kept, as <c>last.log.1</c>, the newest, and so on.</summary>
     internal const int MaxArchives = 10;
 
-    private const string TimestampFormat = "yyyy-MM-dd HH:mm:ss.fff";
-
     // Ends a message that was cut to fit its line.
     private const string CutMark = "…";
 
@@ -53,12 +44,6 @@ public sealed class ServerLogService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
-
-    // v0.15.0's line format, `[timestamp] [source] [level] message`. The WebUI's Log Viewer splits lines the same way,
-    // and both are held to shared/fixtures/log-lines.json.
-    private static readonly Regex LineFormat = new(
-        @"^\[(?<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\] \[(?<source>[^\]]*)\] \[(?<level>[^\]]*)\] (?<message>.*)$",
-        RegexOptions.Compiled);
 
     // Held from an entry's time to its append, so the file's order is the order of its times and no append meets a
     // rotation part way. Every instance takes the same one, since two can write to one folder.
@@ -171,115 +156,32 @@ public sealed class ServerLogService
 
     /// <summary>
     /// Makes <c>last.log</c> the newest archive. The older ones move up only as far as the first unused number, or over
-    /// the oldest when there is none. So when <c>last.log</c> can't be moved, as while something reads it on Windows,
-    /// the next try finds number 1 unused and loses no further archive.
+    /// the oldest when there is none. So when <c>last.log</c> can't be moved, as while another program holds it open on
+    /// Windows, the next try finds number 1 unused and loses no further archive.
     /// </summary>
     private void Rotate()
     {
         var unused = 1;
-        while (unused < MaxArchives && File.Exists(ArchivePath(unused)))
+        while (unused < MaxArchives && File.Exists(ArchivePath(_logPath, unused)))
         {
             unused++;
         }
 
         for (var number = unused; number > 1; number--)
         {
-            File.Move(ArchivePath(number - 1), ArchivePath(number), overwrite: true);
+            File.Move(ArchivePath(_logPath, number - 1), ArchivePath(_logPath, number), overwrite: true);
         }
 
-        File.Move(_logPath, ArchivePath(1), overwrite: true);
+        File.Move(_logPath, ArchivePath(_logPath, 1), overwrite: true);
     }
-
-    private string ArchivePath(int number) => $"{_logPath}.{number}";
 
     // Never through ILogger, whose entries come back here.
     private static void ReportFailure(Exception ex) =>
         Console.Error.WriteLine($"Could not write to last.log: {ex.GetType().Name}: {ex.Message}");
 
-    /// <summary>
-    /// Splits a line of v0.15.0's format into its parts, or returns null for a line that isn't in it.
-    /// </summary>
-    public static ServerLogLine? ParseLine(string line)
-    {
-        var match = LineFormat.Match(line);
-        if (!match.Success
-            || !DateTime.TryParseExact(match.Groups["timestamp"].Value, TimestampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var timestamp))
-        {
-            return null;
-        }
+    /// <summary>A page of the Log Viewer's entries, read from <c>last.log</c> and its archives.</summary>
+    internal LogViewerResponse Read(LogViewerQuery query) => new ServerLogReader(_logPath, query).ReadPage();
 
-        return new ServerLogLine(
-            timestamp,
-            match.Groups["source"].Value.ToLowerInvariant(),
-            match.Groups["level"].Value.ToLowerInvariant(),
-            match.Groups["message"].Value);
-    }
-
-    /// <summary>
-    /// The last <paramref name="tail"/> lines (1–5000, 200 when not given) of those that match every filter given:
-    /// <paramref name="contains"/> in the message, ignoring case; a level and a source among <paramref name="levels"/>
-    /// and <paramref name="sources"/>, ignoring case; and a time at or after <paramref name="from"/>, the line's time
-    /// read as the server's local time. A line that isn't in v0.15.0's format, such as an entry, matches only when no
-    /// level, source, or time is asked for, with <paramref name="contains"/> searched in its whole text. The answer
-    /// gives <paramref name="from"/> as the lines write their time, so a client can drop the lines it holds from before
-    /// it.
-    /// </summary>
-    public ServerLogResponse Read(
-        int tail,
-        string? contains,
-        IReadOnlyCollection<string>? levels = null,
-        IReadOnlyCollection<string>? sources = null,
-        DateTimeOffset? from = null)
-    {
-        var fromTimestamp = from?.ToLocalTime().DateTime.ToString(TimestampFormat, CultureInfo.InvariantCulture);
-        if (!File.Exists(_logPath))
-        {
-            return new ServerLogResponse
-            {
-                SourcePath = _logPath,
-                TotalLinesRead = 0,
-                Lines = [],
-                FromTimestamp = fromTimestamp
-            };
-        }
-
-        var normalizedTail = Math.Clamp(tail <= 0 ? 200 : tail, 1, 5000);
-        var needle = string.IsNullOrWhiteSpace(contains) ? null : contains.Trim();
-        var wantedLevels = Wanted(levels);
-        var wantedSources = Wanted(sources);
-        var needsParts = wantedLevels is not null || wantedSources is not null || from is not null;
-
-        bool Matches(string line)
-        {
-            var parts = ParseLine(line);
-            if (parts is null)
-            {
-                return !needsParts && (needle is null || line.Contains(needle, StringComparison.OrdinalIgnoreCase));
-            }
-
-            return (needle is null || parts.Message.Contains(needle, StringComparison.OrdinalIgnoreCase))
-                && (wantedLevels is null || wantedLevels.Contains(parts.Level))
-                && (wantedSources is null || wantedSources.Contains(parts.Source))
-                && (from is null || new DateTimeOffset(parts.Timestamp) >= from);
-        }
-
-        var selected = File.ReadLines(_logPath).Where(Matches).TakeLast(normalizedTail).ToList();
-        return new ServerLogResponse
-        {
-            SourcePath = _logPath,
-            TotalLinesRead = selected.Count,
-            Lines = selected,
-            FromTimestamp = fromTimestamp
-        };
-    }
-
-    /// <summary>The values asked for, ignoring case and blanks, or null when none are, which asks for every value.</summary>
-    private static HashSet<string>? Wanted(IReadOnlyCollection<string>? values)
-    {
-        var wanted = (values ?? [])
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value.Trim())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return wanted.Count == 0 ? null : wanted;
-    }
+    /// <summary>Where the archive numbered <paramref name="number"/> of <paramref name="logPath"/> is kept.</summary>
+    internal static string ArchivePath(string logPath, int number) => $"{logPath}.{number}";
 }

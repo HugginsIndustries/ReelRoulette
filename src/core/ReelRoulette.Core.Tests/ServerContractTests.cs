@@ -56,7 +56,7 @@ public sealed class ServerContractTests
         Assert.Contains("/control/status:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/settings:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/pair:", yaml, StringComparison.Ordinal);
-        Assert.Contains("/control/logs/server:", yaml, StringComparison.Ordinal);
+        Assert.Contains("/control/log-viewer:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/update/status:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/update/check:", yaml, StringComparison.Ordinal);
         Assert.Contains("/control/update/download:", yaml, StringComparison.Ordinal);

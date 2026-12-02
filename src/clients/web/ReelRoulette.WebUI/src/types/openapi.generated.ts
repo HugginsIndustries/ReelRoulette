@@ -215,7 +215,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/control/logs/server": {
+    "/control/log-viewer": {
         parameters: {
             query?: never;
             header?: never;
@@ -223,10 +223,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read server last.log lines
-         * @description Returns the newest lines that match every filter given, the filters applied before the trailing lines are taken. It reads the parts of lines in v0.15.0's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time. A line not in that format, which every entry written now is, matches only when no level, source, or time filter is given.
+         * Read a page of last.log's entries
+         * @description Returns the newest entries in `last.log` and its archives that match every filter given, newest first, in the order the server wrote them, which is the order of their `ts`. A line that isn't an entry, such as one of v0.15.0's, is skipped. Without `before` or `after`, the page starts at the newest entry. `older` continues it, and `newest` lets a live poll ask only for what is written after it.
          */
-        get: operations["getControlServerLogs"];
+        get: operations["getControlLogViewer"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1839,13 +1839,56 @@ export interface components {
             connectedUtc: string;
             remoteAddress?: string | null;
         };
-        ServerLogResponse: {
-            sourcePath: string;
-            /** Format: int32 */
-            totalLinesRead: number;
-            lines: string[];
-            /** @description The `from` filter written as the lines' timestamps are, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client can drop the lines it already holds from before it by comparing their text; null without `from`. */
-            fromTimestamp?: string | null;
+        LogViewerResponse: {
+            /** @description The entries that match, newest first, each the line exactly as `last.log` holds it: a JSON object with the fields `LogEntry` describes. */
+            entries: string[];
+            /** @description The cursor for the next, older page, given when this page is full, so the next can be empty; null when the read reached the oldest archive, the time window's start, or `after`. */
+            older: string | null;
+            /** @description Where `last.log` ended, after its last complete line, as the server read it, given even when nothing matches; null when there is no log yet. */
+            newest: string | null;
+        };
+        /**
+         * @description An entry's level, from least to most severe.
+         * @enum {string}
+         */
+        LogLevel: "trace" | "debug" | "info" | "warn" | "error" | "fatal";
+        /**
+         * @description What an entry is about, apart from its level and component.
+         * @enum {string}
+         */
+        LogCategory: "general" | "action" | "access" | "job" | "lifecycle" | "connection";
+        /**
+         * @description The part of ReelRoulette an entry comes from.
+         * @enum {string}
+         */
+        LogSource: "server" | "webui";
+        /** @description A `last.log` entry, as each of `LogViewerResponse`'s `entries` holds it as JSON: its fields in the order written, without those it doesn't have. */
+        LogEntry: {
+            /** @description When the server wrote it, in UTC, with seven fractional digits. */
+            ts: string;
+            lvl: components["schemas"]["LogLevel"];
+            cat: components["schemas"]["LogCategory"];
+            svc: components["schemas"]["LogSource"];
+            comp: string;
+            op: string;
+            evt?: string;
+            msg: string;
+            data?: {
+                [key: string]: unknown;
+            };
+            /** @description The entry's own id, which the server gives it. */
+            ingestReqId: string;
+            clientOpId?: string;
+            traceId?: string;
+            spanId?: string;
+            clientId?: string;
+            sessionId?: string;
+            ver?: string;
+            build?: string;
+            /** @description When the event happened on the client, as it sent it. */
+            clientTs?: string;
+            srcIp?: string;
+            userAgent?: string;
         };
         /**
          * @description A library filter, as clients send it and presets store it. Browse, its counts, and random picks apply
@@ -3154,13 +3197,9 @@ export interface components {
             applied: components["schemas"]["AutoTagAppliedAssignment"][];
         };
         ClientLogRequest: {
-            /** @enum {string} */
-            lvl: "trace" | "debug" | "info" | "warn" | "error" | "fatal";
-            /**
-             * @description What the entry is about, `general` when left out.
-             * @enum {string}
-             */
-            cat?: "general" | "action" | "access" | "job" | "lifecycle" | "connection";
+            lvl: components["schemas"]["LogLevel"];
+            /** @description What the entry is about, `general` when left out. */
+            cat?: components["schemas"]["LogCategory"];
             /**
              * @description The part of ReelRoulette the entry comes from. Only the server writes `server` entries.
              * @enum {string}
@@ -4044,19 +4083,27 @@ export interface operations {
             };
         };
     };
-    getControlServerLogs: {
+    getControlLogViewer: {
         parameters: {
             query?: {
-                /** @description Number of trailing matching lines to return; 200 when not given. */
-                tail?: number;
-                /** @description Case-insensitive text the line's message contains; for a line not in v0.15.0's format, its whole text. */
-                contains?: string | null;
-                /** @description Levels to keep, ignoring case, as repeated keys (for example `level=warn&level=error`); every level when not given. */
-                level?: string[];
-                /** @description Sources to keep, ignoring case, as repeated keys (for example `source=server&source=webui`); every source when not given. */
-                source?: string[];
-                /** @description Keeps lines written at or after this instant, given with its offset (for example `2026-11-29T09:00:00.000Z`). */
+                /** @description Levels to keep, ignoring case, as repeated keys (for example `lvl=warn&lvl=error`); every level when not given. */
+                lvl?: components["schemas"]["LogLevel"][];
+                /** @description Categories to keep, ignoring case, as repeated keys; every category when not given. */
+                cat?: components["schemas"]["LogCategory"][];
+                /** @description Sources to keep, ignoring case, as repeated keys (for example `svc=server&svc=webui`); every source when not given. */
+                svc?: components["schemas"]["LogSource"][];
+                /** @description The one component to keep, matched whole, ignoring case. */
+                comp?: string;
+                /** @description Text the entry's line contains anywhere, field names included, ignoring case. It is escaped as the server escapes text in `last.log`, so a quote, a backslash, or an emoji is found as written. */
+                text?: string;
+                /** @description Keeps entries written at or after this instant, given with its offset (for example `2026-11-29T09:00:00.000Z`). */
                 from?: string;
+                /** @description An earlier answer's `older`, which starts this page at the entry before the one that ended that page. */
+                before?: string;
+                /** @description An earlier answer's `newest`, which stops this page at the entries written after it. When it names a file the server no longer keeps, the page reads back as if it weren't given. */
+                after?: string;
+                /** @description The most entries the page holds; 200 when not given. */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -4064,13 +4111,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Log snapshot response */
+            /** @description A page of entries */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServerLogResponse"];
+                    "application/json": components["schemas"]["LogViewerResponse"];
+                };
+            };
+            /** @description `before` or `after` isn't a position this server gives */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unauthorized when a non-local request has no control session or control token */

@@ -786,13 +786,21 @@ Reconnect/resync behavior:
 - `GET /control/access`
 - `POST /control/restart`
 - `POST /control/stop`
-- `GET /control/logs/server` — `ServerLogResponse`: the newest lines of `last.log` that match every filter given, the filters applied before the last `tail` lines (1–5000, 200 when not given) are taken.
-  - It reads the parts of lines in v0.15.0's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time.
-  - `level` and `source` each take several values as repeated keys, such as `level=warn&level=error`, and keep lines whose level or source is one of them, ignoring case; without them every level and source is kept.
-  - `from` is an instant with its offset, such as `2026-11-29T09:00:00.000Z`, and keeps lines written at or after it.
-  - With `from`, the answer's `fromTimestamp` gives it as the lines write their time, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client drops the lines it already holds from before it by comparing their text; it is null without `from`.
-  - `contains` keeps lines whose message contains its text, ignoring case.
-  - A line not in that format, which every entry written now is, is kept only when no `level`, `source`, or `from` is given, with `contains` searched in its whole text.
+- `GET /control/log-viewer` — `LogViewerResponse`: a page of the entries in `last.log` and its archives that match every filter given, newest first.
+  - The order is the order the server wrote them, which is the order of their `ts`.
+  - A line that isn't an entry, such as one of v0.15.0's, is skipped.
+  - `lvl`, `cat`, and `svc` each take several values as repeated keys, such as `lvl=warn&lvl=error`, and keep entries whose value is one of them, ignoring case; without one, every value is kept.
+  - `comp` keeps the entries of that one component, its whole name, ignoring case.
+  - `text` keeps entries whose line contains it anywhere, field names included, ignoring case. It is escaped as the server escapes text in `last.log`, so a quote, a backslash, or an emoji is found as typed.
+  - `from` is an instant with its offset, such as `2026-11-29T09:00:00.000Z`, and keeps entries written at or after it.
+  - `limit` is the most entries a page holds, 1–500, and 200 when not given.
+  - `entries` are the matching entries, each a string holding its line exactly as `last.log` holds it, a JSON object with the fields `LogEntry` describes.
+  - `older` is the cursor for the next, older page. A full page gives one, so the next page can be empty, and a page that reached the oldest archive, the time window's start, or `after` gives null.
+  - `before` takes an earlier answer's `older` and starts the page at the entry before the one that ended that page.
+  - `newest` is where `last.log` ended, after its last complete line, as the server read it. Every answer gives it, even one where nothing matches, and it is null only with no log at all.
+  - `after` takes an earlier answer's `newest` and stops the page at the entries written after it, so a live poll reads only what is new. A page that fills before reaching it gives `older`, since more came than a page holds.
+  - A position names its file by an id that a rotation's rename doesn't change, so a cursor still works after `last.log` becomes `last.log.1`. A cursor whose file has rotated out gives an empty page, and an `after` whose file is gone reads back as if it weren't given.
+  - A `before` or `after` that isn't a position this server gives answers **400** with "The log position asked for isn't one this server gives."
 
 ## Maintenance Rules
 

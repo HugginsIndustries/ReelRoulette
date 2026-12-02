@@ -2466,7 +2466,7 @@ html.theme-light .panel {
 .events > div { display: flex; flex-direction: column; min-height: 0; }
 .events .logbox { flex: 1 1 0; min-height: 0; }
 /* The Log Viewer: its toolbar, its filters, which open over it under the toolbar so it keeps its size, and its rows,
-   each expanding to the whole line. */
+   each expanding to its entry's JSON. */
 .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .log-toolbar .chips { margin: 0; }
 .log-toolbar-space { flex: 1 1 auto; }
@@ -2483,13 +2483,14 @@ html.theme-light .panel {
 .log-line:hover { background: rgba(127, 127, 127, 0.1); }
 .log-time, .log-source { color: var(--muted-fg); }
 .log-message { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-/* A line's level, red for an error and orange for a warning. */
+/* An entry's level, red for an error, orange for a warning, and violet for a fatal error. */
 .log-level { padding: 0 6px; border: 1px solid var(--control-border); border-radius: 4px; background: var(--control-bg); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
 .log-level-error { border-color: var(--error); background: var(--error); color: #fff; }
 .log-level-warn { border-color: var(--huggins-orange); background: var(--huggins-orange); color: #1a1a1a; }
+.log-level-fatal { border-color: var(--violet); background: var(--violet); color: #fff; }
 .log-raw { margin: 0; padding: 6px 8px 8px 24px; border-bottom: 1px solid var(--surface-border); background: var(--surface-raised); white-space: pre-wrap; word-break: break-all; }
 .log-more { padding: 8px; text-align: center; font-size: 0.82rem; color: var(--muted-fg); }
-/* A dropdown of checkboxes, such as the Log Viewer's sources: a control whose list opens under it. */
+/* A dropdown of checkboxes, such as the Log Viewer's categories and sources: a control whose list opens under it. */
 .multi { position: relative; }
 .multi > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
 .multi > summary::-webkit-details-marker { display: none; }

@@ -120,7 +120,6 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
             }
 
             Assert.Equal(Path.Combine(_dataDirectory, "library.db"), catalog.Session.DatabasePath);
-            Assert.Equal(Path.Combine(_dataDirectory, "last.log"), logs.Read(10, null, null).SourcePath);
         }
 
         Assert.True(File.Exists(Path.Combine(_dataDirectory, "library.db")));

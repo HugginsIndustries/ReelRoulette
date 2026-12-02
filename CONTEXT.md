@@ -898,21 +898,22 @@ ReelRoulette is a thin-client, API-first system:
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day, each with seconds while Show seconds is on), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
   - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event, each box with a menu whose Copy copies all of it.
-- The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads `last.log` lines in v0.15.0's format, `[timestamp] [source] [level] message`, through `GET /control/logs/server`, the server filtering them before it takes the newest.
-  - It can't split or filter structured entries, so its default view leaves them out. With Time set to All and every level and source checked, they show as raw lines.
-  - It reads the newest 5000 matching lines once each time Activity shows and each time a filter changes, typing in Message waiting 300 ms first, and lists them newest first.
-  - It renders 100 rows, and 100 more from the lines already read each time the list nears its end, which then says "Loading older lines…", or "No older lines. The server returns up to the newest 5000." once every line read shows.
-  - Filters (`tune`) opens its filters over the Log Viewer, under its toolbar, so it keeps its size: Level, a checkbox per level; Source, a dropdown of checkboxes; Message, text the message contains; and Time, Last hour, Last 24 hours (the default), Last 7 days, or All.
-  - Level offers info, warn, and error, and Source server and webui, each then any other value found, kept once found; the filters last until the page reloads.
-  - With every level or every source checked, the request leaves that filter out, so a value not offered yet still comes and is offered; with none checked, it shows no lines and asks nothing.
+- The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads the entries in `last.log` and its archives through `GET /control/log-viewer`, which filters them and answers a page at a time, newest first. Lines v0.15.0 wrote don't show.
+  - It reads the newest 200 matching entries each time Activity shows and each time a filter changes, typing in Component or Search waiting 300 ms first.
+  - When that read fails, it shows no rows, and its next poll reads the newest 200 again.
+  - While less than a screen of rows is left below, as after a scroll or new rows, it asks for the next 200 older entries, back through the archives; the list ends with "Loading older lines…" while there may be more, and "No older lines." once there are none.
+  - Filters (`tune`) opens its filters over the Log Viewer, under its toolbar, so it keeps its size: Level, a checkbox per level; Category and Source, each a dropdown of checkboxes; Component, one component's whole name; Search, text anywhere in the entry, such as an id or an operation; and Time, Last hour, Last 24 hours (the default), Last 7 days, or All.
+  - Level offers trace, debug, info, warn, error, and fatal, Category action, access, job, lifecycle, connection, and general, and Source server and webui, all checked at first; the filters last until the page reloads.
+  - With every value of one of them checked, the request leaves that filter out; with none checked, it shows no entries and asks nothing.
   - The filters close on Filters, a press outside them, or Escape, which comes to them before admin.
-  - The toolbar always shows the same four chips: Levels and Source, each "All", "None", or the values checked, Message, "Message: any" while no text is entered, and the time window's name.
-  - It is Live, with a green dot, while the list shows its newest lines: every 3 seconds it asks for the newest 200 matching lines and adds those after the newest line it holds, or reads all 5000 again when that line isn't among them, as after a rotation.
-  - Each of those polls drops the lines held from before the time window's start, which the server gives as the lines write their time, so a long watch shows none older than the window.
-  - Scrolled away from the newest lines, it shows Paused, with a grey dot, and asks nothing; Resume, always shown and disabled with "Already showing the newest lines." while live, scrolls back and asks at once.
-  - A row shows its line's time of day with milliseconds, with MM-DD before it for a line from another day, its level, red for error and orange for warn, its source, and its message, and a press expands it to the whole line; a line not in v0.15.0's format shows whole.
-  - A row's menu and its expanded line's, by right-click or a long press, hold Copy line, as Context menus below describes.
-  - Copy copies the lines it holds, whole, oldest first, as `last.log` reads, saying "Logs copied.".
+  - The toolbar always shows the same six chips: Levels, Category, and Source, each "All", "None", or the values checked, "Component: any" or the component, "Search: any" or the text, and the time window's name.
+  - It is Live, with a green dot, while the list shows its newest entries: every 3 seconds it asks for the matching entries written since its last read and adds them on top, or, when more than 200 came, shows their newest 200 in place of the rows it held.
+  - Each of those polls drops the rows from before the time window's start, so a long watch shows none older than the window.
+  - Polls that would take it past 5000 rows read the newest 200 again in their place.
+  - Scrolled away from the newest entries, it shows Paused, with a grey dot, and stops polling; Resume, always shown and disabled with "Already showing the newest lines." while live, scrolls back and asks at once.
+  - A row shows its entry's time on the device's clock, the time of day with milliseconds, with MM-DD before it for an entry from another day; its level, red for error, orange for warn, and violet for fatal; its source; and its message. A press expands it to the entry's JSON, pretty-printed with one field per line.
+  - A row's menu and its expanded entry's, by right-click or a long press, hold Copy line, which copies the entry's line exactly as `last.log` holds it, as Context menus below describes.
+  - Copy copies the lines of the entries it holds, oldest first, exactly as `last.log` holds them, saying "Logs copied.".
   - A failed read shows "Reading the log failed: {reason}" in the notice, and a failed poll says nothing.
 
 #### Info tab (the panel's, same shell as the Settings tab)
@@ -1368,7 +1369,7 @@ ReelRoulette is a thin-client, API-first system:
   - A long press that opens a popup's menu ends its swipe, so sliding on leaves the popup in place.
   - Copy text copies the message, with its second line on a line of its own, saying "Text copied." or "Couldn't copy the text.".
   - A menu opened from the list keeps it open while it is used.
-- A Log Viewer row's menu and its expanded line's hold Copy line (`content_copy`), which copies the whole line, saying "Line copied." or "Couldn't copy the line.".
+- A Log Viewer row's menu and its expanded entry's hold Copy line (`content_copy`), which copies the entry's line exactly as `last.log` holds it, saying "Line copied." or "Couldn't copy the line.".
 - An Auto Tag file row's menu holds Copy path and Show in File Manager, the file items without Copy name, with the file's name, the last part of its path, as the popups' second line.
 - An in-app dialog's message, a confirmation's, a choice's, or a notice's, has a menu with Copy text, which shows in the dialog.
 - Diagnostics' values, the Server card's Version, Running for, Library, and update line, and each API events box, all of its events at once, have a menu with Copy (`content_copy`), which names what it copied, as in "Client ID copied." and "Couldn't copy the client ID.".

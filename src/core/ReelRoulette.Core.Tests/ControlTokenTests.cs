@@ -154,7 +154,7 @@ public sealed class ControlTokenTests : IDisposable
         var settings = CreateSettings(SavedOffSettings);
         var options = new ServerRuntimeOptions { RequireAuth = false };
 
-        var (nextCalled, context) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/logs/server", LanClient);
+        var (nextCalled, context) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/log-viewer", LanClient);
 
         Assert.False(nextCalled);
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);

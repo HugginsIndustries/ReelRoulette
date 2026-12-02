@@ -373,66 +373,103 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /control/logs/server:
+  /control/log-viewer:
     get:
-      summary: Read server last.log lines
+      summary: Read a page of last.log's entries
       description: >-
-        Returns the newest lines that match every filter given, the filters applied before the trailing lines are
-        taken. It reads the parts of lines in v0.15.0's format, `[timestamp] [source] [level] message`, with the
-        timestamp in the server's local time. A line not in that format, which every entry written now is, matches only
-        when no level, source, or time filter is given.
-      operationId: getControlServerLogs
+        Returns the newest entries in `last.log` and its archives that match every filter given, newest first, in the
+        order the server wrote them, which is the order of their `ts`. A line that isn't an entry, such as one of
+        v0.15.0's, is skipped. Without `before` or `after`, the page starts at the newest entry. `older` continues it,
+        and `newest` lets a live poll ask only for what is written after it.
+      operationId: getControlLogViewer
       parameters:
-        - name: tail
+        - name: lvl
           in: query
           required: false
+          style: form
+          explode: true
           schema:
-            type: integer
-            format: int32
-            minimum: 1
-            maximum: 5000
-          description: Number of trailing matching lines to return; 200 when not given.
-        - name: contains
+            type: array
+            items:
+              $ref: "#/components/schemas/LogLevel"
+          description: Levels to keep, ignoring case, as repeated keys (for example `lvl=warn&lvl=error`); every level when not given.
+        - name: cat
+          in: query
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/LogCategory"
+          description: Categories to keep, ignoring case, as repeated keys; every category when not given.
+        - name: svc
+          in: query
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/LogSource"
+          description: Sources to keep, ignoring case, as repeated keys (for example `svc=server&svc=webui`); every source when not given.
+        - name: comp
           in: query
           required: false
           schema:
             type: string
-            nullable: true
-          description: Case-insensitive text the line's message contains; for a line not in v0.15.0's format, its whole text.
-        - name: level
+          description: The one component to keep, matched whole, ignoring case.
+        - name: text
           in: query
           required: false
-          style: form
-          explode: true
           schema:
-            type: array
-            items:
-              type: string
-          description: Levels to keep, ignoring case, as repeated keys (for example `level=warn&level=error`); every level when not given.
-        - name: source
-          in: query
-          required: false
-          style: form
-          explode: true
-          schema:
-            type: array
-            items:
-              type: string
-          description: Sources to keep, ignoring case, as repeated keys (for example `source=server&source=webui`); every source when not given.
+            type: string
+          description: >-
+            Text the entry's line contains anywhere, field names included, ignoring case. It is escaped as the server
+            escapes text in `last.log`, so a quote, a backslash, or an emoji is found as written.
         - name: from
           in: query
           required: false
           schema:
             type: string
             format: date-time
-          description: Keeps lines written at or after this instant, given with its offset (for example `2026-11-29T09:00:00.000Z`).
+          description: Keeps entries written at or after this instant, given with its offset (for example `2026-11-29T09:00:00.000Z`).
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: string
+          description: An earlier answer's `older`, which starts this page at the entry before the one that ended that page.
+        - name: after
+          in: query
+          required: false
+          schema:
+            type: string
+          description: >-
+            An earlier answer's `newest`, which stops this page at the entries written after it. When it names a file
+            the server no longer keeps, the page reads back as if it weren't given.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 500
+          description: The most entries the page holds; 200 when not given.
       responses:
         "200":
-          description: Log snapshot response
+          description: A page of entries
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ServerLogResponse"
+                $ref: "#/components/schemas/LogViewerResponse"
+        "400":
+          description: "`before` or `after` isn't a position this server gives"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Unauthorized when a non-local request has no control session or control token
           content:
@@ -3497,28 +3534,111 @@ components:
           type: string
           nullable: true
 
-    ServerLogResponse:
+    LogViewerResponse:
       type: object
-      required:
-        - sourcePath
-        - totalLinesRead
-        - lines
+      required: [entries, older, newest]
       properties:
-        sourcePath:
-          type: string
-        totalLinesRead:
-          type: integer
-          format: int32
-        lines:
+        entries:
           type: array
+          description: >-
+            The entries that match, newest first, each the line exactly as `last.log` holds it: a JSON object with the
+            fields `LogEntry` describes.
           items:
             type: string
-        fromTimestamp:
+        older:
           type: string
           nullable: true
           description: >-
-            The `from` filter written as the lines' timestamps are, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time,
-            so a client can drop the lines it already holds from before it by comparing their text; null without `from`.
+            The cursor for the next, older page, given when this page is full, so the next can be empty; null when the
+            read reached the oldest archive, the time window's start, or `after`.
+        newest:
+          type: string
+          nullable: true
+          description: >-
+            Where `last.log` ended, after its last complete line, as the server read it, given even when nothing
+            matches; null when there is no log yet.
+
+    LogLevel:
+      type: string
+      description: An entry's level, from least to most severe.
+      enum:
+        - trace
+        - debug
+        - info
+        - warn
+        - error
+        - fatal
+
+    LogCategory:
+      type: string
+      description: What an entry is about, apart from its level and component.
+      enum:
+        - general
+        - action
+        - access
+        - job
+        - lifecycle
+        - connection
+
+    LogSource:
+      type: string
+      description: The part of ReelRoulette an entry comes from.
+      enum:
+        - server
+        - webui
+
+    LogEntry:
+      type: object
+      additionalProperties: false
+      description: >-
+        A `last.log` entry, as each of `LogViewerResponse`'s `entries` holds it as JSON: its fields in the order written,
+        without those it doesn't have.
+      required: [ts, lvl, cat, svc, comp, op, msg, ingestReqId]
+      properties:
+        ts:
+          type: string
+          description: When the server wrote it, in UTC, with seven fractional digits.
+        lvl:
+          $ref: "#/components/schemas/LogLevel"
+        cat:
+          $ref: "#/components/schemas/LogCategory"
+        svc:
+          $ref: "#/components/schemas/LogSource"
+        comp:
+          type: string
+        op:
+          type: string
+        evt:
+          type: string
+        msg:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+        ingestReqId:
+          type: string
+          description: The entry's own id, which the server gives it.
+        clientOpId:
+          type: string
+        traceId:
+          type: string
+        spanId:
+          type: string
+        clientId:
+          type: string
+        sessionId:
+          type: string
+        ver:
+          type: string
+        build:
+          type: string
+        clientTs:
+          type: string
+          description: When the event happened on the client, as it sent it.
+        srcIp:
+          type: string
+        userAgent:
+          type: string
 
     FilterState:
       type: object
@@ -5974,23 +6094,10 @@ components:
       required: [lvl, svc, comp, op, msg]
       properties:
         lvl:
-          type: string
-          enum:
-            - trace
-            - debug
-            - info
-            - warn
-            - error
-            - fatal
+          $ref: "#/components/schemas/LogLevel"
         cat:
-          type: string
-          enum:
-            - general
-            - action
-            - access
-            - job
-            - lifecycle
-            - connection
+          allOf:
+            - $ref: "#/components/schemas/LogCategory"
           description: What the entry is about, `general` when left out.
         svc:
           type: string

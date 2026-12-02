@@ -881,17 +881,17 @@ public sealed class SseClientInfoSnapshot
     public string? RemoteAddress { get; set; }
 }
 
-public sealed class ServerLogResponse
+/// <summary><c>GET /control/log-viewer</c>'s answer: a page of <c>last.log</c>'s entries and where to read on from.</summary>
+public sealed class LogViewerResponse
 {
-    public string SourcePath { get; set; } = string.Empty;
-    public int TotalLinesRead { get; set; }
-    public List<string> Lines { get; set; } = [];
+    /// <summary>The entries that match, newest first, each the line exactly as <c>last.log</c> holds it.</summary>
+    public List<string> Entries { get; set; } = [];
 
-    /// <summary>
-    /// The time window's start, written as the lines' timestamps are, in the server's local time, so a client can drop
-    /// the lines it already holds from before it; null when no window was asked for.
-    /// </summary>
-    public string? FromTimestamp { get; set; }
+    /// <summary>The cursor for the next, older page, or null when no older entry can match.</summary>
+    public string? Older { get; set; }
+
+    /// <summary>Where <c>last.log</c> ended as it was read, for a live poll to ask for what comes after; null without one.</summary>
+    public string? Newest { get; set; }
 }
 
 public sealed class RefreshStatusSnapshot
