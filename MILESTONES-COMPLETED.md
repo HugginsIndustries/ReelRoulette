@@ -6,6 +6,164 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M13g - WebUI Typed Contract Reads
+
+- **Status**: ✅ Complete
+- **Goal**: The compiler checks every response and event the WebUI reads against the generated contract, so a contract change that drops or renames a field fails the typecheck where the WebUI reads it.
+
+#### Decisions
+
+- The user decided that the contract requires the fields the server always sends: `LibraryProjectionItem`'s always-written fields, `clientId` on the item and rating events, `playbackRecorded`'s every field, and `itemTagsChanged`'s catalog fields, as null when they have no value. A value the server always has, such as a recorded play's count and time, isn't nullable either. The server always sends them, so the WebUI's fallbacks for them can't run, and they go.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ✅ Complete | Generated item and filter types with only the fields the contract names. |
+| Typed reads | ✅ Complete | Every response and event the WebUI reads, admin's included, with its generated type. |
+
+#### Contract slice
+
+**Scope**
+
+- `additionalProperties: true` leaves `LibraryProjectionItem` and `FilterState` in OpenAPI and isn't set to `false`, and the WebUI's types are generated again.
+- The contract still allows extra fields, and the server still ignores filter fields it doesn't know. Only the generated types get stricter.
+- The leftover `tagMatchMode` goes: its three cases in `shared/fixtures/preset-filter-equality.json`, and "such as the retired `tagMatchMode` in old presets" in `docs/api.md`. The rest of that sentence stays.
+- `FilterState`'s OpenAPI description no longer mentions the older `favoritesOnly` and `excludeBlacklisted`, and `docs/api.md` and `CONTEXT.md` no longer say they're ignored. What both say about the catalog's upgrade stays.
+- The catalog's own upgrade, its tests, and the separate `TagMatchMode` type, which category match modes use, stay.
+- As Decisions says, `LibraryProjectionItem` gets a `required` list of the fields the server always writes, and the events' always-sent fields become required, with `itemTagsChanged`'s catalog fields described as null in place of absent. A field the server can leave out stays optional.
+
+**Traps**
+
+- Without those two lines, the only change in the generated types is that both lose their index signature, and both typecheck projects pass with 0 errors (measured).
+- Renaming `favoritesMode` in the generated types then fails the typecheck in `filterStateModel.ts` and in tests (measured).
+- Renaming the item's `isFavorite` there still gives 0 errors, since the WebUI doesn't yet read items through the generated type (measured).
+- Core and the WebUI both read `preset-filter-equality.json`.
+
+**Acceptance**
+
+- The generated `LibraryProjectionItem` and `FilterState` types have no index signature, checked by reading them.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+**Evidence**
+
+- Both schemas lost `additionalProperties: true`, and the regenerated `openapi.generated.ts` has no index signature on either, checked by reading it and its diff.
+- `FilterState`'s description now ends at "Fields not listed here are allowed and ignored."
+- With the advisor's approval, `PresetResponse.filterState`'s description also no longer mentions the older `favoritesOnly` and `excludeBlacklisted`.
+- The three `tagMatchMode` cases left `preset-filter-equality.json`, which Core's and the WebUI's equality tests still read.
+- `docs/api.md`:
+  - No longer names `tagMatchMode`, and no longer says the server ignores the older fields.
+  - Its upgrade rule now names the catalog's upgrade to schema version 5 itself, since the line it pointed back to is gone.
+  - Its line saying the WebUI never writes the older booleans is gone too.
+- `CONTEXT.md` no longer says the older fields are ignored. Its upgrade bullet stays, as do `FlagFilterModes`, `filter-mode-resolution.json`, the migration tests, and the `TagMatchMode` type.
+- Both typecheck projects had 0 errors after the types were generated again.
+- `dotnet test ReelRoulette.sln` passed: 1,139 core and 63 server app tests.
+- `npm run verify` was run on the branch with both slices, after the user's decision on required fields, and passed: 3,278 tests in 122 files, both typecheck projects, and the build. So did `dotnet test ReelRoulette.sln`.
+- After the user's decision on required fields:
+  - `ToItem` in `LibraryCatalogSession.cs` always writes 12 of `LibraryProjectionItem`'s fields: `id`, `sourceId`, `fullPath`, `relativePath`, `fileName`, `mediaType`, `isFavorite`, `isBlacklisted`, `playCount`, `fingerprintAlgorithm`, `fingerprintVersion`, and `tags`, none nullable, and the schema now requires them.
+  - The list query's thumbnail fields stay optional, since the single-item read leaves them out.
+  - `clientId` on the four item and rating events, `playbackRecorded`'s five other fields, and `itemTagsChanged`'s `catalogReplacedTag` and `catalogReplacementTag` are required. Every `*Payload` schema now requires each field it names.
+  - `playbackRecorded` is published only for a play the catalog found and recorded, whose count and time it always sets, so its `playCount` and `lastPlayedUtc` are no longer nullable, in the contract or in `PlaybackRecordedPayload` and `RecordPlaybackResult`. Its `clientId`, `sessionId`, and `previousLastPlayedUtc`, and the other fields above, stay nullable.
+  - `LibraryProjectionItem_NamesEveryFieldTheServerSends` reads an item with no optional values too, and checks its single read sends exactly the required fields, and the page every one of them for each item. With `tags` left out of the list, or `hasThumbnail` added, it failed.
+  - The event tests' `AssertMatchesSchema` already checks each payload's JSON has exactly its schema's fields, so each required one.
+
+#### Typed reads slice
+
+**Scope**
+
+- `getJson` and `postJson` (`src/state/appApi.ts`) are generic over the generated `paths` type, by route and method, and return the route's response type.
+- Admin's reads through `controlRequest`, and the reads outside admin that don't use `getJson` or `postJson`, take their route's response type too.
+- One map from each event to its payload, typed from the generated schemas, types `ServerConnectionEvents` (`src/state/serverConnection.ts`), `sseClient.ts`, and the listeners.
+- The hand-written `PlaybackRecordedPayload` (`src/library/libraryProjectionSync.ts`) and `FilterSource` and `FilterTagModel` (`src/filter/filterDialogModel.ts`) become aliases of the generated `PlaybackRecordedPayload`, `SourceResponse`, and `TagEditorModelResponse`.
+- Code that handles both single and bulk events can use a `Partial` or a `Pick` of a generated type.
+- The casts and hand-written parsers that read response bodies give way to the typed reads. A parser that also converts values, such as dates, stays and takes its route's generated type.
+
+**Traps**
+
+- Outside admin, 26 places read a response body, and none is tied to its route: 14 name a generated schema that nothing checks (12 casts and 2 `readJson` type arguments), 8 go through hand-written parsers, and 4 stay `any` (measured).
+- 21 of those 26 use `getJson` or `postJson` (measured).
+- Admin has 28 more through `controlRequest`: 24 name a schema, and 4 ignore the answer (measured).
+- 7 of the 17 handlers with a payload are typed `any` in `ServerConnectionEvents`, although generated payload types exist (measured).
+- `sseClient.ts` and some listeners also use `any` or looser types, so typing `ServerConnectionEvents` alone isn't enough.
+- `ItemStateChangedPayload` is already a `Partial` of the generated type.
+- Library Refresh Progress and Summary already typed its reads of the refresh status with the generated types.
+- Every `/api` and `/control` route the WebUI calls is in OpenAPI (measured).
+- Some callers put ids or a query into the path, or pass it in a variable, so the typed helpers need the route apart from the path they request.
+- `verify:contracts` only checks that the generated file is fresh.
+- The server writes camelCase everywhere, and the WebUI has PascalCase fallback reads of 12 fields, in `tagEditor.ts`, `tagCatalog.ts`, and `tagEditorModel.ts`, that typed reads won't allow (measured).
+- The Log Viewer's `JSON.parse(line) as LogEntry` (`src/admin/logViewer.ts`) stays a cast on purpose: the log route's `entries` are the lines exactly as `last.log` holds them, so Copy and Copy line copy them exactly, and each is parsed once on arrival.
+
+**Acceptance**
+
+- Every response read, admin's included, and every event handler takes its route's or event's generated type, checked by the typecheck `npm run verify` runs.
+- Renaming an item field in the generated types fails the typecheck where the WebUI reads it, checked by trying it on a copy.
+- `npm run verify` passes.
+
+**Evidence**
+
+- Each count in Traps still held when measured again:
+  - 26 reads outside admin: 21 through `getJson` or `postJson`, and 5 others.
+  - 28 admin reads, plus the export's `file` request, which isn't JSON.
+  - 7 of the 17 handlers with a payload typed `any`.
+  - 12 PascalCase fallback reads. A fourth file, `autoTag.ts`, held 2 of them.
+- `src/api/routes.ts` derives each route's methods, path and query values, and answer type from the generated `paths`, and `routePath` builds the path a request asks for from its route and values.
+- `getJson`, `postJson`, and admin's `get`, `post`, and `upload` take the route's literal, such as `/api/profiles/{profileId}/state`, with `params` and `query`, and answer with the route's generated type.
+  - `params` is required for a route with `{name}` parts, and for a union with any such route, so the Tags tab's save request names only its steps' routes.
+  - The one cast to the route's type is where the parsed JSON leaves `appApi.ts` and `controlRequest.ts`.
+  - `readJson` answers `unknown`.
+- At the advisor's request, `api.post` takes its route the same way, and so does `requestAroundPairing`, for pairing and the control token, so every request path the WebUI's helpers send is built from its route.
+  - Show in File Manager moved from `api.request` onto `api.post`.
+  - `jsonPost` builds every JSON POST's options, the log sender's included.
+- Reads that skipped the helpers:
+  - The play request, the random pick, and the Tags tab's Tag apply and Auto-tag apply read through `postJson`, which refuses as they did, with the server's reason, and a 401 as `UnauthorizedError`.
+  - Preset create's read is the one deliberate exception: Apply's write queue decides on each write's response, so the create's answer is read with `readJson`, typed by the same route constant it is posted to.
+- `ServerEventPayloads` maps the 18 events the server sends to their payload schemas' names, and through them to the generated types, and types `sseClient.ts`'s handlers, `ServerConnectionEvents`, and every listener.
+  - A typecheck fails, naming the schema, while the contract has a `*Payload` schema the map doesn't name. All 18 such schemas are event payloads.
+  - Removing `itemStateChanged`, `itemRatingChanged`, `sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `resyncRequired`, or `streamOpened` from the map failed it, each naming its schema.
+  - One cast stays where a parsed envelope's payload reaches its event's handler.
+- Removed, with the typed reads in their place:
+  - The parsers `parseLibraryIds`, `parseItemSummary`, tagCatalog's `parseCatalog`, `autoTagAppliedFromResponse`, and `serverVersion.ts`'s two readers, with its tests.
+  - The 12 PascalCase fallbacks.
+  - The null, array, and type guards on the source list, presets, version, profile list, tag model, library stats, and the events' payloads.
+- Kept because they convert values, now taking the generated item:
+  - The item conversion, which reads times into milliseconds and a media type by name.
+  - `autoTagRowsFromScan`.
+- The hand-written types became generated ones:
+  - `PlaybackRecordedPayload` and `FilterSource` are aliases of the generated types, and the Filter tab's `FilterTagModel` gave way to the Tags tab's `TagEditorModel`, which aliases the same one.
+  - The query session's `ItemTagsChange` and tag saves' `IncomingItemTags` are `Pick`s of the tag event, in place of two hand-written copies.
+  - `ItemStateChange` and `ItemRatingChange` are `Pick`s of the fields one change and a batch share, in place of `Partial`s.
+  - The two copies of `LibraryQueryPage` are one.
+- Renaming a field in a copy of the generated types failed the typecheck where the WebUI reads it, and the file was restored from a scratch copy:
+  - The item's `isFavorite` and `fileName`, in `libraryProjectionModel.ts`.
+  - The query-ids answer's `ids`, in `library.ts`.
+  - The version's `libraryState`, in `serverConnection.ts`.
+  - Admin's status `startedUtc`, the Log Viewer's `entries`, and an update action's `accepted`.
+  - `itemStateChanged`'s `isFavorite` and `tagCatalogChanged`'s `tags`, in their listeners.
+- Before this slice, renaming the item's `isFavorite` gave 0 errors.
+- Tests:
+  - `routes.test.ts` checks the filled path, its encoding, the query, and `jsonPost`, and fails with either the encoding or the skipping of a missing value removed.
+  - Its `@ts-expect-error` lines show `api.post`, `api.getJson`, and admin's `post` refusing a union route without `params`. With `PathValues` taking the union whole, as it first did, all three went unused and failed the typecheck.
+  - `controlRequest.test.ts` checks the path a route's values fill.
+  - Fixtures that broke the contract now hold its required fields, such as a source's `mediaTypes` and an item event's earlier flags.
+  - Checks that fed bodies the contract rules out were dropped: an item event without an item id or its earlier flags, a catalog event without tags, a rating out of range, stats without a baseline, ids that aren't text, and the PascalCase and version readers' cases.
+- Differences from the plan:
+  - Admin's settings save takes a function that saves and takes the answer, in place of a map from route to key, so each card's route and key sit in one call that the typecheck checks.
+  - `api.post` sends no body without a payload, so Show in File Manager still sends none, as before.
+  - A random pick's cycle is no longer optional, since the contract always sends it.
+- After the user's decision on required fields:
+  - The item conversion reads the 12 required fields directly, without its `?? ""`, `?? 0`, `?? false`, and `?? []` fallbacks, and `parseMediaType` takes no missing value.
+  - Last played's "the event left it out" branch went, with its test.
+  - The tag event's catalog fields are read without `String(...)`.
+  - A tile takes a recorded play's count and time without null checks, and Only never played reads a play's count without taking a missing one for a first play. A tile that already has the event's count and time reports no change, which a new test checks and which failed with that check removed.
+  - Test fixtures now hold the required fields, through `testItemResponse` and `testSource` in `contractFixtures.ts`. A fake tile with its path shows Copy path in its menu, as every real tile does.
+  - With the types generated from the contract before the decision, the typecheck failed at each of those reads.
+- After the user's decision on required fields, `dotnet test ReelRoulette.sln` passed (1,139 core and 63 server app tests), as did `npm run verify` (3,278 tests in 122 files, both typecheck projects, and the build) and `check-milestones.ps1`.
+- No look or behavior changes for any answer or event the server sends, so the user has nothing to spot-check.
+
+#### Not included
+
+- Checking the fields of `ProfileValues`. Only the WebUI knows its names, limits, and defaults, checks each value as it reads it, and uses the default for an invalid one. The server only stores them, so the type stays open on purpose.
+
 ### M13f - Structured Log API and Privacy Rules
 
 - **Status**: ✅ Complete
