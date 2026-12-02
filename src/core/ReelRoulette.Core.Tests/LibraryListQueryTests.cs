@@ -816,7 +816,7 @@ public sealed class LibraryListQueryTests
             Directory.CreateDirectory(thumbs);
             File.WriteAllBytes(Path.Combine(thumbs, "a.jpg"), [0xFF, 0xD8, 0xFF]);
 
-            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), NullLogger<LibraryOperationsService>.Instance, appData);
+            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), new ServerLogService(appData));
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest { Offset = -1 }).Accepted);
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest { Limit = 0 }).Accepted);
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest { Limit = 10_001 }).Accepted);
@@ -873,7 +873,7 @@ public sealed class LibraryListQueryTests
         session.InsertSource("on", "/media", "On", true);
         Add(session, "a", "on", "a.mp4", "a.mp4");
         Add(session, "b", "on", "b.mp4", "b.mp4");
-        var operations = new LibraryOperationsService(CatalogOpen.Host(dir.Path), NullLogger<LibraryOperationsService>.Instance, dir.Path);
+        var operations = new LibraryOperationsService(CatalogOpen.Host(dir.Path), new ServerLogService(dir.Path));
         var enrichedBeforeLog = false;
 
         var outcome = operations.QueryLibrary(
@@ -888,7 +888,7 @@ public sealed class LibraryListQueryTests
 
         Assert.True(outcome.Accepted);
         Assert.True(enrichedBeforeLog);
-        var line = Assert.Single(File.ReadAllLines(Path.Combine(dir.Path, "last.log")), line => line.Contains("Library query", StringComparison.Ordinal));
+        var line = Assert.Single(TestLog.Lines(dir.Path), line => line.Contains("Library query", StringComparison.Ordinal));
         Assert.Matches(@"Library query offset=0 limit=10 sort=Name descending=False total=2 baseline=2 returned=2 elapsedMs=\d+\.$", line);
     }
 
@@ -904,7 +904,7 @@ public sealed class LibraryListQueryTests
         Assert.True(session.SetThumbnail("plain", "r2", 180, 320));
 
         var host = LibraryCatalogHost.Open(dir.Path);
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, dir.Path);
+        var operations = new LibraryOperationsService(host, new ServerLogService(dir.Path));
         var outcome = operations.QueryLibrary(new LibraryQueryRequest { Limit = 10 });
         Assert.True(outcome.Accepted);
         var items = outcome.Body!["items"]!.AsArray();
@@ -942,7 +942,7 @@ public sealed class LibraryListQueryTests
                         Duration = TimeSpan.FromSeconds(120)
                     }
                 ]);
-            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), NullLogger<LibraryOperationsService>.Instance, appData);
+            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), new ServerLogService(appData));
             var outcome = operations.QueryLibrary(new LibraryQueryRequest
             {
                 FilterState = JsonSerializer.SerializeToElement(new
@@ -1014,7 +1014,7 @@ public sealed class LibraryListQueryTests
         Assert.Null(session.ReadListedItem("missing"));
 
         var host = LibraryCatalogHost.Open(dir.Path);
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, dir.Path);
+        var operations = new LibraryOperationsService(host, new ServerLogService(dir.Path));
         var item = operations.ReadLibraryItem("keep");
         Assert.NotNull(item);
         Assert.Equal("keep", item!["id"]!.GetValue<string>());
@@ -1302,7 +1302,7 @@ public sealed class LibraryListQueryTests
     /// </summary>
     internal static List<string> DescribeAudioReads(string directory, params string[] itemIds)
     {
-        var operations = new LibraryOperationsService(LibraryCatalogHost.Open(directory), NullLogger<LibraryOperationsService>.Instance, directory);
+        var operations = new LibraryOperationsService(LibraryCatalogHost.Open(directory), new ServerLogService(directory));
 
         string Listed(AudioFilterModeValue mode)
         {
@@ -1336,12 +1336,14 @@ public sealed class LibraryListQueryTests
     {
         var settings = new CoreSettingsService(
             new ServerRuntimeOptions(),
+            new ServerLogService(appData),
             appData);
         return new RefreshPipelineService(
             new ServerStateService(),
             NullLogger<RefreshPipelineService>.Instance,
             settings,
             CatalogOpen.Host(appData),
+            new ServerLogService(appData),
             appData);
     }
 

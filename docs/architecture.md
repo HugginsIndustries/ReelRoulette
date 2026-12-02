@@ -182,8 +182,23 @@ Control-plane endpoints under `/control/*` provide:
 
 ## Logging and Diagnostics
 
-- Server runtime logging is centralized for operational diagnostics.
-- Clients can relay structured logs to server ingestion endpoints.
+- `last.log` in the data folder holds structured entries, one JSON object per line. `docs/api.md` describes their fields, and what `POST /api/logs/client` takes.
+- One writer, `ServerLogService`, writes them all, and every service shares it:
+  - the server's `ILogger` output, through `ServerLogProvider`;
+  - clients' entries, which `POST /api/logs/client` checks first;
+  - the server's hand-written entries and Avalonia's warnings and errors.
+- The writer sets each entry's time and id, and drops one below the minimum level, `logging.minimumLevel` in `core-settings.json`.
+  - From loggers outside the app, such as ASP.NET Core's, `ServerLogProvider` takes only warnings and errors. Its filter rules are its own, so the console's levels don't change what it takes, and it doesn't change what the console shows.
+  - An exception logged through `ILogger` is written only as its root cause's type, its code, and where in the app's own code it happened, never its message or stack trace.
+- A restart keeps the log, and rotation limits its size:
+  - An entry that would take `last.log` past 25 MB (26,214,400 bytes) makes it `last.log.1` and starts a new `last.log`. The ten newest of those are kept, `last.log.1` the newest, so the log takes up to 275 MB.
+  - The older ones move up one number only as far as the first unused one, or over `last.log.10` when there is none. So a rotation that fails part way, as while something reads `last.log` on Windows, loses no more of them when the next entry tries again.
+  - Startup deletes any past `last.log.10`, before the first entry.
+- One process-wide lock covers an entry's time, the size check, the rotation, and the append, so the file's order is the order of its times, and no append meets a rotation part way. Each append opens and closes the file.
+- A line is up to 16 KB. A server entry that would be longer has its message cut, ending in `…`, and a client's is refused.
+- The writer reports its own failures on standard error, never through `ILogger`, whose entries come back to it, and drops the entry.
+- Each run starts with a `lifecycle` entry giving its version, process id, and listen URL, before the library opens. A failure to start is logged as an error, by `ServerAppHost` before the .NET host runs and by the host after that, such as for a listen port already in use.
+- The console has its own provider and levels, so of what's logged through `ILogger` it shows only `Microsoft.Hosting.Lifetime`, the server's lifecycle entries (`ServerLifecycleLog`), warnings, and errors. Hand-written, Avalonia, and client entries go only to `last.log`. A restart's replacement server has no console.
 - Connected-client/session diagnostics are exposed through control-plane APIs.
 
 ## Packaging and Delivery

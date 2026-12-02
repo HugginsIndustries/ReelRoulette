@@ -44,12 +44,14 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         var catalog = LibraryCatalogHost.Open(dataDirectory);
         var settings = new CoreSettingsService(
             new ServerRuntimeOptions { AutoRefreshEnabled = true, AutoRefreshIntervalMinutes = 15 },
+            new ServerLogService(dataDirectory),
             dataDirectory);
         var refresh = new RefreshPipelineService(
             new ServerStateService(),
             NullLogger<RefreshPipelineService>.Instance,
             settings,
             catalog,
+            new ServerLogService(dataDirectory),
             dataDirectory);
         var nextAutoRun = typeof(RefreshPipelineService).GetField("_nextAutoRunUtc", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(nextAutoRun);
@@ -189,7 +191,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         var dataDirectory = Path.Combine(_root, "unreadable-settings");
         CatalogSeed.Write(dataDirectory);
         File.WriteAllText(Path.Combine(dataDirectory, "core-settings.json"), "{ \"refresh\": ");
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), dataDirectory);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dataDirectory), dataDirectory);
 
         var version = ReadVersion(LibraryCatalogHost.Open(dataDirectory), settings);
 
@@ -216,7 +218,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
 
     private VersionResponse ReadVersion(LibraryCatalogHost catalog, CoreSettingsService? settings = null)
     {
-        settings ??= new CoreSettingsService(new ServerRuntimeOptions(), Path.Combine(_root, "settings"));
+        settings ??= new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(Path.Combine(_root, "settings")), Path.Combine(_root, "settings"));
         var result = ServerHostComposition.GetVersion(new DefaultHttpContext(), new ServerStateService(), catalog, settings);
         return Assert.IsType<Ok<VersionResponse>>(result).Value!;
     }
@@ -324,14 +326,14 @@ public sealed class LibraryUnavailableCompositionTests : IDisposable
         }
 
         Assert.Equal(afterFirst, CatalogFiles());
-        var log = File.ReadAllText(Path.Combine(_dataDirectory, "last.log"));
-        Assert.Contains("[warn] " + expectedMessage, log, StringComparison.Ordinal);
+        var log = string.Join('\n', TestLog.Lines(_dataDirectory));
+        Assert.Contains("[warn] Running without a library: " + expectedMessage, log, StringComparison.Ordinal);
     }
 
     private async Task StartAndStopAsync(LibraryCatalogOpenStatus expectedStatus, string expectedMessage)
     {
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging(logging => logging.AddServerLog(new ServerLogService(_dataDirectory)));
         services.AddSingleton(new ServerRuntimeOptions());
         services.AddReelRouletteServer();
 

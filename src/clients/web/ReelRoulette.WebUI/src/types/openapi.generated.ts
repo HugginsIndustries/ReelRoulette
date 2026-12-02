@@ -224,7 +224,7 @@ export interface paths {
         };
         /**
          * Read server last.log lines
-         * @description Returns the newest lines that match every filter given, the filters applied before the trailing lines are taken. Lines are in today's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time. A line not in that format matches only when no level, source, or time filter is given.
+         * @description Returns the newest lines that match every filter given, the filters applied before the trailing lines are taken. It reads the parts of lines in v0.15.0's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time. A line not in that format, which every entry written now is, matches only when no level, source, or time filter is given.
          */
         get: operations["getControlServerLogs"];
         put?: never;
@@ -1593,7 +1593,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ingest client-originated log events to centralized server log */
+        /**
+         * Write a client's entry to last.log
+         * @description Keeps the entry's fields as sent, moves `ex` to `data.error`, and adds `ts`, `ingestReqId`, `srcIp`, and
+         *     `userAgent`. An entry below the server's minimum log level is accepted and not written. An entry can take up to
+         *     16 KB as a `last.log` line, which is checked once its fields are valid.
+         */
         post: operations["postClientLog"];
         delete?: never;
         options?: never;
@@ -3149,9 +3154,63 @@ export interface components {
             applied: components["schemas"]["AutoTagAppliedAssignment"][];
         };
         ClientLogRequest: {
-            source: string;
-            level: string;
-            message: string;
+            /** @enum {string} */
+            lvl: "trace" | "debug" | "info" | "warn" | "error" | "fatal";
+            /**
+             * @description What the entry is about, `general` when left out.
+             * @enum {string}
+             */
+            cat?: "general" | "action" | "access" | "job" | "lifecycle" | "connection";
+            /**
+             * @description The part of ReelRoulette the entry comes from. Only the server writes `server` entries.
+             * @enum {string}
+             */
+            svc: "webui";
+            /** @description The component that logged it. Can't be blank. */
+            comp: string;
+            /** @description The operation it's about. Can't be blank. */
+            op: string;
+            /** @description A stable event name, dot-delimited and lowercase, when it adds something `op` doesn't. */
+            evt?: string;
+            /** @description The text. Can't be blank. */
+            msg: string;
+            /**
+             * @description Values that describe the event: text up to 256 characters, numbers, true, false, null, or objects that hold
+             *     only those. `error` is the one `ex` becomes, with its fields, and can't be sent with `ex`. `data` and `ex`
+             *     can take up to 4 KB of JSON together.
+             */
+            data?: {
+                [key: string]: unknown;
+            };
+            ex?: components["schemas"]["ClientLogException"];
+            clientOpId?: string;
+            traceId?: string;
+            spanId?: string;
+            clientId?: string;
+            sessionId?: string;
+            ver?: string;
+            build?: string;
+            /** @description When the event happened on the client. */
+            clientTs?: string;
+        };
+        /** @description An error, without its message or stack trace. Each text has up to 256 characters. */
+        ClientLogException: {
+            type: string;
+            code?: string;
+            /** @description A message that names no path, file, or other private text. */
+            messageSafe?: string;
+            /** @description Where it was thrown, without paths. */
+            fingerprint?: string;
+        };
+        ClientLogRejection: {
+            errors: components["schemas"]["ClientLogError"][];
+        };
+        ClientLogError: {
+            /** @enum {string} */
+            code: "required" | "invalid_type" | "invalid_value" | "unknown_field" | "too_large" | "conflict";
+            /** @description The field as a dotted path, such as `data.error.code`, or blank for the whole entry. */
+            field: string;
+            reason: string;
         };
         RefreshStatusSnapshot: {
             isRunning: boolean;
@@ -3166,7 +3225,7 @@ export interface components {
              * @enum {string|null}
              */
             currentStage: "sourceRefresh" | "nameSortKeys" | "fingerprintScan" | "durationScan" | "loudnessScan" | "thumbnailGeneration" | null;
-            /** @description True for a run that failed, which also sets `completedUtc`. Its error goes only to `last.log`, since it can name a file. */
+            /** @description True for a run that failed, which also sets `completedUtc`. The status leaves its error out, since it can name a file, and the server logs it instead. */
             failed: boolean;
             /** @description True when the run had videos to scan for loudness or to make thumbnails of, and ffmpeg wasn't found. */
             ffmpegNotFound: boolean;
@@ -3990,7 +4049,7 @@ export interface operations {
             query?: {
                 /** @description Number of trailing matching lines to return; 200 when not given. */
                 tail?: number;
-                /** @description Case-insensitive text the line's message contains; for a line not in today's format, its whole text. */
+                /** @description Case-insensitive text the line's message contains; for a line not in v0.15.0's format, its whole text. */
                 contains?: string | null;
                 /** @description Levels to keep, ignoring case, as repeated keys (for example `level=warn&level=error`); every level when not given. */
                 level?: string[];
@@ -6926,6 +6985,15 @@ export interface operations {
                     "application/json": {
                         accepted: boolean;
                     };
+                };
+            };
+            /** @description The entry was refused and not written, with every error found. A body that isn't JSON gets no body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientLogRejection"];
                 };
             };
         };

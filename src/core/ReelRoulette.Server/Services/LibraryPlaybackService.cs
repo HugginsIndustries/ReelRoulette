@@ -135,11 +135,11 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _serverLog?.Append("warn", $"Random picks were not reset: {ex.Message}");
+            _serverLog?.Append(ServerLogLevel.Warn, $"Random picks were not reset: {ex.Message}");
             return false;
         }
 
-        _serverLog?.Append("info", "Random picks reset.");
+        _serverLog?.Append(ServerLogLevel.Info, "Random picks reset.");
         return true;
     }
 
@@ -155,7 +155,7 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _serverLog?.Append("warn", $"Random pick was not saved: {ex.Message}");
+            _serverLog?.Append(ServerLogLevel.Warn, $"Random pick was not saved: {ex.Message}");
         }
     }
 
@@ -230,7 +230,7 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not count library items in '{DatabasePath}'.", _catalog.Session.DatabasePath);
+            _logger.LogWarning(ex, "Could not count the library's items.");
             error = "The server couldn't read the library.";
             statusCode = StatusCodes.Status503ServiceUnavailable;
             return false;
@@ -274,7 +274,7 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not query eligible library items in '{DatabasePath}'.", _catalog.Session.DatabasePath);
+            _logger.LogWarning(ex, "Could not query the library's eligible items.");
             error = "The server couldn't read the library.";
             statusCode = StatusCodes.Status503ServiceUnavailable;
             return false;
@@ -287,7 +287,7 @@ public sealed class LibraryPlaybackService
     {
         var remember = options.RememberPlaysForDays is int days ? $"{days}d" : "all";
         _serverLog?.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Random pick options={DescribeOptions(options)} remember={remember} eligible={eligibleCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
     }
 
@@ -393,7 +393,7 @@ public sealed class LibraryPlaybackService
 
         if (fileState == MediaFileState.Unreadable)
         {
-            _serverLog?.Append("warn", $"Play media read failed item={match.Id} error={readError?.GetType().Name}.");
+            _serverLog?.Append(ServerLogLevel.Warn, $"Play media read failed item={match.Id} error={readError?.GetType().Name}.");
             statusCode = StatusCodes.Status503ServiceUnavailable;
             error = "Media file can't be read";
             errorCode = PlayItemErrorMediaUnreadable;

@@ -89,11 +89,12 @@ public sealed class RefreshPipelineService : BackgroundService
         ILogger<RefreshPipelineService> logger,
         CoreSettingsService coreSettings,
         LibraryCatalogHost catalog,
+        ServerLogService serverLog,
         string? appDataPathOverride = null)
     {
         _state = state;
         _logger = logger;
-        _serverLog = new ServerLogService(appDataPathOverride ?? ServerDataPaths.DataDirectory(), logger);
+        _serverLog = serverLog;
         _coreSettings = coreSettings;
         _catalog = catalog;
         _readCandidate = _fingerprintService.ComputeFingerprint;
@@ -243,7 +244,7 @@ public sealed class RefreshPipelineService : BackgroundService
                 // Cancel would continue the run's canceled awaits on this caller, inside the lock, so they go to the
                 // thread pool. The run sees the cancel at once either way.
                 _ = _runCancel!.CancelAsync();
-                _serverLog.Append("info", $"Library refresh run={_status.RunId} canceled: {change}. A new run starts once it stops.");
+                _serverLog.Append(ServerLogLevel.Info, $"Library refresh run={_status.RunId} canceled: {change}. A new run starts once it stops.");
                 return;
             }
         }
@@ -577,16 +578,15 @@ public sealed class RefreshPipelineService : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Refresh pipeline failed");
             string? stage;
             lock (_runLock)
             {
                 stage = _status.CurrentStage;
             }
 
-            // The exception's message can name a file, and the status goes to every client, so it goes only here,
-            // before the failed status, so last.log has it before any client relays the failure.
-            _serverLog.Append("error", $"Library refresh failed stage={stage}: {ex}");
+            // The status goes to every client, and the error can name a file, so the error is only logged, before the
+            // failed status, so last.log has it before any client relays the failure.
+            _logger.LogError(ex, "Library refresh failed stage={Stage}.", stage);
             lock (_runLock)
             {
                 // CurrentStage stays the stage the run stopped in, which clients name in their failed line.
@@ -655,7 +655,7 @@ public sealed class RefreshPipelineService : BackgroundService
             if (paths.Count == 0 && sourceItems.Count > 0)
             {
                 _serverLog.Append(
-                    "warn",
+                    ServerLogLevel.Warn,
                     $"Source refresh root={source.RootPath} lists no media files but the library has {sourceItems.Count} items from it; none were removed. Check that its drive or share is mounted.");
                 RecordKeptSource(source.Id, sourceItems.Count);
                 continue;

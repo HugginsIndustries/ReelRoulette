@@ -303,13 +303,10 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Equal("durationScan", published.CurrentStage);
         Assert.DoesNotContain("/media/private", JsonSerializer.Serialize(published));
 
-        var errorLine = Assert.Single(
-            File.ReadAllLines(Path.Combine(scope.RootPath, "last.log")),
-            line => line.Contains("[error]", StringComparison.Ordinal));
-        Assert.Contains(
-            "Library refresh failed stage=durationScan: System.IO.IOException: Cannot read /media/private/clip.mp4",
-            errorLine,
-            StringComparison.Ordinal);
+        var entry = Assert.Single(TestLog.Entries(scope.RootPath), entry => entry.Lvl == ServerLogLevel.Error);
+        Assert.Equal("Library refresh failed stage=durationScan.", entry.Msg);
+        Assert.Equal("IOException", (string?)entry.Data!["error"]!["type"]);
+        Assert.DoesNotContain("/media/private", File.ReadAllText(Path.Combine(scope.RootPath, "last.log")));
     }
 
     [Fact]
@@ -982,12 +979,13 @@ public sealed partial class RefreshPipelineServiceTests
     {
         using var scope = new DataFolderScope();
         var options = new ServerRuntimeOptions { AutoRefreshEnabled = false, AutoRefreshIntervalMinutes = 15 };
-        var coreSettings = new CoreSettingsService(options, scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
         var service = new RefreshPipelineService(
             new ServerStateService(),
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>(),
             coreSettings,
             CatalogOpen.Host(scope.RootPath),
+            new ServerLogService(scope.RootPath),
             scope.RootPath);
 
         var before = DateTimeOffset.UtcNow;
@@ -1022,8 +1020,8 @@ public sealed partial class RefreshPipelineServiceTests
             ForceRescanDuration = true,
             ForceRescanLoudness = false
         };
-        var coreSettings = new CoreSettingsService(options, scope.RootPath);
-        var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
+        var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), new ServerLogService(scope.RootPath), scope.RootPath);
         service.SetMediaToolsAvailable();
 
         Assert.True(service.TryStartManual().Accepted);
@@ -1535,12 +1533,13 @@ public sealed partial class RefreshPipelineServiceTests
             ForceRescanLoudness = forceLoudness,
             FingerprintScanMaxDegreeOfParallelism = 8
         };
-        var coreSettings = new CoreSettingsService(options, scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
         var service = new RefreshPipelineService(
             new ServerStateService(),
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>(),
             coreSettings,
             CatalogOpen.Host(scope.RootPath),
+            new ServerLogService(scope.RootPath),
             scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
@@ -1596,8 +1595,8 @@ public sealed partial class RefreshPipelineServiceTests
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 5
         };
-        var coreSettings = new CoreSettingsService(options, scope.RootPath);
-        var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
+        var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), new ServerLogService(scope.RootPath), scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
         var final = await TestWait.ForRefreshToCompleteAsync(service);
@@ -2290,14 +2289,14 @@ public sealed partial class RefreshPipelineServiceTests
 
     private static RefreshPipelineService CreateService(ServerStateService state, string appDataPathOverride, LibraryCatalogHost? catalog = null)
     {
-        var logger = new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>();
+        var logger = TestLog.Logger<RefreshPipelineService>(appDataPathOverride);
         var options = new ServerRuntimeOptions
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15
         };
-        var coreSettings = new CoreSettingsService(options, appDataPathOverride);
-        return new RefreshPipelineService(state, logger, coreSettings, catalog ?? CatalogOpen.Host(appDataPathOverride), appDataPathOverride);
+        var coreSettings = new CoreSettingsService(options, new ServerLogService(appDataPathOverride), appDataPathOverride);
+        return new RefreshPipelineService(state, logger, coreSettings, catalog ?? CatalogOpen.Host(appDataPathOverride), new ServerLogService(appDataPathOverride), appDataPathOverride);
     }
 
     /// <summary>
@@ -2380,18 +2379,12 @@ public sealed partial class RefreshPipelineServiceTests
 
     private static string[] ReadRefreshRunLogLines(string appDataDirectory)
     {
-        var logPath = Path.Combine(appDataDirectory, "last.log");
-        return File.Exists(logPath)
-            ? File.ReadAllLines(logPath).Where(line => line.Contains("Library refresh run=", StringComparison.Ordinal)).ToArray()
-            : [];
+        return TestLog.Lines(appDataDirectory).Where(line => line.Contains("Library refresh run=", StringComparison.Ordinal)).ToArray();
     }
 
     private static string[] ReadSourceRefreshLogLines(string appDataDirectory)
     {
-        var logPath = Path.Combine(appDataDirectory, "last.log");
-        return File.Exists(logPath)
-            ? File.ReadAllLines(logPath).Where(line => line.Contains("Source refresh", StringComparison.Ordinal)).ToArray()
-            : [];
+        return TestLog.Lines(appDataDirectory).Where(line => line.Contains("Source refresh", StringComparison.Ordinal)).ToArray();
     }
 
     private static void InterlockedMax(ref int target, int value)

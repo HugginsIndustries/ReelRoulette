@@ -24,11 +24,11 @@ internal static class WebUiStaticServing
     {
         if (!Directory.Exists(expectedRoot))
         {
-            logs.Append("warn", $"The WebUI's files are missing: there is no folder at {expectedRoot}.");
+            logs.Append(ServerLogLevel.Warn, $"The WebUI's files are missing: there is no folder at {expectedRoot}.");
         }
         else if (!File.Exists(Path.Combine(expectedRoot, "index.html")))
         {
-            logs.Append("warn", $"The WebUI's files are missing: there is no index.html in {expectedRoot}.");
+            logs.Append(ServerLogLevel.Warn, $"The WebUI's files are missing: there is no index.html in {expectedRoot}.");
         }
     }
 

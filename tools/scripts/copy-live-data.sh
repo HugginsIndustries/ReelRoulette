@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Copies the data folder the server uses into a new artifacts/scratch/live-copy-<timestamp>/ folder in this checkout,
 # so it can be measured or inspected without touching the original, and prints that folder's path.
-# It copies the catalog and the settings files; --thumbnails and --logs add the thumbnails folder and last.log.
+# It copies the catalog and the settings files; --thumbnails adds the thumbnails folder, and --logs adds last.log and
+# the rotated logs, last.log.1 and so on.
 # It never writes to the data folder and takes no destination.
 set -euo pipefail
 
@@ -107,12 +108,14 @@ for settings in "$source_dir"/*.json; do
 done
 
 if [[ "$copy_logs" == 1 ]]; then
-    if [[ -f "$source_dir/last.log" ]]; then
-        cp -p -- "$source_dir/last.log" "$destination/"
-        echo "  last.log" >&2
-    else
-        echo "  No last.log to copy." >&2
-    fi
+    copied_log=0
+    for log in "$source_dir"/last.log "$source_dir"/last.log.[0-9]*; do
+        [[ -f "$log" ]] || continue
+        cp -p -- "$log" "$destination/"
+        echo "  $(basename -- "$log")" >&2
+        copied_log=1
+    done
+    [[ "$copied_log" == 1 ]] || echo "  No last.log to copy." >&2
 fi
 
 if [[ "$copy_thumbnails" == 1 ]]; then

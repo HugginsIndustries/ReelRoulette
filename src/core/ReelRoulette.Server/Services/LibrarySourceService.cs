@@ -88,7 +88,7 @@ public sealed class LibrarySourceService
             };
             _catalog.Session.InsertSource(source.Id, source.RootPath, source.DisplayName, source.IsEnabled, source.MediaTypes);
             added = ApiContractMapper.MapSource(source);
-            _serverLog.Append("info", $"Source added id={source.Id} root={folder} name={added.DisplayName}.");
+            _serverLog.Append(ServerLogLevel.Info, $"Source added id={source.Id} root={folder} name={added.DisplayName}.");
             _state.PublishExternal("sourceAdded", new SourceAddedPayload { Source = added });
         }
 
@@ -129,13 +129,13 @@ public sealed class LibrarySourceService
             _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes);
             if (source.DisplayName != stored.DisplayName)
             {
-                _serverLog.Append("info", $"Source renamed id={source.Id} name={updated.DisplayName}.");
+                _serverLog.Append(ServerLogLevel.Info, $"Source renamed id={source.Id} name={updated.DisplayName}.");
             }
 
             mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
             if (mediaTypesChanged)
             {
-                _serverLog.Append("info", $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
+                _serverLog.Append(ServerLogLevel.Info, $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
             }
 
             _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
@@ -167,7 +167,7 @@ public sealed class LibrarySourceService
             }
 
             _catalog.Session.SetSourceEnabled(stored.Id, isEnabled);
-            _serverLog.Append("info", $"Source {(isEnabled ? "enabled" : "disabled")} id={stored.Id}.");
+            _serverLog.Append(ServerLogLevel.Info, $"Source {(isEnabled ? "enabled" : "disabled")} id={stored.Id}.");
             _state.PublishExternal("sourceStateChanged", new SourceStateChangedPayload { SourceId = stored.Id, IsEnabled = isEnabled });
             return SourceWriteResult.Done(updated);
         }
@@ -206,7 +206,7 @@ public sealed class LibrarySourceService
             }
 
             _serverLog.Append(
-                "info",
+                ServerLogLevel.Info,
                 $"Source removed id={stored.Id} root={stored.RootPath} items={removal.RemovedItemIds.Count} profiles={removal.ProfilesChanged}.");
         }
 

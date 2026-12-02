@@ -46,7 +46,7 @@ public sealed class LibraryProfileSourcesTests : IDisposable
             ]);
         var host = CatalogOpen.Host(_tempDir);
         _profiles = new LibraryProfileService(host, new ServerStateService());
-        _operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        _operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
         _onlyA = _profiles.CreateProfile("Only A", "#3e7bfa", followsAllSources: false, ["src-a"], null).Profile!.Id;
         _aAndOff = _profiles.CreateProfile("A and Off", "#30a46c", followsAllSources: false, ["SRC-A", "src-off"], null).Profile!.Id;

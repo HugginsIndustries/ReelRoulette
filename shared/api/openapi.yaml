@@ -378,8 +378,9 @@ paths:
       summary: Read server last.log lines
       description: >-
         Returns the newest lines that match every filter given, the filters applied before the trailing lines are
-        taken. Lines are in today's format, `[timestamp] [source] [level] message`, with the timestamp in the server's
-        local time. A line not in that format matches only when no level, source, or time filter is given.
+        taken. It reads the parts of lines in v0.15.0's format, `[timestamp] [source] [level] message`, with the
+        timestamp in the server's local time. A line not in that format, which every entry written now is, matches only
+        when no level, source, or time filter is given.
       operationId: getControlServerLogs
       parameters:
         - name: tail
@@ -397,7 +398,7 @@ paths:
           schema:
             type: string
             nullable: true
-          description: Case-insensitive text the line's message contains; for a line not in today's format, its whole text.
+          description: Case-insensitive text the line's message contains; for a line not in v0.15.0's format, its whole text.
         - name: level
           in: query
           required: false
@@ -2924,7 +2925,11 @@ paths:
 
   /api/logs/client:
     post:
-      summary: Ingest client-originated log events to centralized server log
+      summary: Write a client's entry to last.log
+      description: |
+        Keeps the entry's fields as sent, moves `ex` to `data.error`, and adds `ts`, `ingestReqId`, `srcIp`, and
+        `userAgent`. An entry below the server's minimum log level is accepted and not written. An entry can take up to
+        16 KB as a `last.log` line, which is checked once its fields are valid.
       operationId: postClientLog
       requestBody:
         required: true
@@ -2943,6 +2948,12 @@ paths:
                 properties:
                   accepted:
                     type: boolean
+        "400":
+          description: The entry was refused and not written, with every error found. A body that isn't JSON gets no body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientLogRejection"
   /api/web-runtime/settings:
     get:
       summary: Get web runtime settings
@@ -5959,13 +5970,115 @@ components:
 
     ClientLogRequest:
       type: object
-      required: [source, level, message]
+      additionalProperties: false
+      required: [lvl, svc, comp, op, msg]
       properties:
-        source:
+        lvl:
           type: string
-        level:
+          enum:
+            - trace
+            - debug
+            - info
+            - warn
+            - error
+            - fatal
+        cat:
           type: string
-        message:
+          enum:
+            - general
+            - action
+            - access
+            - job
+            - lifecycle
+            - connection
+          description: What the entry is about, `general` when left out.
+        svc:
+          type: string
+          enum:
+            - webui
+          description: The part of ReelRoulette the entry comes from. Only the server writes `server` entries.
+        comp:
+          type: string
+          description: The component that logged it. Can't be blank.
+        op:
+          type: string
+          description: The operation it's about. Can't be blank.
+        evt:
+          type: string
+          description: A stable event name, dot-delimited and lowercase, when it adds something `op` doesn't.
+        msg:
+          type: string
+          description: The text. Can't be blank.
+        data:
+          type: object
+          additionalProperties: true
+          description: |
+            Values that describe the event: text up to 256 characters, numbers, true, false, null, or objects that hold
+            only those. `error` is the one `ex` becomes, with its fields, and can't be sent with `ex`. `data` and `ex`
+            can take up to 4 KB of JSON together.
+        ex:
+          $ref: "#/components/schemas/ClientLogException"
+        clientOpId:
+          type: string
+        traceId:
+          type: string
+        spanId:
+          type: string
+        clientId:
+          type: string
+        sessionId:
+          type: string
+        ver:
+          type: string
+        build:
+          type: string
+        clientTs:
+          type: string
+          description: When the event happened on the client.
+
+    ClientLogException:
+      type: object
+      additionalProperties: false
+      description: An error, without its message or stack trace. Each text has up to 256 characters.
+      required: [type]
+      properties:
+        type:
+          type: string
+        code:
+          type: string
+        messageSafe:
+          type: string
+          description: A message that names no path, file, or other private text.
+        fingerprint:
+          type: string
+          description: Where it was thrown, without paths.
+
+    ClientLogRejection:
+      type: object
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClientLogError"
+
+    ClientLogError:
+      type: object
+      required: [code, field, reason]
+      properties:
+        code:
+          type: string
+          enum:
+            - required
+            - invalid_type
+            - invalid_value
+            - unknown_field
+            - too_large
+            - conflict
+        field:
+          type: string
+          description: The field as a dotted path, such as `data.error.code`, or blank for the whole entry.
+        reason:
           type: string
 
     RefreshStatusSnapshot:
@@ -5997,8 +6110,8 @@ components:
         failed:
           type: boolean
           description: >
-            True for a run that failed, which also sets `completedUtc`. Its error goes only to `last.log`, since
-            it can name a file.
+            True for a run that failed, which also sets `completedUtc`. The status leaves its error out, since it
+            can name a file, and the server logs it instead.
         ffmpegNotFound:
           type: boolean
           description: True when the run had videos to scan for loudness or to make thumbnails of, and ffmpeg wasn't found.

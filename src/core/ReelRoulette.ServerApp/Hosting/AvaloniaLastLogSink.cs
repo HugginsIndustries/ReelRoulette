@@ -37,8 +37,9 @@ internal sealed class AvaloniaLastLogSink(ServerLogService serverLog) : ILogSink
 
         var sourceName = source is null ? "" : $" ({source.GetType().Name})";
         serverLog.Append(
-            level >= LogEventLevel.Error ? "error" : "warn",
-            $"Tray UI (Avalonia) [{area}]: {FillTemplate(messageTemplate, propertyValues)}{sourceName}.");
+            level >= LogEventLevel.Error ? ServerLogLevel.Error : ServerLogLevel.Warn,
+            $"Tray UI (Avalonia) [{area}]: {FillTemplate(messageTemplate, propertyValues)}{sourceName}.",
+            comp: ServerLogService.FrameworkComp);
     }
 
     // Replaces each {Placeholder} with the next value, quoted, the way Avalonia's own text log sinks do.

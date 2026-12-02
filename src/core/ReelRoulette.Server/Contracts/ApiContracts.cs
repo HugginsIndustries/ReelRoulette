@@ -903,7 +903,7 @@ public sealed class RefreshStatusSnapshot
     public DateTimeOffset? CompletedUtc { get; set; }
     /// <summary>The stage the run is in, by its id, such as <c>sourceRefresh</c>. A failed run keeps the stage it stopped in.</summary>
     public string? CurrentStage { get; set; }
-    /// <summary>Whether the run failed. Its error goes only to <c>last.log</c>, since it can name a file.</summary>
+    /// <summary>Whether the run failed. The status leaves its error out, since it can name a file, and the server logs it instead.</summary>
     public bool Failed { get; set; }
     /// <summary>Whether the run had videos to scan for loudness or to make thumbnails of while ffmpeg wasn't found.</summary>
     public bool FfmpegNotFound { get; set; }
@@ -1341,12 +1341,17 @@ public sealed class AutoTagApplyResponse
     public List<AutoTagAppliedAssignment> Applied { get; set; } = [];
 }
 
-public sealed class ClientLogRequest
+/// <summary>Why a client's log entry was refused, with every error found.</summary>
+public sealed class ClientLogRejection
 {
-    public string Source { get; set; } = string.Empty;
-    public string Level { get; set; } = "info";
-    public string Message { get; set; } = string.Empty;
+    public List<ClientLogError> Errors { get; set; } = [];
 }
+
+/// <summary>
+/// One thing wrong with a client's log entry: the kind of error, the field as a dotted path, such as
+/// <c>data.error.code</c>, or blank for the whole entry, and what's wrong with it.
+/// </summary>
+public sealed record ClientLogError(string Code, string Field, string Reason);
 
 public sealed class LibraryQueryRequest
 {

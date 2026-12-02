@@ -40,13 +40,14 @@ public sealed class ProfileRouteTests : IDisposable
         var host = CatalogOpen.Host(_dataDir);
         _host = host;
         _profiles = new LibraryProfileService(host, _state);
-        _operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir);
+        _operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
         _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
         _refresh = new RefreshPipelineService(
             new ServerStateService(),
             NullLogger<RefreshPipelineService>.Instance,
-            new CoreSettingsService(new ServerRuntimeOptions(), _dataDir),
+            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir),
             host,
+            new ServerLogService(_dataDir),
             _dataDir);
     }
 

@@ -127,6 +127,6 @@ public sealed class ServerAuthRegressionTests
     {
         var tempDir = Path.Combine(TestIsolation.RootDirectory, "server-auth-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        return new CoreSettingsService(options, tempDir);
+        return new CoreSettingsService(options, new ServerLogService(tempDir), tempDir);
     }
 }

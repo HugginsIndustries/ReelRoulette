@@ -89,7 +89,7 @@ public sealed class LibraryProfileService
 
             if (first)
             {
-                _serverLog?.Append("info", $"Profile id={profileId} is not in the library; using the default profile.");
+                _serverLog?.Append(ServerLogLevel.Info, $"Profile id={profileId} is not in the library; using the default profile.");
             }
 
             return LibraryProfileView.Everything;
@@ -247,7 +247,7 @@ public sealed class LibraryProfileService
             catch (Exception ex)
             {
                 var described = string.Join(", ", changes.Select(change => $"{change.Kind.ToString().ToLowerInvariant()} {change.Id}"));
-                _serverLog?.Append("warn", $"Visibility of {described} was not saved: {ex.Message}");
+                _serverLog?.Append(ServerLogLevel.Warn, $"Visibility of {described} was not saved: {ex.Message}");
                 return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
             }
 
@@ -508,7 +508,7 @@ public sealed class LibraryProfileService
             reason = ex.Message;
         }
 
-        _serverLog?.Append("warn", $"Profile {change} was not saved: {reason}");
+        _serverLog?.Append(ServerLogLevel.Warn, $"Profile {change} was not saved: {reason}");
         return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
     }
 

@@ -14,5 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ReelRoulette.Core.Tests\TestIsolation.cs" Link="TestIsolation.cs" />
+    <Compile Include="..\ReelRoulette.Core.Tests\TestLog.cs" Link="TestLog.cs" />
+    <Compile Include="..\ReelRoulette.Core.Tests\ProcessEnvironmentCollection.cs" Link="ProcessEnvironmentCollection.cs" />
   </ItemGroup>
 </Project>

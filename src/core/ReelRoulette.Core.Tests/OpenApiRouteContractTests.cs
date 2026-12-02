@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
@@ -75,6 +76,39 @@ public sealed class OpenApiRouteContractTests : IDisposable
         Assert.Equal(
             Enum.GetValues<FilterDateRangePreset>().Select(FilterDateRange.PresetName),
             OpenApiSpec.ReadSchemaEnum("FilterDateRangePreset"));
+    }
+
+    // The client log entry in the spec is the one the server takes, so the generated WebUI types allow no other.
+    [Fact]
+    public void ClientLogRequest_MatchesWhatTheServerTakes()
+    {
+        Assert.Equal(
+            new SortedSet<string>([.. ClientLogEntryReader.RequiredFields, .. ClientLogEntryReader.OptionalTextFields, "data", "ex"], StringComparer.Ordinal),
+            OpenApiSpec.ReadSchemaProperties("ClientLogRequest"));
+        Assert.Equal(
+            new SortedSet<string>(ClientLogEntryReader.RequiredFields, StringComparer.Ordinal),
+            OpenApiSpec.ReadSchemaRequired("ClientLogRequest"));
+        Assert.Equal(ServerLogEntry.ValuesOf<ServerLogLevel>(), OpenApiSpec.ReadSchemaPropertyEnum("ClientLogRequest", "lvl"));
+        Assert.Equal(ServerLogEntry.ValuesOf<ServerLogCategory>(), OpenApiSpec.ReadSchemaPropertyEnum("ClientLogRequest", "cat"));
+        Assert.Equal(ClientLogEntryReader.ClientOrigins, OpenApiSpec.ReadSchemaPropertyEnum("ClientLogRequest", "svc"));
+        Assert.Equal(ClientLogEntryReader.ErrorFields.Order(StringComparer.Ordinal), OpenApiSpec.ReadSchemaProperties("ClientLogException"));
+        Assert.Equal(ClientLogEntryReader.RequiredErrorFields, OpenApiSpec.ReadSchemaRequired("ClientLogException"));
+
+        Directory.CreateDirectory(_tempDir);
+        var refused = ServerHostComposition.WriteClientLog(
+            new DefaultHttpContext(),
+            JsonDocument.Parse("""{"lvl":"loud"}""").RootElement,
+            new ServerLogService(_tempDir));
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(refused).StatusCode);
+        var rejection = OpenApiSpec.SerializeAsServer(Assert.IsAssignableFrom<IValueHttpResult>(refused).Value);
+        OpenApiSpec.AssertMatchesSchema(rejection, "ClientLogRejection");
+        OpenApiSpec.AssertMatchesSchema(rejection.GetProperty("errors")[0], "ClientLogError");
+        Assert.Equal(
+            [
+                ClientLogEntryReader.Required, ClientLogEntryReader.InvalidType, ClientLogEntryReader.InvalidValue,
+                ClientLogEntryReader.UnknownField, ClientLogEntryReader.TooLarge, ClientLogEntryReader.Conflict
+            ],
+            OpenApiSpec.ReadSchemaPropertyEnum("ClientLogError", "code"));
     }
 
     // Every error code the play route answers is documented on it, so a new code can't go undocumented.
@@ -161,8 +195,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
             ]);
         var operations = new LibraryOperationsService(
             LibraryCatalogHost.Open(_tempDir),
-            NullLogger<LibraryOperationsService>.Instance,
-            _tempDir);
+            new ServerLogService(_tempDir));
 
         var response = operations.ScanDuplicates(new DuplicateScanRequest());
 
@@ -207,17 +240,17 @@ public sealed class OpenApiRouteContractTests : IDisposable
     private CoreSettingsService CreateSettingsService()
     {
         Directory.CreateDirectory(_tempDir);
-        return new CoreSettingsService(new ServerRuntimeOptions(), _tempDir);
+        return new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
     }
 
-    // Scans only literal MapGet/MapPost-style calls in ServerHostComposition.cs and ServerApp/Program.cs.
+    // Scans only literal MapGet/MapPost-style calls in ServerHostComposition.cs and ServerAppHost.cs.
     // Routes mapped in other files, from constants, or through route groups are not checked.
     private static SortedSet<string> ReadMappedRoutes()
     {
         var sources = new[]
         {
             OpenApiSpec.RepoPath("src", "core", "ReelRoulette.Server", "Hosting", "ServerHostComposition.cs"),
-            OpenApiSpec.RepoPath("src", "core", "ReelRoulette.ServerApp", "Program.cs")
+            OpenApiSpec.RepoPath("src", "core", "ReelRoulette.ServerApp", "Hosting", "ServerAppHost.cs")
         };
 
         var routes = new SortedSet<string>(StringComparer.Ordinal);

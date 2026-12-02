@@ -176,7 +176,7 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
     public async Task Capability_IsListedOnlyForACallerTheRouteWouldAccept(string caller, string launcherState, bool expected)
     {
         var launcher = launcherState == "none" ? null : new FakeLauncher { IsAvailable = launcherState == "available" };
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), Path.Combine(_tempDir, "settings"));
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(Path.Combine(_tempDir, "settings")), Path.Combine(_tempDir, "settings"));
 
         var result = ServerHostComposition.GetVersion(await RequestFromAsync(caller, launcher), new ServerStateService(), _catalog, settings);
 
@@ -206,11 +206,7 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
         return context;
     }
 
-    private string[] LogLines()
-    {
-        var logPath = Path.Combine(_dataDir, "last.log");
-        return File.Exists(logPath) ? File.ReadAllLines(logPath) : [];
-    }
+    private string[] LogLines() => TestLog.Lines(_dataDir);
 
     private static int? Status(IResult result)
     {

@@ -99,10 +99,7 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
             if (enabled)
             {
                 File.WriteAllText(desktopEntryPath, BuildDesktopEntryContent(executablePath));
-                _logger.LogInformation(
-                    "Launch Server on Startup enabled via XDG autostart ({Reason}); Exec={ExecutablePath}.",
-                    reason,
-                    executablePath);
+                _logger.LogInformation("Launch Server on Startup enabled via XDG autostart ({Reason}).", reason);
                 return Task.FromResult(new StartupLaunchResult(
                     Accepted: true,
                     Supported: true,

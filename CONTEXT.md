@@ -42,7 +42,7 @@ ReelRoulette is a thin-client, API-first system:
 - The server always serves the WebUI, since the admin section lives there; an `enabled` stored in `core-settings.json`'s web runtime settings by an earlier version is ignored.
 - mDNS LAN hostname advertisement for the WebUI while Allow remote connections and mDNS are on.
 - `REELROULETTE_DATA_DIR` moves the server's settings, catalog, backups, `last.log`, and thumbnails (`<folder>/thumbnails`) to one folder on every OS; unset, the server uses `ApplicationData/ReelRoulette` and `LocalApplicationData/ReelRoulette/thumbnails`. Server-starting verification scripts and the core test run set it to a temporary folder.
-- The server keeps its refresh, backup, web runtime, and control settings in `core-settings.json`.
+- The server keeps its refresh, backup, web runtime, and control settings, and the minimum log level, in `core-settings.json`.
   - The server app loads it once, before its host, to choose the listen URL, and the host serves that instance.
   - Catalog backups ask that instance for their settings at each check, so a change saved in admin applies at once, while a hand edit to the file needs a restart.
   - Each save writes a temporary file in the same folder and renames it over `core-settings.json`, so a crash during a save leaves the previous file or the new one.
@@ -50,7 +50,14 @@ ReelRoulette is a thin-client, API-first system:
   - For the rest of that run it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
   - `/api/version` then reports `settingsMessage`, which says so and how to get the saved settings back, for that server run, and is null otherwise.
   - The refresh, backup, and web runtime settings posts save only the fields their body sends, and each field left out or null keeps its stored value; a blank `sharedToken` clears the web runtime's token.
-- `last.log` lines from the server and from `POST /api/logs/client` go through one writer under a process-wide lock, one line per entry. Relayed WebUI lines carry no file paths or file names; the server's own source and backup lines still show paths, and a failed refresh's and a failed library upgrade's error lines their exception, whose message can name a file.
+- `last.log` holds structured entries, one JSON object per line, from the server and from `POST /api/logs/client` alike, all through one writer (`ServerLogService`). `docs/api.md` describes them.
+  - Entries below `logging.minimumLevel`, `info` by default, aren't written. From loggers outside the app, such as ASP.NET Core's, only warnings and errors are.
+  - A restart keeps the log. At 25 MB, `last.log` becomes `last.log.1`, and the ten newest of those are kept.
+  - Each run starts with an entry giving its version, process id, and listen URL, and a failure to start is logged.
+  - An exception logged through the server's loggers (`ILogger`) is written only as its type, its code, and the class and method of the app's own code it happened in, never its message.
+  - Relayed WebUI lines carry no file paths or file names. The server's hand-written entries can still hold a path or an error's message, such as its source and backup lines and a failed import upload's, until each moves to its loggers.
+- `POST /api/logs/client` takes only valid structured entries, and answers 400 with every error for any other.
+- The server console shows only what the server logs through its loggers: its starting, shutting down, restarting, and applying an update, `Microsoft.Hosting.Lifetime`'s entries, and warnings and errors. Everything else goes only to `last.log`, hand-written, Avalonia, and client entries included. A restart's replacement server has no console.
 - When the server starts stopping, it ends open event streams and cuts media responses still being sent, so stop, restart, and update apply do not wait for connected clients.
 - Host-UI abstraction keeps server runtime tray-agnostic:
   - Uses a cross-platform Avalonia tray host when available (Open ReelRoulette, which opens ReelRoulette's main page, and lifecycle, refresh, and startup shortcuts). The tray runs until the server shuts it down, always on the tray's UI thread. If the tray ends without that, `last.log` records it and the server keeps running.
@@ -85,7 +92,7 @@ ReelRoulette is a thin-client, API-first system:
   - A database at a schema version before 2, or one whose schema or revision row shows it is not a database or is corrupt, is moved aside to `library.db.refused`.
   - An empty database is created only when there is no `library.db`, no `library.db.refused*` file, and no `library.db.backup.*` file.
   - Otherwise the server runs without a library:
-    - `last.log` gets a warning with the reason, and a second one with the error when an upgrade or the read of the schema version failed.
+    - `last.log` gets a warning with the reason, and a second one with the error's type, its code, and where it happened when an upgrade or the read of the schema version failed.
     - `/control/status` and `/api/version` report it in `libraryState` and `libraryMessage`.
     - The WebUI's admin section shows it.
     - Every `/api` route except version, pairing, web runtime, backup and refresh settings, client log relay, the library import, the backup list, and the source path check answers 503 with it.
@@ -891,7 +898,8 @@ ReelRoulette is a thin-client, API-first system:
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day, each with seconds while Show seconds is on), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
   - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event, each box with a menu whose Copy copies all of it.
-- The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads `last.log` lines in today's format, `[timestamp] [source] [level] message`, through `GET /control/logs/server`, the server filtering them before it takes the newest.
+- The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads `last.log` lines in v0.15.0's format, `[timestamp] [source] [level] message`, through `GET /control/logs/server`, the server filtering them before it takes the newest.
+  - It can't split or filter structured entries, so its default view leaves them out. With Time set to All and every level and source checked, they show as raw lines.
   - It reads the newest 5000 matching lines once each time Activity shows and each time a filter changes, typing in Message waiting 300 ms first, and lists them newest first.
   - It renders 100 rows, and 100 more from the lines already read each time the list nears its end, which then says "Loading older lines…", or "No older lines. The server returns up to the newest 5000." once every line read shows.
   - Filters (`tune`) opens its filters over the Log Viewer, under its toolbar, so it keeps its size: Level, a checkbox per level; Source, a dropdown of checkboxes; Message, text the message contains; and Time, Last hour, Last 24 hours (the default), Last 7 days, or All.
@@ -899,10 +907,10 @@ ReelRoulette is a thin-client, API-first system:
   - With every level or every source checked, the request leaves that filter out, so a value not offered yet still comes and is offered; with none checked, it shows no lines and asks nothing.
   - The filters close on Filters, a press outside them, or Escape, which comes to them before admin.
   - The toolbar always shows the same four chips: Levels and Source, each "All", "None", or the values checked, Message, "Message: any" while no text is entered, and the time window's name.
-  - It is Live, with a green dot, while the list shows its newest lines: every 3 seconds it asks for the newest 200 matching lines and adds those after the newest line it holds, or reads all 5000 again when that line isn't among them, as after a restart.
+  - It is Live, with a green dot, while the list shows its newest lines: every 3 seconds it asks for the newest 200 matching lines and adds those after the newest line it holds, or reads all 5000 again when that line isn't among them, as after a rotation.
   - Each of those polls drops the lines held from before the time window's start, which the server gives as the lines write their time, so a long watch shows none older than the window.
   - Scrolled away from the newest lines, it shows Paused, with a grey dot, and asks nothing; Resume, always shown and disabled with "Already showing the newest lines." while live, scrolls back and asks at once.
-  - A row shows its line's time of day with milliseconds, with MM-DD before it for a line from another day, its level, red for error and orange for warn, its source, and its message, and a press expands it to the whole line; a line not in today's format shows whole.
+  - A row shows its line's time of day with milliseconds, with MM-DD before it for a line from another day, its level, red for error and orange for warn, its source, and its message, and a press expands it to the whole line; a line not in v0.15.0's format shows whole.
   - A row's menu and its expanded line's, by right-click or a long press, hold Copy line, as Context menus below describes.
   - Copy copies the lines it holds, whole, oldest first, as `last.log` reads, saying "Logs copied.".
   - A failed read shows "Reading the log failed: {reason}" in the notice, and a failed poll says nothing.

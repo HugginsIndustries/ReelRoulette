@@ -39,7 +39,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
             new ServerMediaTokenStore(),
             NullLogger<LibraryPlaybackService>.Instance,
             catalog);
-        var operations = new LibraryOperationsService(catalog, NullLogger<LibraryOperationsService>.Instance, _appData);
+        var operations = new LibraryOperationsService(catalog, new ServerLogService(_appData));
         var state = new ServerStateService();
 
         Assert.True(playback.TryPlayItem("orch-item", out var playResponse, out _, out _, out _));
@@ -110,7 +110,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         // The play reads the seeded catalog, and the count a catalog without the item, as after that refresh.
         var afterRefresh = Path.Combine(_appData, "after-refresh");
         CatalogSeed.Write(afterRefresh);
-        var operations = new LibraryOperationsService(CatalogOpen.Host(afterRefresh), NullLogger<LibraryOperationsService>.Instance, afterRefresh);
+        var operations = new LibraryOperationsService(CatalogOpen.Host(afterRefresh), new ServerLogService(afterRefresh));
 
         var result = ServerHostComposition.PlayItem("orch-item", Request("""{"clientId":"client-a"}"""), playback, operations, state);
 
@@ -146,7 +146,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         return (
             host,
             new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host),
-            new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _appData),
+            new LibraryOperationsService(host, new ServerLogService(_appData)),
             new ServerStateService());
     }
 }

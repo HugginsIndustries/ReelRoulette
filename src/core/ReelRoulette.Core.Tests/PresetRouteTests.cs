@@ -307,6 +307,6 @@ public sealed class PresetRouteTests : IDisposable
 
     private List<string> Warnings()
     {
-        return File.ReadLines(Path.Combine(_tempDir, "last.log")).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
+        return TestLog.Lines(_tempDir).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
     }
 }

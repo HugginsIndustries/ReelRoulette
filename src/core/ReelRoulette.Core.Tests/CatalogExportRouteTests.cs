@@ -25,7 +25,7 @@ public sealed class CatalogExportRouteTests : IDisposable
         Directory.CreateDirectory(_dataDir);
         CatalogSeed.Write(_dataDir, items: [new SeedItem("one", Path.Combine(_dataDir, "media", "one.mp4"))]);
         _catalog = CatalogOpen.Host(_dataDir);
-        _operations = new LibraryOperationsService(_catalog, appDataPathOverride: _dataDir);
+        _operations = new LibraryOperationsService(_catalog, new ServerLogService(_dataDir), TestLog.Logger<LibraryOperationsService>(_dataDir));
     }
 
     public void Dispose()
@@ -97,7 +97,9 @@ public sealed class CatalogExportRouteTests : IDisposable
         response.Body.Position = 0;
         using var document = await JsonDocument.ParseAsync(response.Body);
         Assert.Equal("The server couldn't write the library's export.", document.RootElement.GetProperty("error").GetString());
-        Assert.Contains("Catalog checkpoint failed", File.ReadAllText(Path.Combine(_dataDir, "last.log")));
+        var entry = Assert.Single(TestLog.Entries(_dataDir));
+        Assert.Equal((ServerLogLevel.Error, "Catalog checkpoint failed."), (entry.Lvl, entry.Msg));
+        Assert.Equal("SqliteException", (string?)entry.Data!["error"]!["type"]);
     }
 
     private string[] ExportCopies() => Directory.GetFiles(_dataDir, "library.db.export-*");
@@ -125,7 +127,7 @@ public sealed class CatalogExportRouteTests : IDisposable
             context,
             options,
             new ServerSessionStore(),
-            new CoreSettingsService(options, _dataDir),
+            new CoreSettingsService(options, new ServerLogService(_dataDir), _dataDir),
             new ServerLogService(_dataDir),
             _operations,
             _catalog,

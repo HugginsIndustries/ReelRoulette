@@ -35,7 +35,7 @@ public sealed class VisibilityRouteTests : IDisposable
         var host = CatalogOpen.Host(_dataDir);
         _presets = new LibraryPresetService(_state, host);
         _profiles = new LibraryProfileService(host, _state);
-        _operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir);
+        _operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
         _kids = CreatedProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" });
         _travel = CreatedProfile(new AddProfileRequest { Name = "Travel", Color = "#f5c518" });
     }

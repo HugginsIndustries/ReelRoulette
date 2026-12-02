@@ -79,10 +79,9 @@ internal static class LinuxAppImageRegistrationService
         if (!File.Exists(icon256Source) || !File.Exists(iconSvgSource))
         {
             logger?.LogDebug(
-                "Skipping Linux menu registration: missing {Icon256} or {IconSvg} under {BaseDirectory}.",
+                "Skipping Linux menu registration: missing {Icon256} or {IconSvg} beside the server.",
                 Icon256FileName,
-                IconSvgFileName,
-                sourceDirectory);
+                IconSvgFileName);
             return default;
         }
 

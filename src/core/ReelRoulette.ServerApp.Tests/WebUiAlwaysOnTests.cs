@@ -42,7 +42,7 @@ public sealed class WebUiAlwaysOnTests : IDisposable
             }
             """);
 
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), _tempDir);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
         var webRuntime = settings.GetWebRuntimeSettings();
 
         Assert.Null(settings.UnreadableMessage);

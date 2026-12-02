@@ -11,7 +11,7 @@ public sealed class AvaloniaLastLogSinkTests
     [Fact]
     public void WarningRepeatedByNewControlsIsWrittenOnce()
     {
-        var (sink, readLines) = CreateSink();
+        var (sink, readEntries) = CreateSink();
 
         // Each tray menu opening builds new controls, so the same warning arrives from a new source each time.
         // Plain objects stand in for the controls: creating a control here would claim Avalonia's UI thread outside
@@ -21,27 +21,28 @@ public sealed class AvaloniaLastLogSinkTests
             sink.Log(LogEventLevel.Warning, LogArea.Binding, new object(), "Could not bind {Property} on {Target}", "Width", i);
         }
 
-        var line = Assert.Single(readLines());
-        Assert.Contains("[warn] Tray UI (Avalonia) [Binding]: Could not bind 'Width' on '0' (Object).", line);
+        var entry = Assert.Single(readEntries());
+        Assert.Equal(
+            (ServerLogLevel.Warn, "framework", "Tray UI (Avalonia) [Binding]: Could not bind 'Width' on '0' (Object)."),
+            (entry.Lvl, entry.Comp, entry.Msg));
     }
 
     [Fact]
     public void ErrorIsWrittenAsErrorAndInformationIsSkipped()
     {
-        var (sink, readLines) = CreateSink();
+        var (sink, readEntries) = CreateSink();
 
         sink.Log(LogEventLevel.Information, LogArea.Layout, null, "Measured");
         sink.Log(LogEventLevel.Error, LogArea.Layout, null, "Layout failed");
 
-        var line = Assert.Single(readLines());
-        Assert.Contains("[error] Tray UI (Avalonia) [Layout]: Layout failed.", line);
+        var entry = Assert.Single(readEntries());
+        Assert.Equal((ServerLogLevel.Error, "Tray UI (Avalonia) [Layout]: Layout failed."), (entry.Lvl, entry.Msg));
     }
 
-    private static (ILogSink Sink, Func<string[]> ReadLines) CreateSink()
+    private static (ILogSink Sink, Func<List<ServerLogEntry>> ReadEntries) CreateSink()
     {
         var directory = Path.Combine(TestIsolation.RootDirectory, "avalonia-sink-" + Guid.NewGuid().ToString("N"));
         var sink = new AvaloniaLastLogSink(new ServerLogService(directory));
-        var logPath = Path.Combine(directory, "last.log");
-        return (sink, () => File.Exists(logPath) ? File.ReadAllLines(logPath) : []);
+        return (sink, () => TestLog.Entries(directory));
     }
 }

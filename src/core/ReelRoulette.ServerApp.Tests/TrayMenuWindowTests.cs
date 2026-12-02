@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Server.Services;
 using ReelRoulette.ServerApp.Hosting;
@@ -50,9 +51,31 @@ public sealed class TrayMenuWindowTests
             ["Open ReelRoulette", "Launch Server on Startup", "Refresh Library", "Restart Server", "Stop Server / Exit"],
             result.labels);
 
-        var log = File.ReadAllText(Path.Combine(logDirectory, "last.log"));
+        var log = string.Join('\n', TestLog.Lines(logDirectory));
         Assert.Contains($"[info] Tray menu opened ({result.size.Width:0}x{result.size.Height:0}, 5 items).", log);
         Assert.Contains("[info] Tray menu closed after ", log);
+    }
+
+    [Fact]
+    public void ARefusedRefresh_IsOneWarning_WithItsReason()
+    {
+        var logDirectory = Path.Combine(TestIsolation.RootDirectory, "tray-refresh-" + Guid.NewGuid().ToString("N"));
+        var host = CreateHost(
+            new ServerLogService(logDirectory),
+            TestLog.Logger<AvaloniaTrayHostUi>(logDirectory),
+            onRefreshLibrary: _ => Task.FromResult((false, "The library is being replaced.")));
+
+        Run(() =>
+        {
+            var refresh = host.CreateMenu().Items.OfType<NativeMenuItem>().Single(item => item.Header == "Refresh Library");
+            ((INativeMenuItemExporterEventsImplBridge)refresh).RaiseClicked();
+            return true;
+        });
+
+        var entry = Assert.Single(TestLog.Entries(logDirectory));
+        Assert.Equal(
+            (ServerLogLevel.Warn, "Tray menu action was rejected (refresh): The library is being replaced."),
+            (entry.Lvl, entry.Msg));
     }
 
     private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(30);
@@ -94,18 +117,27 @@ public sealed class TrayMenuWindowTests
         return window;
     }
 
-    private static AvaloniaTrayHostUi CreateHost(ServerLogService serverLog)
+    /// <summary>A tray whose menu actions do nothing, and which runs only <paramref name="runTray"/> in place of a real tray.</summary>
+    internal static AvaloniaTrayHostUi CreateHost(
+        ServerLogService serverLog,
+        ILogger? logger = null,
+        string iconPath = "",
+        Action? runTray = null,
+        Func<CancellationToken, Task<(bool Accepted, string Message)>>? onRefreshLibrary = null)
     {
         return new AvaloniaTrayHostUi(
-            NullLogger.Instance,
+            logger ?? NullLogger.Instance,
             serverLog,
             "http://localhost/",
-            iconPath: "",
-            onRefreshLibrary: _ => Task.CompletedTask,
+            iconPath,
+            onRefreshLibrary: onRefreshLibrary ?? (_ => Task.FromResult((true, "started"))),
             onRestart: _ => Task.FromResult((true, "")),
             onStop: _ => Task.FromResult((true, "")),
             getStartupLaunchStatus: _ => Task.FromResult(new StartupLaunchStatus(Supported: false, LaunchServerOnStartup: false, Message: "")),
-            setStartupLaunchEnabled: (_, _) => Task.FromResult(new StartupLaunchResult(Accepted: false, Supported: false, LaunchServerOnStartup: false, Message: "")));
+            setStartupLaunchEnabled: (_, _) => Task.FromResult(new StartupLaunchResult(Accepted: false, Supported: false, LaunchServerOnStartup: false, Message: "")))
+        {
+            RunTray = runTray ?? (() => { })
+        };
     }
 }
 

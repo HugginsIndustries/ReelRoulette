@@ -48,9 +48,6 @@ public sealed class ServerDataPathsTests
     }
 }
 
-[CollectionDefinition(nameof(ProcessEnvironmentCollection), DisableParallelization = true)]
-public sealed class ProcessEnvironmentCollection;
-
 /// <summary>Changes the process environment, so it runs apart from parallel tests.</summary>
 [Collection(nameof(ProcessEnvironmentCollection))]
 public sealed class ServerDataFolderOverrideTests : IDisposable
@@ -99,7 +96,7 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
             provider.GetRequiredService<LibraryPlaybackService>();
             provider.GetRequiredService<LibraryPresetService>();
             provider.GetRequiredService<RefreshPipelineService>();
-            var operations = provider.GetRequiredService<LibraryOperationsService>();
+            provider.GetRequiredService<LibraryOperationsService>();
             var logs = provider.GetRequiredService<ServerLogService>();
 
             settings.UpdateBackupSettings(new BackupSettingsUpdateRequest
@@ -109,7 +106,7 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
                 NumberOfBackups = 2
             });
             settings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest());
-            operations.AppendClientLog(new ClientLogRequest { Message = "data folder override test" });
+            logs.Append(ServerLogLevel.Info, "data folder override test");
 
             var hostedServices = provider.GetServices<IHostedService>().ToList();
             foreach (var hosted in hostedServices)

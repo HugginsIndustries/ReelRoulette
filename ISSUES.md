@@ -106,7 +106,7 @@ Mark a fact that was run or measured "(measured)" and one reasoned but not check
 - **How to make it happen**: Request a restart or stop while something keeps the process from exiting, then request another.
 - **How much it matters**: Low. It's rare, but getting out of it takes stopping the process by hand (inferred).
 - **Since**: v0.9.0.
-- **Where**: `_restartInProgress` in `RestartCoordinator.TryRestartAsync` and `TryStopAsync`, in `src/core/ReelRoulette.ServerApp/Program.cs`.
+- **Where**: `_restartInProgress` in `RestartCoordinator.TryScheduleStop`, which `TryRestartAsync` and `TryStopAsync` share, in `src/core/ReelRoulette.ServerApp/Hosting/RestartCoordinator.cs`.
 
 ### Autostart status misses other ways it is off
 

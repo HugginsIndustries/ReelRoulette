@@ -36,7 +36,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         _host = CatalogOpen.Host(_tempDir);
         _presets = new LibraryPresetService(_state, _host);
         _profiles = new LibraryProfileService(_host, _state);
-        _operations = new LibraryOperationsService(_host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null).Profile!.Id;
         _travel = _profiles.CreateProfile("Travel", "#f5c518", followsAllSources: true, null, null).Profile!.Id;
         _night = PresetId("Night");

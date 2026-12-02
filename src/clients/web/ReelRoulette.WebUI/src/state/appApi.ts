@@ -84,9 +84,11 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            source: "webui",
-            level: level || "info",
-            message: String(message || "")
+            lvl: level || "info",
+            svc: "webui",
+            comp: "legacy",
+            op: "unmigrated",
+            msg: String(message || "")
           })
         });
       } catch {

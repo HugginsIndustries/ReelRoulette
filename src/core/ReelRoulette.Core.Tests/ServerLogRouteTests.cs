@@ -156,18 +156,6 @@ public sealed class ServerLogRouteTests : IDisposable
     }
 
     [Fact]
-    public void Append_WritesALineInTodaysFormat()
-    {
-        _logs.Append("webui", "warn", "playback=failed");
-
-        var parts = ServerLogService.ParseLine(File.ReadAllLines(Path.Combine(_dataDir, "last.log")).Single());
-
-        Assert.NotNull(parts);
-        Assert.Equal(("webui", "warn", "playback=failed"), (parts.Source, parts.Level, parts.Message));
-        Assert.InRange(DateTime.Now - parts.Timestamp, TimeSpan.Zero, TimeSpan.FromMinutes(1));
-    }
-
-    [Fact]
     public async Task TheRoute_BindsRepeatedLevelAndSourceKeys_AndAnInstantWithItsOffset()
     {
         WriteLog(

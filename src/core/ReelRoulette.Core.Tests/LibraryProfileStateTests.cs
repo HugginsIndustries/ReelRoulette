@@ -317,7 +317,7 @@ public sealed class LibraryProfileStateTests : IDisposable
 
         Assert.All(results, result => AssertRefused(ProfileWriteStatus.NotSaved, "The server couldn't write to the library.", result));
         Assert.Equal(Defaults, _profiles.ReadState(_kids));
-        var warnings = File.ReadLines(Path.Combine(_tempDir, "last.log")).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
+        var warnings = TestLog.Lines(_tempDir).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, warnings.Count);
         Assert.Contains($"Profile settings change in {_kids} was not saved:", warnings[0], StringComparison.Ordinal);
         Assert.Contains($"Profile randomization replacement in {_kids} was not saved:", warnings[1], StringComparison.Ordinal);
@@ -328,7 +328,7 @@ public sealed class LibraryProfileStateTests : IDisposable
     [Fact]
     public void TagRenamesAndDeletes_RewriteEachProfilesCurrentFilter_WithoutAProfilesChanged()
     {
-        var operations = new LibraryOperationsService(_host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
         Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Ann" }));
         Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Bob" }));
         AssertDone(_profiles.SaveFilter(_kids, Filter(Json("""{"selectedTags":["ann"],"excludedTags":["Bob"]}"""), "preset-1", unchanged: true)));
@@ -352,7 +352,7 @@ public sealed class LibraryProfileStateTests : IDisposable
     {
         const string both = """{"selectedTags":["Ann","Bob","Robert"],"excludedTags":["robert","bob"]}""";
         const string merged = """{"selectedTags":["Ann","Robert"],"excludedTags":["Robert"]}""";
-        var operations = new LibraryOperationsService(_host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
         Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Bob" }));
         Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Robert" }));
         Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Both", Json(both), null).Status);

@@ -34,7 +34,7 @@ public sealed class SourceRouteTests : IDisposable
         _mediaDir = Path.Combine(_tempDir, "media");
         Directory.CreateDirectory(_dataDir);
         Directory.CreateDirectory(_mediaDir);
-        _settings = new CoreSettingsService(_options, _dataDir);
+        _settings = new CoreSettingsService(_options, new ServerLogService(_dataDir), _dataDir);
     }
 
     public void Dispose()
@@ -90,7 +90,7 @@ public sealed class SourceRouteTests : IDisposable
         var (sources, _, _, host) = Create();
 
         var listed = sources.GetSources();
-        var stats = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir).GetLibraryStats().Sources;
+        var stats = new LibraryOperationsService(host, new ServerLogService(_dataDir)).GetLibraryStats().Sources;
 
         Assert.Equal(["archive", "unnamed", "clips-low", "clips-high", "drive", "media", "zoo"], listed.Select(source => source.Id));
         Assert.Equal(["archive", "Beach", "Clips", "Clips", @"D:\", "media", "Zoo"], listed.Select(source => source.DisplayName));
@@ -286,7 +286,7 @@ public sealed class SourceRouteTests : IDisposable
         Assert.True(File.Exists(poster));
         var listed = Assert.Single(sources.GetSources());
         Assert.Equal(("Films", "videos"), (listed.DisplayName, listed.MediaTypes));
-        var stats = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _dataDir).GetLibraryStats();
+        var stats = new LibraryOperationsService(host, new ServerLogService(_dataDir)).GetLibraryStats();
         Assert.Equal("videos", Assert.Single(stats.Sources).MediaTypes);
         var envelope = Assert.Single(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "sourceUpdated");
         var source = Assert.IsType<SourceUpdatedPayload>(envelope.Payload).Source;
@@ -571,8 +571,9 @@ public sealed class SourceRouteTests : IDisposable
         var refresh = new RefreshPipelineService(
             _state,
             NullLogger<RefreshPipelineService>.Instance,
-            new CoreSettingsService(new ServerRuntimeOptions(), _dataDir),
+            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir),
             host,
+            new ServerLogService(_dataDir),
             _dataDir);
         // The refresh skips the work that needs ffmpeg and ffprobe, whatever the machine has.
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
@@ -632,11 +633,7 @@ public sealed class SourceRouteTests : IDisposable
         return context;
     }
 
-    private string[] LogLines()
-    {
-        var logPath = Path.Combine(_dataDir, "last.log");
-        return File.Exists(logPath) ? File.ReadAllLines(logPath) : [];
-    }
+    private string[] LogLines() => TestLog.Lines(_dataDir);
 
     private static string? Error(IResult result) => OpenApiSpec.SerializeAsServer(Value(result)).GetProperty("error").GetString();
 

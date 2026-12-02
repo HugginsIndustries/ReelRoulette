@@ -86,10 +86,13 @@ public sealed class LibraryCatalogOpenResult
     public string? Message { get; init; }
 
     /// <summary>
-    /// The error behind an unreadable catalog, when the open caught one, for <c>last.log</c>. Users see
-    /// <see cref="Message"/>.
+    /// What failed behind an unreadable catalog, when the open caught <see cref="FailureError"/>, for <c>last.log</c>.
+    /// Users see <see cref="Message"/>.
     /// </summary>
     public string? FailureDetail { get; init; }
+
+    /// <summary>The error behind <see cref="FailureDetail"/>, whose message can name a path.</summary>
+    public Exception? FailureError { get; init; }
 
     public LibraryCatalogSession? Session { get; init; }
 
@@ -563,14 +566,14 @@ public static class LibraryCatalogStore
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
-            var failed = version is int from
-                ? $"Library upgrade from schema version {from} failed."
-                : "Library schema version could not be read.";
             return new LibraryCatalogOpenResult
             {
                 Status = LibraryCatalogOpenStatus.Unreadable,
                 Message = UnreadableMessage,
-                FailureDetail = $"{failed} {ex.GetType().Name}: {ex.Message}"
+                FailureDetail = version is int from
+                    ? $"Library upgrade from schema version {from} failed."
+                    : "Library schema version could not be read.",
+                FailureError = ex
             };
         }
 

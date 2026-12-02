@@ -164,7 +164,7 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
   }
   /** The lines the dialog sent to the log, as level and message. */
   const relayed = () =>
-    server.requests.filter((request) => request.path === "/api/logs/client").map((request) => `${request.body.level} ${request.body.message}`);
+    server.requests.filter((request) => request.path === "/api/logs/client").map((request) => `${request.body.lvl} ${request.body.msg}`);
   /** How many times the dialog loaded each of its sources, tags, and presets. */
   const loads = () => {
     const count = (path: string) => server.requests.filter((request) => request.path === path).length;

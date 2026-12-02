@@ -115,7 +115,7 @@ public sealed class MediaResponseTests : IDisposable
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, unreadable.Status);
         Assert.Contains("Media can't be read", System.Text.Encoding.UTF8.GetString(unreadable.Body), StringComparison.Ordinal);
-        var line = Assert.Single(File.ReadAllLines(Path.Combine(logDirectory, "last.log")));
+        var line = Assert.Single(TestLog.Lines(logDirectory));
         Assert.Matches(@"\[server\] \[warn\] Media read failed error=\w+\.$", line);
         Assert.DoesNotContain("secret", line, StringComparison.Ordinal);
         Assert.DoesNotContain(token, line, StringComparison.Ordinal);

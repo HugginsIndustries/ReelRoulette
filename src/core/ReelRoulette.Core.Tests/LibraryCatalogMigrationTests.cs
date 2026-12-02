@@ -121,8 +121,8 @@ public sealed class LibraryCatalogMigrationTests
         var host = CatalogOpen.Host(dir.Path);
         var log = new ServerLogService(dir.Path);
         var state = new ServerStateService(log);
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), dir.Path);
-        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, dir.Path);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dir.Path), dir.Path);
+        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, new ServerLogService(dir.Path), dir.Path);
         var transfer = new LibraryCatalogTransferService(
             host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), coreSettings, log, TimeProvider.System);
 
@@ -363,7 +363,7 @@ public sealed class LibraryCatalogMigrationTests
     }
 
     [Fact]
-    public void ServerStart_FailedMigration_WritesTheReasonAndItsErrorToLastLog()
+    public void ServerStart_FailedMigration_WritesTheReason_AndItsErrorWithoutItsMessage_ToLastLog()
     {
         using var dir = new TempDirectory();
         SeedSchema2(dir.Path);
@@ -372,7 +372,7 @@ public sealed class LibraryCatalogMigrationTests
         {
             if (path == databasePath)
             {
-                throw new IOException("Interrupted before commit.");
+                throw new IOException($"Could not write {path}");
             }
         };
         LibraryCatalogHost host;
@@ -387,13 +387,17 @@ public sealed class LibraryCatalogMigrationTests
 
         Assert.False(host.HasLibrary);
         Assert.Equal(LibraryCatalogStore.UnreadableMessage, host.UnavailableMessage);
-        var lines = File.ReadAllLines(Path.Combine(dir.Path, "last.log"));
-        Assert.Collection(
-            lines,
-            line => Assert.EndsWith($"[warn] {LibraryCatalogStore.UnreadableMessage}", line),
-            line => Assert.EndsWith(
-                $"[warn] Library upgrade from schema version {LibraryCatalogStore.OldestUpgradableSchemaVersion} failed. IOException: Interrupted before commit.",
-                line));
+        Assert.Equal(
+            [
+                $"[server] [warn] Running without a library: {LibraryCatalogStore.UnreadableMessage}",
+                $"[server] [warn] Library upgrade from schema version {LibraryCatalogStore.OldestUpgradableSchemaVersion} failed."
+            ],
+            TestLog.Lines(dir.Path));
+        // The error itself is only its type, its code, and where it was thrown, since its message can name a path.
+        var error = TestLog.Entries(dir.Path)[1].Data!["error"]!;
+        Assert.Equal("IOException", (string?)error["type"]);
+        Assert.StartsWith("LibraryCatalogMigrationTests.", (string?)error["fingerprint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("Could not write", File.ReadAllText(Path.Combine(dir.Path, "last.log")), StringComparison.Ordinal);
     }
 
     [Fact]

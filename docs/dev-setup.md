@@ -147,13 +147,27 @@ server {
 ## Logging and Diagnostics
 
 - Server diagnostics are available through `last.log`, admin's Log Viewer, and `/control/logs/server`.
-- The server console shows the listen URL, start and stop, the server's own messages, and warnings and errors. ASP.NET Core's per-request lines are off (`Logging:LogLevel` in ServerApp's `appsettings.json`). To turn them on for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:
+- The server console shows what the server logs through its loggers (`ILogger`) as warnings and errors, with each error's full exception, and only these `info` entries:
+  - `Microsoft.Hosting.Lifetime`'s, such as the address it listens on.
+  - The server starting, with the listen URL, shutting down, restarting, and applying an update.
+- Everything else goes only to `last.log`: other `info` entries, such as update checks, tray actions, and each request's own, and the server's hand-written, Avalonia's, and the WebUI's entries at any level.
+- `last.log` doesn't have the messages or stack traces of exceptions logged through `ILogger`, so the console is the only place for those. After a restart from admin or the tray, the new server has no console.
+- The console's levels are `Logging:LogLevel` in ServerApp's `appsettings.json`, and they don't change what `last.log` takes. To see ASP.NET Core's per-request lines on the console for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:
   - Linux/macOS: `env Logging__LogLevel__Microsoft.AspNetCore=Information pwsh ./tools/scripts/run-server.ps1`
   - Any OS: `pwsh -c '${env:Logging__LogLevel__Microsoft.AspNetCore} = "Information"; ./tools/scripts/run-server.ps1'`, which drops the variable when that shell exits.
   - The dot in the name rules out the `NAME=value command` form in bash, zsh, and fish.
 - Clients can relay logs to server ingestion endpoint:
   - `POST /api/logs/client`
-- Every `last.log` line, from the server or relayed by a client, is written by one writer under a process-wide lock, and line breaks in it become a literal `\n`, so each entry stays one line.
+- `last.log` holds one JSON object per line, from the server and its clients alike, written by one writer. `docs/api.md` describes the entries.
+  - It's kept across restarts. At 25 MB it becomes `last.log.1`, and the ten newest of those are kept, as `docs/architecture.md` describes.
+  - Each run starts with a `lifecycle` entry whose `op` is `Start`. Only warnings about `core-settings.json`, which it loads first, can come before it.
+  - The Log Viewer can't split or filter these entries, so its default view leaves them out. With Time set to All and every level and source checked, they show as raw lines.
+- To change the lowest level `last.log` keeps, stop the server, set `logging.minimumLevel` in `core-settings.json`, and start it again:
+  - It's `trace`, `debug`, `info`, `warn`, `error`, or `fatal`, ignoring case, and applies to server and client entries alike. With `debug`, the log also gets the app's own debug entries, from the server and the WebUI.
+  - Loggers outside the app, such as ASP.NET Core's, still write only `warn` and above.
+  - At `warn` or above, the log also leaves out each run's `lifecycle` entry, which is `info`.
+  - Without one, it's `info`, which startup adds to the file. Any other text also counts as `info`, with a warning in `last.log` at each start, until the next save in admin replaces it.
+  - Anything that isn't text makes the whole settings file unreadable, as the Server settings section below describes.
 - Relayed client lines leave out file paths and names: the WebUI sends no item ids, file or preset names, or media URLs.
 - Connected client/session diagnostics are available in the WebUI's admin section, on its Activity tab, and `/control/status`.
 
@@ -176,7 +190,7 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 
 - `./tools/scripts/copy-live-data.sh` copies the data folder the server uses into a new `artifacts/scratch/live-copy-<timestamp>/` folder in the checkout it runs from, and prints that folder's path. It runs on Linux and needs `sqlite3`.
 - It finds the folder as the server does: `REELROULETTE_DATA_DIR` when set, otherwise `~/.config/ReelRoulette/` (under `XDG_CONFIG_HOME` when that is set), with thumbnails in `~/.local/share/ReelRoulette/thumbnails/` (under `XDG_DATA_HOME` when that is set).
-- It copies `library.db` and the settings file, `core-settings.json`, which holds the server's tokens. `--thumbnails` adds the thumbnails folder and `--logs` adds `last.log`. It never copies `backups/`.
+- It copies `library.db` and the settings file, `core-settings.json`, which holds the server's tokens. `--thumbnails` adds the thumbnails folder, and `--logs` adds `last.log` and the rotated logs, `last.log.1` and so on. It never copies `backups/`.
 - It never writes to the data folder:
   - A read-only SQLite open would leave `-wal` and `-shm` files beside the catalog, so it copies the catalog with SQLite's backup from an immutable open, which writes nothing.
   - An immutable open takes no locks, so it copies only while no server connection holds the catalog open, and keeps the copy only if the catalog didn't change meanwhile. It waits up to 30 seconds for such a moment, so a copy taken while the server runs is consistent.

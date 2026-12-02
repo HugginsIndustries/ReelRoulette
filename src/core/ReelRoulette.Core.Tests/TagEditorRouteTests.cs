@@ -27,7 +27,7 @@ public sealed class TagEditorRouteTests : IDisposable
             categories: [new SeedCategory("people", "People", 0)],
             tags: [new SeedTag("Bob", "people")],
             items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4")) { Tags = ["Bob"] }]);
-        _operations = new LibraryOperationsService(CatalogOpen.Host(_tempDir), NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        _operations = new LibraryOperationsService(CatalogOpen.Host(_tempDir), new ServerLogService(_tempDir));
         _profiles = new LibraryProfileService(CatalogOpen.Host(_tempDir), _state);
     }
 

@@ -166,7 +166,7 @@ public sealed class ServerStateService
     private ServerEventEnvelope PublishResyncInPlaceOf(string eventType, int eventCount, int itemCount)
     {
         var replaced = eventCount == 1 ? eventType : $"{eventCount} {eventType} events";
-        _serverLog?.Append("info", $"Published resyncRequired in place of {replaced}, which would have listed {itemCount} items.");
+        _serverLog?.Append(ServerLogLevel.Info, $"Published resyncRequired in place of {replaced}, which would have listed {itemCount} items.");
         return PublishResyncRequired(eventType);
     }
 

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
@@ -28,8 +27,9 @@ internal static class CatalogOpen
     {
         return ServerHostComposition.OpenLibraryCatalog(
             directory,
-            coreSettings ?? new CoreSettingsService(new ServerRuntimeOptions(), directory),
-            NullLogger.Instance);
+            coreSettings ?? new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(directory), directory),
+            new ServerLogService(directory),
+            TestLog.Logger<LibraryCatalogHost>(directory));
     }
 
     /// <summary>

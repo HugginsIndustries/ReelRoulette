@@ -386,7 +386,7 @@ public sealed class PresetCatalogTests : IDisposable
 
     private List<string> Warnings()
     {
-        return File.ReadLines(Path.Combine(_tempDir, "last.log")).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
+        return TestLog.Lines(_tempDir).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
     }
 
     private void AssertUnchanged(LibraryPresetService presets, List<string> before, long revision)

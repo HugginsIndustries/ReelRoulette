@@ -530,7 +530,7 @@ Reconnect/resync behavior:
   - The copy is written beside the catalog as `library.db.export-*.db`, not in the temp folder, and is deleted once the download ends; a start deletes one left behind.
   - The response is `application/octet-stream` and does not depend on a WAL sidecar.
   - Its `Content-Disposition` names it `library-{date}.db`, dated by the server's local date, such as `library-2026-10-08.db`.
-  - A checkpoint the server can't write answers 500 with `error` "The server couldn't write the library's export.", and the reason goes to `last.log`.
+  - A checkpoint the server can't write answers 500 with `error` "The server couldn't write the library's export.", and the error goes to `last.log`, as `data.error`.
 - `GET /api/library/stats` — global totals and per-source totals from one SQL pass grouped by source id and media type, plus `baselineLoudnessLufs`.
   - The global totals count only enabled sources, as lists and random picks do, and with `?profileId=` only that profile's, and include `rated`, the items with a rating.
   - Each source's own totals count all its items, a disabled source's included.
@@ -654,7 +654,7 @@ Reconnect/resync behavior:
   - There is no thumbnail file-count or byte cap.
   - JPEG files stay in the local thumbnail directory.
 - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap. A shorter backup gap applies on the next catalog save.
-- A run that fails sets `failed` and `completedUtc`, and keeps `currentStage` at the stage it stopped in, which the WebUI names in its failed line. The exception, which can name a file, goes only to `last.log`, as an error line with the stage. A cancelled run, such as one that shutdown stops, sets neither `failed` nor `completedUtc`.
+- A run that fails sets `failed` and `completedUtc`, and keeps `currentStage` at the stage it stopped in, which the WebUI names in its failed line. The status leaves the error out, since it can name a file. The server logs it instead, as one error entry with the stage, which `last.log` gets with the error as `data.error` and the console with the full exception. A cancelled run, such as one that shutdown stops, sets neither `failed` nor `completedUtc`.
 - Each run has a cancellation of its own, linked to the server's shutdown.
   - Adding or removing a source, or changing its media types, cancels a running run and starts a `manual` run once the canceled one has stopped, on the same task, so the canceled run's end never writes over the new run's status; `last.log` gets "Library refresh run={runId} canceled: a source was added. A new run starts once it stops.", with "a source was removed" or "a source's media types changed" for those.
   - Adding a source and changing its media types start a run when none runs.
@@ -716,7 +716,50 @@ Reconnect/resync behavior:
 - `GET /api/media/{token}` — streams the file a playback token names, from the `mediaUrl` of `POST /api/random` or `POST /api/play/{itemId}`. A catalog item id or a full path is not a token and returns **404**, and so does every token issued before the server last started, since tokens live only in its memory. A missing file returns **404**, and one that is there but can't be read **503**.
 - `GET /api/thumbnail/{itemId}` — the item's thumbnail JPEG, or **404**. Every 200 and 304 response has an ETag and `Last-Modified`, and a matching `If-None-Match` or `If-Modified-Since` returns **304**. With `v` equal to the item's current `thumbnailVersion`, the response is `Cache-Control: private, max-age=31536000, immutable`. Without `v`, or with an older one, it is `no-cache`.
 - `GET /api/events`
-- `POST /api/logs/client`
+- `POST /api/logs/client` — writes one entry (`ClientLogRequest`) to `last.log` and answers `{ "accepted": true }`. Below the server's minimum log level, it accepts the entry and doesn't write it.
+  - It takes only valid entries, and keeps each field as sent, without working out `lvl`, `cat`, `comp`, or `op` from the message.
+    - `lvl`, `svc`, `comp`, `op`, and `msg` are required, and `comp`, `op`, and `msg` can't be blank.
+    - `svc` is `webui`, so a client's entry can't pass as the server's.
+    - `cat`, `evt`, `data`, `ex`, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs` are optional.
+    - The server writes `ts` and `ingestReqId`, and adds `srcIp` and `userAgent`, up to 256 characters of it, from the request. A client can't send any of them, or any other field.
+  - `data` is a JSON object whose values are text up to 256 characters, numbers, `true`, `false`, `null`, or objects that hold only those. A list, or an object inside one of those objects, is refused.
+  - `ex` describes an error, and the server moves it to `data.error`. Either one takes `type`, which is required, and `code`, `messageSafe`, and `fingerprint`, each text up to 256 characters. Sending both is refused, and so is a raw message or stack trace, as an unknown field.
+  - `data` and `ex` together can take up to 4 KB of JSON. The entry can take up to 16 KB as a line, which is checked once its fields are valid.
+  - A refused entry isn't written, and gets **400** with `errors` (`ClientLogRejection`), one for everything wrong with it: `code`, `field`, and `reason`. A body that isn't JSON gets **400** with no body.
+    - `code` is `required`, `invalid_type`, `invalid_value`, `unknown_field`, `too_large`, or `conflict`.
+    - `field` is a dotted path, such as `data.error.code`, or blank for the whole entry.
+
+#### `last.log` entries
+
+- Each line is one JSON object, from the server or a client, with its fields always in this order:
+  - `ts`: when the server wrote it, in UTC, which decides the order.
+  - `lvl`: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
+  - `cat`: what it's about, `general` when the entry doesn't say.
+    - `action`: user interactions, such as tag edits, preset changes, playback, favorite and blacklist changes, and settings changes.
+    - `access`: pairing, control token, login, and permission outcomes.
+    - `job`: refresh, scans, backups, and duplicate scans.
+    - `lifecycle`: startup, shutdown, restart, updates, and the tray.
+    - `connection`: event streams opening, closing, and resyncing.
+    - `general`: everything else.
+  - `svc`: `server` or `webui`.
+  - `comp` and `op`: the component that logged it, and the operation it's about.
+  - `evt`, optional: a stable event name, dot-delimited and lowercase, when it adds something `op` doesn't.
+  - `msg`: the text.
+  - `data`, optional: values that describe the event, and an error as `data.error`, which never holds its message or stack trace:
+    - `type` and `code`. A server error's are its root cause's, with SQLite's extended error code, the socket error's name, such as `AddressAlreadyInUse`, the HTTP status, or otherwise .NET's `HRESULT`, such as `0x80131620`.
+    - `messageSafe`, optional: a message a client wrote to name nothing private. Server entries never have one.
+    - `fingerprint`, optional: where in the code it happened. A server error's is the class and method of the root cause's nearest frame in ReelRoulette's own code, such as `RefreshPipelineService.ListSources`, up to 128 characters and left out when there is none, with no path, line number, or argument. A client's is as sent.
+  - `ingestReqId`: the entry's own id, which the server gives it and which sorts by time to the millisecond.
+  - `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs`, optional: what ties an entry to others, the client's version, and when the event happened there. A client's are kept as sent. A server entry written during a request, its event stream included, has the request's W3C `traceId` and `spanId`.
+  - `srcIp` and `userAgent`: a client entry's, from the request that sent it.
+- Text can't start another line, since JSON escapes line breaks, line separators, and every other control character.
+- A server entry over 16 KB as a line has its `msg` cut to fit, ending in `…`.
+- Server entries get their `comp` and `op` in this order:
+  - what the code that logs them gives, through a logging scope for `ILogger` (`ServerLogFields`, which can also give `cat` and `data`) or as arguments for other entries;
+  - for `ILogger`, `comp` from the last part of the logger's category, usually the class that logged it, such as `UpdateService`, or `framework` for a logger outside the app, such as ASP.NET Core's, and `op` from the event's name, if it has one;
+  - otherwise `comp` `server` and `op` `Log`.
+- Loggers outside the app, whose entries have `comp` `framework`, are written only at `warn` and above, whatever the console's levels and the minimum level are. Avalonia's warnings and errors have that `comp` too.
+- The WebUI's entries have `comp` `legacy` and `op` `unmigrated`, with each line's own level.
 
 ### Control plane (admin/runtime)
 
@@ -731,7 +774,7 @@ Reconnect/resync behavior:
 - `POST /control/update/check` — query the configured feed; does not download or apply.
 - `POST /control/update/download` — download the update from the last successful check; does not apply.
 - `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section disconnects).
-- A failed check, download, or apply, the background check's included, writes its error's type and message to `last.log`, which admin's Log Viewer shows.
+- A failed check, download, or apply, the background check's included, writes one `last.log` entry with its error as `data.error`.
 
 - `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The WebUI's admin section names the state on its Library line, with that message as its tooltip. `isHealthy` does not change with the library state.
   - `startedUtc` is when the server process started, which the admin section shows as Running for; a restart, including one that applies an update, starts a new process.
@@ -744,12 +787,12 @@ Reconnect/resync behavior:
 - `POST /control/restart`
 - `POST /control/stop`
 - `GET /control/logs/server` — `ServerLogResponse`: the newest lines of `last.log` that match every filter given, the filters applied before the last `tail` lines (1–5000, 200 when not given) are taken.
-  - Lines are in today's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time.
+  - It reads the parts of lines in v0.15.0's format, `[timestamp] [source] [level] message`, with the timestamp in the server's local time.
   - `level` and `source` each take several values as repeated keys, such as `level=warn&level=error`, and keep lines whose level or source is one of them, ignoring case; without them every level and source is kept.
   - `from` is an instant with its offset, such as `2026-11-29T09:00:00.000Z`, and keeps lines written at or after it.
   - With `from`, the answer's `fromTimestamp` gives it as the lines write their time, `YYYY-MM-DD HH:MM:SS.mmm` in the server's local time, so a client drops the lines it already holds from before it by comparing their text; it is null without `from`.
   - `contains` keeps lines whose message contains its text, ignoring case.
-  - A line not in today's format is kept only when no `level`, `source`, or `from` is given, with `contains` searched in its whole text.
+  - A line not in that format, which every entry written now is, is kept only when no `level`, `source`, or `from` is given, with `contains` searched in its whole text.
 
 ## Maintenance Rules
 

@@ -417,7 +417,7 @@ public sealed class LibraryPresetService
             reason = ex.Message;
         }
 
-        _serverLog?.Append("warn", $"Preset {change} was not saved: {reason}");
+        _serverLog?.Append(ServerLogLevel.Warn, $"Preset {change} was not saved: {reason}");
         return PresetRefused(PresetWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
     }
 
@@ -459,7 +459,7 @@ public sealed class LibraryPresetService
             }
             catch (Exception ex)
             {
-                _serverLog?.Append("warn", $"Preset filters changed by a {change} were not saved: {ex.Message}");
+                _serverLog?.Append(ServerLogLevel.Warn, $"Preset filters changed by a {change} were not saved: {ex.Message}");
             }
 
             foreach (var (preset, filter) in revised)

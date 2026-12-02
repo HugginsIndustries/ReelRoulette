@@ -453,7 +453,7 @@ public sealed class BulkActionRouteTests : IDisposable
     {
         var path = MediaFile("clip.mp4");
         CatalogSeed.Write(_dataDir, items: [new SeedItem("clip", path)]);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), _dataDir);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
         var sessions = new ServerSessionStore();
         var options = new ServerRuntimeOptions();
         var state = new ServerStateService();
@@ -942,7 +942,7 @@ public sealed class BulkActionRouteTests : IDisposable
             new DeleteFilesRequest { ItemIds = itemIds },
             options ?? new ServerRuntimeOptions(),
             sessions ?? new ServerSessionStore(),
-            settings ?? new CoreSettingsService(new ServerRuntimeOptions(), _dataDir),
+            settings ?? new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir),
             new ServerLogService(_dataDir),
             state,
             CreateOperations());
@@ -956,7 +956,7 @@ public sealed class BulkActionRouteTests : IDisposable
             request,
             options,
             new ServerSessionStore(),
-            new CoreSettingsService(options, _dataDir),
+            new CoreSettingsService(options, new ServerLogService(_dataDir), _dataDir),
             new ServerLogService(_dataDir),
             state,
             CreateOperations());
@@ -1045,7 +1045,7 @@ public sealed class BulkActionRouteTests : IDisposable
 
     private LibraryOperationsService CreateOperations()
     {
-        return new LibraryOperationsService(CatalogOpen.Host(_dataDir), NullLogger<LibraryOperationsService>.Instance, _dataDir);
+        return new LibraryOperationsService(CatalogOpen.Host(_dataDir), new ServerLogService(_dataDir));
     }
 
     private LibraryProfileService CreateProfiles(ServerStateService? state = null)
@@ -1053,11 +1053,7 @@ public sealed class BulkActionRouteTests : IDisposable
         return new LibraryProfileService(CatalogOpen.Host(_dataDir), state ?? new ServerStateService());
     }
 
-    private string[] LogLines()
-    {
-        var logPath = Path.Combine(_dataDir, "last.log");
-        return File.Exists(logPath) ? File.ReadAllLines(logPath) : [];
-    }
+    private string[] LogLines() => TestLog.Lines(_dataDir);
 
     private static int BulkCount(IResult result)
     {

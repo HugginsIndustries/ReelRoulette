@@ -382,7 +382,7 @@ public sealed class ItemIdContractTests : IDisposable
 
         Assert.Equal(1, response.Count);
         Assert.Single(state.GetReplayAfter(0).Events);
-        var lines = File.ReadAllLines(Path.Combine(_tempDir, "last.log"))
+        var lines = TestLog.Lines(_tempDir)
             .Where(line => line.Contains("Clear playback stats", StringComparison.Ordinal))
             .ToList();
         Assert.Equal(2, lines.Count);
@@ -708,7 +708,7 @@ public sealed class ItemIdContractTests : IDisposable
 
     private LibraryOperationsService CreateOperations(LibraryCatalogHost host)
     {
-        return new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        return new LibraryOperationsService(host, new ServerLogService(_tempDir));
     }
 
     private static LibraryPlaybackService CreatePlayback(LibraryCatalogHost host)

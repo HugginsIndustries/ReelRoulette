@@ -46,11 +46,17 @@ public static class ServerHostComposition
         services.AddSingleton(sp => OpenLibraryCatalog(
             ServerDataPaths.DataDirectory(),
             sp.GetRequiredService<CoreSettingsService>(),
+            sp.GetRequiredService<ServerLogService>(),
             sp.GetRequiredService<ILogger<LibraryCatalogHost>>()));
         services.AddSingleton<ServerStateService>();
         services.AddSingleton<LibraryPresetService>();
-        // A host that loaded the settings itself, as the server app does to choose its listen URL, registers that instance first.
-        services.TryAddSingleton(sp => new CoreSettingsService(sp.GetRequiredService<ServerRuntimeOptions>(), ServerDataPaths.DataDirectory()));
+        // A host that loaded the settings itself, as the server app does to choose its listen URL, registers that
+        // instance, and the log it wrote to, first.
+        services.TryAddSingleton(_ => new ServerLogService(ServerDataPaths.DataDirectory()));
+        services.TryAddSingleton(sp => new CoreSettingsService(
+            sp.GetRequiredService<ServerRuntimeOptions>(),
+            sp.GetRequiredService<ServerLogService>(),
+            ServerDataPaths.DataDirectory()));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<ServerMediaTokenStore>();
         services.AddSingleton<LibraryPlaybackService>();
@@ -63,7 +69,6 @@ public static class ServerHostComposition
         services.AddSingleton<ServerSessionStore>();
         services.AddSingleton<ApiTelemetryService>();
         services.AddSingleton<ConnectedClientTracker>();
-        services.AddSingleton(_ => new ServerLogService());
         services.AddHostedService(sp => sp.GetRequiredService<RefreshPipelineService>());
     }
 
@@ -71,7 +76,7 @@ public static class ServerHostComposition
     /// Opens the catalog as the server starts: logs the outcome and, with a library, attaches the catalog
     /// backup, which takes a startup backup and backs up after each catalog write.
     /// </summary>
-    internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, CoreSettingsService coreSettings, ILogger logger)
+    internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
     {
         LibraryCatalogTransferService.DiscardStaleFiles(appDataRoot);
         var host = LibraryCatalogHost.Open(appDataRoot);
@@ -79,27 +84,21 @@ public static class ServerHostComposition
         {
             // No backup is attached, so neither a backup nor rotation runs against these files.
             logger.LogWarning("Running without a library: {Reason}", host.UnavailableMessage);
-            var log = new ServerLogService(appDataRoot, logger);
-            log.Append("warn", host.UnavailableMessage!);
             if (host.UnavailableDetail != null)
             {
-                logger.LogWarning("{Detail}", host.UnavailableDetail);
-                log.Append("warn", host.UnavailableDetail);
+                logger.LogWarning(host.UnavailableError, "{Detail}", host.UnavailableDetail);
             }
 
             return host;
         }
 
-        logger.LogInformation(
-            "Opened library catalog {DatabasePath}.",
-            host.Session.DatabasePath);
+        logger.LogInformation("Opened the library catalog.");
         if (host.MigrationMessage != null)
         {
             logger.LogInformation("{Message}", host.MigrationMessage);
-            new ServerLogService(appDataRoot, logger).Append("info", host.MigrationMessage);
         }
 
-        LibraryCatalogBackup.Attach(host.Session, appDataRoot, coreSettings, logger);
+        LibraryCatalogBackup.Attach(host.Session, appDataRoot, coreSettings, serverLog, logger);
         return host;
     }
 
@@ -368,11 +367,7 @@ public static class ServerHostComposition
 
         app.MapPost("/api/autotag/apply", ApplyAutoTags);
 
-        app.MapPost("/api/logs/client", (ClientLogRequest request, LibraryOperationsService operations) =>
-        {
-            operations.AppendClientLog(request);
-            return Results.Ok(new { accepted = true });
-        });
+        app.MapPost("/api/logs/client", WriteClientLog);
 
         app.MapGet("/api/web-runtime/settings", (CoreSettingsService settings) =>
         {
@@ -439,6 +434,25 @@ public static class ServerHostComposition
     internal static IResult GetServerLogs(int? tail, string? contains, string[]? level, string[]? source, DateTimeOffset? from, ServerLogService logs)
     {
         return Results.Ok(logs.Read(tail ?? 200, contains, level, source, from));
+    }
+
+    /// <summary>
+    /// <c>POST /api/logs/client</c>: writes a client's entry to <c>last.log</c>, or refuses it, listing every error. One
+    /// below the minimum level is accepted and not written.
+    /// </summary>
+    internal static IResult WriteClientLog(HttpContext context, JsonElement body, ServerLogService logs)
+    {
+        var (entry, errors) = ClientLogEntryReader.Read(
+            body,
+            context.Connection.RemoteIpAddress?.ToString(),
+            context.Request.Headers.UserAgent.ToString());
+        if (entry is null)
+        {
+            return Results.BadRequest(new ClientLogRejection { Errors = errors });
+        }
+
+        logs.Write(entry);
+        return Results.Ok(new { accepted = true });
     }
 
     /// <summary>
@@ -758,7 +772,7 @@ public static class ServerHostComposition
     {
         var logs = context.RequestServices.GetService<ServerLogService>();
         var id = itemId?.Trim() ?? "";
-        void Log(string outcome, string level = "info") =>
+        void Log(string outcome, ServerLogLevel level = ServerLogLevel.Info) =>
             logs?.Append(level, $"Show in file manager item={id} outcome={outcome}.");
 
         if (!LocalRequest.IsLocal(context))
@@ -794,7 +808,7 @@ public static class ServerHostComposition
         var result = await launcher.ShowAsync(item.FullPath, context.RequestAborted);
         if (!result.Shown)
         {
-            Log($"failed error={result.ErrorType}", "warn");
+            Log($"failed error={result.ErrorType}", ServerLogLevel.Warn);
             return Results.Json(
                 new { error = "No file manager on the server machine answered.", code = FileManagerErrorFailed },
                 statusCode: StatusCodes.Status500InternalServerError);
@@ -1028,7 +1042,7 @@ public static class ServerHostComposition
         }
 
         var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        logs.Append("warn", $"{action} refused from {remote}: no control session or control token.");
+        logs.Append(ServerLogLevel.Warn, $"{action} refused from {remote}: no control session or control token.");
         return Results.Json(
             new { error, code = ErrorControlTokenRequired },
             statusCode: StatusCodes.Status403Forbidden);
@@ -1786,7 +1800,7 @@ public static class ServerHostComposition
         if (fileState == MediaFileState.Unreadable)
         {
             context.RequestServices.GetService<ServerLogService>()?.Append(
-                "warn",
+                ServerLogLevel.Warn,
                 $"Media read failed error={readError?.GetType().Name}.");
             return Results.Json(new { error = "Media can't be read" }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
@@ -1935,7 +1949,7 @@ public static class ServerHostComposition
             !string.Equals(control.AdminSharedToken, token, StringComparison.Ordinal))
         {
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            logs.Append("warn", $"Control pairing failed from {remote}: wrong or missing control token.");
+            logs.Append(ServerLogLevel.Warn, $"Control pairing failed from {remote}: wrong or missing control token.");
             return Results.Json(new { error = "The control token is wrong." }, statusCode: StatusCodes.Status401Unauthorized);
         }
 
@@ -2009,7 +2023,7 @@ public static class ServerHostComposition
                 // A new control token ends every control session, so a leaked token stops working everywhere.
                 var ended = sessions.EndSessions(ServerSessionStore.ControlScope);
                 context.RequestServices.GetService<ServerLogService>()?.Append(
-                    "info",
+                    ServerLogLevel.Info,
                     $"Control token changed; ended {ended} control session(s).");
 
                 // A non-local caller gets a fresh session so the rest of its save still goes through.

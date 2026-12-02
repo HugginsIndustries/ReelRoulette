@@ -23,6 +23,7 @@ public sealed class CoreSettingsService
     public const string UnreadableFileName = SettingsFileName + ".unreadable";
 
     private readonly object _lock = new();
+    private readonly ServerLogService _serverLog;
     private readonly string _dataDirectory;
     private readonly string _settingsPath;
     private readonly string _backupDirectory;
@@ -40,17 +41,22 @@ public sealed class CoreSettingsService
     /// </summary>
     public string? UnreadableMessage { get; private set; }
 
+    /// <summary>The level below which <c>last.log</c> leaves entries out, as the settings file had it at startup.</summary>
+    public ServerLogLevel MinimumLogLevel { get; private set; } = ServerLogLevel.Info;
+
     public CoreSettingsService(
         ServerRuntimeOptions options,
+        ServerLogService serverLog,
         string? appDataPathOverride = null)
-        : this(options, appDataPathOverride ?? ServerDataPaths.DataDirectory(), OpenForWrite)
+        : this(options, serverLog, appDataPathOverride ?? ServerDataPaths.DataDirectory(), OpenForWrite)
     {
     }
 
     /// <summary>Takes how a file is opened for writing, so a test can interrupt a settings write part way.</summary>
-    internal CoreSettingsService(ServerRuntimeOptions options, string dataDirectory, Func<string, Stream> openForWrite)
+    internal CoreSettingsService(ServerRuntimeOptions options, ServerLogService serverLog, string dataDirectory, Func<string, Stream> openForWrite)
     {
         Directory.CreateDirectory(dataDirectory);
+        _serverLog = serverLog;
         _dataDirectory = dataDirectory;
         _settingsPath = Path.Combine(dataDirectory, SettingsFileName);
         _backupDirectory = Path.Combine(dataDirectory, "backups");
@@ -350,6 +356,7 @@ public sealed class CoreSettingsService
                     controlRuntime.DevChannelEnabled = parsed.ControlRuntime.DevChannelEnabled ?? false;
                 }
 
+                MinimumLogLevel = ReadMinimumLogLevel(parsed.Logging?.MinimumLevel);
                 return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -361,6 +368,27 @@ public sealed class CoreSettingsService
         }
 
         return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
+    }
+
+    /// <summary>The level a setting names, ignoring case, or <c>info</c> without one or, with a warning, for an unknown name.</summary>
+    private ServerLogLevel ReadMinimumLogLevel(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return ServerLogLevel.Info;
+        }
+
+        var names = ServerLogEntry.ValuesOf<ServerLogLevel>();
+        var index = Array.IndexOf(names, name.Trim().ToLowerInvariant());
+        if (index >= 0)
+        {
+            return (ServerLogLevel)index;
+        }
+
+        _serverLog.Append(
+            ServerLogLevel.Warn,
+            $"The minimum log level in {SettingsFileName} isn't one of {string.Join(", ", names)}, so last.log uses info.");
+        return ServerLogLevel.Info;
     }
 
     private void KeepUnreadableFileAside(Exception error)
@@ -375,8 +403,8 @@ public sealed class CoreSettingsService
         var keptAs = Path.GetFileName(target);
         UnreadableMessage =
             $"The server couldn't read {SettingsFileName}, so it started with default settings and kept the file as {keptAs}. To get your settings back, stop the server, copy the newest {SettingsFileName}.backup file from the backups folder, which also holds the library's backups, over {SettingsFileName}, and start it again.";
-        new ServerLogService(_dataDirectory).Append(
-            "warn",
+        _serverLog.Append(
+            ServerLogLevel.Warn,
             $"Couldn't read {SettingsFileName}, so the server started with default settings and kept the file as {keptAs}: {error.Message}");
     }
 
@@ -397,7 +425,8 @@ public sealed class CoreSettingsService
             Refresh = _refreshSettings,
             Backup = _backupSettings,
             WebRuntime = _webRuntimeSettings,
-            ControlRuntime = _controlRuntimeSettings
+            ControlRuntime = _controlRuntimeSettings,
+            Logging = new LoggingSettings { MinimumLevel = MinimumLogLevel.ToString().ToLowerInvariant() }
         }, JsonOptions);
         var temporaryPath = _settingsPath + ".tmp";
         using (var stream = _openForWrite(temporaryPath))
@@ -466,7 +495,7 @@ public sealed class CoreSettingsService
                 return true;
             }
 
-            return false;
+            return !root.TryGetProperty("logging", out var logging) || !HasObjectProperty(logging, "minimumLevel");
         }
         catch
         {
@@ -542,5 +571,11 @@ public sealed class CoreSettingsService
         public BackupSettingsSnapshot? Backup { get; set; }
         public WebRuntimeSettingsSnapshot? WebRuntime { get; set; }
         public ControlRuntimeSettingsSnapshot? ControlRuntime { get; set; }
+        public LoggingSettings? Logging { get; set; }
+    }
+
+    private sealed class LoggingSettings
+    {
+        public string? MinimumLevel { get; set; }
     }
 }

@@ -189,7 +189,13 @@ Boundary:
 `ReelRoulette.ServerApp` is the default runtime host, with the tray.
 
 - `src/core/ReelRoulette.ServerApp/Program.cs`
-  - single-process host for API + SSE + media + WebUI static assets.
+  - runs the app `ServerAppHost` builds, with its tray.
+- `src/core/ReelRoulette.ServerApp/Hosting/ServerAppHost.cs`
+  - builds the single-process host for API + SSE + media + WebUI static assets, without its tray: the log, settings, services, and the app's own routes, and logs a failure before the host runs.
+- `src/core/ReelRoulette.ServerApp/Hosting/RestartCoordinator.cs`
+  - stopping and restarting the server, and the replacement's start settings, which give it no console.
+- `src/core/ReelRoulette.ServerApp/Hosting/ServerLifecycleLog.cs`
+  - the startup, shutdown, restart, and update entries, whose logger category the console shows.
 - `src/core/ReelRoulette.ServerApp/WebUiMdnsService.cs`
   - advertises the server's `.local` name over mDNS, as the web access settings say.
 - `src/core/ReelRoulette.ServerApp/Hosting/WebUiStaticServing.cs`
@@ -207,7 +213,7 @@ Boundary:
 - `src/core/ReelRoulette.ServerApp/Hosting/WindowsStartupLaunchService.cs`
   - Windows startup-launch registration and state reconciliation (`HKCU` Run key) for immediate toggles from the tray and the WebUI's admin section.
 - `src/core/ReelRoulette.ServerApp/Hosting/LinuxXdgStartupLaunchService.cs`
-  - Linux startup-launch registration and state reconciliation via XDG autostart (`*.desktop` in the user autostart location, `Path=` + `Exec=` resolved from **`APPIMAGE`** when present for AppImage runs) for immediate toggles from the tray and the WebUI's admin section; complements `Program.cs` content root pinned to `AppContext.BaseDirectory` for session autostart.
+  - Linux startup-launch registration and state reconciliation via XDG autostart (`*.desktop` in the user autostart location, `Path=` + `Exec=` resolved from **`APPIMAGE`** when present for AppImage runs) for immediate toggles from the tray and the WebUI's admin section; complements `ServerAppHost.cs` content root pinned to `AppContext.BaseDirectory` for session autostart.
 - `src/core/ReelRoulette.ServerApp/Hosting/LinuxAppImageRegistrationService.cs`
   - the AppImage's application menu entry and icons, registered as the server starts.
 - `src/core/ReelRoulette.ServerApp/Hosting/HeadlessStartupLaunchService.cs`
@@ -218,8 +224,17 @@ Boundary:
   - Show in File Manager's launcher: Explorer with `/select,"<path>"` on Windows; on Linux the `org.freedesktop.FileManager1` `ShowItems` D-Bus call over a session bus connection of its own, with the file's URI escaped segment by segment, falling back to `xdg-open` on its folder; nothing through a shell. A desktop is Windows, or on Linux what `LinuxDesktop` finds.
 - `src/core/ReelRoulette.Server/Services/ConnectedClientTracker.cs`
   - connected client/session/SSE diagnostics backing admin's Connected clients.
+- `src/core/ReelRoulette.Server/Services/ServerLogEntry.cs`
+  - a `last.log` entry's fields in their order, and the fixed lists of levels, categories, and origins.
+- `src/core/ReelRoulette.Server/Services/ServerLogProvider.cs`
+  - the server's `ILogger` output to `last.log`: its filter rules, each entry's `comp` and `op`, and the scope that gives its `cat`, `comp`, `op`, and `data`.
+- `src/core/ReelRoulette.Server/Services/ServerLogError.cs`
+  - what `last.log` keeps of an exception: its root cause's type and code, and where in the app's own code it happened.
+- `src/core/ReelRoulette.Server/Services/ClientLogEntryReader.cs`
+  - the checks on a client's log entry, its limits, and its error codes.
 - `src/core/ReelRoulette.Server/Services/ServerLogService.cs`
-  - writing `last.log` lines in today's format, splitting them again, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer.
+  - the one writer of `last.log` entries: their time and id, the minimum level, the line limit, rotation, and retention.
+  - splitting lines in v0.15.0's format, held with the WebUI's parser to `shared/fixtures/log-lines.json`, and the newest lines filtered by levels, sources, a time window, and text in the message, with the window's start written as the lines write their time, for admin's Log Viewer.
 
 Includes:
 
@@ -1083,7 +1098,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
   - the library transfer service: Export Library, which reads the whole file before saving it; an import, from its upload and the notice for a file that isn't a library, through its source folders, to the replace after its confirmation, and its cancel, which asks the server to drop the upload; the backups a restore can open, and Restore after its confirmation; and the wording of the import line, of why an import can't start, and of each backup's label.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
-  - the Log Viewer's service: splitting a line in today's format, held with the server's parser to `shared/fixtures/log-lines.json`, its filters and the levels and sources offered, reading the newest matching lines once for its filters, polling for newer ones while it is live and Activity shows, the lines after the newest held, dropping those held from before the time window's start, its chips, and a row's time.
+  - the Log Viewer's service: splitting a line in v0.15.0's format, held with the server's parser to `shared/fixtures/log-lines.json`, its filters and the levels and sources offered, reading the newest matching lines once for its filters, polling for newer ones while it is live and Activity shows, the lines after the newest held, dropping those held from before the time window's start, its chips, and a row's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
   - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`

@@ -216,7 +216,7 @@ public sealed class ControlTokenTests : IDisposable
         Assert.Equal("TokenRequired", first.GetControlRuntimeSettings().AdminAuthMode);
         Assert.Equal(token, ReadSavedControlRuntime().GetProperty("adminSharedToken").GetString());
 
-        var reloaded = new CoreSettingsService(new ServerRuntimeOptions(), _tempDir);
+        var reloaded = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
         Assert.Equal(token, reloaded.GetControlRuntimeSettings().AdminSharedToken);
     }
 
@@ -290,7 +290,7 @@ public sealed class ControlTokenTests : IDisposable
         Assert.Equal("The control token is wrong.", OpenApiSpec.ErrorReason(result));
         Assert.Equal(0, context.Response.Headers.SetCookie.Count);
         Assert.Empty(sessions.GetActiveSessions(ServerSessionStore.ControlScope, DateTimeOffset.UtcNow));
-        var log = File.ReadAllText(Path.Combine(_tempDir, "last.log"));
+        var log = string.Join('\n', TestLog.Lines(_tempDir));
         Assert.Contains("[server] [warn] Control pairing failed from 192.168.1.90", log);
         Assert.DoesNotContain("guessed-token-value", log);
         Assert.DoesNotContain(settings.GetControlRuntimeSettings().AdminSharedToken!, log);
@@ -444,18 +444,6 @@ public sealed class ControlTokenTests : IDisposable
         Assert.True(sessions.IsSessionValid(ServerSessionStore.ControlScope, control, DateTimeOffset.UtcNow));
     }
 
-    [Fact]
-    public void ServerLogAppend_WhenLastLogCannotBeWritten_DoesNotThrow()
-    {
-        // A folder named last.log makes the append fail with an access error rather than an IOException.
-        Directory.CreateDirectory(Path.Combine(_tempDir, "last.log"));
-        var logs = new ServerLogService(_tempDir);
-
-        var thrown = Record.Exception(() => logs.Append("warn", "Control pairing failed from 192.168.1.90."));
-
-        Assert.Null(thrown);
-    }
-
     private CoreSettingsService CreateSettings(string? savedJson)
     {
         if (savedJson != null)
@@ -463,7 +451,7 @@ public sealed class ControlTokenTests : IDisposable
             File.WriteAllText(Path.Combine(_tempDir, "core-settings.json"), savedJson);
         }
 
-        return new CoreSettingsService(new ServerRuntimeOptions(), _tempDir);
+        return new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
     }
 
     private JsonElement ReadSavedControlRuntime()

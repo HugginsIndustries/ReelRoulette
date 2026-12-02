@@ -9,8 +9,16 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 ### Added
 
+- **Minimum log level:** `logging.minimumLevel` in `core-settings.json` sets the lowest level `last.log` keeps, from `trace` to `fatal`, after a restart. It's `info` by default.
+
 ### Changed
 
+- **Structured server log:** `last.log` now holds one JSON entry per line, from the server and from the WebUI alike, each with its time in UTC, level, category, and where it came from. The Log Viewer's default view leaves the new entries out. With Time set to All and every level and source checked, they show as raw lines.
+- **Server messages in the log:** `last.log` now also gets what the server showed only on its console, such as update checks, and each failure once, at one level. From ASP.NET Core and other libraries, it takes only warnings and errors.
+- **Errors in the log:** An error the server logs this way gives its type, its code, and the class and method it happened in, in place of its message and stack trace, which can name files. The console still shows the full error.
+- **The log is kept across restarts:** A restart no longer empties `last.log`, so what led up to it stays. Each run starts with an entry that gives its version, process id, and address, and a failure to start is logged too, such as when its port is already in use. At 25 MB, the file becomes `last.log.1` and a new one starts, and the ten newest of those are kept.
+- **Server console:** The console now shows only the server starting, shutting down, restarting, or applying an update, with the address it listens on, and warnings and errors, as before. Its other messages go only to `last.log`. After a restart from admin or the tray, the new server no longer writes in the old one's terminal, so its console output isn't shown anywhere.
+- **Client log entries are checked:** `POST /api/logs/client` takes structured entries in place of `source`, `level`, and `message`. It refuses an invalid one with a 400 that lists everything wrong with it.
 - **Filter tab:** It loads its sources and tags at the same time instead of one after the other, so it can open sooner.
 - **Backup settings edited by hand:** A hand edit to the backup settings in `core-settings.json` now needs a server restart, as its other settings do. Changes saved in admin still apply at once.
 

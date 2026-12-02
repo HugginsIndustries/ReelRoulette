@@ -16,12 +16,13 @@ public sealed class ThumbnailResponseTests : IDisposable
     public ThumbnailResponseTests()
     {
         Directory.CreateDirectory(Path.Combine(_appData, "thumbnails"));
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), _appData);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_appData), _appData);
         _refresh = new RefreshPipelineService(
             new ServerStateService(),
             NullLogger<RefreshPipelineService>.Instance,
             coreSettings,
             CatalogOpen.Host(_appData),
+            new ServerLogService(_appData),
             _appData);
     }
 

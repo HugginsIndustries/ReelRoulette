@@ -47,12 +47,11 @@ public sealed class LibraryOperationsService
 
     public LibraryOperationsService(
         LibraryCatalogHost catalog,
-        ILogger<LibraryOperationsService>? logger = null,
-        string? appDataPathOverride = null)
+        ServerLogService serverLog,
+        ILogger<LibraryOperationsService>? logger = null)
     {
         _logger = logger ?? NullLogger<LibraryOperationsService>.Instance;
-        var appData = appDataPathOverride ?? ServerDataPaths.DataDirectory();
-        _serverLog = new ServerLogService(appData, _logger);
+        _serverLog = serverLog;
         _catalog = catalog;
     }
 
@@ -64,8 +63,7 @@ public sealed class LibraryOperationsService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Catalog checkpoint failed.");
-            _serverLog.Append("error", "Catalog checkpoint failed: " + ex.Message);
+            _logger.LogError(ex, "Catalog checkpoint failed.");
             throw;
         }
     }
@@ -151,7 +149,7 @@ public sealed class LibraryOperationsService
 
         enrichItems?.Invoke(items);
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Library query offset={offset} limit={limit} sort={sort} descending={request.SortDescending ?? false} total={page.TotalCount} baseline={page.SearchBaselineCount} returned={page.Items.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return LibraryQueryOutcome.Ok(new JsonObject
         {
@@ -198,7 +196,7 @@ public sealed class LibraryOperationsService
         }
 
         var requestedText = requested == null ? string.Empty : $" requested={requested.Count}";
-        _serverLog.Append("info", $"Library ids query{requestedText} total={ids.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+        _serverLog.Append(ServerLogLevel.Info, $"Library ids query{requestedText} total={ids.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return new LibraryIdsQueryResponse { Ids = ids };
     }
 
@@ -218,7 +216,7 @@ public sealed class LibraryOperationsService
         }
 
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Library item summary requested={itemIds.Distinct(StringComparer.Ordinal).Count()} count={summary.Count} favorites={summary.FavoriteCount} blacklisted={summary.BlacklistedCount} played={summary.PlayedCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return new LibraryItemSummaryResponse
         {
@@ -299,7 +297,7 @@ public sealed class LibraryOperationsService
         var changes = WriteItemsFlag(itemIds, flag, value);
         var flagName = flag == CatalogItemFlag.Favorite ? "favorite" : "blacklist";
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Bulk item state flag={flagName} value={(value ? "true" : "false")} count={changes.Count} changed={changes.Count(change => change.Changed)} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return changes;
     }
@@ -332,7 +330,7 @@ public sealed class LibraryOperationsService
         var changes = WriteItemsRating(itemIds, halfStars);
         var rating = ItemRating.ToStars(halfStars)?.ToString(CultureInfo.InvariantCulture) ?? "none";
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Bulk rating rating={rating} count={changes.Count} changed={changes.Count(change => change.Changed)} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return changes;
     }
@@ -436,7 +434,7 @@ public sealed class LibraryOperationsService
         }
 
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Apply item tags adds={request.AddTags.Count} removes={request.RemoveTags.Count} count={resolvedItemIds.Count} changed={changedItemCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return committed;
     }
@@ -546,7 +544,7 @@ public sealed class LibraryOperationsService
         }
 
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Clear playback stats allItems={(request.AllItems ? "true" : "false")} count={cleared.Count} changed={cleared.Changed} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return cleared;
     }
@@ -720,7 +718,7 @@ public sealed class LibraryOperationsService
         if (skipped.Count > 0)
         {
             _serverLog.Append(
-                "warn",
+                ServerLogLevel.Warn,
                 $"Duplicate apply skipped {skipped.Count} items: sameFile={skipped.Count - keptFileUnavailable} keptFileUnavailable={keptFileUnavailable}.");
         }
 
@@ -783,7 +781,7 @@ public sealed class LibraryOperationsService
         }
 
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"{action} found={items.Count} deleted={deleted.Count} removed={removed.Count} failed={failures.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         if (failures.Count > 0)
         {
@@ -794,7 +792,7 @@ public sealed class LibraryOperationsService
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
             _serverLog.Append(
-                "warn",
+                ServerLogLevel.Warn,
                 $"{action} kept {failures.Count} items: missing={missing} errors=[{string.Join(", ", errors)}].");
         }
 
@@ -903,19 +901,6 @@ public sealed class LibraryOperationsService
         }
 
         return response;
-    }
-
-    public void AppendClientLog(ClientLogRequest request)
-    {
-        var source = string.IsNullOrWhiteSpace(request.Source) ? "client" : request.Source.Trim();
-        var level = string.IsNullOrWhiteSpace(request.Level) ? "info" : request.Level.Trim().ToLowerInvariant();
-        var message = (request.Message ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            return;
-        }
-
-        _serverLog.Append(source, level, message);
     }
 
     private static bool TryParseSort(string? sortMode, out LibraryListSort sort, out string? error)

@@ -497,7 +497,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, statusCode);
         Assert.Equal("Media file can't be read", error);
         Assert.Equal(LibraryPlaybackService.PlayItemErrorMediaUnreadable, code);
-        var line = Assert.Single(File.ReadAllLines(Path.Combine(logDirectory, "last.log")));
+        var line = Assert.Single(TestLog.Lines(logDirectory));
         Assert.Matches(@"\[server\] \[warn\] Play media read failed item=held-1 error=\w+\.$", line);
         Assert.DoesNotContain("secret", line, StringComparison.Ordinal);
 
@@ -579,8 +579,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var playback = CreateService(host);
         var operations = new LibraryOperationsService(
             host,
-            NullLogger<LibraryOperationsService>.Instance,
-            _tempDir);
+            new ServerLogService(_tempDir));
         var request = new RandomRequest
         {
             FilterState = ParseJson("{}"),
@@ -723,7 +722,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Null(Pick(playback, """{"filterState":{},"includeVideos":false,"includePhotos":false}""").Item);
         Assert.True(playback.TryResetRandom());
 
-        var lines = File.ReadAllLines(Path.Combine(logDirectory, "last.log"));
+        var lines = TestLog.Lines(logDirectory);
         Assert.Equal(6, lines.Length);
         Assert.Matches(@"\[server\] \[info\] Random pick options=favorLessPlayed remember=30d eligible=2 elapsedMs=\d+\.$", lines[0]);
         Assert.Matches(@"\[server\] \[info\] Random pick options=shuffle,spreadByFolder remember=30d eligible=0 elapsedMs=\d+\.$", lines[1]);
@@ -1113,7 +1112,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         }
 
         Assert.Equal(0, CountRows(host, "profile_picks"));
-        var warnings = File.ReadAllLines(Path.Combine(logDirectory, "last.log")).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
+        var warnings = TestLog.Lines(logDirectory).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, warnings.Count);
         Assert.Contains("Random pick was not saved:", warnings[0], StringComparison.Ordinal);
         Assert.Contains("Random picks were not reset:", warnings[1], StringComparison.Ordinal);

@@ -104,7 +104,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     const path = new URL(String(input)).pathname;
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (path === "/api/logs/client") {
-      server.relayed.push(`${body.level} ${body.message}`);
+      server.relayed.push(`${body.lvl} ${body.msg}`);
       return json({});
     }
     server.posts.push({ path, body });

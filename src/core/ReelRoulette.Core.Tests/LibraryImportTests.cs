@@ -346,8 +346,8 @@ public sealed class LibraryImportTests : IDisposable
         PlaceBackup(export, _clock.Now.AddHours(-3));
         PlaceBackup(export, _clock.Now.AddMinutes(-5), ".before-import");
 
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), _serverDir);
-        LibraryCatalogBackup.TryCreate(Path.Combine(_serverDir, "library.db"), _serverDir, coreSettings, NullLogger.Instance, _clock);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_serverDir), _serverDir);
+        LibraryCatalogBackup.TryCreate(Path.Combine(_serverDir, "library.db"), _serverDir, coreSettings, new ServerLogService(_serverDir), NullLogger.Instance, _clock);
 
         Assert.Contains("library.db.backup.2026-11-29_14-32-00_p0000", BackupNames());
     }
@@ -456,7 +456,7 @@ public sealed class LibraryImportTests : IDisposable
         SeedServerLibrary();
         var server = Server();
         var options = new ServerRuntimeOptions();
-        var settings = new CoreSettingsService(options, _serverDir);
+        var settings = new CoreSettingsService(options, new ServerLogService(_serverDir), _serverDir);
         var logs = new ServerLogService(_serverDir);
 
         var refused = ServerHostComposition.CancelLibraryImport(Lan(), options, new ServerSessionStore(), settings, logs, server.Transfer);
@@ -685,14 +685,14 @@ public sealed class LibraryImportTests : IDisposable
     /// <summary>The server's catalog and the services an import resets, as the server starts with them.</summary>
     private ServerParts Server()
     {
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), _serverDir);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_serverDir), _serverDir);
         var host = CatalogOpen.ServerHost(_serverDir, coreSettings);
         var log = new ServerLogService(_serverDir);
         var state = new ServerStateService(log);
         var presets = new LibraryPresetService(state, host, log);
         var playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, log, new Random(1));
         var profiles = new LibraryProfileService(host, state, log);
-        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, _serverDir);
+        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, new ServerLogService(_serverDir), _serverDir);
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
         var sources = new LibrarySourceService(host, state, profiles, refresh, log);
         var gate = new LibraryCatalogGate();

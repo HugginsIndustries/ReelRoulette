@@ -285,7 +285,7 @@ export class FakeServer {
 
   /** Lines the page relayed to the server log. */
   logLines(): string[] {
-    return this.requests("POST", "/api/logs/client").map((call) => String(call.body?.message ?? ""));
+    return this.requests("POST", "/api/logs/client").map((call) => String(call.body?.msg ?? ""));
   }
 }
 

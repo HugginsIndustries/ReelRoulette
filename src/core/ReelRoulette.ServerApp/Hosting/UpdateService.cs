@@ -27,9 +27,9 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
     internal const string PublicFeedBase = "https://f004.backblazeb2.com/file/hugginsindustries-releases";
 
     private readonly ILogger<UpdateService> _logger;
-    private readonly ServerLogService _serverLog;
     private readonly CoreSettingsService _settings;
     private readonly IHostApplicationLifetime _lifetime;
+    private readonly ServerLifecycleLog _lifecycleLog;
     private readonly object _stateLock = new();
     private int _applyInProgress;
 
@@ -42,14 +42,14 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
 
     public UpdateService(
         ILogger<UpdateService> logger,
-        ServerLogService serverLog,
         CoreSettingsService settings,
-        IHostApplicationLifetime lifetime)
+        IHostApplicationLifetime lifetime,
+        ServerLifecycleLog lifecycleLog)
     {
         _logger = logger;
-        _serverLog = serverLog;
         _settings = settings;
         _lifetime = lifetime;
+        _lifecycleLog = lifecycleLog;
     }
 
     public void NotifyDevChannelChanged()
@@ -66,7 +66,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            LogFailure(LogLevel.Warning, "Immediate update check after dev channel change failed.", ex);
+            _logger.LogWarning(ex, "Immediate update check after dev channel change failed.");
         }
     }
 
@@ -191,7 +191,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
                 return ToActionResult(true, GetStatus(), "No releases available on this channel.");
             }
 
-            LogFailure(LogLevel.Warning, "Server update check failed.", ex);
+            _logger.LogWarning(ex, "Server update check failed.");
             lock (_stateLock)
             {
                 _phase = ServerUpdatePhases.CheckFailed;
@@ -295,7 +295,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            LogFailure(LogLevel.Warning, "Server update download failed.", ex);
+            _logger.LogWarning(ex, "Server update download failed.");
             lock (_stateLock)
             {
                 _phase = ServerUpdatePhases.UpdateAvailable;
@@ -358,9 +358,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
         var manager = CreateUpdateManager(devChannelEnabled);
 
-        _logger.LogInformation(
-            "Applying server update {TargetVersion}; scheduling graceful shutdown and Velopack restart.",
-            targetVersion);
+        _lifecycleLog.ApplyingUpdate(targetVersion);
 
         _ = Task.Run(() =>
         {
@@ -376,7 +374,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             }
             catch (Exception ex)
             {
-                LogFailure(LogLevel.Error, "Server update apply failed after it was confirmed.", ex);
+                _logger.LogError(ex, "Server update apply failed after it was confirmed.");
                 lock (_stateLock)
                 {
                     _phase = ServerUpdatePhases.UpdateReady;
@@ -390,16 +388,6 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             true,
             GetStatus(),
             "Restarting to apply update.");
-    }
-
-    /// <summary>
-    /// Logs a failed update step to the console and to <c>last.log</c>, which admin's Log Viewer shows and the failure's
-    /// message points to.
-    /// </summary>
-    private void LogFailure(LogLevel level, string message, Exception ex)
-    {
-        _logger.Log(level, ex, "{Message}", message);
-        _serverLog.Append(level == LogLevel.Error ? "error" : "warn", $"{message} {ex.GetType().Name}: {ex.Message}");
     }
 
     private ServerUpdateStatus BuildStatusLocked()
@@ -473,13 +461,11 @@ public sealed class UpdateHostedService : BackgroundService
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
 
     private readonly ILogger<UpdateHostedService> _logger;
-    private readonly ServerLogService _serverLog;
     private readonly UpdateService _updateService;
 
-    public UpdateHostedService(ILogger<UpdateHostedService> logger, ServerLogService serverLog, UpdateService updateService)
+    public UpdateHostedService(ILogger<UpdateHostedService> logger, UpdateService updateService)
     {
         _logger = logger;
-        _serverLog = serverLog;
         _updateService = updateService;
     }
 
@@ -509,7 +495,6 @@ public sealed class UpdateHostedService : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Server update check failed.");
-                _serverLog.Append("warn", $"Server update check failed. {ex.GetType().Name}: {ex.Message}");
             }
 
             try

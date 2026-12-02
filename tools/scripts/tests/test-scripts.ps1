@@ -606,6 +606,8 @@ try {
         & sqlite3 (Join-Path $Path "library.db") "PRAGMA journal_mode=WAL; CREATE TABLE items(path TEXT); INSERT INTO items VALUES ('a'), ('b');" | Out-Null
         Set-Content -Path (Join-Path $Path "core-settings.json") -Value '{ "refresh": {} }'
         Set-Content -Path (Join-Path $Path "last.log") -Value "a log line"
+        Set-Content -Path (Join-Path $Path "last.log.1") -Value "a newer rotated line"
+        Set-Content -Path (Join-Path $Path "last.log.10") -Value "the oldest rotated line"
         Set-Content -Path (Join-Path $Path "backups" "core-settings.json.backup.1") -Value "{}"
         Set-Content -Path (Join-Path $ThumbnailsPath "item.jpg") -Value "jpg"
         return $Path
@@ -699,13 +701,15 @@ try {
         if ($after -cne $before) { return "the data folder changed. Before:`n$before`nAfter:`n$after" }
     }
 
-    Test-Case "--thumbnails and --logs add the thumbnails folder and last.log" {
+    Test-Case "--thumbnails and --logs add the thumbnails folder, last.log, and the rotated logs" {
         $data = New-DataFolder (Join-Path $workDir "copy-flags-data")
         $copy = Get-OnlyCopy (Invoke-Copier "copy-flags" @{ REELROULETTE_DATA_DIR = $data } @("--thumbnails", "--logs"))
         if (-not $copy) { return $script:copyProblem }
         $names = Get-CopiedNames $copy
-        if ($names -cne "core-settings.json, last.log, library.db, thumbnails") { return "copied $names" }
+        if ($names -cne "core-settings.json, last.log, last.log.1, last.log.10, library.db, thumbnails") { return "copied $names" }
         if (-not (Test-Path (Join-Path $copy "thumbnails" "item.jpg"))) { return "the thumbnail was not copied" }
+        $oldest = Get-Content (Join-Path $copy "last.log.10")
+        if ($oldest -cne "the oldest rotated line") { return "last.log.10 holds '$oldest'" }
     }
 
     Test-Case "waits while a connection holds the catalog open, and copies what it wrote" {

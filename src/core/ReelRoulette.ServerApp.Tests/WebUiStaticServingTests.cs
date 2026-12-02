@@ -76,15 +76,12 @@ public sealed class WebUiStaticServingTests : IDisposable
             WarningsFor(missing));
     }
 
-    /// <summary>What <c>last.log</c> holds after the server checks <paramref name="root"/> at its start, each line without its time.</summary>
-    private List<string> WarningsFor(string root)
+    /// <summary>What <c>last.log</c> holds after the server checks <paramref name="root"/> at its start.</summary>
+    private string[] WarningsFor(string root)
     {
         var logDirectory = Directory.CreateDirectory(Path.Combine(_tempDir, "logs", Guid.NewGuid().ToString("N"))).FullName;
         WebUiStaticServing.WarnIfMissing(root, new ServerLogService(logDirectory));
-        var logPath = Path.Combine(logDirectory, "last.log");
-        return File.Exists(logPath)
-            ? File.ReadAllLines(logPath).Select(line => line[(line.IndexOf("] ", StringComparison.Ordinal) + 2)..]).ToList()
-            : [];
+        return TestLog.Lines(logDirectory);
     }
 
     private static async Task<(DefaultHttpContext Context, string Body)> FallbackAsync(string path, string root)

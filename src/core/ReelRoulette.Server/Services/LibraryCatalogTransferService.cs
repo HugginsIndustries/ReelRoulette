@@ -168,7 +168,7 @@ public sealed class LibraryCatalogTransferService
             catch (IOException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 DeleteUpload(path);
-                _serverLog.Append("error", "Library import upload was not saved: " + ex.Message);
+                _serverLog.Append(ServerLogLevel.Error, "Library import upload was not saved: " + ex.Message);
                 return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, UploadNotSaved);
             }
             catch
@@ -185,21 +185,21 @@ public sealed class LibraryCatalogTransferService
             catch (Exception ex) when (ex is IOException or SqliteException or InvalidDataException or UnauthorizedAccessException)
             {
                 DeleteUpload(path);
-                _serverLog.Append("error", "Library import upload couldn't be read: " + ex.Message);
+                _serverLog.Append(ServerLogLevel.Error, "Library import upload couldn't be read: " + ex.Message);
                 return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, UploadNotSaved);
             }
 
             switch (read.Inspection)
             {
                 case LibraryCatalogStore.UploadInspection.Library:
-                    _serverLog.Append("info", $"Library import upload saved: {read.Sources.Count} sources.");
+                    _serverLog.Append(ServerLogLevel.Info, $"Library import upload saved: {read.Sources.Count} sources.");
                     return LibraryTransferOutcome.Uploaded(read.Sources);
                 case LibraryCatalogStore.UploadInspection.Newer:
                     DeleteUpload(path);
                     return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, UploadNewer, LibraryNewerCode);
                 default:
                     DeleteUpload(path);
-                    _serverLog.Append("info", "Library import upload refused: not a library.");
+                    _serverLog.Append(ServerLogLevel.Info, "Library import upload refused: not a library.");
                     return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, NotALibrary, NotALibraryCode);
             }
         }
@@ -386,7 +386,7 @@ public sealed class LibraryCatalogTransferService
             }
 
             LibraryCatalogStore.DiscardIncoming(_catalog.DataDirectory);
-            _serverLog.Append("error", "Library import failed changing its source folders: " + result.ErrorMessage);
+            _serverLog.Append(ServerLogLevel.Error, "Library import failed changing its source folders: " + result.ErrorMessage);
             return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, RemapFailed);
         }
         catch (Exception ex) when (ex is IOException or SqliteException or InvalidDataException or UnauthorizedAccessException)
@@ -438,11 +438,11 @@ public sealed class LibraryCatalogTransferService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The next import's preparation, or the next start's recovery, deletes it, since library.db is usable.
-            _serverLog.Append("warn", "The library an import replaced couldn't be deleted yet: " + ex.Message);
+            _serverLog.Append(ServerLogLevel.Warn, "The library an import replaced couldn't be deleted yet: " + ex.Message);
         }
 
         _serverLog.Append(
-            "info",
+            ServerLogLevel.Info,
             $"Library replaced with {source}: {opened.CountItems()} items." + (safetyBackup == null ? string.Empty : $" The library before it is backed up as {Path.GetFileName(safetyBackup)}."));
         return LibraryTransferOutcome.Done;
     }
@@ -467,7 +467,7 @@ public sealed class LibraryCatalogTransferService
         {
             try
             {
-                safetyBackup = LibraryCatalogBackup.CreateSafetyBackup(Path.Combine(directory, LibraryCatalogStore.DatabaseFileName), directory, takenBefore, _logger, _clock);
+                safetyBackup = LibraryCatalogBackup.CreateSafetyBackup(Path.Combine(directory, LibraryCatalogStore.DatabaseFileName), directory, takenBefore, _serverLog, _clock);
             }
             catch (Exception ex)
             {
@@ -513,7 +513,7 @@ public sealed class LibraryCatalogTransferService
         {
             // The host still holds its session on library.db, which is the library before the import again.
             LibraryCatalogStore.RestorePrevious(directory);
-            _serverLog.Append("error", "Library import failed: the new library didn't open, so the library before it is back.");
+            _serverLog.Append(ServerLogLevel.Error, "Library import failed: the new library didn't open, so the library before it is back.");
             refused = LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, ReplaceFailed);
             return false;
         }
@@ -526,20 +526,19 @@ public sealed class LibraryCatalogTransferService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _serverLog.Append("warn", "Backups weren't rotated after an import: " + ex.Message);
+            _serverLog.Append(ServerLogLevel.Warn, "Backups weren't rotated after an import: " + ex.Message);
         }
 
         _presets.Reload();
         _profiles.ForgetUnknownIds();
         _refresh.ForgetLastRun();
-        LibraryCatalogBackup.Attach(opened, directory, _coreSettings, _logger);
+        LibraryCatalogBackup.Attach(opened, directory, _coreSettings, _serverLog, _logger);
         return true;
     }
 
     private LibraryTransferOutcome Failed(string what, Exception ex, string sentence)
     {
-        _logger.LogWarning(ex, "{What}.", what);
-        _serverLog.Append("error", $"{what}: {ex.Message}");
+        _logger.LogError(ex, "{What}.", what);
         return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, sentence);
     }
 

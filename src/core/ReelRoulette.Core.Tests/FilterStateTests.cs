@@ -140,7 +140,7 @@ public sealed class FilterStateTests : IDisposable
     public void MissingOrNullFilterState_KeepsEachRoutesMeaning()
     {
         var host = SeedPlainFavoriteAndBlacklisted();
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         var playback = Playback(host);
 
         // The library query applies no filter predicates, so blacklisted items are listed. A present {} leaves them out.
@@ -158,7 +158,7 @@ public sealed class FilterStateTests : IDisposable
     public void LibraryQueryAndRandomPick_ApplyFlagModes()
     {
         var host = SeedPlainFavoriteAndBlacklisted();
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         var playback = Playback(host);
         (string Filter, string[] Ids)[] cases =
         [
@@ -180,7 +180,7 @@ public sealed class FilterStateTests : IDisposable
     public void LibraryQueryAndRandomPick_ApplyBrowserPlayable()
     {
         var host = SeedBrowserPlayableItems();
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         var playback = Playback(host);
 
         Assert.Equal(["clip", "photo"], QueryIds(operations, """{"filterState":{"onlyBrowserPlayable":true}}"""));
@@ -221,7 +221,7 @@ public sealed class FilterStateTests : IDisposable
     public void LibraryQueryAndRandomPick_ApplyRatingFilters()
     {
         var host = SeedRatedItems();
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         var playback = Playback(host);
         (string Filter, string[] Ids)[] cases =
         [
@@ -276,7 +276,7 @@ public sealed class FilterStateTests : IDisposable
     public void LibraryQueryAndRandomPick_ApplyDateRanges()
     {
         var host = SeedDatedItems();
-        var operations = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, _tempDir);
+        var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         var playback = Playback(host);
         (string Filter, string[] Ids)[] cases =
         [

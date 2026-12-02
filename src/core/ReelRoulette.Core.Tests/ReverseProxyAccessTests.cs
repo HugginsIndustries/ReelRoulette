@@ -395,7 +395,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
         forwarding.WarnIfUntrusted(ProxiedRequest("/", IPAddress.Loopback));
         forwarding.WarnIfUntrusted(DirectRequest("/", LanClient));
 
-        var lines = File.ReadAllLines(Path.Combine(_tempDir, "last.log"));
+        var lines = TestLog.Lines(_tempDir);
         var line = Assert.Single(lines);
         Assert.Contains("[server] [warn] Ignored proxy headers from 192.168.1.5", line);
     }
@@ -408,7 +408,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     private CoreSettingsService Settings(bool allowRemote)
     {
         var directory = Path.Combine(_tempDir, Guid.NewGuid().ToString("N"));
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), directory);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(directory), directory);
         settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsUpdateRequest { BindOnLan = allowRemote });
         return settings;
     }

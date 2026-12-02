@@ -154,7 +154,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Directory.CreateDirectory(_tempDir);
         Post(CreateService(), "refresh", """{"autoRefreshIntervalMinutes":45}""");
         var before = File.ReadAllText(SettingsPath);
-        var interrupted = new CoreSettingsService(new ServerRuntimeOptions(), _tempDir, path => new CrashingStream(path, crashAfterBytes: 40));
+        var interrupted = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path => new CrashingStream(path, crashAfterBytes: 40));
 
         Assert.Throws<IOException>(() => Post(interrupted, "refresh", """{"autoRefreshIntervalMinutes":90}"""));
 
@@ -174,6 +174,56 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal([SettingsPath], Directory.GetFiles(_tempDir, "core-settings.json*"));
     }
 
+    // The level is only in the file, so the section the service saves has to hold it whatever else is saved. A missing
+    // one is added, so the file shows where to set it.
+    [Theory]
+    [InlineData(null, "info")]
+    [InlineData("{}", "info")]
+    [InlineData("""{"minimumLevel":"debug"}""", "debug")]
+    [InlineData("""{"minimumLevel":" Fatal "}""", "fatal")]
+    public void MinimumLogLevel_IsReadIgnoringCase_InfoWithoutOne_AndKeptBySavingOtherSettings(string? logging, string expected)
+    {
+        WriteLoggingSettings(logging);
+
+        var service = CreateService();
+        var afterStart = ReadSettingsFile()["logging"]!["minimumLevel"]!.GetValue<string>();
+        Post(service, "refresh", """{"autoRefreshIntervalMinutes":45}""");
+
+        Assert.Equal(expected, service.MinimumLogLevel.ToString().ToLowerInvariant());
+        Assert.Equal(expected, afterStart.Trim().ToLowerInvariant());
+        Assert.Equal(expected, ReadSettingsFile()["logging"]!["minimumLevel"]!.GetValue<string>());
+        Assert.Equal(service.MinimumLogLevel, CreateService().MinimumLogLevel);
+        Assert.Empty(TestLog.Lines(_tempDir));
+    }
+
+    // Numbers would name a level by its place in the list, so they aren't names either.
+    [Theory]
+    [InlineData("verbose")]
+    [InlineData("1")]
+    public void AnUnknownMinimumLogLevel_IsInfo_WithAWarning(string level)
+    {
+        WriteLoggingSettings($$"""{"minimumLevel":"{{level}}"}""");
+
+        Assert.Equal(ServerLogLevel.Info, CreateService().MinimumLogLevel);
+
+        Assert.Equal(
+            ["[server] [warn] The minimum log level in core-settings.json isn't one of trace, debug, info, warn, error, fatal, so last.log uses info."],
+            TestLog.Lines(_tempDir));
+    }
+
+    private void WriteLoggingSettings(string? logging)
+    {
+        CreateService();
+        var saved = ReadSettingsFile().AsObject();
+        saved.Remove("logging");
+        if (logging != null)
+        {
+            saved["logging"] = JsonNode.Parse(logging);
+        }
+
+        File.WriteAllText(SettingsPath, saved.ToJsonString());
+    }
+
     // A settings file the server can't read is moved aside before anything is written, so the defaults saved in its
     // place don't replace it, and last.log says where it went.
     [Theory]
@@ -191,7 +241,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(content, File.ReadAllText(Path.Combine(_tempDir, CoreSettingsService.UnreadableFileName)));
         Assert.Equal(45123, service.GetWebRuntimeSettings().Port);
         Assert.Equal(45123, ReadSettingsFile()["webRuntime"]!["port"]!.GetValue<int>());
-        var warning = Assert.Single(File.ReadAllLines(Path.Combine(_tempDir, "last.log")), line => line.Contains("[warn]", StringComparison.Ordinal));
+        var warning = Assert.Single(TestLog.Lines(_tempDir), line => line.Contains("[warn]", StringComparison.Ordinal));
         Assert.Contains("Couldn't read core-settings.json, so the server started with default settings and kept the file as core-settings.json.unreadable", warning, StringComparison.Ordinal);
         Assert.Equal(
             "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable. To get your settings back, stop the server, copy the newest core-settings.json.backup file from the backups folder, which also holds the library's backups, over core-settings.json, and start it again.",
@@ -570,7 +620,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             MinimumBackupGapMinutes = minimumBackupGapMinutes,
             NumberOfBackups = numberOfBackups
         };
-        return new CoreSettingsService(options, _tempDir);
+        return new CoreSettingsService(options, new ServerLogService(_tempDir), _tempDir);
     }
 
     /// <summary>A service whose every refresh, backup, and web runtime setting is away from its default.</summary>

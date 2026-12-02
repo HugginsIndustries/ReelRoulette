@@ -14,7 +14,7 @@ public sealed class LibraryCatalogHost
     internal const string WriteFailed = "The server couldn't write to the library.";
 
     /// <summary>The catalog and its state, replaced together, so a reader never sees one without the other.</summary>
-    private sealed record State(LibraryCatalogSession? Session, LibraryCatalogOpenStatus Status, string? UnavailableMessage, string? UnavailableDetail);
+    private sealed record State(LibraryCatalogSession? Session, LibraryCatalogOpenStatus Status, string? UnavailableMessage, string? UnavailableDetail, Exception? UnavailableError);
 
     private volatile State _state;
 
@@ -45,8 +45,11 @@ public sealed class LibraryCatalogHost
     /// <summary>Why there is no library, or null when there is one.</summary>
     public string? UnavailableMessage => _state.UnavailableMessage;
 
-    /// <summary>The error behind <see cref="UnavailableMessage"/>, when the open caught one, for <c>last.log</c>.</summary>
+    /// <summary>What failed behind <see cref="UnavailableMessage"/>, when the open caught <see cref="UnavailableError"/>, for <c>last.log</c>.</summary>
     public string? UnavailableDetail => _state.UnavailableDetail;
+
+    /// <summary>The error behind <see cref="UnavailableDetail"/>.</summary>
+    public Exception? UnavailableError => _state.UnavailableError;
 
     public bool HasLibrary => _state.Session != null;
 
@@ -98,14 +101,14 @@ public sealed class LibraryCatalogHost
         }
 
         var session = new LibraryCatalogSession(databasePath);
-        _state = new State(session, LibraryCatalogOpenStatus.Opened, null, null);
+        _state = new State(session, LibraryCatalogOpenStatus.Opened, null, null, null);
         return session;
     }
 
     private static State StateOf(LibraryCatalogOpenResult result)
     {
         return result.Status == LibraryCatalogOpenStatus.Opened && result.Session != null
-            ? new State(result.Session, result.Status, null, null)
-            : new State(null, result.Status, result.Message ?? LibraryCatalogStore.RefusedMessage, result.FailureDetail);
+            ? new State(result.Session, result.Status, null, null, null)
+            : new State(null, result.Status, result.Message ?? LibraryCatalogStore.RefusedMessage, result.FailureDetail, result.FailureError);
     }
 }

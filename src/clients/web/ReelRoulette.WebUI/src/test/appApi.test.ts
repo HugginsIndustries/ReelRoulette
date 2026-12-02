@@ -138,11 +138,14 @@ describe("createAppApi", () => {
     await expect(unreachable.requestAroundPairing("/control/access")).rejects.toBeInstanceOf(ServerUnreachableError);
   });
 
-  it("relays a log line as the WebUI, and ignores a failure to send it", async () => {
+  it("relays a log line as a structured entry with its own level, and ignores a failure to send it", async () => {
     const { calls, fetchImpl } = recordingFetch(() => new Response(null, { status: 204 }));
     const api = createAppApi("http://localhost:51301", { onUnauthorized: () => {}, fetch: fetchImpl });
-    await api.relayLog("warn", "playback=start");
-    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ source: "webui", level: "warn", message: "playback=start" });
+    const entry = { svc: "webui", comp: "legacy", op: "unmigrated" };
+    for (const [index, lvl] of ["info", "warn", "error"].entries()) {
+      await api.relayLog(lvl, "playback=start");
+      expect(JSON.parse(String(calls[index]!.init?.body))).toEqual({ ...entry, lvl, msg: "playback=start" });
+    }
 
     const failing = createAppApi("http://localhost:51301", {
       onUnauthorized: () => {},

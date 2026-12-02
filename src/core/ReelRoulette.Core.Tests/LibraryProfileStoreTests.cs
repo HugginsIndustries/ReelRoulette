@@ -189,7 +189,7 @@ public sealed class LibraryProfileStoreTests : IDisposable
         Assert.Null(store.ResolveView("gone").SourceIds);
         Assert.Null(store.ResolveView("also-gone").SourceIds);
 
-        var unknown = File.ReadLines(Path.Combine(_tempDir, "last.log")).Where(line => line.Contains("is not in the library", StringComparison.Ordinal)).ToList();
+        var unknown = TestLog.Lines(_tempDir).Where(line => line.Contains("is not in the library", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, unknown.Count);
         Assert.Contains("Profile id=gone is not in the library; using the default profile.", unknown[0], StringComparison.Ordinal);
         Assert.Contains("Profile id=also-gone", unknown[1], StringComparison.Ordinal);

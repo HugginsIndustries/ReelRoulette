@@ -43,7 +43,7 @@ public sealed class ProxyForwarding
         if (_warnedAddresses.TryAdd(address, 0))
         {
             _logs.Append(
-                "warn",
+                ServerLogLevel.Warn,
                 $"Ignored proxy headers from {address}: only a proxy on this machine, connecting to 127.0.0.1 or ::1, is trusted.");
         }
     }

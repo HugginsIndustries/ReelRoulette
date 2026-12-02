@@ -43,7 +43,7 @@ public sealed class LibraryOperationsServiceTests
         {
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             Assert.True(service.RecordPlayback("item-1").Found);
 
             Assert.False(Directory.Exists(Path.Combine(appDataRoot, "backups")));
@@ -80,7 +80,7 @@ public sealed class LibraryOperationsServiceTests
             File.WriteAllText(leftover, "{\"items\":[]}");
             SetBackupTimestampUtc(leftover, DateTime.UtcNow.AddHours(-12));
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             Assert.True(service.RecordPlayback("item-1").Found);
 
             var backupFiles = Directory.GetFiles(backupDir, "other.backup.*");
@@ -113,7 +113,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var before = DateTime.UtcNow;
             var result = service.RecordPlayback("item-1");
             var after = DateTime.UtcNow;
@@ -145,7 +145,7 @@ public sealed class LibraryOperationsServiceTests
         {
             CatalogSeed.Write(appDataRoot);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var result = service.RecordPlayback("missing");
 
             Assert.False(result.Found);
@@ -177,7 +177,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var updated = service.SetFavorite("item-1", isFavorite: true);
 
             Assert.NotNull(updated);
@@ -204,7 +204,7 @@ public sealed class LibraryOperationsServiceTests
         try
         {
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", "/media/movie.mp4") { RatingHalfStars = 3 }]);
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
 
             var changed = service.SetRating("item-1", 8);
             Assert.Equal("item-1", changed!.Id);
@@ -258,7 +258,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var revision = host.Session.Revision;
 
             var favorited = service.SetFavorite("item-1", isFavorite: true);
@@ -340,7 +340,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var changed = service.ApplyItemTags(new ReelRoulette.Server.Contracts.ApplyItemTagsRequest
             {
                 ItemIds = ["item-1", "ITEM-2"],
@@ -380,7 +380,7 @@ public sealed class LibraryOperationsServiceTests
                 tags: [new SeedTag("TagA", "cat-1")],
                 items: [new SeedItem("item-1", @"C:\media\one.mp4")]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var changed = service.ApplyItemTags(new ReelRoulette.Server.Contracts.ApplyItemTagsRequest
             {
                 ItemIds = ["item-1"],
@@ -429,7 +429,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var changed = service.ApplyItemTags(new ReelRoulette.Server.Contracts.ApplyItemTagsRequest
             {
                 ItemIds = ["item-1"],
@@ -465,7 +465,7 @@ public sealed class LibraryOperationsServiceTests
                 tags: [new SeedTag("TagA", "cat-1")],
                 items: [new SeedItem("item-1", @"C:\media\one.mp4")]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var changed = service.ApplyItemTags(new ReelRoulette.Server.Contracts.ApplyItemTagsRequest
             {
                 ItemIds = ["item-1"],
@@ -505,7 +505,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
 
             var changed = service.ApplyItemTags(new ApplyItemTagsRequest
             {
@@ -568,7 +568,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             Assert.True(service.RenameTag(new ReelRoulette.Server.Contracts.RenameTagRequest
             {
                 OldName = "TagA",
@@ -635,7 +635,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var stats = service.GetLibraryStats();
 
             // The totals leave out the disabled source's photo, as lists and random picks do.
@@ -701,7 +701,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var json = OpenApiSpec.SerializeAsServer(service.GetLibraryStats());
 
             OpenApiSpec.AssertMatchesSchema(json, "LibraryStatsResponse");
@@ -753,7 +753,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var stats = service.GetLibraryStats();
 
             // Media type photo is a photo and any other is a video, whatever the extension. An item
@@ -810,7 +810,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var stats = service.GetLibraryStats();
 
             Assert.Equal(2, stats.Global.TotalVideos);
@@ -866,7 +866,7 @@ public sealed class LibraryOperationsServiceTests
             SetBackupTimestampUtc(backupB, DateTime.UtcNow.AddHours(-7));
             SetBackupTimestampUtc(backupC, DateTime.UtcNow.AddMinutes(-10));
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             var before = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
             _ = service.RecordPlayback("item-1");
             var after = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
@@ -900,7 +900,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             var backupDir = Path.Combine(appDataRoot, "backups");
             var before = Assert.Single(Directory.GetFiles(backupDir, "library.db.backup.*"));
             var bytes = File.ReadAllBytes(before);
@@ -949,7 +949,7 @@ public sealed class LibraryOperationsServiceTests
             SetBackupTimestampUtc(backupB, DateTime.UtcNow.AddHours(-8));
             SetBackupTimestampUtc(backupC, DateTime.UtcNow.AddHours(-7));
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             foreach (var existing in Directory.GetFiles(backupDir, "library.db.backup.*"))
             {
                 SetBackupTimestampUtc(existing, DateTime.UtcNow.AddHours(-3));
@@ -994,7 +994,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             var backupDir = Path.Combine(appDataRoot, "backups");
             foreach (var existing in Directory.GetFiles(backupDir, "library.db.backup.*"))
             {
@@ -1041,7 +1041,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             var backupDir = Path.Combine(appDataRoot, "backups");
             foreach (var existing in Directory.GetFiles(backupDir, "library.db.backup.*"))
             {
@@ -1097,7 +1097,7 @@ public sealed class LibraryOperationsServiceTests
                     }
                 ]);
 
-            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             var backupDir = Path.Combine(appDataRoot, "backups");
             foreach (var existing in ListCatalogBackupFiles(backupDir))
             {
@@ -1166,6 +1166,7 @@ public sealed class LibraryOperationsServiceTests
                 Path.Combine(appDataRoot, "library.db"),
                 appDataRoot,
                 settings,
+                new ServerLogService(appDataRoot),
                 NullLogger.Instance);
 
             Assert.Equal("not a database", File.ReadAllText(partial));
@@ -1204,7 +1205,7 @@ public sealed class LibraryOperationsServiceTests
             var others = SeedOtherBackups(backupDir, DateTime.UtcNow.AddHours(-6), DateTime.UtcNow.AddMinutes(-1));
             var othersBefore = SnapshotFiles(others);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance);
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance);
 
             Assert.Equal(othersBefore, SnapshotFiles(others));
             Assert.False(File.Exists(oldest));
@@ -1246,7 +1247,7 @@ public sealed class LibraryOperationsServiceTests
             var todayEarly = SeedNamedBackup(backupDir, current, June(15, 6));
             var todayLater = SeedNamedBackup(backupDir, current, June(15, 10));
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance, RotationClock());
 
             // The new backup is today's newest, so the next newest stays only for the count limit.
             Assert.Equal(
@@ -1286,7 +1287,7 @@ public sealed class LibraryOperationsServiceTests
                 [olderLongAgo, olderDayBeforeWindow, olderFirstDay, olderSecondDay],
                 path => Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Older, LibraryCatalogStore.InspectCatalogFile(path)));
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance, RotationClock());
 
             Assert.Equal(
                 new[] { WrittenBackup(backupDir), olderFirstDay, currentSecondDay }.Order(StringComparer.Ordinal),
@@ -1340,7 +1341,7 @@ public sealed class LibraryOperationsServiceTests
                 Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Unavailable, LibraryCatalogStore.InspectCatalogFile(unreadable));
             }
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance, RotationClock());
 
             if (unreadable != null && !OperatingSystem.IsWindows())
             {
@@ -1379,7 +1380,7 @@ public sealed class LibraryOperationsServiceTests
                 copiedAt);
             var eveningAtUtc = SeedNamedBackup(backupDir, current, June(14, 20), copiedAt);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance, RotationClock());
 
             Assert.Equal(
                 new[] { WrittenBackup(backupDir), eveningAtUtc }.Order(StringComparer.Ordinal),
@@ -1409,7 +1410,7 @@ public sealed class LibraryOperationsServiceTests
             var eveningLocalOnThe14th = SeedNamedBackup(backupDir, current, new DateTimeOffset(2025, 6, 14, 20, 0, 0, fiveHoursBehind), copiedAt);
             var clock = new TestClock(new DateTimeOffset(2025, 6, 15, 12, 0, 0, fiveHoursBehind), TestClock.FiveHoursBehindUtc);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, clock);
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance, clock);
 
             var written = Path.Combine(backupDir, "library.db.backup.2025-06-15_12-00-00_m0500");
             Assert.Equal(
@@ -1436,7 +1437,7 @@ public sealed class LibraryOperationsServiceTests
             var yesterday = SeedBackup(backupDir, "library.db.backup.copied-yesterday", current, June(14, 10).UtcDateTime);
             var beforeWindow = SeedBackup(backupDir, "library.db.backup.copied-earlier", current, June(13, 10).UtcDateTime);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance, RotationClock());
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance, RotationClock());
 
             Assert.Equal(
                 new[] { WrittenBackup(backupDir), yesterday }.Order(StringComparer.Ordinal),
@@ -1463,7 +1464,7 @@ public sealed class LibraryOperationsServiceTests
             string[] seeded = [.. others, recent];
             var before = SnapshotFiles(seeded);
 
-            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, NullLogger.Instance);
+            LibraryCatalogBackup.TryCreate(Path.Combine(appDataRoot, "library.db"), appDataRoot, settings, new ServerLogService(appDataRoot), NullLogger.Instance);
 
             Assert.Equal(before, SnapshotFiles(seeded));
             Assert.Equal(
@@ -1493,6 +1494,7 @@ public sealed class LibraryOperationsServiceTests
                 Path.Combine(appDataRoot, "library.db"),
                 appDataRoot,
                 settings,
+                new ServerLogService(appDataRoot),
                 NullLogger.Instance);
             var backupDir = Path.Combine(appDataRoot, "backups");
             blocked = Assert.Single(
@@ -1513,6 +1515,7 @@ public sealed class LibraryOperationsServiceTests
                 Path.Combine(appDataRoot, "library.db"),
                 appDataRoot,
                 settings,
+                new ServerLogService(appDataRoot),
                 NullLogger.Instance);
             Assert.True(File.Exists(blocked));
         }
@@ -1557,7 +1560,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var skipped = service.ApplyDuplicateSelection(new ReelRoulette.Server.Contracts.DuplicateApplyRequest
             {
                 Selections =
@@ -1624,7 +1627,7 @@ public sealed class LibraryOperationsServiceTests
                 sources: [new SeedSource("src-yt", storedRoot)]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var stats = service.GetLibraryStats();
             var source = Assert.Single(stats.Sources);
             Assert.Equal("YouTube", source.DisplayName);
@@ -1684,7 +1687,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var enabledOnly = service.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = false });
             var enabledFiles = Assert.Single(enabledOnly.Rows).Files;
             Assert.Equal(
@@ -1736,7 +1739,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var response = service.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = false });
             Assert.Empty(response.Rows);
         }
@@ -1775,7 +1778,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var response = service.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = false });
 
             Assert.Equal(
@@ -1817,7 +1820,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var response = service.ApplyDuplicateSelection(new DuplicateApplyRequest
             {
                 Selections = [new DuplicateApplySelection { KeepItemId = "keep", ItemIds = ["keep", "same", "upper", "copy"] }]
@@ -1867,7 +1870,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var response = service.ApplyDuplicateSelection(new DuplicateApplyRequest
             {
                 Selections =
@@ -1916,7 +1919,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var response = service.ScanDuplicates(new DuplicateScanRequest());
 
             var group = Assert.Single(response.Groups);
@@ -1971,7 +1974,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
             var response = service.ScanDuplicates(new DuplicateScanRequest());
 
             Assert.Equal(1, response.ExcludedPending);
@@ -2017,7 +2020,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var host = LibraryCatalogHost.Open(appDataRoot);
-            var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
 
             var current = service.ScanDuplicates(new DuplicateScanRequest { Scope = "CurrentSource", SourceId = "SRC-ON" });
             var currentGroup = Assert.Single(current.Groups);
@@ -2087,7 +2090,7 @@ public sealed class LibraryOperationsServiceTests
     private static (LibraryCatalogHost Host, LibraryOperationsService Service) OpenOperations(string appDataRoot)
     {
         var host = LibraryCatalogHost.Open(appDataRoot);
-        var service = new LibraryOperationsService(host, NullLogger<LibraryOperationsService>.Instance, appDataRoot);
+        var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
         return (host, service);
     }
 
@@ -2122,6 +2125,7 @@ public sealed class LibraryOperationsServiceTests
                 NumberOfBackups = numberOfBackups,
                 DailyBackupDays = dailyBackupDays
             },
+            new ServerLogService(appDataRoot),
             appDataRoot);
 
     private static string[] ListCatalogBackupFiles(string backupDir)
