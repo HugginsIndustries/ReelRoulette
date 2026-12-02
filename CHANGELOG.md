@@ -23,11 +23,13 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 - **Client log entries are checked:** `POST /api/logs/client` takes structured entries in place of `source`, `level`, and `message`. It refuses an invalid one with a 400 that lists everything wrong with it.
 - **Filter tab:** It loads its sources and tags at the same time instead of one after the other, so it can open sooner.
 - **Backup settings edited by hand:** A hand edit to the backup settings in `core-settings.json` now needs a server restart, as its other settings do. Changes saved in admin still apply at once.
+- **README for users:** The README is now a guide to installing and using ReelRoulette on Windows and Linux, with package commands for Debian and Ubuntu, Fedora, and Arch-based distributions, a manual for the app's features and keyboard shortcuts, and troubleshooting. Building from source, the scripts, verification, and releasing moved to `docs/dev-setup.md`, which now starts with every script and command and lists the development prerequisites per distribution.
 
 ### Deprecated
 
 ### Removed
 
+- **`run-server.ps1 -RequireAuth`:** The switch is gone, since the saved Authentication setting in admin always decided whether the server asks for pairing.
 - **Recovery page:** The server's built-in recovery page at `/recovery` is gone. Without the WebUI's files, opening ReelRoulette gives a 404, and `last.log` still says what's missing. If ReelRoulette won't load, install a working release from GitHub, as the README says.
 - **Server compatibility check:** ReelRoulette no longer says "Server not compatible" or refuses to play, pair, or reset for it, since the server always serves the WebUI that talks to it and the update notice covers a page left open during an update. Diagnostics no longer shows API versions. `/api/version` drops its API version fields and lists only the `api.showInFileManager` capability, and `/api/capabilities` is gone.
 

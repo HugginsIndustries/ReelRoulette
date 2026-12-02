@@ -136,19 +136,6 @@ function Update-ContractTestsAssetsVersion {
     Set-FileContentIfChanged -Path $path -NewContent $next | Out-Null
 }
 
-function Update-ReadmeVersionExamples {
-    $path = Join-Path $repoRoot "README.md"
-    $raw = Get-Content -Path $path -Raw
-
-    if (-not [regex]::IsMatch($raw, 'set-release-version\.ps1(?: -Version [^\s`]+)?')) {
-        throw "Failed to find set-release-version command version in $path"
-    }
-
-    $next = $raw
-    $next = [regex]::Replace($next, 'set-release-version\.ps1(?: -Version [^\s`]+)?', "set-release-version.ps1 -Version $Version", 1)
-    Set-FileContentIfChanged -Path $path -NewContent $next | Out-Null
-}
-
 function Update-DevSetupVersionExamples {
     $path = Join-Path $repoRoot "docs" "dev-setup.md"
     $raw = Get-Content -Path $path -Raw
@@ -160,11 +147,6 @@ function Update-DevSetupVersionExamples {
     $next = $raw
     $next = [regex]::Replace($next, 'set-release-version\.ps1 -Version [^\s`]+', "set-release-version.ps1 -Version $Version", 1)
     Set-FileContentIfChanged -Path $path -NewContent $next | Out-Null
-}
-
-function Update-ReleaseDocsVersion {
-    Update-ReadmeVersionExamples
-    Update-DevSetupVersionExamples
 }
 
 function Set-ProjectVersion {
@@ -211,7 +193,7 @@ try {
 
     Set-ProjectVersion -ProjectPath (Join-Path $repoRoot "src" "core" "ReelRoulette.ServerApp" "ReelRoulette.ServerApp.csproj")
     if (-not $NoDocUpdates.IsPresent) {
-        Update-ReleaseDocsVersion
+        Update-DevSetupVersionExamples
     }
 
     if (-not $NoRegenerateContracts.IsPresent) {

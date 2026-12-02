@@ -5,7 +5,6 @@
 [CmdletBinding()]
 param(
     [int]$Port = 45123,
-    [switch]$RequireAuth,
     [switch]$DisableLocalhostTrust,
     [string]$Framework = "",
     [string]$PairingToken = "reelroulette-dev-token"
@@ -35,7 +34,6 @@ $serverAppProject = Join-Path $repoRoot "src" "core" "ReelRoulette.ServerApp" "R
 $installReason = Get-WebUiPackageInstallReason -WebUiPath $webUiProjectDir
 
 $env:CoreServer__ListenUrl = $listenUrl
-$env:CoreServer__RequireAuth = if ($RequireAuth.IsPresent) { "true" } else { "false" }
 # Remote access follows the saved Allow remote connections setting; this clears a value left in the session.
 $env:CoreServer__BindOnLan = "false"
 $env:CoreServer__TrustLocalhost = if ($DisableLocalhostTrust.IsPresent) { "false" } else { "true" }
@@ -81,12 +79,8 @@ Write-Host "  Listen URL: $listenUrl"
 Write-Host "  Health URL: $healthUrl"
 Write-Host "  WebUI static root: $webUiCopy"
 Write-Host "  WebUI packages: $(if ($installReason) { "installed, $installReason" } else { "up to date, install skipped" })"
-Write-Host "  Require auth: $($RequireAuth.IsPresent)"
 Write-Host "  Remote connections: the saved Allow remote connections setting"
 Write-Host "  Trust localhost: $(-not $DisableLocalhostTrust.IsPresent)"
-if ($RequireAuth.IsPresent) {
-    Write-Host "  Pairing token: $PairingToken"
-}
 Write-Host "Verification hint: GET $healthUrl"
 
 dotnet run --framework $framework --project $serverAppProject

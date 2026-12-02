@@ -1578,13 +1578,13 @@ ReelRoulette is a thin-client, API-first system:
 ### Operational surfaces
 
 - Pre-release testing checklist at `docs/checklists/testing-checklist.md`: automated checks, a short smoke test, release-specific agent and manual checks, and the release flow.
-- CI and release: `ci.yml` (build/test + WebUI verify) and `release.yml` (tag + `workflow_dispatch`, Velopack publish to Backblaze B2—Windows per-user `Setup.exe`, Linux AppImage-style bundles, no MSI or portable zip; stable builds also mirror those installers onto the existing GitHub release).
+- CI and release: `ci.yml` (build/test + WebUI verify) and `release.yml` (tag + `workflow_dispatch`, Velopack publish to Backblaze B2—a Windows per-user `Setup.exe` and Linux AppImage-style bundles; stable builds also mirror those installers onto the existing GitHub release).
   - B2 **update feeds** are published for in-app updates.
   - **ServerApp** checks and applies its own updates when installed via Velopack (manual check/download/apply in the WebUI's admin section).
   - Only the server is built and published.
   - CI and release install the .NET SDK from `global.json` and run Node 24.
   - The Windows server release bundles a pinned, hash-checked BtbN FFmpeg build with its GPL-3.0 license text, and fails unless its `ffprobe -version` names that build.
-- Release versioning: **`tools/scripts/set-release-version.ps1`** reads/writes repo-root **`.version`** and fans out OpenAPI, project versions, contract fixtures, optional verify gates, and doc examples before tagging.
+- Release versioning: **`tools/scripts/set-release-version.ps1`** reads/writes repo-root **`.version`** and fans out OpenAPI, project versions, contract fixtures, optional verify gates, and `docs/dev-setup.md`'s command example before tagging.
 - Packaging staging: **`stage-webui-assets.ps1`** (server WebUI in publish output); used by **`release.yml`** and **`verify-linux-packaged-server-smoke.sh`**.
 - Packaged-server smoke: **`verify-linux-packaged-server-smoke.sh`** builds or accepts a Velopack Linux server AppImage, curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access` headlessly, checks that a library import's upload over 30 MB isn't refused for its size, and checks the menu entry and icons.
 
@@ -1598,11 +1598,11 @@ ReelRoulette is a thin-client, API-first system:
 - `src/clients/`:
   - `web/ReelRoulette.WebUI`: the only client.
 - `shared/api/openapi.yaml`: API contract source of truth.
-- `tools/scripts/`: runtime/verify/release scripts (`run-server.ps1`, `verify-web-deploy*`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `reset-checklist.ps1`, `check-milestones.ps1`, `cut-changelog.ps1`, with fixture tests under `tests/`).
+- `tools/scripts/`: runtime, verify, and release scripts, each listed in `docs/dev-setup.md`'s Scripts and commands (`run-server.ps1`, `verify-web-deploy.ps1`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `reset-checklist.ps1`, `check-milestones.ps1`, `cut-changelog.ps1`, `copy-live-data.sh`, and `tests/test-scripts.ps1`, which tests `check-milestones.ps1`, `cut-changelog.ps1`, `reset-checklist.ps1`, `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1`, and checks dev-setup's list and version example).
 
 ## Working Commands (Canonical Set)
 
-For full setup/run details use `README.md` and `docs/dev-setup.md`. Core commands:
+For full setup/run details and every script and command use `docs/dev-setup.md`. Core commands:
 
 - `dotnet build ReelRoulette.sln`
 - `dotnet test ReelRoulette.sln`
@@ -1623,9 +1623,9 @@ For full setup/run details use `README.md` and `docs/dev-setup.md`. Core command
 - `MILESTONES.md`: roadmap, scope, acceptance criteria, verification evidence.
 - `MILESTONES-COMPLETED.md`: completed milestones and their evidence.
 - `ISSUES.md`: known bugs, until they are fixed.
-- `README.md`: practical onboarding/run/test commands.
+- `README.md`: installing and using ReelRoulette on Windows and Linux, for end users, with troubleshooting.
 - `docs/api.md`: endpoint/event/contract baseline.
-- `docs/dev-setup.md`: development setup and workflow details.
+- `docs/dev-setup.md`: development setup, every script and command, local workflow, verification, and release details.
 - `docs/architecture.md`: architecture evolution and rationale.
 - `docs/domain-inventory.md`: canonical implementation surface and ownership inventory.
 

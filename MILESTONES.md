@@ -37,7 +37,8 @@ Do not use this file for detailed architecture explanation or current capability
 - `CONTEXT.md`: current implemented capabilities across the server and the WebUI.
 - `AGENTS.md`: agent workflow, boundaries, and doc-discipline rules.
 - `docs/domain-inventory.md`: ownership-first implementation surface map.
-- `README.md` + `docs/dev-setup.md`: run/setup/verify instructions.
+- `README.md`: installing and using ReelRoulette, for end users.
+- `docs/dev-setup.md`: development setup, scripts and commands, verification, and release workflow.
 - `docs/api.md` + `shared/api/openapi.yaml`: API behavior and contract source of truth.
 
 ## Maintenance Rules
@@ -146,7 +147,7 @@ Last milestone completed: M13g
 
 ### M13h - End-User README and Contributor Dev Documentation
 
-- **Status**: ⏳ Planned
+- **Status**: ✅ Complete
 - **Goal**: Make `README.md` the non-technical guide for installing and running ReelRoulette on Windows and Linux, and keep contributor detail in `docs/dev-setup.md` with one complete command and script reference.
 
 #### Scope
@@ -155,8 +156,9 @@ Last milestone completed: M13g
   - Installation and day-to-day use only, with a pointer to `docs/dev-setup.md` for building from source.
   - A table of contents after the introduction.
   - Install through the Velopack releases: the Windows per-user `Setup.exe` and the Linux AppImage, first launch, application menu registration on Linux, and in-app updates through the WebUI admin section.
-  - Installing the WebUI as an app on phones and desktops over HTTPS.
+  - Installing the WebUI as an app on phones and desktops over HTTPS, under the heading "Installing ReelRoulette as an app".
   - Runtime prerequisites only (FFmpeg with `ffprobe`, FUSE 2 for the AppImage), with package commands for Debian/Ubuntu, Fedora, and Arch-based distributions (CachyOS as the Arch example).
+  - Restoring a library backup or the settings by hand moves here from `docs/dev-setup.md`, as an operator's task.
   - A user manual that covers the app's main features as they are when this milestone is built. These are examples, not a complete list:
     - Playback, library browse, tags, presets, filters, profiles, ratings, selecting several files, and keyboard shortcuts.
     - WebUI access, pairing and the control token, and reverse proxy access.
@@ -170,7 +172,12 @@ Last milestone completed: M13g
   - Any developer content moves here out of the README.
   - All development prerequisites (.NET SDK, Node, PowerShell) with Debian/Ubuntu, Fedora, and Arch-based install commands.
   - A full list near the top of every `tools/scripts/*` entry point and recurring `dotnet` and `npm` command, with a short explanation each.
+  - Development prerequisites that need a vendor's package repository on Debian, Ubuntu, or Fedora link to that vendor's install guide in place of commands.
+- `tools/scripts/tests/test-scripts.ps1` checks that dev-setup's Scripts and commands section names every script in `tools/scripts/` and `tools/scripts/tests/` but `webui-packages.ps1`, and has a list item for every WebUI npm script but `prebuild`.
+- `tools/scripts/tests/test-scripts.ps1` also checks that dev-setup has exactly one example `set-release-version.ps1` rewrites, as the user chose, since the script stops with an error after changing the version files when the example is missing.
 - `set-release-version.ps1` stops updating `README.md` in the same change that moves its command out, and `docs/dev-setup.md` describes what it updates.
+  - `tools/scripts/tests/test-scripts.ps1` runs it in small repositories it creates, with and without `-NoDocUpdates`.
+- `run-server.ps1` drops its `-RequireAuth` switch, which the saved Authentication setting always overrode, so the script list names only options that work.
 - `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, `docs/api.md`, and the testing checklist are brought in line with the README and dev-setup split.
 
 #### Traps
@@ -188,6 +195,32 @@ Last milestone completed: M13g
 - `set-release-version.ps1` neither reads nor changes `README.md`, checked by reading the script.
 - No current-state doc names retired packaging (Inno Setup, portable archives, install scripts, `appimagetool`), in a search of the current-state docs.
 - `README.md`'s sections for end users never say WebUI, in a search of those sections.
+
+#### Evidence
+
+- Before the change, the Traps' counts were measured again and none had changed: 2 README lines matched `set-release-version.ps1`'s pattern, 5 lines said there is no portable zip, and 2 links pointed at `#webui-over-https-install-as-an-app`.
+- Two investigators read every label and behavior the user manual names in the WebUI's source, and anything found only in `CONTEXT.md` was checked there.
+- The Arch-based package names were measured with `pacman -Qo` and `pacman -Q` on the development machine's CachyOS, and the Debian/Ubuntu `ffmpeg` package is the one `ci.yml` installs.
+- `git grep -n README tools/scripts/set-release-version.ps1` finds nothing.
+- `test-scripts.ps1`'s two `set-release-version.ps1` cases pass. The `-NoDocUpdates` case fails, naming `docs/dev-setup.md` as changed, when the script ignores the switch.
+- `test-scripts.ps1`'s two script list cases pass, and against a partial copy of dev-setup they named each missing script and npm script, and a listed script that doesn't exist.
+- The npm case reads only list items. With dev-setup's `npm run sync:icon` item removed, it fails naming `sync:icon`, where the first version of the check passed on the build item's mention of it, and with an item for a script `package.json` lacks, it names that script.
+- The example check fails with "found 0 examples" when dev-setup's example line is removed.
+- Each check's file was restored from a copy in `artifacts/scratch/` after it was broken.
+- `dotnet build ReelRoulette.sln` had 0 warnings, and `dotnet test ReelRoulette.sln` passed: 1,139 core and 63 server app tests.
+- `npm run verify` passed (3,278 tests), as did `check-milestones.ps1`, with and without `-BaseRef` set to the branch's merge base.
+- `pwsh ./tools/scripts/tests/test-scripts.ps1` passed: 105 passed, 0 failed.
+- `git grep -n -i -E '\binno\b|appimagetool|portable|install script|tarball' -- README.md CONTEXT.md docs/` finds nothing.
+- `grep -n WebUI README.md` finds nothing, since every section left in the README is for end users.
+- A one-time check of GitHub's heading anchors found that every in-page and cross-file anchor link in `README.md` and `docs/dev-setup.md` resolves.
+- `README.md` and `docs/dev-setup.md` were read through against the first two Acceptance criteria.
+- `run-server.ps1` parses without errors after `-RequireAuth` was removed. It wasn't run, since it uses the user's real data.
+- Docs updated: `README.md`, `docs/dev-setup.md`, `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, this file's Ownership Boundaries, `CHANGELOG.md`, and the testing checklist's Release Specific checks.
+- `docs/api.md` needed no change, since it names neither the README nor the scripts.
+
+#### Release checks
+
+- Agent: The README's install steps match the files on the v0.15.1 GitHub release, a `-Setup.exe` and an `.AppImage`.
 
 ## Planned Milestones
 

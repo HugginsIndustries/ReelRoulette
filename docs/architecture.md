@@ -234,7 +234,7 @@ Control-plane endpoints under `/control/*` provide:
 
 - **Velopack** is the sole packaging path. **`.github/workflows/release.yml`** builds self-contained ServerApp outputs per OS, stages WebUI assets, bundles Windows FFmpeg and its license text in CI, packs with `vpk`, and publishes update feeds to Backblaze B2 under `reelroulette/server` with an optional `-dev` tier prefix.
   - Update channels are named `{os}-server` for stable (`win-server`, `linux-server`) and `{os}-server-dev` for dev builds; each prefix holds the feeds for its tier.
-  - On Windows, Velopack produces a per-user `Setup.exe` (install under `%LocalAppData%`, no MSI, no elevation, no portable zip). Linux legs produce AppImage-style Velopack bundles.
+  - On Windows, Velopack produces a per-user `Setup.exe` (install under `%LocalAppData%`, no MSI, no elevation). Linux legs produce AppImage-style Velopack bundles.
   - Stable tag releases mirror those installers (`Setup.exe` / `.AppImage`) onto the existing GitHub release; update packages and feed JSON stay on B2; dev releases publish to B2 only.
   - **Velopack-installed** ServerApp runs `VelopackApp` hooks at startup and checks feeds in normal use: background **check-only** polling, with download and apply as confirmed actions in the WebUI's admin section (never auto-restart).
 - **Linux AppImage hosts:** When the `APPIMAGE` environment variable is set, ServerApp reconciles its Freedesktop menu entry and hicolor icons under the user’s XDG data home on each launch (silent self-registration; `Exec=` tracks the current AppImage path). Dev/`dotnet run` sessions skip this path.
@@ -260,9 +260,9 @@ Control-plane endpoints under `/control/*` provide:
 
 ## Related Documents
 
-- `README.md`: onboarding and common run/test/package commands.
+- `README.md`: installing and using ReelRoulette, for end users.
 - `docs/api.md`: endpoint and integration contract baseline.
-- `docs/dev-setup.md`: setup, local workflow, and verification details.
+- `docs/dev-setup.md`: development setup, every script and command, local workflow, verification, and release details.
 - `docs/domain-inventory.md`: ownership-first implementation map.
 - `CONTEXT.md`: concise capability and repository context.
 - `MILESTONES.md`: planning, scope tracking, and acceptance evidence.

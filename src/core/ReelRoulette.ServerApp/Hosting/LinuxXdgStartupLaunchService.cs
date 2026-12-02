@@ -143,7 +143,7 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
         var exeDir = Path.GetDirectoryName(executablePath);
         if (!string.IsNullOrEmpty(exeDir))
         {
-            // Freedesktop Path= sets the working directory for Exec=; matches portable run-server.sh behavior.
+            // Freedesktop Path= sets the working directory for Exec=.
             lines.Add($"Path={exeDir}");
         }
 

@@ -1,7 +1,10 @@
 #!/usr/bin/env pwsh
 # Runs check-milestones.ps1, cut-changelog.ps1, and reset-checklist.ps1 against the fixtures in tests/fixtures, checks
-# webui-packages.ps1's install decision on WebUI folders it creates, and runs copy-live-data.sh on data folders it creates.
-# Each case works on a copy in a temporary folder that is removed afterward.
+# webui-packages.ps1's install decision on WebUI folders it creates, runs copy-live-data.sh on data folders it creates, and
+# runs set-release-version.ps1 in small repos it creates. Each of these cases works on a copy in a temporary folder that
+# is removed afterward. Last, reading the repo's own files, it checks that docs/dev-setup.md has the one example
+# set-release-version.ps1 rewrites, and that its Scripts and commands section lists every script in tools/scripts and
+# every WebUI npm script.
 $ErrorActionPreference = "Stop"
 
 $scriptsDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -10,6 +13,7 @@ $checker = Join-Path $scriptsDir "check-milestones.ps1"
 $cutter = Join-Path $scriptsDir "cut-changelog.ps1"
 $resetter = Join-Path $scriptsDir "reset-checklist.ps1"
 $copier = Join-Path $scriptsDir "copy-live-data.sh"
+$releaser = Join-Path $scriptsDir "set-release-version.ps1"
 . (Join-Path $scriptsDir "webui-packages.ps1")
 $validMilestones = Join-Path $fixturesDir "milestones" "valid.md"
 $movedMilestones = Join-Path $fixturesDir "milestones" "moved.md"
@@ -838,6 +842,130 @@ fi
         if ($result.Code -ne 1) { return "expected exit 1, got $($result.Code). Errors:`n$($result.Errors)" }
         if (-not $result.Errors.Contains("No ReelRoulette data folder at $missing.")) { return "errors do not name the folder:`n$($result.Errors)" }
         if (Test-Path $result.Scratch) { return "a scratch folder was created" }
+    }
+
+    Write-Host ""
+    Write-Host "set-release-version.ps1"
+
+    # Makes a repo under the work folder holding a copy of set-release-version.ps1 and each file it updates, at version
+    # 0.0.1, and returns the repo's path.
+    function New-ReleaseRepo {
+        param([string]$Name)
+
+        $repo = Join-Path $workDir $Name
+        $files = [ordered]@{
+            ".version" = "v0.0.1"
+            "shared/api/openapi.yaml" = "openapi: 3.0.3`ninfo:`n  title: ReelRoulette API`n  version: 0.0.1`npaths: {}`n"
+            "src/core/ReelRoulette.Server/Services/ServerStateService.cs" = "var state = new ServerState(assetsVersion: `"0.0.1`");`n"
+            "src/core/ReelRoulette.Core.Tests/ServerContractTests.cs" = "var response = Build(assetsVersion: `"0.0.1`");`nAssert.Equal(`"0.0.1`", response.AssetsVersion);`n"
+            "src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj" = "<Project><PropertyGroup><Version>0.0.1</Version></PropertyGroup></Project>`n"
+            "docs/dev-setup.md" = "# Dev setup`n`n- ``pwsh ./tools/scripts/set-release-version.ps1 -Version v0.0.1```n"
+        }
+        foreach ($name in $files.Keys) {
+            $path = Join-Path $repo $name
+            New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
+            Set-Content -Path $path -Value $files[$name] -NoNewline
+        }
+        $scriptCopy = Join-Path $repo "tools" "scripts" "set-release-version.ps1"
+        New-Item -ItemType Directory -Path (Split-Path $scriptCopy) | Out-Null
+        Copy-Item -Path $releaser -Destination $scriptCopy
+        return $repo
+    }
+
+    # Runs a release repo's copy of set-release-version.ps1 with $Version, without regenerating contracts or verifying.
+    function Invoke-ReleaseVersion {
+        param([string]$Repo, [string]$Version, [switch]$NoDocUpdates)
+
+        $parameters = @{ Version = $Version; NoRegenerateContracts = $true; NoRunVerify = $true }
+        if ($NoDocUpdates.IsPresent) { $parameters.NoDocUpdates = $true }
+        return Invoke-Tool (Join-Path $Repo "tools" "scripts" "set-release-version.ps1") $parameters
+    }
+
+    Test-Case "sets every version and dev-setup's example" {
+        $repo = New-ReleaseRepo "release-version"
+        $result = Invoke-ReleaseVersion $repo "v1.2.3"
+        if ($result.Code -ne 0) { return "exit $($result.Code): $($result.Output)" }
+        $problems = @()
+        $expected = [ordered]@{
+            "shared/api/openapi.yaml" = "  version: 1.2.3"
+            "src/core/ReelRoulette.Server/Services/ServerStateService.cs" = "assetsVersion: `"1.2.3`""
+            "src/core/ReelRoulette.Core.Tests/ServerContractTests.cs" = "Assert.Equal(`"1.2.3`", response.AssetsVersion);"
+            "src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj" = "<Version>1.2.3</Version>"
+            "docs/dev-setup.md" = "set-release-version.ps1 -Version v1.2.3``"
+        }
+        foreach ($name in $expected.Keys) {
+            $text = Get-Content -Path (Join-Path $repo $name) -Raw
+            if (-not $text.Contains($expected[$name])) { $problems += "$name does not contain '$($expected[$name])':`n$text" }
+        }
+        $contractTests = Get-Content -Path (Join-Path $repo "src/core/ReelRoulette.Core.Tests/ServerContractTests.cs") -Raw
+        if (-not $contractTests.Contains("assetsVersion: `"1.2.3`"")) { $problems += "the contract tests' assetsVersion was not updated:`n$contractTests" }
+        if ((Get-Content -Path (Join-Path $repo ".version") -Raw) -cne "v1.2.3") { $problems += ".version is not exactly 'v1.2.3'" }
+        if ($problems) { return $problems -join "`n" }
+    }
+
+    Test-Case "with -NoDocUpdates, sets the versions and leaves dev-setup's example as it was" {
+        $repo = New-ReleaseRepo "release-version-no-docs"
+        $devSetup = Join-Path $repo "docs" "dev-setup.md"
+        $before = Get-Content -Path $devSetup -Raw
+        $result = Invoke-ReleaseVersion $repo "v2.0.0" -NoDocUpdates
+        if ($result.Code -ne 0) { return "exit $($result.Code): $($result.Output)" }
+        $problems = @()
+        $after = Get-Content -Path $devSetup -Raw
+        if ($after -cne $before) { $problems += "docs/dev-setup.md changed:`n$after" }
+        if ((Get-Content -Path (Join-Path $repo ".version") -Raw) -cne "v2.0.0") { $problems += ".version is not exactly 'v2.0.0'" }
+        $openApi = Get-Content -Path (Join-Path $repo "shared" "api" "openapi.yaml") -Raw
+        if (-not $openApi.Contains("  version: 2.0.0")) { $problems += "the OpenAPI version was not updated:`n$openApi" }
+        if ($problems) { return $problems -join "`n" }
+    }
+
+    Write-Host ""
+    Write-Host "docs/dev-setup.md"
+
+    $repoRoot = (Resolve-Path (Join-Path $scriptsDir ".." "..")).Path
+    $devSetupText = Get-Content -Path (Join-Path $repoRoot "docs" "dev-setup.md") -Raw
+
+    Test-Case "has exactly one example that set-release-version.ps1 rewrites" {
+        # set-release-version.ps1's pattern for its example. Without a match, the script stops with an error after it has
+        # already changed the version files, and it rewrites only the first of several.
+        $count = [regex]::Matches($devSetupText, 'set-release-version\.ps1 -Version [^\s`]+').Count
+        if ($count -ne 1) { return "found $count examples that set-release-version.ps1's pattern matches" }
+    }
+
+    # The text of dev-setup's Scripts and commands section, from its heading to the next level-2 heading.
+    $sectionMatch = [regex]::Match($devSetupText, '(?ms)^## Scripts and commands[ \t]*\r?$(.*?)(?=^## |\z)')
+    $scriptsSection = if ($sectionMatch.Success) { $sectionMatch.Groups[1].Value } else { $null }
+    $noSection = "docs/dev-setup.md has no '## Scripts and commands' section"
+
+    Test-Case "every script in tools/scripts and tools/scripts/tests is listed, and every script listed exists" {
+        if ($null -eq $scriptsSection) { return $noSection }
+        # webui-packages.ps1 is only dot-sourced by other scripts and never run on its own.
+        $excluded = @("tools/scripts/webui-packages.ps1")
+        $scripts = @(Get-ChildItem -Path $scriptsDir -File | Where-Object { $_.Extension -in ".ps1", ".sh" }) +
+            @(Get-ChildItem -Path (Join-Path $scriptsDir "tests") -File -Filter "*.ps1")
+        $paths = @($scripts | ForEach-Object { [System.IO.Path]::GetRelativePath($repoRoot, $_.FullName).Replace('\', '/') } |
+            Where-Object { $_ -cnotin $excluded } | Sort-Object)
+        $listed = @([regex]::Matches($scriptsSection, 'tools/scripts/[\w./-]+\.(ps1|sh)') | ForEach-Object Value | Sort-Object -Unique)
+        $problems = @()
+        $missing = @($paths | Where-Object { $_ -cnotin $listed })
+        if ($missing) { $problems += "not listed: $($missing -join ', ')" }
+        $stale = @($listed | Where-Object { -not (Test-Path -Path (Join-Path $repoRoot $_) -PathType Leaf) })
+        if ($stale) { $problems += "listed but not found: $($stale -join ', ')" }
+        if ($problems) { return $problems -join "`n" }
+    }
+
+    Test-Case "every WebUI npm script but prebuild has its own npm run <name> item, and every item's script exists" {
+        if ($null -eq $scriptsSection) { return $noSection }
+        $packageJson = Get-Content -Path (Join-Path $repoRoot "src" "clients" "web" "ReelRoulette.WebUI" "package.json") -Raw | ConvertFrom-Json
+        # npm runs prebuild itself before build, so no one runs it by name.
+        $names = @($packageJson.scripts.PSObject.Properties.Name | Where-Object { $_ -cne "prebuild" })
+        # Only a list item that starts with the command lists a script, so a mention in another item's text doesn't.
+        $listed = @([regex]::Matches($scriptsSection, '(?m)^[ \t]*- `npm run ([\w:-]+)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $problems = @()
+        $missing = @($names | Where-Object { $_ -cnotin $listed })
+        if ($missing) { $problems += "not listed: $($missing -join ', ')" }
+        $stale = @($listed | Where-Object { $_ -cnotin $names })
+        if ($stale) { $problems += "listed but not in package.json: $($stale -join ', ')" }
+        if ($problems) { return $problems -join "`n" }
     }
 }
 finally {

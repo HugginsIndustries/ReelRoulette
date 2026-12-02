@@ -1,138 +1,156 @@
 # ReelRoulette
 
-ReelRoulette is a server-first media randomizer, used in the browser on any device, or installed from it as an app.
+ReelRoulette plays your own videos and photos at random. It runs on the computer that holds your media, and you use it in a web browser on that computer or on your phone, tablet, or another computer at home, where you can also install it as an app.
 
-## What This Repo Runs
+## Contents
 
-- `ReelRoulette.ServerApp` is the default runtime host.
-- The server app serves:
-  - API endpoints (`/api/*`)
-  - SSE endpoint (`/api/events`)
-  - media streaming (`/api/media/{token}`)
-  - WebUI static assets
-- Control-plane/admin operations are exposed under `/control/*` (status, settings, pair, restart, stop, logs).
-- The WebUI's admin section, opened with the header's Admin button, opens directly on the server machine, and the WebUI's Delete files… needs no control token there.
-  - From another machine, each first asks for the control token, which is shown under Control in the admin section on the server machine.
-  - On a server with no browser, the token is `controlRuntime.adminSharedToken` in `core-settings.json` in the server data folder (see [docs/dev-setup.md](docs/dev-setup.md#user-data-locations)).
-  - Requests through a reverse proxy count as another machine, even when the proxy runs on the server machine.
-- The WebUI is the only client, over the API and SSE; server/core owns authoritative domain state.
+- [How it works](#how-it-works)
+- [Installing](#installing)
+  - [What you need](#what-you-need)
+  - [Windows](#windows)
+  - [Linux](#linux)
+  - [First start](#first-start)
+  - [Updating](#updating)
+  - [Removing ReelRoulette](#removing-reelroulette)
+- [Using ReelRoulette](#using-reelroulette)
+  - [Opening it on other devices](#opening-it-on-other-devices)
+  - [Installing ReelRoulette as an app](#installing-reelroulette-as-an-app)
+  - [The main screen](#the-main-screen)
+  - [Playing](#playing)
+  - [Rating, favorites, and the blacklist](#rating-favorites-and-the-blacklist)
+  - [Browsing the library](#browsing-the-library)
+  - [Selecting several files](#selecting-several-files)
+  - [Tags](#tags)
+  - [Filters](#filters)
+  - [Randomization](#randomization)
+  - [Presets](#presets)
+  - [Profiles](#profiles)
+  - [Settings and notifications](#settings-and-notifications)
+  - [Keyboard shortcuts](#keyboard-shortcuts)
+  - [The admin section](#the-admin-section)
+  - [Running in the background](#running-in-the-background)
+  - [Where your data is kept](#where-your-data-is-kept)
+- [Troubleshooting](#troubleshooting)
+- [Documentation Map](#documentation-map)
+- [Third-Party Components](#third-party-components)
 
-## Prerequisites
+## How it works
 
-- .NET SDK 10.0.1xx, 10.0.112 or a later patch, as pinned in `global.json`. A 10.0.4xx SDK, such as the one Visual Studio installs, is not used.
-- Node.js 24, which CI and release use.
-- npm (for WebUI build/verify flows).
-- PowerShell Core (`pwsh`) for `tools/scripts/*.ps1` helpers (for example `pwsh ./tools/scripts/run-server.ps1`).
-  - Linux (Arch Linux, CachyOS, and similar): install from the AUR, for example `paru -S powershell-bin` or `yay -S powershell-bin`; that package provides `pwsh` on your PATH.
-- **FFmpeg** (including **`ffprobe` on your `PATH`**) on the **server** host for library refresh (duration, loudness, thumbnails, and related probes). Install it from your OS packages on Linux—AppImages do **not** bundle it. On **Windows**, put it on your `PATH` for local `dotnet run` (official **Velopack** server packages bundle FFmpeg and ffprobe).
+- The ReelRoulette server runs on one computer: the one that holds your media, or that can reach it, such as on a network share.
+- The server keeps your library: the folders you add, and your tags, ratings, favorites, and play history.
+- You open ReelRoulette in a web browser, on the server computer at [http://localhost:45123](http://localhost:45123), or from another device on your network once you allow it.
+- Phones and tablets need nothing installed, though you can add ReelRoulette to the home screen as an app.
 
-## Quick Start
+## Installing
 
-These paths are for **people who want to run packaged builds**. If you are changing code, skip to [Developing from source](#developing-from-source).
+Installers for each release are on [GitHub Releases](https://github.com/HugginsIndustries/ReelRoulette/releases): a `Setup.exe` for Windows and an `.AppImage` for Linux, both for 64-bit PCs.
 
-- Official **installers** for stable tags are on **[GitHub Releases](https://github.com/HugginsIndustries/ReelRoulette/releases)** (Velopack **`Setup.exe`** on Windows, **`.AppImage`** on Linux).
-- The release pipeline also publishes **Velopack update feeds** to Backblaze B2. A **Velopack-installed** server can check, download, and apply updates from the WebUI's admin section (stable or preview/dev channel).
-- The **server** is the only download: it hosts your library, API, and WebUI, and serves the **WebUI** at the root URL once it is running.
+### What you need
+
+- **Windows:** nothing else. ReelRoulette comes with FFmpeg, which it uses to read your media files.
+- **Linux:** two packages from your distribution:
+  - **FFmpeg**, including `ffprobe`, which ReelRoulette uses to read each file's length and loudness and to make thumbnails.
+  - **FUSE 2**, which the AppImage needs to start.
+
+Install them with your distribution's package manager:
+
+- **Debian and Ubuntu:** `sudo apt install ffmpeg libfuse2`. On newer releases, such as Ubuntu 24.04, the FUSE 2 package is `libfuse2t64` instead.
+- **Fedora:** `sudo dnf install ffmpeg-free fuse-libs`
+  - Fedora's own `ffmpeg-free` can't read HEVC videos, which phones often record, so those get no thumbnail or loudness. For them, install the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
+- **Arch-based, such as CachyOS:** `sudo pacman -S ffmpeg fuse2`
 
 ### Windows
 
-1. From the latest **stable** GitHub release (or your dev feed URL), download the **server** **`Setup.exe`** installer produced by Velopack.
-2. Run the installer. Installs are **per-user** under `%LocalAppData%` (no elevation, no MSI, no Program Files layout). The installer creates Desktop and Start Menu shortcuts.
-3. Start the **server**. Open **[http://localhost:45123](http://localhost:45123)** in a browser for the WebUI, whose header's **Admin** button opens the admin section. The tray icon (when available) can open ReelRoulette with **Open ReelRoulette**, refresh the library, and toggle “launch on startup.”
-4. **Upgrades:** On a Velopack-installed server, use **Check for Updates** in the WebUI's admin section.
-   - Download and Apply are separate confirmed steps; the app does not restart until you apply.
-   - You can also install a newer **`Setup.exe`** from GitHub Releases.
-   - If ReelRoulette won't load, install a working release's **`Setup.exe`** from GitHub Releases.
-   - **v0.11.0** Inno/portable installs use a different layout — replace them with the Velopack **`Setup.exe`** (per-user under `%LocalAppData%`).
-   - `dotnet run` / unpackaged sessions are not Velopack-installed and cannot apply feed updates.
+1. Download the file ending in `-Setup.exe` from the latest release.
+2. Run it.
+   - It installs ReelRoulette for your user account only, in your user folder, so it doesn't ask for administrator rights.
+   - It adds **ReelRoulette Server** shortcuts to the desktop and the Start menu.
+   - The installer isn't signed, so Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**.
+3. Start **ReelRoulette Server** from its shortcut if it isn't running yet, then go on to [First start](#first-start).
 
 ### Linux
 
-1. Download the **server** **`.AppImage`** from the latest GitHub release or your feed mirror.
-2. Make the file executable and run it, for example:
+1. Download the file ending in `.AppImage` from the latest release.
+2. Put it in a folder you'll keep it in, such as `~/Applications`, and make it executable:
+   - In a terminal, `mkdir -p ~/Applications` creates that folder. Move the file into it, then run `chmod +x ~/Applications/ReelRoulette*.AppImage`.
+   - Or in your file manager, open the file's Properties and allow it to run as a program.
+3. Run it, by double-clicking it or by typing its path in a terminal.
+   - The first time it runs, it adds **ReelRoulette Server** to your app menu, so you can start it from there afterwards.
+   - If you move the file, run it once from its new place and the menu entry follows it.
+   - It needs no installer and no administrator rights.
+4. Go on to [First start](#first-start).
 
-   ```bash
-   chmod +x ~/Downloads/ReelRoulette.Server-*.AppImage
-   ~/Downloads/ReelRoulette.Server-*.AppImage
-   ```
+### First start
 
-   Keeping copies under **`~/Applications`** (or another directory you control) is a common convention; create the folder if you use it. The AppImage works from any location.
+1. On the server computer, open [http://localhost:45123](http://localhost:45123) in a browser, or choose **Open ReelRoulette** in the tray icon's menu.
+2. Press **Admin**, the shield button at the top right, to open the admin section.
+3. In the **Sources** card, under **Add a folder on the server**, type the path of a folder that holds your videos or photos, choose its **Media Type**, and press **Add Source**.
+   - ReelRoulette scans the folder at once. The first scan reads each file and makes its thumbnail, which takes a while for a large library.
+   - Add as many folders as you like.
+4. Close the admin section and tap the player to play something at random.
 
-   On first launch (and whenever you move the file and run it again), the server **registers itself** in your application menu as **ReelRoulette Server** (`reelroulette-server.desktop`) and refreshes the shortcut to point at the current AppImage path. No installer or `--install` step is required.
+### Updating
 
-   **AppImage runtime:** most builds need **FUSE 2** on the host (`libfuse2`, or **`libfuse2t64`** on newer Ubuntu-based releases). If the AppImage will not start, install that package or run with **`--appimage-extract-and-run`**.
+- ReelRoulette checks for updates in the background, and the admin section's **Server** card says when one is available. It never downloads or installs one by itself.
+- To update, open the admin section and use the **Server** card:
+  1. **Check for Updates** looks for a newer release.
+  2. **Download Update** downloads it, after asking you.
+  3. **Apply & Restart** installs it and restarts the server, after asking you.
+- Turn on **Dev (pre-release) update channel** in the **Control** card, and press its **Save**, to get test builds before they're released.
+- You can also update by hand from GitHub Releases:
+  - **Windows:** download the newer `Setup.exe` and run it.
+  - **Linux:** download the newer `.AppImage`, make it executable, and put it in place of the old file. If you keep it under another name or in another folder instead, turn **Launch Server on Startup** off and on again from the new file, since startup keeps the old file's path.
+- If ReelRoulette won't load after an update, see [ReelRoulette won't load after an update](#reelroulette-wont-load-after-an-update).
 
-3. Install **FFmpeg** (with **`ffprobe`**) from your distribution before relying on library refresh—Linux packages do not bundle it.
-4. **Upgrades:** On a Velopack AppImage, use **Check for Updates** in the WebUI's admin section.
-   - Download and Apply are separate confirmed steps; the app does not restart until you apply.
-   - You can also download a newer **`.AppImage`** from GitHub Releases and run it.
-   - If ReelRoulette won't load, download a working release's **`.AppImage`** from GitHub Releases and run it.
-   - **v0.11.0** portable tarballs / legacy AppImages are a different packaging path — replace them with the Velopack **`.AppImage`**.
-   - `dotnet run` sessions cannot apply feed updates.
+### Removing ReelRoulette
 
-### Developing from source
+- First turn off **Launch Server on Startup**, if you turned it on: in the tray's menu, or in the admin section's **Control** card followed by its **Save**.
+- **Windows:** uninstall **ReelRoulette Server** from **Installed apps** in Windows Settings.
+- **Linux:** delete the `.AppImage` file, its app menu entry, `~/.local/share/applications/reelroulette-server.desktop`, and its menu icons, the `reelroulette-server.*` files in the folders under `~/.local/share/icons/hicolor/`.
+- Your library, settings, and thumbnails stay in ReelRoulette's two folders, described in [Where your data is kept](#where-your-data-is-kept). Delete both too to remove them.
 
-From the repository root:
+## Using ReelRoulette
 
-```bash
-dotnet build ReelRoulette.sln
-```
+### Opening it on other devices
 
-Run the server app:
+- At first the server answers only the computer it runs on. To use ReelRoulette from your phone, tablet, or another computer:
+  1. On the server computer, open the admin section and find the **Web access** card.
+  2. Turn on **Allow remote connections**.
+  3. Under **Authentication**, either keep **Require the shared token or pairing** and enter a **Shared token**, a password other devices will need, or choose **No authentication**.
+  4. Press **Save**, then restart the server with **Restart** in the **Server** card.
+- On a server without a screen, that first step needs a browser on the server itself. Reach it from another computer through an SSH tunnel: run `ssh -L 45123:localhost:45123 <server>` there, then open `http://localhost:45123` in that computer's browser, which the server treats as its own.
+- On the other device, open `http://<the server computer's address>:45123`, such as `http://192.168.1.20:45123`. The server computer's network settings show its address.
+- With **Advertise on the local network (mDNS)** on, as it is at first, `http://reel.local:45123` also works on networks that support it. **LAN hostname** changes the `reel` part.
+- With a shared token, each device asks for it once, in the **Pairing token** field at the top, and remembers it for 30 days, or until the server restarts or updates.
+- The admin section asks other devices for the **control token**, which is separate from the shared token, as [The admin section](#the-admin-section) describes.
 
-```bash
-# Windows (tray + no-console path):
-dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj
+### Installing ReelRoulette as an app
 
-# Windows (system tray validation via app binary):
-dotnet build ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj -f net10.0-windows
-./src/core/ReelRoulette.ServerApp/bin/Debug/net10.0-windows/ReelRoulette.ServerApp.exe
+- **iPhone and iPad:** in Safari, choose **Share**, then **Add to Home Screen**. It opens full screen, like an app.
+- **Android:** Chrome installs ReelRoulette as a real app only over HTTPS. From the plain `http://` address, Chrome only adds a shortcut that opens in the browser. Set up HTTPS as described below, then choose **Install app** in Chrome's menu.
+- **Computers:** Chrome and Edge offer to install ReelRoulette over HTTPS, or on the server computer at `http://localhost:45123`.
 
-# Linux/macOS (tray when available, otherwise headless):
-dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj
-```
+The server itself serves only plain HTTP, so HTTPS comes from a reverse proxy, a program on the server computer that adds HTTPS in front of it:
 
-Run the server with the WebUI built from source:
+- Run the proxy on the server computer and point it at `http://127.0.0.1:45123`. A proxy on another computer isn't supported.
+- Serve ReelRoulette at the root of its address, such as `https://reel.example.com/`, not under a path such as `/reel`.
+- Turn on **Allow remote connections** in the **Web access** card, as above. Requests through the proxy count as another device, even from the server computer.
+- The certificate must be one the phone trusts. A self-signed certificate that you click through isn't enough for Chrome to offer **Install app**.
 
-```bash
-pwsh ./tools/scripts/run-server.ps1
-```
+#### HTTPS with Tailscale Serve
 
-It builds the WebUI (`npm run build` in `src/clients/web/ReelRoulette.WebUI`) and runs the server on your real settings, serving that build. Run it again to see WebUI changes.
-
-`npm run build` automatically syncs shared assets into WebUI `public/`, including:
-
-- tab icon: `assets/logo/favicon.ico` -> `public/favicon.ico`
-- logo and PWA / home-screen icons, copied from `assets/logo/` at their sizes into `public/icons/`: `logo-icon.svg`, `logo-lockup.svg`, and `logo-lockup-dark.svg` for the tab icon and the header; `pwa-192.png` and `pwa-512.png` (manifest purpose `any`); `pwa-maskable-192.png` and `pwa-maskable-512.png` (purpose `maskable`); and `apple-touch-icon.png` (**180×180**).
-  - `npm run verify` checks that each PNG's pixel size matches `manifest.webmanifest`
-- Material Symbols font: `assets/fonts/MaterialSymbolsOutlined.var.ttf` -> `public/assets/fonts/MaterialSymbolsOutlined.var.ttf`
-
-PWA metadata is kept in `public/` itself, not synced: `manifest.webmanifest` and `sw.js`, a minimal root-scoped service worker registered from the client in secure contexts.
-
-- Chrome installs from the manifest over HTTPS and does not need the worker (see [WebUI over HTTPS](#webui-over-https-install-as-an-app)).
-- The worker intercepts document navigations only; API calls, the event stream, and media go straight to the server.
-- The server serves `sw.js` with `Cache-Control: no-store` so updates are not stuck behind caching.
-
-## WebUI over HTTPS (install as an app)
-
-On Android, Chrome installs the WebUI as an app only over HTTPS on the default port 443, with a certificate the phone trusts. From the plain-HTTP LAN address it only adds a home-screen shortcut that opens in the browser. iOS **Add to Home Screen** works over plain HTTP. The server serves only HTTP, so put an HTTPS reverse proxy in front of it:
-
-- Run the proxy on the server machine and point it at `http://127.0.0.1:45123` (or your port). The server reads forwarded headers only from a proxy that connects from loopback. A proxy on another machine, or one that connects to the server's LAN address, is not supported: the WebUI it serves would call the server over `http://`, which the HTTPS page cannot do.
-- Serve the WebUI at the host root, such as `https://reel.example.com/`, not under a path.
-- The proxy must send `X-Forwarded-For` and `X-Forwarded-Proto`, and either pass the original `Host` or send `X-Forwarded-Host`. Tailscale Serve and Caddy do this by default. Without any forwarding header, requests through the proxy look like they come from the server machine.
-- Under Web access in the WebUI's admin section, turn on **Allow remote connections**, enter a **Shared token** (or choose **No authentication**), press **Save**, and restart the server. Off, the server answers only the server machine and refuses requests through the proxy. On, it also serves plain HTTP on the LAN at its port.
-- Requests through the proxy count as another device, even from the server machine. With the default auth mode, each device pairs with the shared token, and again after a server restart, an update included, or 30 days. The admin section and the WebUI's Delete files… ask for the control token, which lasts as long.
-- A self-signed certificate that you click through is not expected to be enough for Chrome to offer Install.
-
-### Tailscale Serve
+[Tailscale](https://tailscale.com) gives your devices a private network with real HTTPS certificates.
 
 1. In the Tailscale admin console, turn on **MagicDNS** and **HTTPS certificates** for your tailnet. Each phone needs the Tailscale app, connected to the tailnet.
-2. On the server machine, run `tailscale serve --bg 45123`. It serves `https://<machine>.<tailnet>.ts.net` on port 443 and proxies to `http://127.0.0.1:45123`. `tailscale serve status` shows it, and `tailscale serve reset` removes every Serve setting on the machine. Flags vary by Tailscale version; see [https://tailscale.com/kb/1312/serve](https://tailscale.com/kb/1312/serve).
+2. On the server computer, run `tailscale serve --bg 45123`. It serves `https://<machine>.<tailnet>.ts.net` and passes requests to ReelRoulette.
+   - On Linux, run it with `sudo`, unless your user is set as Tailscale's operator.
+   - `tailscale serve status` shows it, and `tailscale serve reset` removes every Serve setting on the computer.
+   - Its options vary by Tailscale version; see [Tailscale's Serve guide](https://tailscale.com/kb/1312/serve).
 3. On the phone, open `https://<machine>.<tailnet>.ts.net/`, pair if asked, then choose **Install app** in Chrome's menu, not **Create shortcut**.
 
-### Another proxy
+#### HTTPS with another proxy
 
-With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) on the server machine, this Caddyfile is enough; Caddy gets a trusted certificate for the name when it can prove it owns it:
+With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) on the server computer, this Caddyfile is enough for a domain name you own. Caddy gets a trusted certificate for it by itself, once the name's DNS points at this computer and ports 80 and 443 reach it:
 
 ```text
 reel.example.com {
@@ -140,121 +158,315 @@ reel.example.com {
 }
 ```
 
-For nginx and the details of what the server reads, see [docs/dev-setup.md](docs/dev-setup.md#reverse-proxy-and-https).
+- Open ports put ReelRoulette on the internet, so keep **Require the shared token or pairing** on in the **Web access** card.
+- For nginx, and the headers a proxy must send, see [Reverse proxy and HTTPS](docs/dev-setup.md#reverse-proxy-and-https) in the developer guide.
 
-## Helper Scripts
+### The main screen
 
-Build the WebUI and run the server app from the repo, on your real settings and library:
+- Many buttons show only an icon. Point at one with a mouse to see its name. This guide names the icon where a step depends on it.
+- **The top bar** shows the logo, the name and length of what's playing, your profile's button, and **Admin**.
+  - Click the playing file's name to see its details in the panel's Info tab.
+- **The player** fills the rest. Before anything plays, tap it to play something at random.
+  - The bell at its top left lists notifications.
+  - At its top right are four buttons: the panel button, a rectangle with a bar on its right side, then the star for rating, the heart for favorites, and the thumbs-down for the blacklist.
+  - Its controls along the bottom are Previous, Play/Pause, Next, Random, Loop, Autoplay, Fullscreen, the time bar, Mute, and volume.
+  - The controls hide after 3 seconds without activity, and come back when you tap the player or move the mouse over it. **Hide player controls** in Settings changes this.
+  - Messages such as **Reconnecting…** or a library refresh's progress show at its top.
+  - When ReelRoulette has been updated, **ReelRoulette updated · Tap to reload** appears there. Tap it to load the new version.
+- **The panel** opens with the panel button.
+  - Its six tabs are icons, in this order: **Library**, a window of tiles; **Tags**, a `#`; **Info**, an `i` in a circle; **Filter**, a funnel; **Randomization**, a die; and **Settings**, a gear.
+  - On a wide screen it sits beside the player. Drag the bar between them to change its width.
+  - On a phone, or in a narrow window, it covers the whole screen.
+  - The Filter, Randomization, and Settings tabs keep your changes until you press **Apply**, the floppy-disk icon at the tab's foot. The curved arrow beside it, **Discard changes**, drops them.
+  - An orange dot on a tab, and on the panel button, means it has changes you haven't saved.
+- **Right-click** with a mouse, or **long-press** on a touch screen, to open a menu of actions for the player, a library tile, a tag, a preset, a source, a profile, or a notification.
 
-```bash
-pwsh ./tools/scripts/run-server.ps1
-```
+### Playing
 
-It installs the WebUI's packages with `npm ci` first when `node_modules` is missing or `package-lock.json` changed since the last install.
+- **Random**, the dice button, plays something at random from the library, following your filters and randomization options.
+  - **Play behavior** in Settings decides whether the pick goes right after what's playing (**Insert**, at first) or at the end of your history (**Jump**).
+- **Previous** and **Next** step through your history. Next at its end picks something new at random.
+  - On a touch screen, swipe right for previous and left for next.
+- **Play/Pause** pauses a video, or a photo's timer.
+- Drag the **time bar** to move through a video. On a photo, it shows the photo's timer.
+- Double-tap the left or right half of the player to jump back or forward by the **Seek step**.
+- Change the volume with the volume slider, the scroll wheel over the player, or two fingers dragged up or down on it.
+  - On an iPhone or iPad with **Enhanced audio** off, there's no volume slider: use the device's own volume buttons.
+- **Autoplay** moves on to the next item by itself.
+  - **Autoplay mode** in Settings chooses between **Normal**, where photos advance after the timer and videos play to the end, and **Timer**, where every item advances after the timer.
+  - **Advance after** sets the timer, 10 seconds at first.
+- **Loop** repeats what's playing. With **Loop stops autoplay** on, as it is at first, a looping item never advances.
+  - To repeat just part of a video, right-click or long-press the time bar and choose **Set loop start at** and **Set loop end at**, or press **I** and **O** while it plays. Drag a marker to move it, and choose **Clear loop markers**, or press **X**, to remove them.
+- **Fullscreen** fills the screen with the player.
+- **Ambient mode**, on at first, fills the black space around the picture with a soft glow of its colors.
+- **Enhanced audio**, on at first, processes the sound in ReelRoulette:
+  - **Loudness normalization**, on at first, evens out loudness between videos.
+  - **Compression**, off at first, evens it out within a video.
+- **Auto-Pause** in Settings pauses playback while the panel is open, and plays on when it closes:
+  - **Responsive**, at first, pauses only while the panel or the admin section covers the player, not while the panel sits beside it.
+  - **Always** pauses whenever the panel opens.
+  - **Never** keeps playing.
 
-Default listen URL: `http://localhost:45123`.
+### Rating, favorites, and the blacklist
 
-Windows runtime note:
+- Press the **star** to show five stars over the player, then tap or drag to rate what's playing. Half stars work too.
+  - Tap the first star's left edge to clear the rating.
+  - The star turns orange and shows the rating when the item has one.
+- The **heart** adds what's playing to your favorites, and the **thumbs-down** adds it to the blacklist. Each turns orange while it's on.
+- Blacklisted files are left out of Random and the Library from the start, and **Clear all filters** keeps them out. The Filter tab can show only them instead.
+- Filters can also show only favorites, or ask for a minimum rating.
+- The Info tab shows each file's rating, plays, and other details, and lets you change its rating.
 
-- `ReelRoulette.ServerApp` runs as a tray-hosted runtime on Windows (no command prompt window when launched as app binary).
-- Tray menu provides quick actions for opening ReelRoulette (**Open ReelRoulette**), starting library refresh, restarting server, and stop/exit.
-- Tray and the WebUI's admin section both expose `Launch Server on Startup` control; changes apply immediately and do not require restart.
+### Browsing the library
 
-Linux runtime note:
+- The **Library** tab shows your library as a grid of thumbnails, with how many are shown out of the total.
+- Tap a tile to play it.
+- **Search…** finds files whose name or folder contains the text.
+- The sort menu orders the grid by **Name**, **Last played**, **Play count**, **Duration**, **Date added**, **Date created**, or **Rating**, and the button beside it turns the order around.
+- Hold Ctrl and scroll, or pinch with two fingers, to make the thumbnails bigger or smaller.
+- The **Filters:** and **Random:** lines sum up the filters and randomization options in use. Tap one to open its tab.
+- The **Preset:** menu applies a saved filter preset at once.
+- **Hide controls & filters** makes room for more tiles.
 
-- Tray is used when a graphical session is available; otherwise the server runs headless.
-- Tray and the WebUI's admin section expose the same `Launch Server on Startup` toggle; it writes `reelroulette-server.desktop` under your XDG autostart directory with `Exec=` targeting the stable server binary (from **`APPIMAGE`** when you run a Velopack **AppImage**, otherwise the process path) and `Path=` set to that binary’s directory. If an older autostart entry still points at `/tmp/.mount_*`, toggle startup off and on once to refresh it.
+### Selecting several files
 
-Set release-aligned version surfaces in one step (repo-root `.version` is the source of truth; bare semver is written to consumers):
+- With a mouse, point at a tile to show its check circle at the top left, and click it, or Ctrl-click or Shift-click the tile, to start selecting. Shift-click selects a range.
+- On a touch screen, long-press a tile and choose **Select**. While you're selecting, tapping a tile adds it to the selection instead of playing it.
+- The selection bar shows how many are selected, with **Select all**, **Clear selection**, and a menu of actions for the selection, the three dots:
+  - **Add to favorites**, **Remove from favorites**, **Add to blacklist**, and **Remove from blacklist**.
+  - **Rate…** rates them all at once.
+  - **Edit tags…** opens the Tags tab on them.
+  - **Clear playback stats…** forgets their plays.
+  - **Delete files…** deletes them from disk for good, after asking you. From another device it first asks for the control token.
+- Right-clicking or long-pressing one tile gives the same actions for that file, plus **Show info**, **Copy path**, and **Show in File Manager**.
+  - **Show in File Manager** opens the file's folder on the server computer, so it appears only when you use ReelRoulette on the server computer itself.
 
-```bash
-pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.1-dev.1
-```
+### Tags
 
-- Omit `-Version` to read the current value from `.version` and fan out without changing the file.
-- By default this also regenerates WebUI OpenAPI contracts (`npm run generate:contracts`) and runs solution build/test, WebUI verify, and deploy smoke. Pass `-NoRegenerateContracts` and/or `-NoRunVerify` to skip either of those.
-- Use `-NoDocUpdates` to leave `README.md` / `docs/dev-setup.md` release command examples unchanged.
+- The **Tags** tab edits the tags of what's playing, or of the files you chose with **Edit tags…** in the Library.
+- Tags belong to categories, which you can expand, collapse, and drag into the order you like.
+- Each tag has a **+** that adds it to the file and a **−** that removes it.
+  - With several files, a green tag means they all have it, and an orange one means only some do.
+- To make a tag, choose its category at the foot of the tab, type its name in **New tag name**, and press the **+** beside it, **Add tag**. The **+** before the category, **Add category**, makes a new category.
+  - Making a tag doesn't add it to the file: press the new tag's **+** too.
+- Nothing is stored until you press **Save**, the floppy-disk icon at the foot. **Discard changes**, the curved arrow, undoes everything since the last save.
+- Right-click or long-press a tag or a category for **Edit…** and **Delete…**.
+  - A tag's **Edit…** renames it in its **Tag Name** field, and can move it to another category. Renaming a tag to another tag's name merges the two.
+- **Auto Tag**, the sparkles at the top of the tab, finds files whose name, or a folder between the file and its source folder, contains a tag's name:
+  1. Press **Scan Files**.
+  2. Tick the files to tag in the results, or press **Select all**.
+  3. Press **Apply**, which saves the tags at once.
 
-Packaged-server smoke (Linux, Velopack AppImage):
+### Filters
 
-```bash
-./tools/scripts/verify-linux-packaged-server-smoke.sh
-```
+- The **Filter** tab chooses which files Random and the Library show.
+- The tab has three sections: **General**, **Tags**, and **Presets**.
+- **Basic Filters**, in General:
+  - Favorites only or excluded, and blacklisted only or excluded. Blacklisted files are excluded at first.
+  - Only never played, only unrated, and a minimum rating.
+  - Only videos with known duration, only videos with known loudness, and only files this browser can play.
+- **Media Type:** videos and photos, videos only, or photos only.
+- **Sources:** which of your folders to include.
+- **Audio Filter**, **Duration Filter**, and **Date Filter** narrow it by whether a video has sound, by length, and by when a file was added or created.
+- The **Tags** section filters by tag: each tag's **+** includes it and its **−** excludes it. Each category's **Match mode** asks for all its chosen tags (AND) or any of them (OR), and **Combine categories using** asks for every category to match (AND) or any one (OR).
+- Press **Apply** to use the changes. **Clear all filters**, the funnel with a line through it, starts over, still leaving blacklisted files out.
+- A combination that can't match anything, such as favorites only together with blacklisted only, is marked, and **Apply** waits until you fix it.
 
-## Verification
+### Randomization
 
-Solution test gate:
+- The **Randomization** tab decides how Random picks.
+- **Shuffle:** nothing repeats until everything has played, or until **Remember plays for** has passed, 30 days at first. **Reset now** starts a new cycle.
+- **Spread by folder** skips the folders of recent picks.
+- **Spread by tags** makes files that share tags with recent picks come up less.
+- **Favor** gives more picks to files that were played less, added or created recently, or rated higher.
+- Press **Apply** to use the changes.
 
-```bash
-dotnet test ReelRoulette.sln
-```
+### Presets
 
-WebUI verify gate:
+- A preset is a saved set of choices. The Filter, Randomization, and Settings tabs each have their own presets, in their **Presets** section.
+- **Default** is always there and can't be changed.
+- To make one, type a name under **Create New Preset From Current** and press its **+**, **Add preset**.
+- Under **Choose Preset**, pick a preset, then press **Load**, the circling arrows, to put its values in the tab, or **Update**, the floppy disk beside it, to save the tab's values into it.
+- **Manage Presets** reorders them by dragging.
+- Adding, loading, updating, and reordering all wait for the tab's **Apply**, like its other changes.
+- The Library's **Preset:** menu applies a filter preset at once.
 
-```bash
-cd ./src/clients/web/ReelRoulette.WebUI
-npm run verify
-```
+### Profiles
 
-Single-origin server/web deploy smoke verification:
+- A profile keeps its own settings, randomization options, and filter, and can show only some of your sources, tags, and presets. Each device remembers which profile it uses.
+- Your profile's button, the colored circle at the top, opens the **Profiles** list. Choose one to switch to it.
+- **Add Profile** makes a new one, with a name, a color, and which sources, tags, and presets it shows.
+- Right-click or long-press a profile to edit or delete it. The default profile can't be deleted.
 
-```bash
-pwsh ./tools/scripts/verify-web-deploy.ps1
-```
+### Settings and notifications
 
-Optional core system checks:
+- The **Settings** tab holds the current profile's settings. Changes show at once, and **Apply** keeps them.
+  - **Playback:** Autoplay mode, Advance after, Loop stops autoplay, Seek step, and Play behavior.
+  - **Audio:** Volume step, Enhanced audio, Loudness normalization, and Compression.
+  - **Player controls:** whether the controls hide after a few seconds, hide and show with a tap, or never hide.
+  - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, file names on tiles, and seconds in times.
+  - **Notifications:** whether popups show, for what, where, and for how long.
+  - **Panel:** Auto-Pause.
+  - **Keyboard shortcuts:** the list of shortcuts.
+  - **Diagnostics:** versions and connection details, to copy when reporting a problem.
+- The **bell** at the player's top left counts unread messages and lists them, under **Now** for what's going on and **Recent** for past messages.
+- Popups show short messages over the player for a few seconds. Swipe one sideways, or press its close button, to dismiss it.
 
-```bash
-dotnet run --project ./src/core/ReelRoulette.Core.SystemChecks/ReelRoulette.Core.SystemChecks.csproj -- --verbose
-```
+### Keyboard shortcuts
 
-Manual test guide:
+Shortcuts work while you're not typing in a field and no dialog is open. Press **H** to see this list in Settings.
 
-- `docs/checklists/testing-checklist.md`
-- `pwsh ./tools/scripts/reset-checklist.ps1` resets testing-checklist metadata/checklist state, including `Failed:`, `Skipped:`, and `Pending:` notes, for a new pass, and fills Release version from `.version` without its `-dev.N` suffix.
-- `pwsh ./tools/scripts/check-milestones.ps1` checks `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance rules (ID placement, release outline, `Depends on` and `Not included` titles, and the structure of entries in the Entry Format). Add `-BaseRef <ref>` to also check that `MILESTONES-COMPLETED.md` only grew by moved entries, with `-Release` when the base is a release tag.
-- `pwsh ./tools/scripts/tests/test-scripts.ps1` runs the milestones checker, changelog cut script, and checklist reset script against their fixtures, checks when the shared WebUI package helper decides to install, and runs the live data copy script on data folders it creates.
+| Key | Action |
+| --- | --- |
+| K or Space | Play or pause |
+| J / L | Seek back or forward |
+| ← / → | Previous or next |
+| R | Random |
+| F | Favorite |
+| B | Blacklist |
+| Shift+1 to Shift+5 | Rate 1 to 5 stars |
+| Shift+0 | Clear the rating |
+| - / = | Rating down or up by half a star |
+| A | Autoplay on or off |
+| M | Mute |
+| , / . | One frame back or forward, while a video is paused |
+| I / O | Set the loop's start or end where the video is, turning Loop on |
+| X | Clear the loop markers |
+| [ / ] | Volume down or up |
+| 1 to 6 | Open Library, Tags, Info, Filter, Randomization, or Settings |
+| T | Tags |
+| S | Settings |
+| P | Show or hide the panel |
+| Shift+F | Fullscreen |
+| H | These shortcuts |
+| Esc | Close the top dialog, menu, or panel, clear a selection, or leave fullscreen |
 
-## Packaging and releases
+### The admin section
 
-- ReelRoulette ships through **Velopack** only. The **`.github/workflows/release.yml`** workflow (tag push or manual dispatch) builds self-contained **ServerApp** outputs for **Windows** and **Linux**, stages WebUI assets, bundles Windows FFmpeg and its license text in CI, packs with **`vpk`**, and publishes update feeds to **Backblaze B2**.
-- Stable tag releases also mirror **`Setup.exe`** and **`.AppImage`** onto the existing **GitHub release** (not update packages, feed JSON, or portable zips).
-- **Velopack-installed** servers check those feeds (background check-only, plus **Check → Download → Apply** in the WebUI's admin section), and call **`VelopackApp` hooks** at startup so install/update/uninstall hook invocations work.
+- **Admin**, the shield button at the top right, opens the server's settings.
+- On the server computer it opens at once. Other devices first ask for the **control token**:
+  - It's shown in the **Control** card on the server computer, with **Show** and **Copy**.
+  - A device that entered it stays signed in for 30 days, or until the server restarts.
+  - On a server without a screen, it's `adminSharedToken` in the settings file, `core-settings.json`, described in [Where your data is kept](#where-your-data-is-kept).
+- The admin section has two tabs, **Admin** and **Activity**. **Edit layout** lets you drag its cards into another order.
+- **Server:** the version, how long the server has been running, and the library's size.
+  - **Restart** and **Stop** restart or stop the server at once.
+  - **Updates** checks for, downloads, and applies updates, as [Updating](#updating) describes.
+- **Web access:** **Allow remote connections**, the **Port**, mDNS and the **LAN hostname**, **Authentication**, and the **Shared token**. Changes here apply after a restart.
+- **Control:** the control token, the dev update channel, and **Launch Server on Startup**. Press its **Save** to keep a change. Changing the control token signs other devices out of the admin section.
+- **Sources:** your library's folders.
+  - Add a folder with **Add a folder on the server**, using its path on the server computer.
+  - Each folder's checkbox turns it on or off, and **Edit** renames it, changes its media type, or removes it. Removing a folder takes its files out of the library but leaves them on disk.
+  - **Refresh Sources** scans every folder for new, changed, and removed files.
+- **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
+- **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
+- **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces.
+- **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
+- **Activity:** the **Log Viewer**, which shows the server's log with filters, and the devices connected now.
 
-### Maintainer flow
+### Running in the background
 
-1. Set the repo version and align contract/project surfaces:
+- On a computer with a desktop, the server shows an icon in the system tray. Its menu has:
+  - **Open ReelRoulette**, which opens ReelRoulette in your browser.
+  - **Launch Server on Startup**, which starts the server when you sign in.
+  - **Refresh Library**, **Restart Server**, and **Stop Server / Exit**.
+- Without a desktop, such as on a server you reach over SSH, it runs without the tray. Use the admin section to restart or stop it.
+- **Launch Server on Startup** is in the tray, where it takes effect at once, and in the admin section's **Control** card, where it takes effect when you press the card's **Save**.
+  - On Windows it starts ReelRoulette when you sign in to Windows.
+  - On Linux it adds ReelRoulette to your desktop's autostart, pointing at the AppImage where it was when you turned it on.
+  - Only a desktop sign-in runs that autostart, so on a Linux server without a desktop it has no effect.
 
-   ```bash
-   pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.1-dev.1
-   ```
+### Where your data is kept
 
-2. Cut the changelog's `[Unreleased]` section into the release:
+ReelRoulette keeps its library, settings, backups, and log in its data folder, and its thumbnails in a second folder:
 
-   ```bash
-   pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"
-   ```
+- **Windows:** the data folder is `%APPDATA%\ReelRoulette`, and thumbnails are in `%LOCALAPPDATA%\ReelRoulette\thumbnails`.
+  - To open one, type its path, such as `%APPDATA%\ReelRoulette`, into File Explorer's address bar and press Enter.
+- **Linux:** the data folder is `~/.config/ReelRoulette`, and thumbnails are in `~/.local/share/ReelRoulette/thumbnails`.
+  - `~/.config` and `~/.local` are hidden folders in your home folder. Press Ctrl+H in most file managers to show them.
 
-3. Commit and push.
-4. Create and publish the GitHub release for the **`v*`** tag (which must match `.version` exactly), with its notes. That creates the tag, and the release workflow validates it, builds all matrix legs, and uploads to B2 (and GitHub for stable).
+In the data folder:
 
-Repo-root **`.version`** holds the canonical release version (v-prefixed semver2). **Server** packaging delegates WebUI build and static asset staging to **`stage-webui-assets.ps1`**, copying built assets into published **`wwwroot`**.
+- `library.db` is your library.
+- `core-settings.json` holds the server's settings, including the control token.
+- `backups/` holds the library's and the settings' backups.
+- `last.log` is the server's log, which the admin section's Log Viewer shows. Older logs are `last.log.1` and so on.
 
-### Local verification
+## Troubleshooting
 
-- **Linux packaged server smoke:** `./tools/scripts/verify-linux-packaged-server-smoke.sh` (builds a Velopack server AppImage if you omit a path, then curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access` headlessly, checks that a library import's upload over 30 MB isn't refused for its size, and checks the menu entry and icons).
-- Windows release legs run on GitHub-hosted runners; local Windows pack is optional.
+### Files show no length or thumbnail, or a refresh fails
 
-See `docs/dev-setup.md` for channel names, dev vs stable tiers, and troubleshooting.
+- On Linux, install FFmpeg, as [What you need](#what-you-need) describes, then press **Refresh Sources** in the admin section. ReelRoulette needs both `ffmpeg` and `ffprobe`.
+
+### The AppImage won't start
+
+- Make sure the file is executable, as [Linux](#linux) describes.
+- Install FUSE 2, as [What you need](#what-you-need) describes.
+- Or run it with `--appimage-extract-and-run` after its path, which needs no FUSE.
+
+### Files are missing, or can't be deleted
+
+- The server reads your folders as the user it runs as, so that user needs permission to read them. A network share must be mounted where that user can read it.
+- **Delete files…** needs permission to delete in the file's folder. Files it couldn't delete stay in the library, and a notice says how many.
+
+### A video won't play, or sounds wrong
+
+- Some formats play in one browser and not another. ReelRoulette says when this browser can't play a file, and skips such files during Autoplay, Next, and Random. **Only files this browser can play** in the Filter tab leaves them out.
+- "This video couldn't load" usually means the server is waiting on a slow or disconnected drive or network share.
+- If sound is missing or odd on one device, turn off **Enhanced audio** in Settings. ReelRoulette offers this itself when its audio processing fails.
+
+### There's no tray icon
+
+- The tray needs a desktop session. Without one, the server runs without the tray, and the admin section does everything the tray does.
+- Plain GNOME, as on Fedora, shows no tray icons by itself. Install the **AppIndicator and KStatusNotifierItem Support** extension to see it. Ubuntu's GNOME already has it.
+
+### The server won't start, or starts twice
+
+- Only one server can run on the same port. If ReelRoulette is already running, for example because **Launch Server on Startup** started it, a second start stops, and you can open ReelRoulette in the browser as usual.
+- On Linux, after moving the AppImage, turn **Launch Server on Startup** off and on again, so it starts the file from its new place.
+
+### Other devices can't connect
+
+- Check that **Allow remote connections** is on in the **Web access** card, and that the server was restarted after saving it.
+- Use the server computer's address on your network, and make sure both devices are on the same network.
+- On Windows, the firewall may block other devices. Windows asks about it after you turn on **Allow remote connections** and restart, naming the program as `ReelRoulette.ServerApp`: allow it on your private network. If you missed that question, allow port 45123 in Windows Defender Firewall.
+
+### Android doesn't offer Install app
+
+- Chrome installs ReelRoulette only over HTTPS with a trusted certificate. See [Installing ReelRoulette as an app](#installing-reelroulette-as-an-app).
+
+### The admin section asks for a control token
+
+- Other devices need the control token to open the admin section. It's in the **Control** card on the server computer, or in `core-settings.json`, as [The admin section](#the-admin-section) describes.
+
+### ReelRoulette won't load after an update
+
+- Install a release that worked, from GitHub Releases, over the one you have.
+- If the update changed how the library is stored, the older release can't open it: the admin section says the library was saved by a newer version, and the server runs without it. Then restore a backup from before the update with **Restore…** in the **Backups** card, or install the newer release again.
+
+### The library or settings went missing
+
+- When the server can't use its library, it keeps running without one, and the admin section says why. The **Backups** card's **Restore…** brings back a backup while the server runs.
+- When the server can't read its settings file, it starts with default settings, which turn **Allow remote connections** off and make a new control token. To get your settings back, stop the server, copy the newest `core-settings.json.backup.*` file from `backups/` into the data folder as `core-settings.json`, and start the server again.
+- If the admin section won't open, restore a library backup by hand:
+  1. Stop the server.
+  2. In the data folder, move `library.db`, `library.db.previous`, and `library.db.incoming`, each with any `-wal` and `-shm` file beside it, and any `library.db.refused*` files somewhere outside the data folder. Keep them until the restored library looks right.
+  3. Copy the backup you want from `backups/`, usually the newest `library.db.backup.*` file, into the data folder as `library.db`. A backup saved by a newer version of ReelRoulette opens only in that version or later.
+  4. Start the server. If the admin section still says there's no library, read its message there and in the Log Viewer.
+
+### Finding out what went wrong
+
+- The admin section's **Activity** tab has the **Log Viewer**, which shows the server's log. Filter it by level to see warnings and errors.
+- The log is also `last.log` in the data folder.
 
 ## Documentation Map
 
+- Building ReelRoulette from source, its scripts, and how to release it: `docs/dev-setup.md`
 - Current implemented capability inventory: `CONTEXT.md`
 - Milestone planning and tracking: `MILESTONES.md`
 - Completed milestones: `MILESTONES-COMPLETED.md`
 - Known bugs: `ISSUES.md`
 - API contract and endpoint/event behavior: `docs/api.md`
-- Local setup and development workflows: `docs/dev-setup.md`
 - Domain-level implementation inventory: `docs/domain-inventory.md`
 - Contributor/agent workflow notes: `AGENTS.md`
 

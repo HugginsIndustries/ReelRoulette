@@ -33,7 +33,7 @@ internal static class ServerAppHost
     private static WebApplication Build(string[] args, ServerLogService serverLog)
     {
         // Content root defaults to cwd; XDG autostart and desktop shortcuts often start with $HOME or / as cwd.
-        // Pin to the install directory so appsettings.json, wwwroot, and related files resolve for packaged/portable runs.
+        // Pin to the install directory so appsettings.json, wwwroot, and related files resolve for packaged runs.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             Args = args,

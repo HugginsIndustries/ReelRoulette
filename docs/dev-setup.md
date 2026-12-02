@@ -1,15 +1,72 @@
 # Development Setup
 
-This guide covers local setup, run paths, verification gates, packaging, and release-version workflow for the current ReelRoulette runtime.
+This guide is for building and changing ReelRoulette: its prerequisites, scripts and commands, run paths, verification gates, packaging, and release workflow. Installing and using ReelRoulette is in the [README](../README.md).
+
+## Scripts and commands
+
+Run these from the repository root unless a group says otherwise. The sections below give the details.
+
+Scripts in `tools/scripts/`:
+
+- `pwsh ./tools/scripts/run-server.ps1`: builds the WebUI and runs the server from source on your real settings and library. `-Port` and `-Framework` change the listen port and target framework, `-PairingToken` sets the pairing token used while authentication is on and no shared token is saved, and `-DisableLocalhostTrust` makes the server machine pair like another device. See [Running from source](#running-from-source).
+- `pwsh ./tools/scripts/verify-web-deploy.ps1`: builds the WebUI, starts the server on a free local port with a temporary data folder, checks that it serves the WebUI and writes its data, then stops it and removes the folder. See [WebUI verification](#webui-verification).
+- `./tools/scripts/verify-linux-packaged-server-smoke.sh [path to AppImage]`: builds a Velopack server AppImage, or takes one, and checks it headlessly. See [Packaged-server smoke (Linux)](#packaged-server-smoke-linux).
+- `pwsh ./tools/scripts/stage-webui-assets.ps1 -RepoRoot <repo> -PublishDir <folder>`: builds the WebUI and copies it into a server publish folder's `wwwroot`. `release.yml` and the packaged-server smoke run it.
+- `pwsh ./tools/scripts/set-release-version.ps1`: sets the release version everywhere it appears, from `-Version` or from `.version`. See [Release Versioning](#release-versioning).
+- `pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"`: moves `CHANGELOG.md`'s `[Unreleased]` section into a release section and updates the footer links.
+- `pwsh ./tools/scripts/reset-checklist.ps1`: resets `docs/checklists/testing-checklist.md` for a new pre-release pass. `-KeepMetadata` keeps its run metadata.
+- `pwsh ./tools/scripts/check-milestones.ps1`: checks `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance rules. `-BaseRef <ref>` and `-Release` add the history checks. See [Milestone checks](#milestone-checks).
+- `./tools/scripts/copy-live-data.sh`: copies your live data folder into `artifacts/scratch/` to inspect or measure. `--thumbnails` and `--logs` add those. See [Copy of your data](#copy-of-your-data).
+- `pwsh ./tools/scripts/tests/test-scripts.ps1`: tests `check-milestones.ps1`, `cut-changelog.ps1`, `reset-checklist.ps1`, `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1` against fixtures and small folders it creates, and checks this list and the version example below. See [Script tests](#script-tests).
+- `tools/scripts/webui-packages.ps1` is not run on its own: `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1` load it to install the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install.
+
+.NET commands:
+
+- `dotnet build ReelRoulette.sln`: builds every project.
+- `dotnet test ReelRoulette.sln`: runs the Core and server host tests.
+- `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Linux or macOS, without the WebUI unless you point it at a build.
+- `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Windows, with its tray.
+- `dotnet run --project ./src/core/ReelRoulette.Core.SystemChecks/ReelRoulette.Core.SystemChecks.csproj -- --verbose`: runs the Core system checks.
+
+npm commands, in `src/clients/web/ReelRoulette.WebUI`:
+
+- `npm ci`: installs the WebUI's packages from `package-lock.json`.
+- `npm run verify`: the WebUI's gate, which runs `verify:contracts`, `typecheck`, `test`, `build`, and `verify:build-output` in that order.
+- `npm run build`: builds the WebUI into `dist/`, after `npm run sync:icon`.
+- `npm run sync:icon`: copies the shared logo, icons, and font from `assets/` into `public/`.
+- `npm run test`: runs the WebUI's tests with Vitest.
+- `npm run typecheck`: typechecks the app and its tests.
+- `npm run generate:contracts`: regenerates `src/types/openapi.generated.ts` from `shared/api/openapi.yaml`.
+- `npm run verify:contracts`: checks that the generated contract types match `shared/api/openapi.yaml`.
+- `npm run verify:build-output`: checks the build in `dist/`, as [WebUI verification](#webui-verification) describes.
 
 ## Prerequisites
 
-- .NET SDK 10.0.1xx, 10.0.112 or a later patch, as pinned in `global.json` (verify with `dotnet --version` in the repo; a 10.0.4xx SDK alone does not satisfy it)
-- Node.js 24 + npm, matching CI and release (for WebUI build/verify; verify with `node --version` and `npm --version`)
-- PowerShell Core (`pwsh`) for repository scripts under `tools/scripts/` (for example `pwsh ./tools/scripts/run-server.ps1`).
-  - Windows: install PowerShell 7+ with `winget install Microsoft.PowerShell` so `pwsh` is on your PATH. Built-in Windows PowerShell 5.1 is not enough for scripts that rely on PowerShell 7+; use `pwsh` after install (restart the terminal if `pwsh` is not found until PATH refreshes).
-  - Linux (Arch Linux, CachyOS, and similar): install from the AUR, for example `paru -S powershell-bin` or `yay -S powershell-bin`; that package provides `pwsh` on your PATH.
-- FFmpeg (with `ffprobe` on `PATH`) on the **server** for library refresh (duration, loudness, thumbnails). Install from your OS on Linux and for local Windows `dotnet run`. **Velopack** Windows server packages bundle FFmpeg/ffprobe; Linux AppImages don't.
+- .NET SDK 10.0.1xx, 10.0.112 or a later patch, as pinned in `global.json`. Check it with `dotnet --version` in the repo. A 10.0.2xx or later SDK alone, such as the one Visual Studio installs, does not satisfy it. Running the server also needs the ASP.NET Core 10.0 runtime.
+- Node.js 24 with npm, as CI and release use. Check them with `node --version` and `npm --version`.
+- PowerShell 7 or later (`pwsh`) for the scripts in `tools/scripts/`. Windows PowerShell 5.1 is not enough.
+- FFmpeg, with `ffmpeg` and `ffprobe` on your `PATH`, for library refresh in a server run from source. Velopack Windows packages bundle it, but a Windows `dotnet run` uses the one on your `PATH`.
+- `sqlite3`, which `copy-live-data.sh` and `tests/test-scripts.ps1` use. Both run on Linux.
+- `curl` and `python3`, which `verify-linux-packaged-server-smoke.sh` uses.
+
+Install them on:
+
+- **Arch-based, such as CachyOS:**
+  - `sudo pacman -S dotnet-sdk aspnet-runtime nodejs-lts-krypton npm ffmpeg sqlite curl python`
+  - PowerShell from the AUR: `paru -S powershell-bin` or `yay -S powershell-bin`.
+- **Fedora:**
+  - `sudo dnf install dotnet-sdk-10.0 ffmpeg-free sqlite curl python3`
+  - Fedora's own `ffmpeg-free` can't read HEVC videos, so a library with them needs the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
+  - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download), and PowerShell from [Microsoft's Linux install guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux).
+- **Debian and Ubuntu:**
+  - `sudo apt install ffmpeg sqlite3 curl python3`
+  - The .NET SDK from Microsoft's guide for [Ubuntu](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu) or [Debian](https://learn.microsoft.com/dotnet/core/install/linux-debian), installing `dotnet-sdk-10.0`.
+  - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download), and PowerShell from [Microsoft's Linux install guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux).
+- **Windows:**
+  - PowerShell: `winget install Microsoft.PowerShell`. Restart the terminal if `pwsh` isn't found yet.
+  - A 10.0.1xx .NET SDK from [the .NET 10.0 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+  - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download).
+  - FFmpeg's `ffmpeg` and `ffprobe` on your `PATH`.
 
 ## Key Projects
 
@@ -21,34 +78,15 @@ This guide covers local setup, run paths, verification gates, packaging, and rel
 - Server host tests: `src/core/ReelRoulette.ServerApp.Tests/ReelRoulette.ServerApp.Tests.csproj`
 - System-check harness: `src/core/ReelRoulette.Core.SystemChecks/ReelRoulette.Core.SystemChecks.csproj`
 
-## Recommended Local Run Paths
+## What the server runs
 
-### Run ServerApp (default consolidated runtime)
-
-- Direct:
-  - Windows (`net10.0-windows`): `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
-  - Linux/macOS (`net10.0`): `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj` (Avalonia tray when the session supports it; otherwise headless)
-- Scripted (from repo root):
-  - `pwsh ./tools/scripts/run-server.ps1` installs the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install, builds the WebUI, and runs the server on your real settings, serving a copy of that build in `artifacts/run-server/webui/`. Another build, such as `npm run verify`'s, then reaches the running server only when the script runs again.
-
-Runtime notes:
-
-- API, SSE, media, and WebUI are served from the same host.
-- When the WebUI's folder or its `index.html` is missing, opening the app gets a plain 404, and `last.log` gets a warning saying which.
-- The server always serves the WebUI, and its runtime config at `/runtime-config.json`.
-- Default listen URL/port is `http://localhost:45123` unless overridden by runtime settings or script parameters.
-- Windows runtime uses tray-hosted ServerApp behavior (no visible command prompt when launched as app binary). On Linux, tray appears when a status notifier/tray is available; otherwise the host runs headless deterministically.
-- `Launch Server on Startup` can be toggled from the tray and the WebUI's admin section and applies immediately (no restart required).
-- **Linux packaged/binary:** XDG autostart writes `reelroulette-server.desktop` with `Exec=`/`Path=` from the stable server path (**`APPIMAGE`** when running an AppImage, so autostart does not capture `/tmp/.mount_*`); ServerApp sets ASP.NET `ContentRootPath` to `AppContext.BaseDirectory` so login autostart still loads `appsettings` and `wwwroot` when cwd is not the install folder.
-
-## API and Control Surfaces (High-Signal)
-
-- Health and version:
-  - `/health`
-  - `/api/version`
-- Core events:
-  - `/api/events`
-- Control plane:
+- `ReelRoulette.ServerApp` is the runtime host, one process that serves:
+  - the API (`/api/*`),
+  - the event stream (`/api/events`),
+  - media streaming (`/api/media/{token}`),
+  - and the WebUI's static files, with its runtime config at `/runtime-config.json`.
+- The WebUI is the only client, over the API and the event stream; the server and Core own the domain state.
+- Control-plane and admin operations are under `/control/*`:
   - `/control/status`
   - `/control/settings`
   - `/control/startup`
@@ -56,6 +94,33 @@ Runtime notes:
   - `/control/restart`
   - `/control/stop`
   - `/control/log-viewer`
+- Health and version: `/health` and `/api/version`.
+
+## Running from source
+
+- `pwsh ./tools/scripts/run-server.ps1` is the usual way to run the server from the repo.
+  - It installs the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install.
+  - It builds the WebUI and runs the server on your real settings, serving a copy of that build in `artifacts/run-server/webui/`. Another build, such as `npm run verify`'s, reaches the running server only when the script runs again.
+- `dotnet run` runs the server alone:
+  - Windows (`net10.0-windows`), with the tray: `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
+  - Linux/macOS (`net10.0`), with the Avalonia tray when the session supports it and headless otherwise: `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
+  - It serves the WebUI only when `ServerApp__WebUiStaticRootPath` points at a WebUI build, such as the WebUI's `dist` or the copy `run-server.ps1` makes.
+- To check the Windows tray as the app binary runs it, without a console window, build it and run the executable:
+
+  ```bash
+  dotnet build ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj -f net10.0-windows
+  ./src/core/ReelRoulette.ServerApp/bin/Debug/net10.0-windows/ReelRoulette.ServerApp.exe
+  ```
+
+Runtime notes:
+
+- API, SSE, media, and WebUI are served from the same host.
+- When the WebUI's folder or its `index.html` is missing, opening the app gets a plain 404, and `last.log` gets a warning saying which.
+- Default listen URL/port is `http://localhost:45123` unless overridden by runtime settings or script parameters.
+- Windows runtime uses tray-hosted ServerApp behavior (no visible command prompt when launched as app binary). On Linux, tray appears when a status notifier/tray is available; otherwise the host runs headless deterministically.
+- The tray's menu is in the README's [Running in the background](../README.md#running-in-the-background).
+- `Launch Server on Startup` can be toggled from the tray and the WebUI's admin section and applies immediately (no restart required). A `dotnet run` session reports it unavailable, since only the app binary registers.
+- **Linux packaged/binary:** XDG autostart writes `reelroulette-server.desktop` under your XDG autostart directory with `Exec=`/`Path=` from the stable server path (**`APPIMAGE`** when running an AppImage, so autostart does not capture `/tmp/.mount_*`, and the process path otherwise); ServerApp sets ASP.NET `ContentRootPath` to `AppContext.BaseDirectory` so login autostart still loads `appsettings` and `wwwroot` when cwd is not the install folder.
 
 ## Verification Workflow
 
@@ -74,11 +139,12 @@ From `src/clients/web/ReelRoulette.WebUI`:
 - `npm run verify`
 - `npm run build` auto-syncs shared assets into WebUI `public/`:
   - `assets/logo/favicon.ico` -> `public/favicon.ico`
-  - Logo and PWA icons: `scripts/sync-shared-icon.mjs` copies `logo-icon.svg`, `logo-lockup.svg`, `logo-lockup-dark.svg`, `png/pwa-192.png`, `png/pwa-512.png`, `png/pwa-maskable-192.png`, `png/pwa-maskable-512.png`, and `png/apple-touch-icon.png` from `assets/logo/` into `public/icons/` as they are.
-  - PWA service worker: `public/sw.js` (copied to `dist/` root) is registered from `src/main.ts` in secure contexts.
-    - Its fetch handler intercepts document navigations only, which satisfies Chromium installability for standalone install on Android Chrome. API calls, the event stream, and media are not intercepted.
-    - `ServerApp` sets `Cache-Control: no-store` for `sw.js` when serving WebUI static files.
+  - Logo and PWA icons: `scripts/sync-shared-icon.mjs` copies `logo-icon.svg`, `logo-lockup.svg`, `logo-lockup-dark.svg`, `png/pwa-192.png`, `png/pwa-512.png`, `png/pwa-maskable-192.png`, `png/pwa-maskable-512.png`, and `png/apple-touch-icon.png` (180×180) from `assets/logo/` into `public/icons/` as they are. The 192 and 512 px icons are the manifest's `any` and `maskable` icons.
   - `assets/fonts/MaterialSymbolsOutlined.var.ttf` -> `public/assets/fonts/MaterialSymbolsOutlined.var.ttf`
+- PWA metadata is kept in `public/` itself, not synced: `manifest.webmanifest` and `sw.js`.
+  - `sw.js` (copied to `dist/` root) is registered from `src/main.ts` in secure contexts.
+  - Its fetch handler intercepts document navigations only, which satisfies Chromium installability for standalone install on Android Chrome. API calls, the event stream, and media are not intercepted. Chrome installs from the manifest over HTTPS and does not need the worker.
+  - `ServerApp` sets `Cache-Control: no-store` for `sw.js` when serving WebUI static files, so updates are not stuck behind caching.
 - App version: the build and the tests read the repository's `.version` through `scripts/app-version.mjs`, without its leading `v`, for the Settings tab's Diagnostics; a missing or empty `.version` fails the build
 - `scripts/verify-build-output.mjs` checks the build `npm run verify` makes:
   - the page, manifest, service worker, favicon, logos, and Apple touch icon are in `dist/`;
@@ -86,9 +152,6 @@ From `src/clients/web/ReelRoulette.WebUI`:
   - the built scripts hold the app's version;
   - `index.html` loads its module script from `/assets/`, which the page compares with the server's build;
   - `index.html` keeps the theme boot script.
-
-Optional helper scripts:
-
 - `pwsh ./tools/scripts/verify-web-deploy.ps1` installs the WebUI's packages when needed, as `run-server.ps1` does, builds the WebUI, and starts the server on a free local port.
   - It sets `REELROULETTE_DATA_DIR` to a temporary folder on every OS, plus temporary `XDG_CONFIG_HOME` and `XDG_DATA_HOME` on Linux, so your real data folders are not touched.
   - It checks that the server wrote its log, catalog, and settings there, then stops the server it started and removes that folder.
@@ -97,11 +160,24 @@ Optional helper scripts:
 
 - `dotnet run --project ./src/core/ReelRoulette.Core.SystemChecks/ReelRoulette.Core.SystemChecks.csproj -- --verbose`
 
-For the pre-release pass, use `docs/checklists/testing-checklist.md` and `pwsh ./tools/scripts/reset-checklist.ps1`.
+### Script tests
+
+- `pwsh ./tools/scripts/tests/test-scripts.ps1` runs on Linux, in a temporary folder it removes afterward:
+  - It runs `check-milestones.ps1`, `cut-changelog.ps1`, and `reset-checklist.ps1` against the fixtures in `tools/scripts/tests/fixtures/`.
+  - It checks when `webui-packages.ps1` decides the WebUI's packages need installing.
+  - It runs `copy-live-data.sh` on data folders it creates.
+  - It runs `set-release-version.ps1` in small repositories it creates, and checks that it sets every version and this guide's example, and that `-NoDocUpdates` leaves the example as it was.
+  - It checks that this guide has exactly one example `set-release-version.ps1` rewrites, as [Release Versioning](#release-versioning) describes.
+  - It checks that [Scripts and commands](#scripts-and-commands) names every script in `tools/scripts/` and `tools/scripts/tests/` but `webui-packages.ps1`, that every script it names exists, and that it has an `npm run <name>` item for every WebUI `npm` script but `prebuild`, and none for a script `package.json` doesn't have.
+
+### Pre-release pass
+
+- For the pre-release pass, use `docs/checklists/testing-checklist.md` and `pwsh ./tools/scripts/reset-checklist.ps1`.
 
 ## Auth and Runtime Settings Notes
 
 - Pairing/auth is server enforced via `/api/pair` and runtime policy. It covers `/api` routes only: the WebUI's files and `/runtime-config.json` load for every caller, and the runtime config includes the pairing token only for a caller that pairing already accepts.
+- The saved Authentication setting decides whether the server requires pairing, and a saved Shared token is the pairing token.
 - **Allow remote connections** (`webRuntime.bindOnLan`) off: the server refuses every request from another device with `403`, directly or through a proxy, on every path, and listens only on localhost from its next start. On: it listens on the LAN from its next start, and other devices pair as usual.
 - Localhost means a direct connection from the server machine. A request through a reverse proxy is not localhost, even when the proxy runs on the server machine, and neither is one with no remote address.
 - Control routes trust localhost and need the control token from any other address; see the control-plane auth rules in `docs/api.md`. The token is `controlRuntime.adminSharedToken` in `core-settings.json` under the data folder below, generated on first start when none is set.
@@ -111,13 +187,14 @@ For the pre-release pass, use `docs/checklists/testing-checklist.md` and `pwsh .
 
 ## Reverse proxy and HTTPS
 
-The server serves only HTTP. For HTTPS, which Android needs to install the WebUI as an app, run a reverse proxy on the server machine; the README covers [Tailscale Serve and Caddy](../README.md#webui-over-https-install-as-an-app).
+The server serves only HTTP. For HTTPS, which Android needs to install the WebUI as an app, run a reverse proxy on the server machine; the README covers [Tailscale Serve and Caddy](../README.md#installing-reelroulette-as-an-app).
 
-- **Trusted proxies:** the server applies forwarded headers only from loopback (`127.0.0.0/8` and `::1`), one hop. Point the proxy at `http://127.0.0.1:<port>`. A proxy on another machine, or one that connects to the server's LAN address, is not supported; its forwarded headers are ignored, and the first request from each such address writes a warning to `last.log`.
+- **Trusted proxies:** the server applies forwarded headers only from loopback (`127.0.0.0/8` and `::1`), one hop. Point the proxy at `http://127.0.0.1:<port>`. A proxy on another machine, or one that connects to the server's LAN address, is not supported: its forwarded headers are ignored, the first request from each such address writes a warning to `last.log`, and the WebUI it serves would call the server over `http://`, which the HTTPS page cannot do.
 - **Headers:**
   - `X-Forwarded-For` gives the client's address, used in logs and connected-client lists.
   - `X-Forwarded-Proto` gives the scheme, which marks pairing and control cookies `Secure` over HTTPS and makes `/runtime-config.json` return `https://` URLs.
   - `X-Forwarded-Host`, or the original `Host` passed through, gives the host those URLs use.
+  - Tailscale Serve and Caddy send these by default.
   - Any forwarding header makes the request non-local, so a proxy on the server machine must send `X-Forwarded-For`; without any of them, its requests look like direct ones from the server machine.
 - **Allow remote connections** must be on, or every request through the proxy gets `403`. It also opens plain HTTP on the LAN at the server's port.
 - **Host root:** the WebUI's manifest, service worker, icons, and start URL use root paths, and the WebUI rejects an API base URL with a path.
@@ -207,7 +284,7 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 - A `core-settings.json` the server can't read when it starts, such as one cut short or edited into invalid JSON, is moved aside to `core-settings.json.unreadable` (or `core-settings.json.unreadable.1`, and so on) before anything is written, `last.log` gets a warning naming it, and the server starts with default settings.
 - Default settings turn Allow remote connections off and give the server a new control token, so other devices can't connect until the settings are restored on the server machine.
 - While the server runs with default settings that way, it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
-- To get the settings back, stop the server, copy the newest `core-settings.json.backup` file from `backups/`, which also holds the library's backups, into the data folder as `core-settings.json`, and start the server.
+- The README's [Troubleshooting](../README.md#the-library-or-settings-went-missing) describes how to restore the settings from a backup.
 
 ### Library catalog
 
@@ -248,14 +325,9 @@ Without a library:
 
 ### Restoring a catalog backup by hand
 
-Admin's Backups card restores a backup while the server runs, with or without a library, and backs up the library it replaces first, so use it when admin opens. Restore by hand only when it can't:
-
-1. Stop the server.
-2. In the data folder, move `library.db`, `library.db.previous`, and `library.db.incoming`, each with any `-wal` and `-shm` file beside it, and any `library.db.refused*` files somewhere outside the data folder. Keep them until the restored library looks right.
-3. Copy the backup you want from `backups/`, usually the newest `library.db.backup.*` file, into the data folder as `library.db`. A backup saved by a newer version opens only in that version or later. A backup at an older schema version, from 2, is upgraded when the server starts.
-4. Start the server. If the WebUI's admin section still shows that there is no library, read the message there and in `last.log`.
-
-To start over with an empty library instead, move `library.db`, `library.db.previous`, and `library.db.incoming` with their `-wal` and `-shm` files, every `library.db.refused*` file, and every `library.db.backup.*` file out of the data folder and `backups/`, then start the server.
+- Admin's Backups card restores a backup while the server runs, with or without a library, and backs up the library it replaces first, so use it when admin opens.
+- When it can't, follow the steps in the README's [Troubleshooting](../README.md#the-library-or-settings-went-missing). A backup at an older schema version, from 2, is upgraded when the server starts.
+- To start over with an empty library instead, move `library.db`, `library.db.previous`, and `library.db.incoming` with their `-wal` and `-shm` files, every `library.db.refused*` file, and every `library.db.backup.*` file out of the data folder and `backups/`, then start the server.
 
 ## Velopack packaging and release
 
@@ -263,11 +335,14 @@ All shipping packages are produced by **`.github/workflows/release.yml`** (tag p
 
 - Validates `.version` against the requested tag.
 - Builds **ServerApp** self-contained for `win-x64` and `linux-x64`.
-- Stages WebUI via **`stage-webui-assets.ps1`**.
+- Stages WebUI via **`stage-webui-assets.ps1`**, which copies the built WebUI into the published **`wwwroot`**.
 - Bundles Windows FFmpeg and its license text (`runtimes/win-x64/native/FFmpeg-LICENSE.txt`) inline on Windows legs.
-- Packs with **`vpk`** (Windows skips portable zips) and uploads feeds to Backblaze B2; stable tags also mirror **`Setup.exe`** and **`.AppImage`** to GitHub Releases.
+- Packs with **`vpk`** and uploads feeds to Backblaze B2; stable tags also mirror **`Setup.exe`** and **`.AppImage`** to GitHub Releases, while update packages and feed JSON stay on B2, and dev releases publish to B2 only.
 
-Windows output is a per-user **`Setup.exe`** (no MSI, no portable zip). Linux output is a Velopack **AppImage**-style bundle. Update channels follow `{os}-server` for stable and `{os}-server-dev` for dev builds.
+- Windows output is a per-user **`Setup.exe`** that installs under `%LocalAppData%`, with no MSI and no elevation.
+- Linux output is a Velopack **AppImage**-style bundle.
+- Update channels follow `{os}-server` for stable and `{os}-server-dev` for dev builds.
+- Windows release legs run on GitHub-hosted runners; packing for Windows locally is optional.
 
 ### Linux AppImage menu integration
 
@@ -289,7 +364,7 @@ After local changes that affect server packaging, run:
 ./tools/scripts/verify-linux-packaged-server-smoke.sh
 ```
 
-- With no argument, the script publishes and `vpk pack`s a server AppImage (matching the workflow shape), using the workflow's `vpk` version, which it installs once under `artifacts/velopack-smoke/tools/` without touching a global `vpk` (override with `VPK_VERSION`).
+- With no argument, the script publishes and `vpk pack`s a server AppImage (matching the workflow shape), using the workflow's `vpk` version, which it installs once under `artifacts/velopack-smoke/tools/` without touching a global `vpk` (override with `VPK_VERSION`). Pass an AppImage's path to check that one instead.
 - It always runs the AppImage headlessly with `--appimage-extract-and-run`, which extracts it into the script's temporary folder, so it needs no FUSE. The script deletes that folder when it ends.
 - It checks `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access`, that a library import's upload over 30 MB isn't refused for its size, and the menu entry and icons.
 - It sets `REELROULETTE_DATA_DIR`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` to temporary folders, so menu registration and settings do not touch your real `~/.config` or `~/.local/share` tree.
@@ -300,9 +375,11 @@ Repo-root **`.version`** holds the canonical release version as a single v-prefi
 
 - `pwsh ./tools/scripts/set-release-version.ps1 -Version v0.15.1-dev.1`
 - Omit `-Version` to read `.version` and fan out without changing the file.
-- By default, the script also runs `npm run generate:contracts` in WebUI, runs solution build/test plus WebUI verify and `verify-web-deploy.ps1`, and updates release command examples in `README.md` and `docs/dev-setup.md`.
-- Use `-NoDocUpdates` to skip the README/dev-setup example updates.
+- `.version` keeps the leading `v`, and the files below get the version without it, except this guide's example.
+- By default, the script also runs `npm run generate:contracts` in WebUI, runs solution build/test plus WebUI verify and `verify-web-deploy.ps1`, and updates the command example above to the new version.
+- Use `-NoDocUpdates` to leave that example unchanged.
 - Use `-NoRegenerateContracts` and/or `-NoRunVerify` to skip contract regeneration or the verify steps respectively.
+- It stops with an error if this guide no longer has that example, after it has already changed the files below.
 
 This updates:
 
@@ -311,24 +388,27 @@ This updates:
 - server `assetsVersion` in `/api/version` response
 - release-version test fixtures
 - server app project `<Version>`
+- this guide's command example
 
 GitHub / B2 release flow:
 
-- Run `set-release-version.ps1`, then `pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"` to move `[Unreleased]` into the release section and update the footer compare links. It changes nothing if `[Unreleased]` is empty, the version already exists, or a heading is not one of the standard six.
-- Commit and push.
-- Create and publish the GitHub release for the **`v*`** tag matching `.version`, on that commit, with its release notes. Publishing it creates the tag, and **`release.yml`** then builds all matrix legs and publishes to B2 (stable also uploads to GitHub).
+1. Run `set-release-version.ps1` with the release's version.
+2. Run `pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"` to move `[Unreleased]` into the release section and update the footer compare links. It changes nothing if `[Unreleased]` is empty, the version already exists, or a heading is not one of the standard six.
+3. Commit and push.
+4. Create and publish the GitHub release for the **`v*`** tag matching `.version`, on that commit, with its release notes. Publishing it creates the tag, and **`release.yml`** then builds all matrix legs and publishes to B2 (stable also uploads to GitHub).
 
 Reset testing checklist state, including `Failed:`, `Skipped:`, and `Pending:` notes, for a fresh run. Release version is filled from `.version` without its `-dev.N` suffix:
 
 - `pwsh ./tools/scripts/reset-checklist.ps1`
 - `pwsh ./tools/scripts/reset-checklist.ps1 -KeepMetadata`
 
+### Milestone checks
+
 Check `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance rules:
 
 - `pwsh ./tools/scripts/check-milestones.ps1` checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing milestone title; and that active and planned entries follow the structure of the Entry Format in `MILESTONES.md`.
 - `-BaseRef <ref>` also checks that `MILESTONES-COMPLETED.md` only grew by entries moved in from Active or Planned since `<ref>`, newest on top. The skills pass the branch's merge base with main, `$(git merge-base main HEAD)`.
 - `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed entries that were planned after the tag. A base without `MILESTONES-COMPLETED.md` is refused.
-- `pwsh ./tools/scripts/tests/test-scripts.ps1` runs the milestones checker, changelog cut script, and checklist reset script against the fixtures in `tools/scripts/tests/fixtures/`, checks when `webui-packages.ps1`, which `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1` share, decides the WebUI's packages need installing, and runs `copy-live-data.sh` on fixture data folders.
 
 ## Troubleshooting
 

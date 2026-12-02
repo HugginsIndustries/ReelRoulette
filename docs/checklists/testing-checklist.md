@@ -59,6 +59,7 @@ A quick pass over the basics no automated test covers end to end.
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
 - [ ] The first dev release run after the release workflow's cleanup builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
+- [ ] The README's install steps match the files on the v0.15.1 GitHub release, a `-Setup.exe` and an `.AppImage`.
 
 ### Manual checks
 
