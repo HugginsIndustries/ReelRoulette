@@ -207,7 +207,7 @@ Boundary:
 - `src/core/ReelRoulette.ServerApp/Hosting/AvaloniaTrayHostUi.cs`
   - Cross-platform tray runtime controls (Open ReelRoulette, which opens ReelRoulette's main page, Launch Server on Startup, Refresh Library, Restart Server, Stop Server / Exit) using `assets/logo/app.ico`, with deterministic headless fallback when tray is unavailable.
   - The tray ends only when shut down explicitly, on its UI thread, and an unrequested end is written to `last.log`.
-  - It loads the Fluent theme so the menu window Avalonia draws on Windows renders, and writes tray clicks, Windows menu opens and closes, failed menu actions, tray UI errors, and Avalonia warnings and errors (each once per run) to `last.log`.
+  - It loads the Fluent theme so the menu window Avalonia draws on Windows renders, and writes tray clicks, Windows menu opens and closes, failed menu actions, tray UI errors, and Avalonia warnings and errors (each once per run, as its message template without its values) to `last.log`.
 - `src/core/ReelRoulette.ServerApp/Hosting/HeadlessHostUi.cs`
   - headless host path, used on any OS when no tray can be created.
 - `src/core/ReelRoulette.ServerApp/Hosting/WindowsStartupLaunchService.cs`
@@ -227,7 +227,7 @@ Boundary:
 - `src/core/ReelRoulette.Server/Services/ServerLogEntry.cs`
   - a `last.log` entry's fields in their order, and the fixed lists of levels, categories, and origins.
 - `src/core/ReelRoulette.Server/Services/ServerLogProvider.cs`
-  - the server's `ILogger` output to `last.log`: its filter rules, each entry's `comp` and `op`, and the scope that gives its `cat`, `comp`, `op`, and `data`.
+  - the server's `ILogger` output to `last.log`: its filter rules, each entry's `comp` and `op`, the scope that gives its `cat`, `comp`, `op`, and `data`, and the message template, without its values, of an entry from a logger outside the app.
 - `src/core/ReelRoulette.Server/Services/ServerLogError.cs`
   - what `last.log` keeps of an exception: its root cause's type and code, and where in the app's own code it happened.
 - `src/core/ReelRoulette.Server/Services/ClientLogEntryReader.cs`
@@ -672,7 +672,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/state/webUiBuild.ts`
   - a WebUI build as a page names it, the `/assets/` addresses of its module script and stylesheets, read from the page's own document or from a fetched `index.html` through the browser's `DOMParser`, or none for a page that loads no module script from `/assets/`, as one from Vite's dev server; whether two builds are the same; and the module script's file name, which a log line names.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appApi.ts`
-  - API URLs, the page's requests through the shared request helper (`request`), posts, JSON reads (`getJson` and `postJson`, which throw an `HttpStatusError` for a failed status), and the client log relay, which sends past the helper. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`).
+  - API URLs, the page's requests through the shared request helper (`request`), posts, JSON reads (`getJson` and `postJson`, which throw an `HttpStatusError` for a failed status), and the log API (`log`) and the temporary log relay (`relayLog`), both from `logging/log.ts`, which send past the helper. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`).
 - `src/clients/web/ReelRoulette.WebUI/src/state/appServices.ts`
   - builds one page's:
     - store, API, fullscreen, notifications, which close the popups on entering fullscreen while the popup settings say so, in-app dialogs, which keep each notice in the list, server connection, with the page's own build as its document names it at start, side panel.
@@ -1099,7 +1099,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
   - the library transfer service: Export Library, which reads the whole file before saving it; an import, from its upload and the notice for a file that isn't a library, through its source folders, to the replace after its confirmation, and its cancel, which asks the server to drop the upload; the backups a restore can open, and Restore after its confirmation; and the wording of the import line, of why an import can't start, and of each backup's label.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
-  - the Log Viewer's service: its filters and the levels, categories, and sources offered, reading the first page for its filters, the next older page as the list nears its end, polling for the entries written since while it is live and Activity shows, replacing the rows held when more than a page came, dropping those from before the time window's start, its chips, and an entry's time.
+  - the Log Viewer's service: its filters, reading the first page for its filters, the next older page as the list nears its end, polling for the entries written since while it is live and Activity shows, replacing the rows held when more than a page came, dropping those from before the time window's start, its chips, and an entry's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
   - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`
@@ -1116,6 +1116,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - runtime config parsing/validation.
 - `src/clients/web/ReelRoulette.WebUI/src/config/appVersion.ts`
   - the app's version, which the build sets from the repository's `.version` file, without its leading `v`, through `scripts/app-version.mjs`.
+- `src/clients/web/ReelRoulette.WebUI/src/logging/log.ts`
+  - the WebUI's log API, a method per level whose types take only text written in the source, which sends checked entries to `POST /api/logs/client`, an error as `ex`, and the temporary relay's lines as `comp` `legacy`.
+- `src/clients/web/ReelRoulette.WebUI/src/logging/logRules.ts`
+  - the WebUI's components and the log API's privacy, size, and shape checks, which name the rule an entry breaks.
+- `src/clients/web/ReelRoulette.WebUI/src/logging/logSchema.ts`
+  - the log's levels, categories, and sources, each a list the typecheck holds to the contract.
 - `src/clients/web/ReelRoulette.WebUI/src/logging/relayLogLines.ts`
   - the lines the WebUI relays to `last.log`, which never carry item ids, file names, or media URLs, and name an error only by its type.
 - `src/clients/web/ReelRoulette.WebUI/src/types/openapi.generated.ts`

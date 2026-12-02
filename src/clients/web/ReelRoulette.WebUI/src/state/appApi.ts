@@ -1,4 +1,5 @@
 import { createServerRequester, readJson, refusalError, sendRequest } from "../api/serverRequest";
+import { createLog, type Log } from "../logging/log";
 
 /**
  * Server requests the screens share, against the runtime config's API base URL. A request that couldn't reach the
@@ -25,7 +26,12 @@ export interface AppApi {
   getJson(path: string, options?: RequestInit): Promise<any>;
   /** Posts a JSON body and reads the JSON response, failing as `getJson` does. */
   postJson(path: string, payload?: unknown, options?: RequestInit): Promise<any>;
-  /** Sends one line to the server's `last.log`. Best effort: a failure is ignored. */
+  /** Logs a structured entry to the server's `last.log`, as `logging/log.ts` describes. Best effort: a failure is ignored. */
+  log: Log;
+  /**
+   * Sends one text line to the server's `last.log`, with `comp` `legacy` and `op` `unmigrated` and without `log`'s
+   * checks. Temporary, until every line moves to `log`. Best effort: a failure is ignored.
+   */
   relayLog(level: string, message: string): Promise<void>;
 }
 
@@ -58,6 +64,14 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     });
   }
 
+  const { log, relay } = createLog((entry) =>
+    send(url("/api/logs/client"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(entry)
+    })
+  );
+
   async function readSuccess(response: Response): Promise<any> {
     if (!response.ok) {
       throw await refusalError(response);
@@ -78,22 +92,7 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     async postJson(path, payload, requestOptions = {}) {
       return readSuccess(await post(path, payload, requestOptions));
     },
-    async relayLog(level, message) {
-      try {
-        await send(url("/api/logs/client"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            lvl: level || "info",
-            svc: "webui",
-            comp: "legacy",
-            op: "unmigrated",
-            msg: String(message || "")
-          })
-        });
-      } catch {
-        // Client logging is best-effort and must never break UX flow.
-      }
-    }
+    log,
+    relayLog: relay
   };
 }

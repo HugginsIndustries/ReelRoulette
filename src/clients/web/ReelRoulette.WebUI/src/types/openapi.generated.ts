@@ -3215,8 +3215,8 @@ export interface components {
             msg: string;
             /**
              * @description Values that describe the event: text up to 256 characters, numbers, true, false, null, or objects that hold
-             *     only those. `error` is the one `ex` becomes, with its fields, and can't be sent with `ex`. `data` and `ex`
-             *     can take up to 4 KB of JSON together.
+             *     only those. It can't have `error`, which is what the server makes of `ex`. `data` and `ex` can take up to
+             *     4 KB of JSON together.
              */
             data?: {
                 [key: string]: unknown;
@@ -3232,22 +3232,21 @@ export interface components {
             /** @description When the event happened on the client. */
             clientTs?: string;
         };
-        /** @description An error, without its message or stack trace. Each text has up to 256 characters. */
+        /**
+         * @description An error, without its message or stack trace, which the server writes as the entry's `data.error`. Each text
+         *     has up to 256 characters.
+         */
         ClientLogException: {
             type: string;
             code?: string;
-            /** @description A message that names no path, file, or other private text. */
-            messageSafe?: string;
-            /** @description Where it was thrown, without paths. */
-            fingerprint?: string;
         };
         ClientLogRejection: {
             errors: components["schemas"]["ClientLogError"][];
         };
         ClientLogError: {
             /** @enum {string} */
-            code: "required" | "invalid_type" | "invalid_value" | "unknown_field" | "too_large" | "conflict";
-            /** @description The field as a dotted path, such as `data.error.code`, or blank for the whole entry. */
+            code: "required" | "invalid_type" | "invalid_value" | "unknown_field" | "too_large";
+            /** @description The field as a dotted path, such as `ex.code`, or blank for the whole entry. */
             field: string;
             reason: string;
         };

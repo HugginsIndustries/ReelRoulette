@@ -190,6 +190,8 @@ Control-plane endpoints under `/control/*` provide:
 - The writer sets each entry's time and id, and drops one below the minimum level, `logging.minimumLevel` in `core-settings.json`.
   - From loggers outside the app, such as ASP.NET Core's, `ServerLogProvider` takes only warnings and errors. Its filter rules are its own, so the console's levels don't change what it takes, and it doesn't change what the console shows.
   - An exception logged through `ILogger` is written only as its root cause's type, its code, and where in the app's own code it happened, never its message or stack trace.
+  - An entry from a logger outside the app keeps only its message template, its placeholders unfilled, since its values can hold a path or a URL with a token. `ServerLogProvider` decides that by the logger's category, so a scope that gives the entry another `comp` doesn't change it.
+  - `AvaloniaLastLogSink` writes Avalonia's warnings and errors the same way, with their area and the sending object's type in `data`, and the first exception among their values as `data.error`.
 - A restart keeps the log, and rotation limits its size:
   - An entry that would take `last.log` past 25 MB (26,214,400 bytes) makes it `last.log.1` and starts a new `last.log`. The ten newest of those are kept, `last.log.1` the newest, so the log takes up to 275 MB.
   - The older ones move up one number only as far as the first unused one, or over `last.log.10` when there is none. So a rotation that fails part way, as while another program holds `last.log` open on Windows, loses no more of them when the next entry tries again.
@@ -205,6 +207,23 @@ Control-plane endpoints under `/control/*` provide:
 - The writer reports its own failures on standard error, never through `ILogger`, whose entries come back to it, and drops the entry.
 - Each run starts with a `lifecycle` entry giving its version, process id, and listen URL, before the library opens. A failure to start is logged as an error, by `ServerAppHost` before the .NET host runs and by the host after that, such as for a listen port already in use.
 - The console has its own provider and levels, so of what's logged through `ILogger` it shows only `Microsoft.Hosting.Lifetime`, the server's lifecycle entries (`ServerLifecycleLog`), warnings, and errors. Hand-written, Avalonia, and client entries go only to `last.log`. A restart's replacement server has no console.
+- The WebUI has a log API (`src/logging/log.ts`), `api.log`, which new code logs through, with a method for each level. Each takes an entry with `comp`, `op`, and `msg`, and optionally `evt`, `data`, `cat`, and `context`, and `error` and `fatal` also take the error as `ex`.
+  - `cat` is sent only when given, and the server writes `general` for an entry without one.
+  - `context`'s fields, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs`, are sent as the entry's own. The server adds `ingestReqId`, `srcIp`, and `userAgent`.
+  - `ex` is sent as the entry's own field, with the error's type and its code, which is a failed request's status or the error's own number, never its message or stack, and the server writes it as `data.error`.
+  - A failed send is ignored, so logging never breaks the app.
+- The log API's privacy is by construction, so `last.log` never gets a file name or path, a tag, category, preset, profile, or source name, search text, a token, cookie, PIN, or other secret, or an id that can name an item:
+  - Its types take `msg`, `op`, `evt`, and `data`'s keys and text only as written in the source, a literal or a union of them. The typecheck refuses text built at run time, such as a template string with a value in it, and a value typed `any`, such as a field of a response read without its type. An object in a conditional loses its literals' types, so it's written with `as const`.
+  - `logRules.ts` checks each entry before it's sent, for what gets past the types, such as a value cast to another type.
+  - `comp` is one of the WebUI's components, `op` a PascalCase name up to 64 characters, `evt` dot-delimited and lowercase up to 96, and `cat` one of the categories.
+  - `msg` has up to 200 characters, with no line break, `/`, `\`, `=`, `@`, or dot between two letters or digits, so it holds no path, URL, file name, domain, or `key=value` pair.
+  - `data` is a plain object of up to 16 fields, whose values are text, finite numbers, booleans, null, or a plain object of those, one level deep, and takes up to 2,048 bytes as JSON. Its keys are camelCase, up to 40 characters, and `error` is kept for `ex`.
+  - Text in `data` is 1 to 64 letters, digits, `_`, and `-`, and is refused when it has 20 or more and mixes letters and digits, as a token or a generated id does.
+  - A key's last camelCase word, without a plural `s`, says what its value is. Text is refused under one that names a title, label, tag, category, preset, profile, source, search, query, text, file, folder, directory, URL, or id, or ends in `name` or `path`, as `tagName`, `sourcePath`, `itemIds`, and `filename` do. Text and numbers are refused under one that names a token, cookie, PIN, password, passcode, secret, authorization, or credential, as `pin` and `controlToken` do.
+  - Numbers under a name's key, booleans and null under any key, and text under a key whose last word names neither, such as `sourceType` or `pinAttempts`, are sent.
+  - `context` has only its eight fields, each up to 128 letters, digits, and `.:_+-`.
+  - An entry that breaks a rule is replaced by one at its level, with the message "Refused a log entry that broke the privacy rules." and the rule's name as `data.rule`, so nothing of it is sent. It keeps its `comp` and `op` once they've passed their checks, so the Log Viewer shows which code to fix.
+- The WebUI's lines today go through its log relay (`relayLog`), which is temporary, until each moves to the log API. It sends the WebUI's text lines, many of which `relayLogLines.ts` builds, as they are, with `comp` `legacy` and `op` `unmigrated` and each line's own level, without the log API's checks, which can't tell every name in them.
 - Connected-client/session diagnostics are exposed through control-plane APIs.
 
 ## Packaging and Delivery

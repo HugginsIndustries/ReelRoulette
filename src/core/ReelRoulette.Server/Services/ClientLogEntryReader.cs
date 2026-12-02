@@ -13,7 +13,6 @@ internal static class ClientLogEntryReader
     internal const string InvalidValue = "invalid_value";
     internal const string UnknownField = "unknown_field";
     internal const string TooLarge = "too_large";
-    internal const string Conflict = "conflict";
 
     /// <summary>The most bytes of JSON <c>data</c> and <c>ex</c> take together, since <c>ex</c> goes into <c>data</c>.</summary>
     internal const int MaxDataBytes = 4 * 1024;
@@ -30,8 +29,8 @@ internal static class ClientLogEntryReader
     internal static readonly string[] OptionalTextFields =
         ["cat", "evt", "clientOpId", "traceId", "spanId", "clientId", "sessionId", "ver", "build", "clientTs"];
 
-    /// <summary>The fields of <c>ex</c> and <c>data.error</c>, and the ones they must have.</summary>
-    internal static readonly string[] ErrorFields = ["type", "code", "messageSafe", "fingerprint"];
+    /// <summary>The fields of <c>ex</c>, and the ones it must have.</summary>
+    internal static readonly string[] ErrorFields = ["type", "code"];
 
     internal static readonly string[] RequiredErrorFields = ["type"];
 
@@ -63,11 +62,6 @@ internal static class ClientLogEntryReader
 
         var hasError = body.TryGetProperty("ex", out var ex);
         var hasData = body.TryGetProperty("data", out var data);
-        if (hasError && hasData && data.ValueKind == JsonValueKind.Object && data.TryGetProperty("error", out _))
-        {
-            errors.Add(new(Conflict, "ex", "Send ex or data.error, not both."));
-        }
-
         if ((hasData ? Size(data) : 0) + (hasError ? Size(ex) : 0) > MaxDataBytes)
         {
             errors.Add(new(TooLarge, "data", $"data and ex can take up to {MaxDataBytes} bytes together."));
@@ -141,7 +135,7 @@ internal static class ClientLogEntryReader
         }
     }
 
-    // Single values, and objects that hold only single values.
+    // Single values, and objects that hold only single values. Its error is only what ex becomes.
     private static void CheckData(JsonElement data, List<ClientLogError> errors)
     {
         if (data.ValueKind != JsonValueKind.Object)
@@ -155,7 +149,7 @@ internal static class ClientLogEntryReader
             var field = $"data.{property.Name}";
             if (property.Name == "error")
             {
-                CheckError(property.Value, field, errors);
+                errors.Add(new(UnknownField, field, "Send an error as ex."));
             }
             else if (property.Value.ValueKind == JsonValueKind.Object)
             {

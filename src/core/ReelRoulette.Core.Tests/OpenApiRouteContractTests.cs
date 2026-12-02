@@ -125,7 +125,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
         Assert.Equal(
             [
                 ClientLogEntryReader.Required, ClientLogEntryReader.InvalidType, ClientLogEntryReader.InvalidValue,
-                ClientLogEntryReader.UnknownField, ClientLogEntryReader.TooLarge, ClientLogEntryReader.Conflict
+                ClientLogEntryReader.UnknownField, ClientLogEntryReader.TooLarge
             ],
             OpenApiSpec.ReadSchemaPropertyEnum("ClientLogError", "code"));
     }

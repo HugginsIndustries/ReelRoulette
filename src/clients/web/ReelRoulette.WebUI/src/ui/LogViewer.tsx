@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { checkedText, LOG_CATEGORIES, LOG_LEVELS, LOG_SOURCES, LOG_WINDOWS, logChips, logTimeText, type LogRow, type LogWindow } from "../admin/logViewer";
+import { checkedText, LOG_WINDOWS, logChips, logTimeText, type LogRow, type LogWindow } from "../admin/logViewer";
+import { LOG_CATEGORIES, LOG_LEVELS, LOG_SOURCES } from "../logging/logSchema";
 import { useApp } from "./appContext";
 import { copyItem } from "./copyText";
 import { Icon } from "./Icon";

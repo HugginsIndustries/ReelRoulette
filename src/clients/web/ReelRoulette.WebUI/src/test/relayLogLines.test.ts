@@ -74,4 +74,16 @@ describe("relayLogLines", () => {
     expect(line).toBe("tags=event-load-failed error=TypeError");
     expect(failureLine("library=selection-check-failed", "thrown text")).toBe("library=selection-check-failed error=string");
   });
+
+  it("names an error's type as the log API's ex does, for an object that isn't an Error too", () => {
+    class MediaErrorLike {
+      readonly code = 4;
+      readonly message = `Unsupported ${itemPath}`;
+    }
+    const named = new Error(itemPath);
+    named.name = itemPath;
+
+    expect(failureLine("audio=gain-stage-failed", new MediaErrorLike())).toBe("audio=gain-stage-failed error=MediaErrorLike");
+    expect(failureLine("audio=gain-stage-failed", named)).toBe("audio=gain-stage-failed error=Error");
+  });
 });

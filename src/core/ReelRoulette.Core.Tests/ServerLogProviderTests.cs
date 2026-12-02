@@ -13,6 +13,14 @@ namespace ReelRoulette.Core.Tests;
 public sealed class ServerLogProviderTests : IDisposable
 {
     private const string SecretMessage = "Could not read /home/user/Videos/private.mp4";
+    private const string SecretPath = "/home/user/Videos/private.mp4";
+    private const string SecretToken = "0123456789abcdef0123456789abcdef";
+    private const string SecretUrl = $"http://192.168.1.20:51301/api/media/{SecretToken}?token=pairing-secret";
+    private const string SendTemplate = "Could not send {PhysicalPath} for {Url}.";
+
+    // As ASP.NET Core's own entries are defined.
+    private static readonly Action<ILogger, string, string, Exception?> SendFailed =
+        LoggerMessage.Define<string, string>(LogLevel.Warning, new EventId(3, "SendFailed"), SendTemplate);
 
     private readonly string _directory = Path.Combine(TestIsolation.RootDirectory, "server-log-provider-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerLogService _log;
@@ -57,6 +65,44 @@ public sealed class ServerLogProviderTests : IDisposable
             Assert.Equal((ServerLogOrigin.Server, ServerLogCategory.General), (entry.Svc, entry.Cat));
             Assert.Matches("^[0-9a-f]{32}$", entry.IngestReqId);
         });
+    }
+
+    [Fact]
+    public void AnEntry_FromALoggerOutsideTheApp_IsWrittenAsItsTemplate_WithNoneOfItsValues()
+    {
+        var outside = _loggers.CreateLogger("Microsoft.AspNetCore.StaticFiles.StaticFileMiddleware");
+        outside.LogWarning(SendTemplate, SecretPath, SecretUrl);
+        SendFailed(outside, SecretPath, SecretUrl, new IOException(SecretMessage));
+        // Outside the app by its logger, whatever component a scope gives it.
+        using (outside.BeginScope(new ServerLogFields(Comp: "media")))
+        {
+            outside.LogWarning(SendTemplate, SecretPath, SecretUrl);
+        }
+
+        Assert.Equal(
+            [
+                ("framework", "Log", SendTemplate, null),
+                ("framework", "SendFailed", SendTemplate, """{"error":{"type":"IOException","code":"0x80131620"}}"""),
+                ("media", "Log", SendTemplate, null)
+            ],
+            TestLog.Entries(_directory).Select(entry => (entry.Comp, entry.Op, entry.Msg, entry.Data?.ToJsonString())));
+        var line = File.ReadAllText(Path.Combine(_directory, "last.log"));
+        Assert.DoesNotContain(SecretPath, line, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretMessage, line, StringComparison.Ordinal);
+        Assert.DoesNotContain("192.168", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretToken, line, StringComparison.Ordinal);
+        Assert.DoesNotContain("pairing-secret", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnEntry_FromALoggerOutsideTheApp_WithNoTemplate_IsWrittenWithAFixedMessage()
+    {
+        _loggers.CreateLogger("Microsoft.AspNetCore.Hosting.Diagnostics")
+            .Log(LogLevel.Warning, new EventId(2, "Custom"), SecretMessage, null, (state, _) => state);
+
+        var entry = Assert.Single(TestLog.Entries(_directory));
+        Assert.Equal(("framework", "Custom", "No message template."), (entry.Comp, entry.Op, entry.Msg));
+        Assert.DoesNotContain(SecretPath, File.ReadAllText(Path.Combine(_directory, "last.log")), StringComparison.Ordinal);
     }
 
     [Fact]

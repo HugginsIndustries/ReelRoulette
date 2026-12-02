@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ReelRoulette.Server.Contracts;
 
@@ -62,15 +63,27 @@ public sealed class ServerLogService
     /// <summary>Entries below this level aren't written. The server sets it once, when its settings load.</summary>
     public ServerLogLevel MinimumLevel { get; set; } = ServerLogLevel.Info;
 
-    /// <summary>Writes an entry from server code that doesn't log through <see cref="ILogger"/>.</summary>
+    /// <summary>
+    /// Writes an entry from server code that doesn't log through <see cref="ILogger"/>. An exception is written
+    /// beside <paramref name="data"/> as its <c>error</c>, only as <see cref="ServerLogError"/> describes it.
+    /// </summary>
     public void Append(
         ServerLogLevel level,
         string message,
         ServerLogCategory cat = ServerLogCategory.General,
         string comp = DefaultComp,
-        string op = DefaultOp)
+        string op = DefaultOp,
+        JsonObject? data = null,
+        Exception? ex = null)
     {
-        Write(ServerLogEntry.FromServer(level, cat, comp, op, message));
+        if (ex != null)
+        {
+            // A copy, so the caller's object is left as it was.
+            data = data?.DeepClone().AsObject() ?? [];
+            data["error"] = ServerLogError.Describe(ex);
+        }
+
+        Write(ServerLogEntry.FromServer(level, cat, comp, op, message) with { Data = data });
     }
 
     /// <summary>

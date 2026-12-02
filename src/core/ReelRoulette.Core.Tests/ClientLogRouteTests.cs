@@ -74,17 +74,35 @@ public sealed class ClientLogRouteTests : IDisposable
     [Fact]
     public void Ex_BecomesDataError_BesideTheOtherData()
     {
-        const string error = """{"type":"TypeError","code":"E1","messageSafe":"Not a function.","fingerprint":"play"}""";
+        const string error = """{"type":"TypeError","code":"20"}""";
 
         AssertAccepted(Send(Valid, ("ex", error)));
         AssertAccepted(Send(Valid, ("ex", error), ("data", """{"count":2}""")));
-        AssertAccepted(Send(Valid, ("data", $$"""{"error":{{error}}}""")));
 
         var written = Lines().Select(line => JsonNode.Parse(line)!.AsObject()).ToList();
         Assert.All(written, entry => Assert.False(entry.ContainsKey("ex")));
         Assert.Equal(
-            [$$"""{"error":{{error}}}""", $$"""{"count":2,"error":{{error}}}""", $$"""{"error":{{error}}}"""],
+            [$$"""{"error":{{error}}}""", $$"""{"count":2,"error":{{error}}}"""],
             written.Select(entry => entry["data"]!.ToJsonString()));
+    }
+
+    // ex is the one way a client sends an error.
+    [Fact]
+    public void AnErrorInData_IsRefused_AsOneToSendAsEx()
+    {
+        var error = Assert.Single(Refused(Send(Valid, ("data", """{"count":2,"error":{"type":"TypeError"}}"""))));
+
+        Assert.Equal((ClientLogEntryReader.UnknownField, "data.error", "Send an error as ex."), (error.Code, error.Field, error.Reason));
+        Assert.Empty(Lines());
+    }
+
+    [Fact]
+    public void AnEntryWithoutACategory_IsWrittenAsGeneral()
+    {
+        AssertAccepted(Send(Valid));
+        AssertAccepted(Send(Valid, ("cat", "\"job\"")));
+
+        Assert.Equal(["general", "job"], Lines().Select(line => (string?)JsonNode.Parse(line)!["cat"]));
     }
 
     public static TheoryData<string, string, string, string> InvalidFields()
@@ -113,11 +131,13 @@ public sealed class ClientLogRouteTests : IDisposable
             { "data", """{"a":{"b":{"c":1}}}""", ClientLogEntryReader.InvalidType, "data.a.b" },
             { "data", $$$"""{"a":{"b":"{{{new string('x', ClientLogEntryReader.MaxDataTextLength + 1)}}}"}}""", ClientLogEntryReader.TooLarge, "data.a.b" },
             { "data", TooMuchData(), ClientLogEntryReader.TooLarge, "data" },
-            { "data", """{"error":{"type":"E","code":5}}""", ClientLogEntryReader.InvalidType, "data.error.code" },
             { "ex", "\"TypeError\"", ClientLogEntryReader.InvalidType, "ex" },
             { "ex", """{"code":"E1"}""", ClientLogEntryReader.Required, "ex.type" },
             { "ex", """{"type":"E","message":"/home/user/clip.mp4"}""", ClientLogEntryReader.UnknownField, "ex.message" },
             { "ex", """{"type":"E","stack":"at play (player.ts:12)"}""", ClientLogEntryReader.UnknownField, "ex.stack" },
+            { "ex", """{"type":"E","messageSafe":"Not a function."}""", ClientLogEntryReader.UnknownField, "ex.messageSafe" },
+            { "ex", """{"type":"E","fingerprint":"play"}""", ClientLogEntryReader.UnknownField, "ex.fingerprint" },
+            { "ex", """{"type":"E","code":5}""", ClientLogEntryReader.InvalidType, "ex.code" },
             { "ex", $$"""{"type":"{{new string('x', ClientLogEntryReader.MaxDataTextLength + 1)}}"}""", ClientLogEntryReader.TooLarge, "ex.type" },
         };
         return cases;
@@ -156,12 +176,12 @@ public sealed class ClientLogRouteTests : IDisposable
 
         Assert.Equal(
             [
-                (ClientLogEntryReader.Conflict, "ex"),
                 (ClientLogEntryReader.InvalidType, "data.list"),
                 (ClientLogEntryReader.InvalidValue, "lvl"),
                 (ClientLogEntryReader.Required, "comp"),
                 (ClientLogEntryReader.Required, "ex.type"),
                 (ClientLogEntryReader.Required, "msg"),
+                (ClientLogEntryReader.UnknownField, "data.error"),
                 (ClientLogEntryReader.UnknownField, "ex.stack"),
                 (ClientLogEntryReader.UnknownField, "extra")
             ],

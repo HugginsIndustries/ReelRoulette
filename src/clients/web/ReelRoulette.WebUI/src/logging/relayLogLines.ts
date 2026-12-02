@@ -4,10 +4,11 @@
  */
 
 import { HttpStatusError } from "../api/serverRequest";
+import { errorData } from "./log";
 
-/** An error's type, which a log line can name, since its message can hold a file name or a URL. */
+/** An error's type, as an entry's `ex` names it, which a log line can name, since its message can hold a file name or a URL. */
 export function errorType(error: unknown): string {
-  return error instanceof Error ? error.name || "Error" : typeof error;
+  return errorData(error).type;
 }
 
 /** The item playing now, as far as relayed log lines need it. */

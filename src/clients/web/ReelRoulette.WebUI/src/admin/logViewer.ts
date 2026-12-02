@@ -1,5 +1,6 @@
 import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import type { ControlRequests } from "../api/controlRequest";
+import { LOG_CATEGORIES, LOG_LEVELS, LOG_SOURCES } from "../logging/logSchema";
 import { whenText } from "../time/timeText";
 import type { components, operations } from "../types/openapi.generated";
 
@@ -42,15 +43,6 @@ export function withinWindow(held: readonly LogRow[], from: string | undefined):
 }
 
 // ---- Filters ----
-
-/** The list as given, which compiles only when it holds every value of `T`, so none the contract adds is left out. */
-function every<T>() {
-  return <const L extends readonly T[]>(list: L & ([Exclude<T, L[number]>] extends [never] ? unknown : never)): L => list;
-}
-
-export const LOG_LEVELS = every<Schemas["LogLevel"]>()(["trace", "debug", "info", "warn", "error", "fatal"]);
-export const LOG_CATEGORIES = every<Schemas["LogCategory"]>()(["action", "access", "job", "lifecycle", "connection", "general"]);
-export const LOG_SOURCES = every<Schemas["LogSource"]>()(["server", "webui"]);
 
 export type LogWindow = "hour" | "day" | "week" | "all";
 

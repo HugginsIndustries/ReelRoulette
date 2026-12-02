@@ -6121,8 +6121,8 @@ components:
           additionalProperties: true
           description: |
             Values that describe the event: text up to 256 characters, numbers, true, false, null, or objects that hold
-            only those. `error` is the one `ex` becomes, with its fields, and can't be sent with `ex`. `data` and `ex`
-            can take up to 4 KB of JSON together.
+            only those. It can't have `error`, which is what the server makes of `ex`. `data` and `ex` can take up to
+            4 KB of JSON together.
         ex:
           $ref: "#/components/schemas/ClientLogException"
         clientOpId:
@@ -6146,19 +6146,15 @@ components:
     ClientLogException:
       type: object
       additionalProperties: false
-      description: An error, without its message or stack trace. Each text has up to 256 characters.
+      description: |
+        An error, without its message or stack trace, which the server writes as the entry's `data.error`. Each text
+        has up to 256 characters.
       required: [type]
       properties:
         type:
           type: string
         code:
           type: string
-        messageSafe:
-          type: string
-          description: A message that names no path, file, or other private text.
-        fingerprint:
-          type: string
-          description: Where it was thrown, without paths.
 
     ClientLogRejection:
       type: object
@@ -6181,10 +6177,9 @@ components:
             - invalid_value
             - unknown_field
             - too_large
-            - conflict
         field:
           type: string
-          description: The field as a dotted path, such as `data.error.code`, or blank for the whole entry.
+          description: The field as a dotted path, such as `ex.code`, or blank for the whole entry.
         reason:
           type: string
 

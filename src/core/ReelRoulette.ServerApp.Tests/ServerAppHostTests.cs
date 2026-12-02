@@ -101,7 +101,9 @@ public sealed class ServerAppHostTests : IDisposable
             {
                 foreach (var level in new[] { LogLevel.Trace, LogLevel.Debug, LogLevel.Information, LogLevel.Warning, LogLevel.Error })
                 {
-                    loggers.CreateLogger(category).Log(level, "from {Category}", category);
+                    // The category is the event's name, which is the entry's op, since an entry from outside the app
+                    // keeps only its template as its message.
+                    loggers.CreateLogger(category).Log(level, new EventId(1, category), "from {Category}", category);
                 }
             }
 
@@ -114,7 +116,7 @@ public sealed class ServerAppHostTests : IDisposable
         Assert.All(outside, category => Assert.Equal(minimum == "error" ? "error" : "warn error", LevelsFrom(category)));
 
         string LevelsFrom(string category) =>
-            string.Join(' ', entries.Where(entry => entry.Msg == $"from {category}").Select(entry => entry.Lvl.ToString().ToLowerInvariant()));
+            string.Join(' ', entries.Where(entry => entry.Op == category).Select(entry => entry.Lvl.ToString().ToLowerInvariant()));
     }
 
     [Fact]

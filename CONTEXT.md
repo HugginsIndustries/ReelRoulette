@@ -55,7 +55,10 @@ ReelRoulette is a thin-client, API-first system:
   - A restart keeps the log. At 25 MB, `last.log` becomes `last.log.1`, and the ten newest of those are kept.
   - Each run starts with an entry giving its version, process id, and listen URL, and a failure to start is logged.
   - An exception logged through the server's loggers (`ILogger`) is written only as its type, its code, and the class and method of the app's own code it happened in, never its message.
-  - Relayed WebUI lines carry no file paths or file names. The server's hand-written entries can still hold a path or an error's message, such as its source and backup lines and a failed import upload's, until each moves to its loggers.
+  - Entries from ASP.NET Core, the tray's Avalonia, and other libraries keep only their message template, without the values they logged, such as paths and URLs.
+  - The WebUI has a typed log API, with a method per level and an explicit component and operation. Its types take only text written in the source, and its checks refuse a path, file name, URL, name, search text, secret, or token-like value, replacing such an entry with one that names only the rule it broke.
+  - The WebUI's lines still go through its log relay, which is temporary, and carry no file paths or file names.
+  - The server's hand-written entries can still hold a path or an error's message, such as its source and backup lines and a failed import upload's, until each moves to its loggers.
 - `POST /api/logs/client` takes only valid structured entries, and answers 400 with every error for any other.
 - The server console shows only what the server logs through its loggers: its starting, shutting down, restarting, and applying an update, `Microsoft.Hosting.Lifetime`'s entries, and warnings and errors. Everything else goes only to `last.log`, hand-written, Avalonia, and client entries included. A restart's replacement server has no console.
 - When the server starts stopping, it ends open event streams and cuts media responses still being sent, so stop, restart, and update apply do not wait for connected clients.

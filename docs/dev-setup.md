@@ -152,6 +152,7 @@ server {
   - The server starting, with the listen URL, shutting down, restarting, and applying an update.
 - Everything else goes only to `last.log`: other `info` entries, such as update checks, tray actions, and each request's own, and the server's hand-written, Avalonia's, and the WebUI's entries at any level.
 - `last.log` doesn't have the messages or stack traces of exceptions logged through `ILogger`, so the console is the only place for those. After a restart from admin or the tray, the new server has no console.
+- `last.log` has only the message template of the warnings and errors from loggers outside the app, without the values they fill in, such as paths and URLs. The console shows ASP.NET Core's and other `ILogger` libraries' in full. Avalonia's never reach it.
 - The console's levels are `Logging:LogLevel` in ServerApp's `appsettings.json`, and they don't change what `last.log` takes. To see ASP.NET Core's per-request lines on the console for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:
   - Linux/macOS: `env Logging__LogLevel__Microsoft.AspNetCore=Information pwsh ./tools/scripts/run-server.ps1`
   - Any OS: `pwsh -c '${env:Logging__LogLevel__Microsoft.AspNetCore} = "Information"; ./tools/scripts/run-server.ps1'`, which drops the variable when that shell exits.
@@ -168,7 +169,8 @@ server {
   - At `warn` or above, the log also leaves out each run's `lifecycle` entry, which is `info`.
   - Without one, it's `info`, which startup adds to the file. Any other text also counts as `info`, with a warning in `last.log` at each start, until the next save in admin replaces it.
   - Anything that isn't text makes the whole settings file unreadable, as the Server settings section below describes.
-- Relayed client lines leave out file paths and names: the WebUI sends no item ids, file or preset names, or media URLs.
+- The WebUI has a log API, `api.log`, which new code logs through and `docs/architecture.md` describes with its privacy rules: give each entry a WebUI component, a PascalCase operation, and a fixed message, with counts, flags, and durations in `data`, such as `api.log.error({ comp: "web.api", op: "SetFavorite", msg: "API request failed.", ex: error })`.
+- The WebUI's lines today go through its relay (`api.relayLog`), which is temporary, and leave out file paths and names: the WebUI sends no item ids, file or preset names, or media URLs.
 - Connected client/session diagnostics are available in the WebUI's admin section, on its Activity tab, and `/control/status`.
 
 ## User data locations

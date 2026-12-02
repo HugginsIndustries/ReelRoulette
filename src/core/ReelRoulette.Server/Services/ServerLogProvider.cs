@@ -16,17 +16,24 @@ public sealed record ServerLogFields(
 /// Writes what's logged through <see cref="ILogger"/> to <c>last.log</c>. Unless its scope says otherwise, an entry's
 /// component is the last part of its logger's category, usually the class that logged it, or <c>framework</c> for a
 /// logger outside the app, and its operation is its event's name. An exception is written only as <see cref="ServerLogError"/> describes it.
+/// A logger outside the app builds its own text, which can hold a path or a URL with a token, so its entries are
+/// written with their message template, placeholders unfilled, and none of the values they logged.
 /// </summary>
 public sealed class ServerLogProvider(ServerLogService log) : ILoggerProvider, ISupportExternalScope
 {
     private readonly ServerLogService _log = log;
     private IExternalScopeProvider? _scopes;
 
-    public ILogger CreateLogger(string categoryName) => new EntryLogger(
-        this,
+    /// <summary>The message of an entry from a logger outside the app whose state has no message template.</summary>
+    internal const string NoTemplate = "No message template.";
+
+    // The key under which a logged state gives its message template, as both LogWarning(...) and LoggerMessage.Define do.
+    private const string TemplateKey = "{OriginalFormat}";
+
+    public ILogger CreateLogger(string categoryName) =>
         categoryName.StartsWith(ServerLogging.AppPrefix, StringComparison.Ordinal)
-            ? categoryName[(categoryName.LastIndexOf('.') + 1)..]
-            : ServerLogService.FrameworkComp);
+            ? new EntryLogger(this, categoryName[(categoryName.LastIndexOf('.') + 1)..], outside: false)
+            : new EntryLogger(this, ServerLogService.FrameworkComp, outside: true);
 
     public void SetScopeProvider(IExternalScopeProvider scopeProvider) => _scopes = scopeProvider;
 
@@ -34,7 +41,14 @@ public sealed class ServerLogProvider(ServerLogService log) : ILoggerProvider, I
     {
     }
 
-    private sealed class EntryLogger(ServerLogProvider provider, string comp) : ILogger
+    // The template a state gives under its template key, with its placeholders unfilled.
+    private static string Template<TState>(TState state) =>
+        state is IEnumerable<KeyValuePair<string, object?>> values
+            && values.FirstOrDefault(value => value.Key == TemplateKey).Value is string template
+                ? template
+                : NoTemplate;
+
+    private sealed class EntryLogger(ServerLogProvider provider, string comp, bool outside) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => provider._scopes?.Push(state);
@@ -64,20 +78,14 @@ public sealed class ServerLogProvider(ServerLogService log) : ILoggerProvider, I
                 },
                 state);
 
-            var data = fields.Data?.DeepClone().AsObject();
-            if (exception != null)
-            {
-                data ??= [];
-                data["error"] = ServerLogError.Describe(exception);
-            }
-
-            provider._log.Write(
-                ServerLogEntry.FromServer(
-                    (ServerLogLevel)logLevel,
-                    fields.Cat ?? ServerLogCategory.General,
-                    fields.Comp ?? comp,
-                    fields.Op ?? eventId.Name ?? ServerLogService.DefaultOp,
-                    formatter(state, exception)) with { Data = data });
+            provider._log.Append(
+                (ServerLogLevel)logLevel,
+                outside ? Template(state) : formatter(state, exception),
+                fields.Cat ?? ServerLogCategory.General,
+                fields.Comp ?? comp,
+                fields.Op ?? eventId.Name ?? ServerLogService.DefaultOp,
+                fields.Data,
+                exception);
         }
     }
 }

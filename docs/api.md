@@ -723,11 +723,12 @@ Reconnect/resync behavior:
     - `cat`, `evt`, `data`, `ex`, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs` are optional.
     - The server writes `ts` and `ingestReqId`, and adds `srcIp` and `userAgent`, up to 256 characters of it, from the request. A client can't send any of them, or any other field.
   - `data` is a JSON object whose values are text up to 256 characters, numbers, `true`, `false`, `null`, or objects that hold only those. A list, or an object inside one of those objects, is refused.
-  - `ex` describes an error, and the server moves it to `data.error`. Either one takes `type`, which is required, and `code`, `messageSafe`, and `fingerprint`, each text up to 256 characters. Sending both is refused, and so is a raw message or stack trace, as an unknown field.
+  - `ex` is the one way a client sends an error, and the server moves it to `data.error`. It takes `type`, which is required, and `code`, each text up to 256 characters. Any other field, such as a raw message or stack trace, is refused as an unknown field.
+  - `data` can't have `error`, which is refused with a reason that says to send it as `ex`.
   - `data` and `ex` together can take up to 4 KB of JSON. The entry can take up to 16 KB as a line, which is checked once its fields are valid.
   - A refused entry isn't written, and gets **400** with `errors` (`ClientLogRejection`), one for everything wrong with it: `code`, `field`, and `reason`. A body that isn't JSON gets **400** with no body.
-    - `code` is `required`, `invalid_type`, `invalid_value`, `unknown_field`, `too_large`, or `conflict`.
-    - `field` is a dotted path, such as `data.error.code`, or blank for the whole entry.
+    - `code` is `required`, `invalid_type`, `invalid_value`, `unknown_field`, or `too_large`.
+    - `field` is a dotted path, such as `ex.code`, or blank for the whole entry.
 
 #### `last.log` entries
 
@@ -746,9 +747,8 @@ Reconnect/resync behavior:
   - `evt`, optional: a stable event name, dot-delimited and lowercase, when it adds something `op` doesn't.
   - `msg`: the text.
   - `data`, optional: values that describe the event, and an error as `data.error`, which never holds its message or stack trace:
-    - `type` and `code`. A server error's are its root cause's, with SQLite's extended error code, the socket error's name, such as `AddressAlreadyInUse`, the HTTP status, or otherwise .NET's `HRESULT`, such as `0x80131620`.
-    - `messageSafe`, optional: a message a client wrote to name nothing private. Server entries never have one.
-    - `fingerprint`, optional: where in the code it happened. A server error's is the class and method of the root cause's nearest frame in ReelRoulette's own code, such as `RefreshPipelineService.ListSources`, up to 128 characters and left out when there is none, with no path, line number, or argument. A client's is as sent.
+    - `type` and `code`. A server error's are its root cause's, with SQLite's extended error code, the socket error's name, such as `AddressAlreadyInUse`, the HTTP status, or otherwise .NET's `HRESULT`, such as `0x80131620`. A client's are its `ex` as sent.
+    - `fingerprint`, a server error's only, when there is one: where in the code it happened, the class and method of the root cause's nearest frame in ReelRoulette's own code, such as `RefreshPipelineService.ListSources`, up to 128 characters, with no path, line number, or argument.
   - `ingestReqId`: the entry's own id, which the server gives it and which sorts by time to the millisecond.
   - `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs`, optional: what ties an entry to others, the client's version, and when the event happened there. A client's are kept as sent. A server entry written during a request, its event stream included, has the request's W3C `traceId` and `spanId`.
   - `srcIp` and `userAgent`: a client entry's, from the request that sent it.
@@ -759,7 +759,13 @@ Reconnect/resync behavior:
   - for `ILogger`, `comp` from the last part of the logger's category, usually the class that logged it, such as `UpdateService`, or `framework` for a logger outside the app, such as ASP.NET Core's, and `op` from the event's name, if it has one;
   - otherwise `comp` `server` and `op` `Log`.
 - Loggers outside the app, whose entries have `comp` `framework`, are written only at `warn` and above, whatever the console's levels and the minimum level are. Avalonia's warnings and errors have that `comp` too.
-- The WebUI's entries have `comp` `legacy` and `op` `unmigrated`, with each line's own level.
+- An entry from a logger outside the app has its message template as `msg`, with its placeholders unfilled and none of the values it logged, which can hold a path or a URL with a token. Its exception is `data.error`.
+  - From ASP.NET Core and other `ILogger` loggers, `op` is the event's name, or `Log`. One whose state has no template has the `msg` "No message template.".
+  - From Avalonia, `data` has its `area`, such as `Binding`, and `source`, the type of the object that logged it, and the first exception among its values as `error`.
+- The baseline components, which new code can add to:
+  - Server: `api`, `auth`, `sse`, `playback`, `refresh.pipeline`, `storage`, and `framework` for loggers outside the app. Until their code moves to them, most server entries have the class name or `server` that the rules above give them.
+  - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, and `web.sse`, through its log API, and `legacy` for its log relay.
+- The WebUI's log relay is temporary, until each of its lines moves to the log API. It sends the WebUI's text lines as they are, with `comp` `legacy` and `op` `unmigrated`, each at its own level and without the log API's checks, and is the only path that sends `legacy`. `docs/architecture.md` describes the log API and its privacy rules.
 
 ### Control plane (admin/runtime)
 
