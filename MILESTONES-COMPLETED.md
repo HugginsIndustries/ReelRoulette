@@ -6,6 +6,216 @@ The archive of finished milestones, moved here from `MILESTONES.md` as-is. The r
 
 Latest completions first:
 
+### M13d - Structured Log Schema, Writer, and Ingestion
+
+- **Status**: ✅ Complete
+- **Goal**: `last.log` is JSON Lines written by one server writer, for server logs and ingested client logs alike, with correlation fields and deterministic rotation.
+- **Depends on**: Server Data Folder Override, whose folder helper resolves the log path.
+
+#### Decisions
+
+- This milestone and Admin Log Viewer, which is built right after it, get one spot check together on main and are pushed together, because the Log Viewer's default view would be empty with only this one in.
+
+#### Scope
+
+- One writer for the server's `ILogger` pipeline (a logging provider) and for `POST /api/logs/client`. The hand-written appends go through it.
+- Until Server Instrumentation, a hand-written append that gives no `comp` and `op` gets one default pair, `server` and `Log`. A new one can give its own `cat`, `comp`, and `op`.
+- Schema, one JSON object per line:
+  - Required on every entry: `ts`, `lvl`, `cat`, `svc`, `comp`, `op`, `msg`, and the writer-assigned `ingestReqId`.
+  - `lvl` is one of lowercase `trace|debug|info|warn|error|fatal`.
+  - `cat` is the entry's category, separate from `lvl` and `comp`, and one of:
+    - `action`: user interactions, such as tag edits, preset changes, playback, favorite and blacklist changes, and settings changes.
+    - `access`: pairing, control token, login, and permission outcomes.
+    - `job`: refresh, scans, backups, and duplicate scans.
+    - `lifecycle`: startup, shutdown, restart, updates, and the tray.
+    - `connection`: event streams opening, closing, and resyncing.
+    - `general`: everything else. The writer sets `general` when an entry does not give a `cat`.
+  - `svc` is one of `server|webui`.
+  - A client's `svc` can only be `webui`, so a client's entry can't pass as the server's. Written entries have either value.
+  - Optional fields in canonical order: `evt`, `data`, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, `clientTs`, `srcIp`, `userAgent`.
+  - `evt` sits right after `op`, `data` right after `msg`, and the required `ingestReqId` right before `clientOpId`.
+  - `evt` is optional, dot-delimited, lowercase, stable, and low-cardinality, used only when it adds something `op` does not.
+  - `data` is bounded: safe primitives, short allowlisted strings, and small objects, with no arbitrary object dumps. A client's `data` and `ex` together take up to 4 KB of JSON, with text up to 256 characters, objects one level deep, and no lists.
+  - `ex` is accepted on input only and normalized into `data.error` (`type`, `code`, `messageSafe`, optional bounded stack fingerprint, as `fingerprint`); it is never a top-level field. `data.error` takes the same fields, and a client can't send both.
+  - Example: `{"ts":"...","lvl":"info","cat":"general","svc":"webui","comp":"web.library","op":"UpdateLibraryPanel","evt":"web.library.panel.updated","msg":"Library panel updated.","data":{"totalCount":38833,"eligibleCount":163},"ingestReqId":"...","clientOpId":"...","traceId":"...","spanId":"...","clientId":"...","sessionId":"...","ver":"...","build":"...","clientTs":"...","srcIp":"...","userAgent":"..."}`
+- Minimum level: the writer drops entries below a configurable minimum level, for server and client entries alike.
+  - It is `logging.minimumLevel` in `core-settings.json`, read at startup ignoring case, and `info` by default. Startup adds a missing one.
+  - Unknown text counts as `info`, with a warning at each start, until the next save replaces it. A value that isn't text makes the whole file unreadable, as with any other setting.
+  - The writer starts at `info` and takes the level once the settings load. The settings' own warnings come before that, and each means the level is `info`.
+  - With a lower minimum, `last.log` also gets the app's own entries down to that level, from the server's `ILogger` calls and from the WebUI.
+  - The logging filters let the app's own `ILogger` entries reach the writer at the configured level, without changing what the console shows.
+  - A client entry below the minimum is accepted and not written.
+- Time and correlation:
+  - `ts` is the server write time and decides order; `clientTs` is the client's event time, kept for context.
+  - `ts` is in UTC, so entries stay in order when the clocks change.
+  - `clientOpId` is an optional client operation id, kept when provided.
+  - Request-scoped HTTP and event stream logs carry W3C `traceId` and `spanId` when trace context is active; background and client-local events may omit them.
+  - `srcIp` and `userAgent` are added by the server, never by clients.
+- Strict ingestion at `POST /api/logs/client`:
+  - Valid fields are kept as sent, without inferring `lvl`, `cat`, `comp`, or `op` from the message.
+  - A client must send `lvl`, `svc`, `comp`, `op`, and `msg`, and the server writes `ts` and `ingestReqId`.
+  - It rejects a missing required field, an invalid `lvl`, `cat`, or `svc`, invalid or oversized `data`, and unknown fields.
+  - A rejection returns a `400` listing every error with `code`, `field` (dotted path such as `data.error.code`), and `reason`.
+  - JSON serialization also escapes the control characters other than line breaks.
+- The WebUI's `relayLog` (`src/state/appApi.ts`) sends its lines as structured entries with `svc` `webui`, `comp` `legacy`, `op` `unmigrated`, and each line's own level. Structured Log API and Privacy Rules then sends them through its API.
+- Rotation: rotate at 25 MB, keep the current file plus 10 uncompressed archives, and enforce retention at startup before writing.
+- The archives are `last.log.1`, the newest, to `last.log.10`. A rotation moves them up only to the first unused number, so one that fails part way loses no more of them when it's tried again.
+- A line takes up to 16 KB. A server entry over that has its message cut, ending in `…`, and a client's is refused, once its fields are valid.
+- One process-wide lock covers an entry's time, the size check, the rotation, and the append, so the file's order is the order of its times.
+- Startup no longer empties `last.log`: the previous run's entries stay, and rotation and retention bound its size.
+- v0.15.0's lines stay in the file until rotation removes them.
+- `copy-live-data.sh --logs` also copies the rotated logs. Its header comment, `docs/dev-setup.md`, and the `--thumbnails and --logs` case in `test-scripts.ps1` are updated to match.
+- At startup the server writes a `lifecycle` entry with the version, process id, and listen URL, so the kept log shows where each run starts. It is written before the library opens and says the server "is starting on" the URL, since the run can still fail.
+- Human-readable rendering in the admin section is a view over the fields, not what is stored.
+- Server `ILogger` output:
+  - The writer takes entries from loggers outside the app, such as ASP.NET Core's, only at `warn` and above, whatever the console's levels and the minimum level are.
+  - An `ILogger` entry that gives no `comp` or `op` gets them from its logger category and event, since the schema requires both: `comp` is the class name that ends the category, and `op` the event's name, or `Log` without one.
+  - Entries from loggers outside the app get `comp` `framework`.
+  - Server code can set an entry's `cat`, and its `comp`, `op`, and `data`, when logging through `ILogger`, with a logging scope, `ServerLogFields`. The innermost scope that gives a value wins.
+  - An exception logged through `ILogger` is normalized into `data.error` like `ex` on ingestion, without its raw message or stack trace.
+  - That `data.error` has a `fingerprint` that says where in the code the error happened: the class and method of the nearest frame in ReelRoulette's own code, such as `RefreshPipelineService.ListSources`.
+    - It starts from the exception whose type and code are written, and is left out when that exception has no frame in ReelRoulette's code.
+    - Async and lambda names are cleaned up, so it names the method as the source does.
+    - It never holds a path, line number, argument, or message, and its length is limited.
+  - The `ILogger` calls listed in Traps leave out the path or the exception text they put in their message.
+  - An event that a call site logs through `ILogger` and also appends by hand is written once, at one level:
+    - A catalog backup failure, a checkpoint failure, and a catalog transfer failure are written as `error`.
+    - A tray that fails to start writes one `error` entry, not an error and then a warning.
+- Console:
+  - The console keeps its own logging provider, separate from the writer, and chooses what it shows by logger category.
+  - It shows `Microsoft.Hosting.Lifetime`'s entries, the server's lifecycle entries, warnings, and errors, with their formatted text.
+  - The server's lifecycle entries are the startup entry, the shutdown entry, a restart request, and an update being applied. They log under a logger category of their own, apart from the other entries of the classes that write them.
+  - Other `info` entries, such as per-request ones, update checks, and tray actions, go to `last.log` only.
+- Failures:
+  - The writer reports its own write failures on standard error, never through `ILogger`.
+  - A startup failure after the writer exists, such as a listen port already in use, is written to `last.log` before the process exits. The .NET host logs one that happens once it runs, and the app one before that.
+- The replacement server that a self-restart starts doesn't write into the console of the run it replaced; its entries go to `last.log`. Off Windows, a shell starts it with `/dev/null` as its input, output, and errors, each argument a separate word.
+- Contract change for `POST /api/logs/client` in OpenAPI and the generated WebUI types.
+
+#### Traps
+
+- `last.log` is free text: server code and `POST /api/logs/client` append bracketed lines through `ServerLogService`.
+- About 60 hand-written appends give no `comp` or `op` (measured).
+- Besides the shared `ServerLogService`, 6 places create one of their own (measured).
+- 24 test files in `ReelRoulette.Core.Tests` and `ReelRoulette.ServerApp.Tests` name `last.log`, and many of them match today's bracketed lines, such as by `[warn]` (measured).
+- `ServerLogRouteTests` checks that `ServerLogService.ParseLine` reads what `Append` writes, which the new format ends. Admin Log Viewer removes `ParseLine`.
+- `ServerLogService` writes under one process-wide lock.
+- `ServerLogService` turns line breaks into a literal `\n` but writes other control characters as sent.
+- The server's `ILogger` output goes only to the console.
+- Client logs arrive through `POST /api/logs/client` as source, level, and message.
+- `relayLog` doesn't look at the server's answer, so a refused line is lost without a sign.
+- Startup empties `last.log` (`ResetServerLastLog` in `ServerApp/Program.cs`).
+- Because startup empties it, a restart erases what led up to it: a restart at 03:55 removed the previous run's lines, including a Wi-Fi drop and share reconnects at 03:36–03:42 (measured before promotion).
+- The server writes no startup line to `last.log`; "Opened library catalog" goes to the console only, so a restart shows only as the log starting over.
+- ServerApp's `appsettings.json` sets `Microsoft.AspNetCore` to `Warning` and `Microsoft.Hosting.Lifetime` to `Information` under `Logging:LogLevel`, which applies to every provider unless a provider sets its own levels.
+- Without that setting, ASP.NET Core logs 3 to 6 entries per request at Information, and they were 143 of a run's 150 console entries (measured before promotion).
+- With those levels, the app's own Debug and Trace entries reach no provider, because .NET's default minimum of Information applies where no rule matches (measured).
+- A filter rule for one provider and the `ReelRoulette` category, at Debug, lets the app's own Debug entries reach that provider and changes nothing it gets from other categories (measured).
+- Loggers outside the app other than `Microsoft.AspNetCore`'s reach a provider at Information, so the writer itself has to leave out what they log below `warn` (measured).
+- `RestartCoordinator` is a `file` type outside any namespace, so its logger category is `<Program>F…__RestartCoordinator`. A check for categories that start with `ReelRoulette` would count its entries, such as a restart request, as coming from outside the app (measured).
+- `CoreSettingsService` saves only the sections it knows (`PersistSettings`), so its next save, such as one from admin, would remove a minimum level that it doesn't also load and save.
+- `CoreSettingsService` can write a warning to `last.log` while it loads the settings, before the minimum level is known.
+- `Microsoft.Hosting.Lifetime`'s startup entries include the content root path (measured before promotion).
+- These `ILogger` calls pass a path:
+  - "Opened library catalog" in `ServerHostComposition.cs`.
+  - The item count and eligible query failures in `LibraryPlaybackService.cs`.
+  - The backup failure in `LibraryCatalogBackup.cs`.
+  - The tray icon warnings in `AvaloniaTrayHostUi.cs`.
+  - The autostart enable entry, with its `Exec` path, in `LinuxXdgStartupLaunchService.cs`.
+  - The Linux menu registration skip, at Debug, with the install directory, in `LinuxAppImageRegistrationService.cs`.
+- These `ILogger` calls put exception text in the message itself, which moving the exception to `data.error` doesn't remove:
+  - The reason the server has no library, in `ServerHostComposition.cs`, with text from `LibraryCatalogStore.cs`.
+  - A replacement server that doesn't launch, in `ServerApp/Program.cs`.
+  - "Tray UI ended…" in `AvaloniaTrayHostUi.cs`.
+- An `ILogger` call that passes an exception prints its full stack trace on the console.
+- Exception messages can carry paths.
+- The startup and shutdown entries log through `app.Logger` in `ServerApp/Program.cs`.
+- `RestartCoordinator` in `ServerApp/Program.cs` logs a restart request under the same logger category as a stop request and the replacement server's launch.
+- `UpdateService` logs an update being applied under the same logger category as its update checks.
+- These events are logged through `ILogger` and also appended by hand, so routing `ILogger` to the writer would write each twice: running without a library, a catalog migration, a catalog backup failure, a checkpoint failure, the tray ending, a tray UI error, the tray's failure and rejection warnings, a failed refresh, failed update steps, catalog transfer failures, and a replacement server that doesn't launch.
+- A catalog backup failure (`LibraryCatalogBackup.cs`), a checkpoint failure (`LibraryOperationsService.cs`), and a catalog transfer failure (`LibraryCatalogTransferService.cs`) log `Warning` through `ILogger` and `error` by hand.
+- A tray that fails to start logs an error, then a warning that the tray ended, then appends that warning by hand (`AvaloniaTrayHostUi.cs`).
+- `ServerLogService` reports its own append failures through `ILogger`, which would loop back into the writer once the writer takes `ILogger` output.
+- The shared `ServerLogService` registered in `ServerHostComposition.cs` has no logger, and neither does `CoreSettingsService`'s own, so a failed append through either is dropped without a report.
+- `AvaloniaLastLogSink` writes Avalonia's text straight to `last.log`, so the rules for `ILogger` entries from outside the app don't cover it.
+- `RestartCoordinator` and `ServerAppRuntimeHelpers` are `file` types in `ServerApp/Program.cs`, so tests can't reach them. The restart and startup checks need them moved out, or a test that starts the process.
+- The `net10.0-windows` build is a `WinExe` with no console, so output that reaches only the console is lost there (inferred).
+- On Linux, a replacement server could exit with "address already in use", so `ServerApp/Program.cs` already waits for the port before it starts one, as a comment there says.
+- `TryLaunchReplacementProcess` in `ServerApp/Program.cs` starts the replacement server without redirecting its output, so it writes into the terminal of the run it replaced and keeps writing there after a `dotnet run` session's prompt returns (inferred).
+- When a process starts another with its output redirected to pipes and exits, the pipes close. A program the child then starts without redirects of its own can't write to them: on Linux, `printf` and `head` stopped with an error instead of finishing. `head` exited with 1, not from a signal. Through a shell with `/dev/null`, both finished (measured).
+- With those pipes, 200 KB of output blocks the child until its parent exits, as nothing reads it. With `/dev/null`, it took 6 ms (measured).
+- The tray's Open ReelRoulette and Show in File Manager start a browser or a file manager without redirecting its output, so the replacement's output is what they write to.
+- On Windows, `CreateNoWindow` already keeps the replacement off the old console, and the `WinExe` build has none, so nothing more is needed there (inferred).
+- .NET's stack text has an async method's own name, but an async lambda's frame is in a type the compiler made, whose name starts with two `<` (measured).
+
+#### Acceptance
+
+- Every line the writer writes to `last.log` is a JSON object with the required fields and canonical field order, in schema and order tests.
+- `lvl`, `cat`, and `svc` values are always from their fixed lists, and an entry written without a `cat` gets `general`, in schema tests and category default tests.
+- Entries below the configured minimum level are not written, and with no setting the minimum is `info`, in minimum level tests.
+- With the minimum at `debug`, `last.log` gets a debug entry from the app's own `ILogger` calls, in a test through the host's logging setup and its `appsettings.json`.
+- With the minimum at `debug`, `last.log` gets a debug entry the WebUI sends, in a server test of `POST /api/logs/client`.
+- With the minimum at `debug`, a logger outside the app still writes nothing below `warn`, in a test through the host's logging setup and its `appsettings.json`.
+- Saving other settings keeps the minimum level, in core settings tests.
+- A hand-written append without a `comp` and `op` is written with the default pair, and one that gives its own keeps them, in writer tests.
+- A line the WebUI relays is sent as a structured entry with its own level, in WebUI tests of `relayLog`.
+- Server `ILogger` logs and ingested client logs go through the same writer, and every persisted entry has a writer-assigned `ingestReqId`, in correlation tests.
+- Client entries keep `clientTs`, `clientOpId`, and trace fields as sent, and `ts` is the write time, in correlation and time-field tests.
+- Invalid client payloads get a `400` with every error listed and are not written, in rejection tests for each invalid case.
+- A client message with line breaks or control characters cannot produce a second log line, in server tests.
+- Rotation, retention, oversized entries, and concurrent appends behave as documented, in rotation and retention edge-case tests.
+- Startup keeps the entries an earlier run wrote, in a startup test with an existing `last.log`.
+- Startup writes an entry with `cat` `lifecycle` and the version, process id, and listen URL, shown by a captured entry.
+- A server `ILogger` entry logged with a category is written with that `cat`, and one logged without one is written as `general`, in category tests for server `ILogger` entries.
+- An API request writes no framework entry to `last.log`, and neither does a normal startup, in writer tests that run each through the host.
+- An `ILogger` entry without `comp` or `op` is written with both, and an entry from a logger outside the app with `comp` `framework`, in mapping tests.
+- An exception logged through `ILogger` is written as `data.error` without its raw message or stack trace, in exception normalization tests.
+- That `data.error` names the class and method the error happened in, with no path, line number, argument, or message, for an ordinary method, an async method, and lambdas, and leaves it out for an exception with no frame in ReelRoulette's code, in error location tests.
+- The listed `ILogger` calls write no path or exception text, in a startup test that captures the catalog-open entry and a guard test over the other listed messages.
+- Each event logged both ways is written once at its one level, in tests for a catalog backup failure, a checkpoint failure, a catalog transfer failure, and a tray that fails to start.
+- With default settings, the console shows `Microsoft.Hosting.Lifetime`'s entries, the startup entry with the listen URL, the shutdown entry, a restart request, an update being applied, warnings, and errors, and no `info` entry from a request, an update check, or a tray action, in console provider tests.
+- A failed write is reported on standard error and logs nothing through `ILogger`, in a writer test with an unwritable log file.
+- A server whose listen port is taken writes an error entry to `last.log` before it exits, in a startup test with the port in use.
+- A self-restart starts its replacement without the console of the run it replaced, in a test of the replacement's process start settings.
+- `copy-live-data.sh --logs` copies `last.log` and the rotated logs, in the `--thumbnails and --logs` case of `pwsh ./tools/scripts/tests/test-scripts.ps1`, which passes.
+- `docs/api.md` and `docs/architecture.md` describe the schema, the ingestion contract, and the rotation rules, checked by reading them.
+- `docs/dev-setup.md` describes what the console shows, what goes only to `last.log`, and how to set the minimum level, checked by reading it.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### Evidence
+
+- `dotnet build ReelRoulette.sln` had 0 warnings, and `dotnet test ReelRoulette.sln` passed: 1,126 core and 61 server app tests.
+- `npm run verify` passed (3,268 tests), as did `pwsh ./tools/scripts/tests/test-scripts.ps1` (100), `pwsh ./tools/scripts/verify-web-deploy.ps1`, `SystemChecks`, and `check-milestones.ps1`. The web deploy check ran no `npm ci`.
+- The code behind each new or rewritten test was broken to show that the test fails, 129 times in all, and each file was restored from a scratch copy.
+  - The one exception is the failed-write test's check that nothing is logged through `ILogger`. The writer has no logger to break.
+  - One async lambda's location came out wrong at first. The location tests caught it only once their sample lambdas ran outside the method they're written in.
+- `ServerLogServiceTests` covers the schema, order, levels, default pair, time, ids, trace ids, rotation, retention, oversized entries, and parallel appends across a rotation, and `ServerLogFailureTests` a failed write. `CoreSettingsServiceTests` covers the minimum level setting. `ClientLogRouteTests` and `OpenApiRouteContractTests` cover ingestion and its contract, and `appApi.test.ts` covers `relayLog`.
+- `ServerLogProviderTests` covers the mapping, scopes, exceptions, and error locations.
+- `ServerLogEventTests`, `ServerAppLogTests`, `RestartCoordinatorTests`, `CatalogExportRouteTests`, `LibraryCatalogMigrationTests`, `LibraryUnavailableServerTests`, `RefreshPipelineServiceTests`, and `TrayMenuWindowTests` run the code of each listed message, and check that it writes one entry with no path or exception text.
+  - Of the events logged both ways, they run: running without a library, a catalog backup failure, a checkpoint failure, a catalog transfer failure, a failed refresh, a replacement server that doesn't launch, the tray ending by itself, and a tray that fails to start, alone and followed by another error.
+  - The tray's warnings they run are a refused menu action and an icon that's missing or can't be read. They also run a tray error after a requested shutdown, which is only a debug entry.
+  - They don't run a catalog migration, a tray UI error, a tray menu action that throws, or failed update steps, which log through one `ILogger` call each.
+- `ServerAppHostTests` builds and runs the whole app without its tray, with its `appsettings.json` and a free port, for startup, requests, levels, a port in use, an early failure, and the console. `RestartCoordinatorTests` runs the replacement's real start settings on Linux with a script in the server's place, which found `/dev/null` as its input, output, and errors.
+- Cost, with a release build on btrfs, the same harness before and after, six runs each:
+  - One append took 6.5–6.7 µs (median) before and 9.6–9.7 µs after, with a p99 of 9–13 µs before and 14–17 µs after.
+  - 32 threads writing 100 entries each took 23–26 ms in all before and 40–46 ms after. The p99 wait for one append was 2–3 ms before and 6–11 ms after, and the longest wait 4–8 ms before and 13–35 ms after.
+- The replacement's pipes were tested before being built, with a throwaway program that started no server or desktop app and has been deleted. Both problems in Traps were real, so `/dev/null` replaced the pipes.
+- `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, `docs/domain-inventory.md`, `CONTEXT.md`, `CHANGELOG.md`, OpenAPI, and the generated WebUI types were updated and read back.
+- Differences from the plan:
+  - The error's location in `data.error` was added to Scope after the plan.
+  - The replacement uses `/dev/null` through a shell in place of pipes, and the port wait no longer runs as a login shell, so a profile's output can't reach the old console.
+  - `UpdateService` and the tray no longer take or write hand-written entries for what they log through `ILogger`.
+  - After review, the tray's Refresh Library returns its refusal with its reason, as restart and stop do, a failure after a requested shutdown is only a debug entry, and restart and stop share one method, with `RestartCoordinatorTests` showing the same results before and after.
+- Not run: anything on Windows, which CI's tests cover, and the packaged smoke test, which would install vpk.
+- The shared spot check with Admin Log Viewer, on main after `1434b4c8`, passed. It asked for normal use, a restart from admin, the Log Viewer showing the entries from before and after it with the new run's first entry, and opening ReelRoulette from the tray.
+
+#### Not included
+
+- Showing structured entries in the Log Viewer, reading archives, and renaming the log route, which is Admin Log Viewer.
+- Giving the hand-written server lines real categories, components, and operations, which is Server Instrumentation.
+- A control in admin for the minimum level.
+- Hiding ASP.NET Core's per-request lines on the console; ServerApp's `appsettings.json` already sets them to `Warning`.
+
 ### M13c - WebUI Module Split
 
 - **Status**: ✅ Complete
