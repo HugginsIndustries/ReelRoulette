@@ -345,6 +345,7 @@ Last milestone completed: M13c
   - `UpdateService` and the tray no longer take or write hand-written entries for what they log through `ILogger`.
   - After review, the tray's Refresh Library returns its refusal with its reason, as restart and stop do, a failure after a requested shutdown is only a debug entry, and restart and stop share one method, with `RestartCoordinatorTests` showing the same results before and after.
 - Not run: anything on Windows, which CI's tests cover, and the packaged smoke test, which would install vpk.
+- The shared spot check with Admin Log Viewer, on main after `1434b4c8`, passed. It asked for normal use, a restart from admin, the Log Viewer showing the entries from before and after it with the new run's first entry, and opening ReelRoulette from the tray.
 
 #### Not included
 
@@ -462,6 +463,7 @@ Last milestone completed: M13c
   - The server no longer trims `comp` and `text` or drops blank values, which the WebUI never sends.
 - Not run: anything on Windows, which CI's tests cover.
   - When all ten archives exist, a rotation replaces `last.log.10`, which Windows may refuse while a read is inside that file, dropping the entries written meanwhile, for a fraction of a second. It is left as it is, as Windows is best effort.
+- The shared spot check with Structured Log Schema, Writer, and Ingestion, on main after `1434b4c8`, passed. After a restart from admin, it asked for the Log Viewer's entries in the device's time, a filter or two, older entries loading on scroll, a row expanded to its JSON, and a copy.
 
 #### Not included
 
