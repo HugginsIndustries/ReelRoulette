@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { FilterSource } from "../filter/filterDialogModel";
 import { AUDIO_FILTER, MEDIA_TYPE_FILTER, createDefaultFilterState, type FilterState } from "../filter/filterStateModel";
 import { dateRangeSummary, filterSummaryParts } from "../filter/filterSummaryModel";
+import { testSource } from "./contractFixtures";
 
 function filter(changes: Partial<FilterState>): FilterState {
   return { ...createDefaultFilterState(), ...changes };
 }
 
 const SOURCES: FilterSource[] = [
-  { id: "Source-1", displayName: "Movies", isEnabled: true },
-  { id: "source-2", displayName: "Photos", isEnabled: true },
-  { id: "source-3", displayName: "Archive", isEnabled: false }
+  testSource({ id: "Source-1", displayName: "Movies" }),
+  testSource({ id: "source-2", displayName: "Photos" }),
+  testSource({ id: "source-3", displayName: "Archive", isEnabled: false })
 ];
 
 describe("filterSummaryParts", () => {

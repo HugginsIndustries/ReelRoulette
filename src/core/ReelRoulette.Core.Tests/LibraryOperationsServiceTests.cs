@@ -121,8 +121,7 @@ public sealed class LibraryOperationsServiceTests
             Assert.True(result.Found);
             Assert.Equal(3, result.PlayCount);
             Assert.Null(result.PreviousLastPlayedUtc);
-            Assert.NotNull(result.LastPlayedUtc);
-            Assert.InRange(result.LastPlayedUtc!.Value, before.AddSeconds(-1), after.AddSeconds(1));
+            Assert.InRange(result.LastPlayedUtc, before.AddSeconds(-1), after.AddSeconds(1));
 
             var item = Assert.Single(LoadLibrary(appDataRoot).Items);
             Assert.Equal(3, item.PlayCount);
@@ -150,7 +149,6 @@ public sealed class LibraryOperationsServiceTests
 
             Assert.False(result.Found);
             Assert.Equal(0, result.PlayCount);
-            Assert.Null(result.LastPlayedUtc);
         }
         finally
         {
@@ -286,8 +284,7 @@ public sealed class LibraryOperationsServiceTests
             var after = DateTime.UtcNow;
             Assert.True(recorded.Found);
             Assert.Equal(3, recorded.PlayCount);
-            Assert.NotNull(recorded.LastPlayedUtc);
-            Assert.InRange(recorded.LastPlayedUtc!.Value, before.AddSeconds(-1), after.AddSeconds(1));
+            Assert.InRange(recorded.LastPlayedUtc, before.AddSeconds(-1), after.AddSeconds(1));
             Assert.False(service.RecordPlayback("missing").Found);
 
             var selected = service.ClearPlaybackStats(new ClearPlaybackStatsRequest

@@ -1,8 +1,10 @@
 import { compareTagNames } from "../library/tagNameOrder";
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { DEFAULT_PRESET_NAME, newPresetNameProblem, type PresetShown } from "../presets/presetNames";
+import type { TagCatalogSnapshot } from "../tags/tagCatalog";
 import { categoriesWithTags } from "../tags/tagEditorModel";
 import { namesEqualIgnoringCase } from "../text/names";
+import type { components } from "../types/openapi.generated";
 import type { FieldProblem } from "../validation/fieldValidation";
 import {
   DATE_RANGE_PRESETS,
@@ -88,18 +90,8 @@ export interface DateRangeDraft {
 }
 
 /** A media source as `GET /api/sources` returns it. */
-export interface FilterSource {
-  id: string;
-  displayName?: string | null;
-  rootPath?: string | null;
-  isEnabled?: boolean;
-}
+export type FilterSource = components["schemas"]["SourceResponse"];
 
-/** The tag catalog as `POST /api/tag-editor/model` returns it. */
-export interface FilterTagModel {
-  categories?: Array<{ id: string; name: string; sortOrder?: number | null }>;
-  tags?: Array<{ name: string; categoryId: string }>;
-}
 
 /** What the Favorites or Blacklisted dropdown offers: the mode its filter takes while its checkbox is on. */
 export type FlagFilterChoice = Exclude<FlagFilterMode, "off">;
@@ -294,7 +286,7 @@ export function generalDraftAfterApply(draft: GeneralDraft): GeneralDraft {
  * the server can't be checked or unchecked, and the server skips its files, so only the other sources count.
  */
 function noEnabledSourceChecked(draft: GeneralDraft, sources: readonly FilterSource[]): boolean {
-  const enabled = sources.flatMap((source, index) => (source.isEnabled === false ? [] : [!!draft.sourceChecked[index]]));
+  const enabled = sources.flatMap((source, index) => (source.isEnabled ? [!!draft.sourceChecked[index]] : []));
   return enabled.length > 0 && !enabled.includes(true);
 }
 
@@ -547,7 +539,7 @@ export function toggleFilterTag(filter: FilterState, tag: string, action: TagChi
  * catalog doesn't have.
  */
 export function filterTagCategories(
-  model: FilterTagModel | null,
+  model: TagCatalogSnapshot | null,
   filter: FilterState,
   expanded: ReadonlySet<string>,
   applied: FilterState = filter,
@@ -571,14 +563,14 @@ export function filterTagCategories(
     };
   };
 
-  const catalog = { categories: model?.categories || [], tags: model?.tags || [] };
+  const catalog: TagCatalogSnapshot = model ?? { categories: [], tags: [] };
   const catalogNames = new Set(
-    categoriesWithTags(catalog.categories, catalog.tags).flatMap(({ names }) => names.map((name) => String(name).toLowerCase()))
+    categoriesWithTags(catalog.categories, catalog.tags).flatMap(({ names }) => names.map((name) => name.toLowerCase()))
   );
   const shown = shownCatalog(catalog, hidden);
   const blocks: FilterTagCategory[] = [];
   for (const { category, names } of categoriesWithTags(shown.categories, shown.tags)) {
-    const collapseKey = String(category.id ?? "");
+    const collapseKey = category.id;
     blocks.push({
       id: category.id,
       name: category.name,
@@ -590,7 +582,7 @@ export function filterTagCategories(
   }
 
   const missing = [...new Set([...filter.selectedTags, ...filter.excludedTags])]
-    .filter((name) => !catalogNames.has(String(name).toLowerCase()))
+    .filter((name) => !catalogNames.has(name.toLowerCase()))
     .sort(compareTagNames);
   if (missing.length > 0) {
     blocks.push({

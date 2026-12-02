@@ -1,5 +1,6 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import type { ControlAccess } from "../api/controlAccess";
+import type { JsonRoute, RouteOptionsArg, RouteResponse } from "../api/routes";
 import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
@@ -14,9 +15,6 @@ import type { FileLocation } from "./fileLocation";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
 import type { LibrarySelection } from "./librarySelection";
 
-type BulkChangeResponse = components["schemas"]["BulkChangeResponse"];
-type ClearPlaybackStatsResponse = components["schemas"]["ClearPlaybackStatsResponse"];
-type DeleteFilesResponse = components["schemas"]["DeleteFilesResponse"];
 type BulkFlag = components["schemas"]["BulkItemStateRequest"]["flag"];
 
 /** The popups' key, so a bulk action's popup replaces the last one's. */
@@ -218,8 +216,13 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
     notifications.notify({ kind: "actions", text, key: BULK_POPUP_KEY });
   }
 
-  function post<T>(failed: string, path: string, body: unknown): Promise<T | null> {
-    return readWithNotice(dialogs, failed, () => api.postJson(path, body) as Promise<T>);
+  function post<R extends JsonRoute<"post">>(
+    failed: string,
+    route: R,
+    body: unknown,
+    ...options: RouteOptionsArg<R, "post">
+  ): Promise<RouteResponse<R, "post"> | null> {
+    return readWithNotice(dialogs, failed, () => api.postJson(route, body, ...options));
   }
 
   function targetIds(target: BulkTarget): string[] {
@@ -228,7 +231,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
 
   async function sendRating(rating: number | null): Promise<void> {
     rateDialog.value = null;
-    const answer = await post<BulkChangeResponse>("Rating update failed", "/api/bulk/rating", {
+    const answer = await post("Rating update failed", "/api/bulk/rating", {
       itemIds: rateIds,
       rating,
       clientId: store.identity.clientId
@@ -282,7 +285,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
 
 
     async setFlag(action, target) {
-      const answer = await post<BulkChangeResponse>(`${action.label} failed`, "/api/bulk/item-state", {
+      const answer = await post(`${action.label} failed`, "/api/bulk/item-state", {
         itemIds: targetIds(target),
         flag: action.flag,
         value: action.value,
@@ -328,7 +331,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       if (!confirmed) {
         return;
       }
-      const answer = await post<ClearPlaybackStatsResponse>("Clear playback stats failed", "/api/playback/clear-stats", { itemIds });
+      const answer = await post("Clear playback stats failed", "/api/playback/clear-stats", { itemIds });
       if (answer) {
         popup(`Cleared playback stats for ${countText(answer.count, "item")}.`);
       }
@@ -348,7 +351,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       if (target.kind === "selection") {
         selection.clear();
       }
-      const answer = await post<DeleteFilesResponse>(failed, "/api/library/delete-files", { itemIds });
+      const answer = await post(failed, "/api/library/delete-files", { itemIds });
       if (!answer) {
         return;
       }

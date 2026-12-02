@@ -1,9 +1,10 @@
 import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpStatusError, UnauthorizedError } from "../api/serverRequest";
+import type { AppApi } from "../state/appApi";
 import { BASELINE_RETRY_MS, createLibraryBaseline } from "../stats/libraryBaseline";
 
-const stats = (baselineLoudnessLufs: unknown) => ({ global: { baselineLoudnessLufs }, sources: [] });
+const stats = (baselineLoudnessLufs: number) => ({ global: { baselineLoudnessLufs }, sources: [] });
 
 /** A baseline over a fake stats route and a fake connection whose events the test sends. */
 function setup(answer: () => Promise<unknown> = async () => stats(-27.8)) {
@@ -13,7 +14,7 @@ function setup(answer: () => Promise<unknown> = async () => stats(-27.8)) {
   const relayed: string[] = [];
   const baseline = createLibraryBaseline({
     store,
-    api: { getJson },
+    api: { getJson: getJson as unknown as AppApi["getJson"] },
     connection: { on: (event: string, handler: () => void) => void handlers.set(event, handler) } as any,
     relay: (level, message) => relayed.push(`${level} ${message}`)
   });
@@ -72,7 +73,7 @@ describe("library baseline", () => {
     expect(getJson).not.toHaveBeenCalled();
   });
 
-  it("keeps the baseline it has when a load fails, relaying why, and when the stats carry none", async () => {
+  it("keeps the baseline it has when a load fails, relaying why", async () => {
     vi.useFakeTimers();
     let answer: () => Promise<unknown> = async () => stats(-27.8);
     const { baseline, relayed, send } = setup(() => answer());
@@ -84,10 +85,6 @@ describe("library baseline", () => {
     await send("refreshCompleted");
     expect(baseline.lufs.value).toBe(-27.8);
     expect(relayed).toEqual(["warn audio=baseline-load-failed error=HTTP 500"]);
-
-    answer = async () => stats(null);
-    await send("refreshCompleted");
-    expect(baseline.lufs.value).toBe(-27.8);
   });
 
   it("relays nothing for a 401, whose pairing prompt is the only thing to act on, and doesn't try again", async () => {

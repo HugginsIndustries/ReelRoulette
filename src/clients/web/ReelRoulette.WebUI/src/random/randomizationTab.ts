@@ -148,7 +148,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
     }
     const read = ++cycleReads;
     try {
-      const cycle = (await api.postJson("/api/random/cycle", currentRandomPickRequest(store))) as RandomCycle;
+      const cycle = await api.postJson("/api/random/cycle", currentRandomPickRequest(store));
       if (read === cycleReads) {
         store.randomCycle.value = cycle;
       }
@@ -216,7 +216,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
   // depend on this page's own filter and options, so it reads its own, a burst of events sharing one read.
   const cycleEvents = createCoalescedRefresh(connection, loadCycle);
   connection.on("randomCycleChanged", (payload) => {
-    if (canLoad() && payload?.profileId === store.activeProfileId.peek()) {
+    if (canLoad() && payload.profileId === store.activeProfileId.peek()) {
       void cycleEvents.request();
     }
   });

@@ -54,12 +54,4 @@ describe("last played before this play", () => {
     lastPlayed.recorded("item-a", EARLIER);
     expect(lastPlayed.shownFor(ITEM_NOW_MS)).toBe(EARLIER_MS);
   });
-
-  it("ignores an event that leaves the time out", () => {
-    const lastPlayed = createLastPlayedBeforePlay();
-    lastPlayed.started("item-a");
-    lastPlayed.recorded("item-a", undefined);
-
-    expect(lastPlayed.shownFor(ITEM_NOW_MS)).toBe(ITEM_NOW_MS);
-  });
 });

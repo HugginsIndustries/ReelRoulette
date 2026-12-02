@@ -3,24 +3,55 @@ import type { components } from "./openapi.generated";
 export type RefreshStatusSnapshot = components["schemas"]["RefreshStatusSnapshot"];
 /** Each refresh stage's progress and counts, one member per stage. */
 export type RefreshStages = components["schemas"]["RefreshStages"];
-/** `refreshStatusChanged`: the refresh's whole status, sent on every change. */
-export type RefreshStatusChangedPayload = components["schemas"]["RefreshStatusChangedPayload"];
 export type RefreshKeptSource = components["schemas"]["RefreshKeptSource"];
-/** `itemStateChanged` as the WebUI reads it, each field optional: the item's favorite and blacklist, and the ones before. */
-export type ItemStateChangedPayload = Partial<components["schemas"]["ItemStateChangedPayload"]>;
-/** `itemRatingChanged` as the WebUI reads it, each field optional: the item's rating and the one before, in stars. */
-export type ItemRatingChangedPayload = Partial<components["schemas"]["ItemRatingChangedPayload"]>;
-/** `bulkItemStateChanged`: one favorite or blacklist change to several items, listing only the items it changed. */
-export type BulkItemStateChangedPayload = components["schemas"]["BulkItemStateChangedPayload"];
-/** `bulkItemRatingChanged`: one rating set or cleared on several items, listing only the items it changed. */
-export type BulkItemRatingChangedPayload = components["schemas"]["BulkItemRatingChangedPayload"];
-/** `itemsRemoved`: items removed from the library, their files deleted. */
-export type ItemsRemovedPayload = components["schemas"]["ItemsRemovedPayload"];
 
-export interface ServerEventEnvelope<TPayload = unknown>
-  extends Omit<components["schemas"]["ServerEventEnvelope"], "payload"> {
-  revision: number;
-  eventType: string;
-  timestamp: string;
-  payload: TPayload;
+type Schemas = components["schemas"];
+
+/**
+ * One item's favorite and blacklist, and the ones before, as `itemStateChanged` carries them and each item of
+ * `bulkItemStateChanged` does, so one change and a batch apply alike.
+ */
+export type ItemStateChange = Pick<
+  Schemas["ItemStateChangedPayload"],
+  "itemId" | "isFavorite" | "isBlacklisted" | "previousIsFavorite" | "previousIsBlacklisted"
+>;
+/** One item's rating and the one before, in stars, as `itemRatingChanged` and each item of `bulkItemRatingChanged` carry them. */
+export type ItemRatingChange = Pick<Schemas["ItemRatingChangedPayload"], "itemId" | "rating" | "previousRating">;
+
+/** Each event the server sends on `/api/events`, by name, with its payload schema's name in the contract. */
+interface ServerEventSchemas {
+  itemStateChanged: "ItemStateChangedPayload";
+  bulkItemStateChanged: "BulkItemStateChangedPayload";
+  itemRatingChanged: "ItemRatingChangedPayload";
+  bulkItemRatingChanged: "BulkItemRatingChangedPayload";
+  itemsRemoved: "ItemsRemovedPayload";
+  playbackRecorded: "PlaybackRecordedPayload";
+  itemTagsChanged: "ItemTagsChangedPayload";
+  tagCatalogChanged: "TagCatalogChangedPayload";
+  presetCatalogChanged: "PresetCatalogChangedPayload";
+  profilesChanged: "ProfilesChangedPayload";
+  randomCycleChanged: "RandomCycleChangedPayload";
+  sourceAdded: "SourceAddedPayload";
+  sourceUpdated: "SourceUpdatedPayload";
+  sourceStateChanged: "SourceStateChangedPayload";
+  sourceRemoved: "SourceRemovedPayload";
+  refreshStatusChanged: "RefreshStatusChangedPayload";
+  resyncRequired: "ResyncRequiredPayload";
+  streamOpened: "StreamOpenedPayload";
 }
+
+export type ServerEventType = keyof ServerEventSchemas;
+
+/** Each event the server sends on `/api/events`, by name, with its payload. */
+export type ServerEventPayloads = { [K in ServerEventType]: Schemas[ServerEventSchemas[K]] };
+
+/**
+ * The contract's `*Payload` schemas that no event names. Each such schema is an event payload, so one added to the
+ * contract fails the typecheck here, naming it, until it has its event.
+ */
+type UnmappedPayloads = Exclude<Extract<keyof Schemas, `${string}Payload`>, ServerEventSchemas[ServerEventType]>;
+type RequireNone<T extends never> = T;
+export type ServerEventPayloadsComplete = RequireNone<UnmappedPayloads>;
+
+/** An event as the stream sends it, with its payload typed as `TPayload`. */
+export type ServerEventEnvelope<TPayload = unknown> = Omit<Schemas["ServerEventEnvelope"], "payload"> & { payload: TPayload };

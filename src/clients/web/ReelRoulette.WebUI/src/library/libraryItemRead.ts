@@ -1,6 +1,6 @@
 import { HttpStatusError } from "../api/serverRequest";
 import type { AppApi } from "../state/appApi";
-import { parseLibraryItem, type LibraryProjectionItem } from "./libraryProjectionModel";
+import { projectionItemOf, type LibraryProjectionItem } from "./libraryProjectionModel";
 
 /** Reads one item, or null for one that has left the library. Any other failure throws, as `postJson` does. */
 export async function readLibraryItem(
@@ -9,7 +9,7 @@ export async function readLibraryItem(
   options?: RequestInit
 ): Promise<LibraryProjectionItem | null> {
   try {
-    return parseLibraryItem(await api.postJson("/api/library/item", { id: itemId }, options));
+    return projectionItemOf(await api.postJson("/api/library/item", { id: itemId }, options));
   } catch (error) {
     if (error instanceof HttpStatusError && error.status === 404) {
       return null;

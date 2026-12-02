@@ -1,4 +1,3 @@
-import { parseRating } from "../rating/rating";
 import type { components } from "../types/openapi.generated";
 
 export type LibraryMediaType = "video" | "photo";
@@ -33,144 +32,62 @@ export interface LibraryProjectionItem {
   thumbnailHeight: number | null;
 }
 
-export function parseUtcMs(value: unknown): number | null {
-  if (value == null) {
+type ItemResponse = components["schemas"]["LibraryProjectionItem"];
+
+/** A time the server sent as ISO text, in milliseconds, or null without one. */
+export function parseUtcMs(value: string | null | undefined): number | null {
+  if (!value) {
     return null;
   }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string" && value.trim()) {
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
 }
 
-export function parseMediaType(value: unknown): LibraryMediaType {
+/** A media type the server sent as its number or its name: 1 or "photo" in any case is a photo, and anything else a video. */
+export function parseMediaType(value: number | string): LibraryMediaType {
   if (typeof value === "number") {
     return value === 1 ? "photo" : "video";
   }
-  if (typeof value === "string") {
-    const lower = value.trim().toLowerCase();
-    if (lower === "photo" || lower === "1") {
-      return "photo";
-    }
-  }
-  return "video";
+  const lower = value.trim().toLowerCase();
+  return lower === "photo" || lower === "1" ? "photo" : "video";
 }
 
-function parseStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const out: string[] = [];
-  for (const entry of value) {
-    if (entry == null) {
-      continue;
-    }
-    const s = String(entry).trim();
-    if (s) {
-      out.push(s);
-    }
-  }
-  return out;
-}
-
-function parseOptionalPositiveInt(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return Math.trunc(value);
-  }
-  return null;
-}
-
-function parseQueryItem(row: Record<string, unknown>): LibraryProjectionItem {
-  const sourceId = row.sourceId != null ? String(row.sourceId) : "";
-  const fileName = row.fileName != null ? String(row.fileName) : "";
-  const fullPathRaw = row.fullPath != null ? String(row.fullPath).trim() : "";
+/** An item as the WebUI keeps it, from the item the server sent: its times in milliseconds, and null for an optional value it lacks. */
+export function projectionItemOf(row: ItemResponse): LibraryProjectionItem {
   return {
-    id: row.id != null ? String(row.id) : fileName || sourceId,
-    sourceId,
-    fileName,
-    fullPath: fullPathRaw || null,
-    relativePath: row.relativePath != null ? String(row.relativePath) : "",
-    playCount: typeof row.playCount === "number" && Number.isFinite(row.playCount) ? Math.max(0, Math.trunc(row.playCount)) : 0,
+    id: row.id,
+    sourceId: row.sourceId,
+    fileName: row.fileName,
+    fullPath: row.fullPath.trim() || null,
+    relativePath: row.relativePath,
+    playCount: row.playCount,
     lastPlayedUtcMs: parseUtcMs(row.lastPlayedUtc),
     dateAddedUtcMs: parseUtcMs(row.dateAddedUtc),
     dateCreatedUtcMs: parseUtcMs(row.dateCreatedUtc),
-    durationSeconds:
-      typeof row.durationSeconds === "number" && Number.isFinite(row.durationSeconds) && row.durationSeconds >= 0
-        ? row.durationSeconds
-        : null,
+    durationSeconds: row.durationSeconds ?? null,
     mediaType: parseMediaType(row.mediaType),
-    isFavorite: row.isFavorite === true,
-    isBlacklisted: row.isBlacklisted === true,
-    hasAudio: typeof row.hasAudio === "boolean" ? row.hasAudio : null,
-    integratedLoudness:
-      typeof row.integratedLoudness === "number" && Number.isFinite(row.integratedLoudness)
-        ? row.integratedLoudness
-        : null,
-    peakDb: typeof row.peakDb === "number" && Number.isFinite(row.peakDb) ? row.peakDb : null,
-    rating: parseRating(row.rating),
-    tags: parseStringArray(row.tags),
-    hasThumbnail: row.hasThumbnail === true,
-    thumbnailVersion: typeof row.thumbnailVersion === "string" && row.thumbnailVersion !== "" ? row.thumbnailVersion : null,
-    thumbnailWidth: parseOptionalPositiveInt(row.thumbnailWidth),
-    thumbnailHeight: parseOptionalPositiveInt(row.thumbnailHeight)
+    isFavorite: row.isFavorite,
+    isBlacklisted: row.isBlacklisted,
+    hasAudio: row.hasAudio ?? null,
+    integratedLoudness: row.integratedLoudness ?? null,
+    peakDb: row.peakDb ?? null,
+    rating: row.rating ?? null,
+    tags: row.tags,
+    hasThumbnail: row.hasThumbnail ?? false,
+    thumbnailVersion: row.thumbnailVersion || null,
+    thumbnailWidth: row.thumbnailWidth ?? null,
+    thumbnailHeight: row.thumbnailHeight ?? null
   };
 }
 
-/** One item as `POST /api/library/item` returns it, or null for a body that isn't one. */
-export function parseLibraryItem(raw: unknown): LibraryProjectionItem | null {
-  return raw && typeof raw === "object" && !Array.isArray(raw) ? parseQueryItem(raw as Record<string, unknown>) : null;
-}
-
-export interface LibraryQueryPageParsed {
+/** One page of a library query: its items, and how many items match the filter, with and without the search. */
+export interface LibraryQueryPage {
   items: LibraryProjectionItem[];
   totalCount: number;
   searchBaselineCount: number;
 }
 
-export function parseLibraryQueryPage(raw: unknown): LibraryQueryPageParsed {
-  const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const items: LibraryProjectionItem[] = [];
-  for (const item of Array.isArray(body.items) ? body.items : []) {
-    if (!item || typeof item !== "object") {
-      continue;
-    }
-    items.push(parseQueryItem(item as Record<string, unknown>));
-  }
-  return {
-    items,
-    totalCount: readCount(body.totalCount),
-    searchBaselineCount: readCount(body.searchBaselineCount)
-  };
-}
-
-type LibraryIdsQueryResponse = components["schemas"]["LibraryIdsQueryResponse"];
-
-/** The ids `POST /api/library/query-ids` answers, leaving out any that aren't text. */
-export function parseLibraryIds(raw: unknown): LibraryIdsQueryResponse["ids"] {
-  const body = raw && typeof raw === "object" ? (raw as Partial<Record<keyof LibraryIdsQueryResponse, unknown>>) : {};
-  return Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string") : [];
-}
-
-type LibraryItemSummaryResponse = components["schemas"]["LibraryItemSummaryResponse"];
-
-/** `POST /api/library/item-summary`'s answer: how many of the named items are in the library, and in each state. */
-export function parseItemSummary(raw: unknown): LibraryItemSummaryResponse {
-  const body = raw && typeof raw === "object" ? (raw as Partial<Record<keyof LibraryItemSummaryResponse, unknown>>) : {};
-  return {
-    count: readCount(body.count),
-    favoriteCount: readCount(body.favoriteCount),
-    blacklistedCount: readCount(body.blacklistedCount),
-    playedCount: readCount(body.playedCount)
-  };
-}
-
-function readCount(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
-    return Math.trunc(value);
-  }
-  return 0;
+/** A page from `POST /api/library/query`'s answer. */
+export function libraryQueryPageOf(answer: components["schemas"]["LibraryQueryResponse"]): LibraryQueryPage {
+  return { items: answer.items.map(projectionItemOf), totalCount: answer.totalCount, searchBaselineCount: answer.searchBaselineCount };
 }

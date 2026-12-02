@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
-import {
-  parseLibraryIds,
-  parseLibraryQueryPage,
-  parseMediaType,
-  parseUtcMs
-} from "../library/libraryProjectionModel";
+import { libraryQueryPageOf, parseMediaType, parseUtcMs } from "../library/libraryProjectionModel";
+import type { components } from "../types/openapi.generated";
+import { testItemResponse } from "./contractFixtures";
+
+type ItemResponse = components["schemas"]["LibraryProjectionItem"];
+
+/** A query page with `items`, each counted. */
+function pageOf(items: Partial<ItemResponse>[]) {
+  return libraryQueryPageOf({ items: items.map(testItemResponse), totalCount: items.length, searchBaselineCount: items.length });
+}
 
 describe("libraryProjectionModel", () => {
   it("parses items with filter and sort fields", () => {
-    const result = parseLibraryQueryPage({
+    const result = libraryQueryPageOf({
       items: [
-        {
+        testItemResponse({
           id: "i1",
           sourceId: "s1",
           fileName: "clip.mp4",
@@ -27,7 +31,7 @@ describe("libraryProjectionModel", () => {
           hasAudio: true,
           integratedLoudness: -14,
           tags: ["Action"]
-        }
+        })
       ],
       totalCount: 1,
       searchBaselineCount: 1
@@ -47,26 +51,18 @@ describe("libraryProjectionModel", () => {
   });
 
   it("reads duration as seconds and does not parse the duration string", () => {
-    const page = parseLibraryQueryPage({
-      items: [
-        { id: "i1", sourceId: "s1", fileName: "clip.mp4", duration: "00:02:30", durationSeconds: 150.48 },
-        { id: "i2", sourceId: "s1", fileName: "unprobed.mp4", duration: "00:02:30" },
-        { id: "i3", sourceId: "s1", fileName: "photo.jpg" }
-      ],
-      totalCount: 3,
-      searchBaselineCount: 3
-    });
+    const page = pageOf([
+      { id: "i1", sourceId: "s1", fileName: "clip.mp4", duration: "00:02:30", durationSeconds: 150.48 },
+      { id: "i2", sourceId: "s1", fileName: "unprobed.mp4", duration: "00:02:30" },
+      { id: "i3", sourceId: "s1", fileName: "photo.jpg" }
+    ]);
     expect(page.items.map((item) => item.durationSeconds)).toEqual([150.48, null, null]);
   });
 
-  it("reads a rating in stars, a half-star step from 0.5 to 5, and none for an unrated item or any other value", () => {
-    const ratings = [0.5, 3.5, 5, undefined, null, 0, 5.5, 3.3, "4"];
-    const page = parseLibraryQueryPage({
-      items: ratings.map((rating, index) => ({ id: `i${index}`, sourceId: "s1", fileName: "clip.mp4", rating })),
-      totalCount: ratings.length,
-      searchBaselineCount: ratings.length
-    });
-    expect(page.items.map((item) => item.rating)).toEqual([0.5, 3.5, 5, null, null, null, null, null, null]);
+  it("reads a rating in stars, and none for an unrated item", () => {
+    const ratings = [0.5, 3.5, 5, undefined];
+    const page = pageOf(ratings.map((rating, index) => ({ id: `i${index}`, sourceId: "s1", fileName: "clip.mp4", rating })));
+    expect(page.items.map((item) => item.rating)).toEqual([0.5, 3.5, 5, null]);
   });
 
   it("parseUtcMs parses ISO strings", () => {
@@ -82,40 +78,36 @@ describe("libraryProjectionModel", () => {
   });
 
   it("parses optional fullPath on items", () => {
-    const result = parseLibraryQueryPage({
-      items: [
-        {
-          id: "i1",
-          sourceId: "s1",
-          fileName: "clip.mp4",
-          fullPath: "/data/videos/clip.mp4"
-        }
-      ]
-    });
+    const result = pageOf([
+      {
+        id: "i1",
+        sourceId: "s1",
+        fileName: "clip.mp4",
+        fullPath: "/data/videos/clip.mp4"
+      }
+    ]);
 
     expect(result.items[0]?.fullPath).toBe("/data/videos/clip.mp4");
   });
 
   it("parses thumbnail metadata fields", () => {
-    const result = parseLibraryQueryPage({
-      items: [
-        {
-          id: "i1",
-          sourceId: "s1",
-          fileName: "clip.mp4",
-          hasThumbnail: true,
-          thumbnailVersion: "1a-2b",
-          thumbnailWidth: 480,
-          thumbnailHeight: 270
-        },
-        {
-          id: "i2",
-          sourceId: "s1",
-          fileName: "missing.jpg",
-          hasThumbnail: false
-        }
-      ]
-    });
+    const result = pageOf([
+      {
+        id: "i1",
+        sourceId: "s1",
+        fileName: "clip.mp4",
+        hasThumbnail: true,
+        thumbnailVersion: "1a-2b",
+        thumbnailWidth: 480,
+        thumbnailHeight: 270
+      },
+      {
+        id: "i2",
+        sourceId: "s1",
+        fileName: "missing.jpg",
+        hasThumbnail: false
+      }
+    ]);
 
     expect(result.items[0]).toMatchObject({
       hasThumbnail: true,
@@ -131,15 +123,10 @@ describe("libraryProjectionModel", () => {
     });
   });
 
-  it("reads the ids a query-ids answer names, leaving out any that aren't text", () => {
-    expect(parseLibraryIds({ ids: ["a", 7, null, "b"] })).toEqual(["a", "b"]);
-    expect([parseLibraryIds({}), parseLibraryIds({ ids: "a" }), parseLibraryIds(null)]).toEqual([[], [], []]);
-  });
-
   it("parses a list query page without dropping items for a missing source list", () => {
-    const page = parseLibraryQueryPage({
+    const page = libraryQueryPageOf({
       items: [
-        {
+        testItemResponse({
           id: "i1",
           sourceId: "s1",
           fileName: "clip.mp4",
@@ -148,7 +135,7 @@ describe("libraryProjectionModel", () => {
           hasThumbnail: true,
           thumbnailWidth: 320,
           thumbnailHeight: 180
-        }
+        })
       ],
       totalCount: 40,
       searchBaselineCount: 55

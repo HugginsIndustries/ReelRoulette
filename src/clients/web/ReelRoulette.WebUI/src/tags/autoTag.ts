@@ -137,8 +137,7 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
   // A rename or delete of a tag no file has comes only as a catalog change, without the old name, so a kept scan that
   // names a tag no longer in the catalog is cleared, and its Apply can't create the tag again.
   connection.on("tagCatalogChanged", (payload) => {
-    const tags: unknown = payload?.tags ?? payload?.Tags;
-    if (Array.isArray(tags) && autoTagRowsLeftCatalog(state.peek().rows, tags.map((tag) => tag?.name ?? tag?.Name))) {
+    if (autoTagRowsLeftCatalog(state.peek().rows, payload.tags.map((tag) => tag.name))) {
       clearKeptScan();
     }
   });

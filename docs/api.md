@@ -122,15 +122,16 @@ Reconnect/resync behavior:
 - Each refresh stage publishes `refreshStatusChanged` as it starts, as the run's `currentStage`, then its progress at most every 500 ms, the source stage's fingerprinting included. The source stage also publishes as it reaches each source, in each listing, and each stage's completion event is always published.
 - WebUI Library tab: `resyncRequired` and the four source events reload the loaded list-query window whether the tab is shown or hidden, keeping its scroll position. The source events', `refreshCompleted`'s, and `itemsRemoved`'s reloads go through one coalesced reload, one in flight at a time, and `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled. Favorite, blacklist, playback, tag, and rating updates patch that window or reload it the same way, and an event for many items, such as `bulkItemStateChanged`, patches every loaded tile it names or reloads the window once. `itemsRemoved` reloads the window once.
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
-  - The WebUI tells another device's changes from its own by `clientId`, a missing one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
+  - The WebUI tells another device's changes from its own by `clientId`, a null one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
   - When another device changes the filter of the preset the page has applied unchanged, or a resync finds it changed, the page applies the new filter.
 - WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
 - WebUI profiles: the page reads the active profile's state once the server is ready, before its first query and before any play, and a reconnect or a resync loads only the profile list again. `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Info tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
 - WebUI Info tab and loudness baseline: `sourceStateChanged` loads the Info tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
-- `playbackRecorded` includes `itemId`, `playCount`, `lastPlayedUtc`, and `previousLastPlayedUtc`.
+- `playbackRecorded` always includes `itemId`, `clientId`, `sessionId`, `playCount`, `lastPlayedUtc`, and `previousLastPlayedUtc`, with `clientId` and `sessionId` null when the play's request named none.
+  - `playCount` and `lastPlayedUtc` are the play count and last-played time after this play.
   - `previousLastPlayedUtc` is the last-played time from before this play, and is null when the file had never been played.
-  - Clients copy `playCount` and `lastPlayedUtc` onto a loaded tile when those fields are present.
+  - Clients copy `playCount` and `lastPlayedUtc` onto a loaded tile.
   - The WebUI's Info tab shows `previousLastPlayedUtc` on the current file, holding an event that comes before its item starts, as a library play's does, until it starts.
 - `itemStateChanged` includes `itemId`, `path`, `sourceId`, the source the item is in, `isFavorite`, `isBlacklisted`, and `previousIsFavorite` and `previousIsBlacklisted`, the values from before this change, and `clientId`, the client that made the change, from its favorite or blacklist request, or null when the request named none.
   - The event goes to every client, the one that made the change too.
@@ -281,13 +282,11 @@ Reconnect/resync behavior:
 
 - `POST /api/random` accepts an optional inline `filterState` (JSON object). Omitted or null, it is the built-in default filter, not the profile's own.
 - A filter state has the same fields in random requests, library queries, and presets, and OpenAPI's `FilterState` schema names them with their defaults.
-- Fields the schema doesn't name, such as the retired `tagMatchMode` in old presets, are accepted and ignored by filtering and by the WebUI's preset matching.
-- The server also ignores the older `favoritesOnly` and `excludeBlacklisted`, which the catalog's upgrade to schema version 5 rewrote into the modes in every stored preset, so each stored preset filters as it did.
+- Fields the schema doesn't name are accepted and ignored by filtering and by the WebUI's preset matching.
 - `favoritesMode` and `blacklistedMode` are each `off`, `only`, or `excluded`, read in any case.
 - Any other value, including null or a number, counts as missing: a missing `favoritesMode` is `off`, and a missing `blacklistedMode` is `excluded`.
-- The upgrade wrote each stored preset's modes by the rule the server read them with before: a known mode wins, and otherwise `favoritesOnly` true is `only` and anything else is `off`, and `excludeBlacklisted` false is `off` and anything else, including a missing field, is `excluded`.
+- The catalog's upgrade to schema version 5 wrote each stored preset's modes by the rule the server read them with before: a known mode wins, and otherwise `favoritesOnly` true is `only` and anything else is `off`, and `excludeBlacklisted` false is `off` and anything else, including a missing field, is `excluded`.
 - `src/core/ReelRoulette.Core.Tests/Fixtures/filter-mode-resolution.json` locks that rule in the upgrade.
-- The WebUI reads and writes only the modes, never the older booleans.
 - `audioFilter`, `mediaTypeFilter`, and the values of `categoryLocalMatchModes` are an integer or a name in any case, and the server and the WebUI read them alike: an unknown name or null reads as the default, and a category entry with one is dropped.
 - `shared/fixtures/filter-enum-values.json` locks that reading, and the server's and the WebUI's reading of the modes.
 - An item is never both favorite and blacklisted, so `only` for both matches nothing; the server accepts that pairing rather than rejecting it.
@@ -487,6 +486,7 @@ Reconnect/resync behavior:
   - Null last-played, duration, date added, date created, and rating sort as the minimum.
   - Ties break by filename ascending, then item id ascending, including when the primary sort is descending.
   - The response has `items`, `totalCount` (after search and filter), and `searchBaselineCount` (after search, before filter), both within the profile's sources.
+  - Every item carries `id`, `sourceId`, `fullPath`, `relativePath`, `fileName`, `mediaType`, `isFavorite`, `isBlacklisted`, `playCount`, `fingerprintAlgorithm`, `fingerprintVersion`, and `tags`, which OpenAPI's `LibraryProjectionItem` requires.
   - Items carry `duration` as `hh:mm:ss` in whole seconds and `durationSeconds` as a number when the catalog has a duration, `integratedLoudness` in LUFS when the loudness scan has measured it, `peakDb`, the true peak in dBTP, when the scan has measured it, and `dateAddedUtc` and `dateCreatedUtc`, the date added and the file's modified time as ISO UTC strings, when the catalog has them.
     - A missing value is left out rather than sent as null.
   - Listed items include `hasThumbnail`, `thumbnailVersion`, `thumbnailWidth`, and `thumbnailHeight` for that page only.
@@ -610,7 +610,7 @@ Reconnect/resync behavior:
   - `POST /api/tag-editor/rename-tag` publishes `itemTagsChanged` for the files that had the tag when the visible name changes, with the new name added and the old name removed, `catalogReplacedTag` set to the old name, and `catalogReplacementTag` set to the new name, and still publishes `tagCatalogChanged`.
   - A rename that keeps the same display name, as the WebUI sends a tag's move to another category, writes no item's row and publishes only `tagCatalogChanged`.
   - `POST /api/tag-editor/delete-tag` publishes `itemTagsChanged` for the files that had the tag, with that name removed and `catalogReplacedTag` set to it, and still publishes `tagCatalogChanged`.
-  - A per-item edit leaves both catalog fields unset.
+  - Every `itemTagsChanged` carries both catalog fields, null for a per-item edit, and `catalogReplacementTag` null for a delete.
   - `POST /api/tag-editor/apply-item-tags` (`{ itemIds, addTags, removeTags }`) adds and removes the tags on every named item in one write, skipping ids no item has, answers `{ count }`, how many named items are in the library, as the bulk routes do, and publishes one `itemTagsChanged` listing every named item in the library, or `resyncRequired` in its place past 1,000.
   - It writes one `last.log` line with its counts and elapsed time.
   - It answers **409** when nothing changed, and the WebUI disables Add on a tag every item it edits has and Remove on one none of them has.

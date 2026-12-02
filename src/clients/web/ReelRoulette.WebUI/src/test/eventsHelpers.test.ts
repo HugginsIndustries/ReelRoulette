@@ -25,7 +25,7 @@ describe("event helpers", () => {
   });
 
   it("parses event envelope JSON", () => {
-    const envelope = parseEventEnvelope<{ value: number }>(
+    const envelope = parseEventEnvelope(
       JSON.stringify({
         revision: 9,
         eventType: "custom",
@@ -35,7 +35,7 @@ describe("event helpers", () => {
     );
 
     expect(envelope.revision).toBe(9);
-    expect(envelope.payload.value).toBe(5);
+    expect(envelope.payload).toEqual({ value: 5 });
   });
 
   it("tells a failed refresh, by the stage it stopped in, from a run that ended without finishing", () => {

@@ -35,9 +35,8 @@ export function createSourceList({
       load ??= (async () => {
         try {
           const sources = await api.getJson("/api/sources");
-          const listed: FilterSource[] = Array.isArray(sources) ? sources : [];
-          store.sources.value = listed;
-          return listed;
+          store.sources.value = sources;
+          return sources;
         } finally {
           load = null;
         }

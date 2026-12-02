@@ -384,7 +384,8 @@ public sealed class RecordPlaybackResult
     public bool Found { get; set; }
     public string ItemId { get; set; } = string.Empty;
     public int PlayCount { get; set; }
-    public DateTime? LastPlayedUtc { get; set; }
+    /// <summary>When a found play was recorded.</summary>
+    public DateTime LastPlayedUtc { get; set; }
     public DateTime? PreviousLastPlayedUtc { get; set; }
 }
 
@@ -1116,8 +1117,8 @@ public sealed class PlaybackRecordedPayload
     public string ItemId { get; set; } = string.Empty;
     public string? ClientId { get; set; }
     public string? SessionId { get; set; }
-    public int? PlayCount { get; set; }
-    public DateTime? LastPlayedUtc { get; set; }
+    public int PlayCount { get; set; }
+    public DateTime LastPlayedUtc { get; set; }
     public DateTime? PreviousLastPlayedUtc { get; set; }
 }
 

@@ -32,7 +32,7 @@ export interface FileLocation {
 }
 
 export interface FileLocationOptions {
-  api: Pick<AppApi, "url" | "request">;
+  api: Pick<AppApi, "post">;
   dialogs: Pick<Dialogs, "notice">;
   notifications: Pick<Notifications, "notify">;
   copyText: CopyText;
@@ -48,7 +48,7 @@ export function createFileLocation(options: FileLocationOptions): FileLocation {
 
   async function showInFileManager(file: MenuFile): Promise<void> {
     const taken = await requestWithNotice(dialogs, "Show in File Manager failed", () =>
-      api.request(api.url(`/api/show-in-file-manager/${encodeURIComponent(file.itemId)}`), { method: "POST" })
+      api.post("/api/show-in-file-manager/{itemId}", undefined, { params: { itemId: file.itemId } })
     );
     if (taken) {
       notifications.notify({ kind: "actions", text: "Opened in the file manager.", detail: file.name, key: FILE_POPUP_KEY });

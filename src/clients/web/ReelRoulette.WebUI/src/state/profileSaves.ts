@@ -73,7 +73,7 @@ export function createProfileSaves(options: ProfileSavesOptions): ProfileSaves {
   async function send(id: string, action: "values" | "filter", body: object, failed: string, quiet: () => boolean = () => false): Promise<boolean> {
     const outcome = await withTimeout(async (signal) => {
       // `keepalive` lets it finish when the page reloads or closes meanwhile.
-      const response = await api.post(`/api/profiles/${encodeURIComponent(id)}/${action}`, body, { keepalive: true, signal });
+      const response = await api.post(`/api/profiles/{profileId}/${action}`, body, { params: { profileId: id }, keepalive: true, signal });
       if (!response.ok) {
         throw await refusalError(response);
       }

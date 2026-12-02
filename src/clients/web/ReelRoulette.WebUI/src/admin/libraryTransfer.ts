@@ -7,11 +7,9 @@ import type { components } from "../types/openapi.generated";
 import { saveFile } from "../ui/saveFile";
 import { REFRESH_RUNNING_REASON } from "./adminModel";
 
-type LibraryImportUploadResponse = components["schemas"]["LibraryImportUploadResponse"];
 /** A source of an uploaded library: its name, and its folder on the machine the library came from. */
 export type ImportSource = components["schemas"]["LibraryImportSource"];
 type LibraryImportRequest = components["schemas"]["LibraryImportRequest"];
-type LibraryBackupListResponse = components["schemas"]["LibraryBackupListResponse"];
 export type LibraryBackup = components["schemas"]["LibraryBackupResponse"];
 export type SourceRemap = components["schemas"]["SourceRemap"];
 
@@ -205,7 +203,7 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
 
   async function loadBackups(quiet: boolean): Promise<void> {
     try {
-      backups.value = (await control.get<LibraryBackupListResponse>(BACKUPS_PATH)).backups;
+      backups.value = (await control.get(BACKUPS_PATH)).backups;
     } catch (error) {
       failed("Reading the backups failed", error, quiet);
     }
@@ -251,7 +249,7 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
     uploading = abort;
     let sources: readonly ImportSource[] = [];
     try {
-      const answer = await control.upload<LibraryImportUploadResponse>(
+      const answer = await control.upload(
         IMPORT_UPLOAD_PATH,
         file,
         (fraction) => {

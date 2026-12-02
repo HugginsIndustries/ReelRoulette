@@ -1,4 +1,5 @@
 import type { AppApi } from "../state/appApi";
+import { jsonPost, routePath, type ApiRoute, type JsonRoute, type RouteFill, type RouteOptionsArg, type RouteResponse } from "./routes";
 import { HttpStatusError, readJson, refusalError } from "./serverRequest";
 import { sendUpload } from "./upload";
 
@@ -25,16 +26,23 @@ export class ControlSessionEnded extends HttpStatusError {
  * body, as a source's removal answers, resolves to undefined.
  */
 export interface ControlRequests {
-  get<T>(path: string): Promise<T>;
-  post<T>(path: string, body?: unknown): Promise<T>;
+  /** Reads `route`'s JSON answer, its path filled from `params` and `query`, as `routePath` fills it. */
+  get<R extends JsonRoute<"get">>(route: R, ...options: RouteOptionsArg<R, "get">): Promise<RouteResponse<R, "get">>;
+  /** Posts `body` as JSON, or nothing without one, to `route`, filled as for `get`, and reads its answer. */
+  post<R extends ApiRoute<"post">>(route: R, body?: unknown, ...options: RouteOptionsArg<R, "post">): Promise<RouteResponse<R, "post">>;
   /** A GET whose success is a file rather than JSON, as the library export's: its response, refused as `get` refuses. */
-  file(path: string): Promise<Response>;
+  file<R extends ApiRoute<"get">>(route: R, ...options: RouteOptionsArg<R, "get">): Promise<Response>;
   /**
    * Posts a file, as the library import's upload does, reporting how much of it has gone with `onProgress`, from 0 to
    * 1, and reads its answer and refuses as `post` does. Aborting `signal` ends the upload, which then throws the
    * signal's reason.
    */
-  upload<T>(path: string, body: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T>;
+  upload<R extends JsonRoute<"post">>(
+    route: R,
+    body: Blob,
+    onProgress: (fraction: number) => void,
+    signal?: AbortSignal
+  ): Promise<RouteResponse<R, "post">>;
 }
 
 export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" | "url">): ControlRequests {
@@ -42,8 +50,8 @@ export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" |
     const error = await refusalError(response.clone());
     if (error.reason) return error;
     try {
-      const body = await readJson<{ message?: unknown }>(response);
-      if (typeof body.message === "string" && body.message.trim()) return new HttpStatusError(response.status, body.message, error.code);
+      const body = (await readJson(response)) as { message?: unknown } | null;
+      if (typeof body?.message === "string" && body.message.trim()) return new HttpStatusError(response.status, body.message, error.code);
     } catch {
       // A body that isn't JSON gives no reason.
     }
@@ -61,25 +69,25 @@ export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" |
     return response;
   }
 
-  async function respond(path: string, init?: RequestInit): Promise<Response> {
-    return accepted(await api.requestAroundPairing(path, init));
+  // The contract's types check each caller's route, values, and read; here every route is a string.
+  const requestAround = api.requestAroundPairing as (route: string, options?: RouteFill & RequestInit) => Promise<Response>;
+
+  async function respond(route: string, options?: RouteFill & RequestInit): Promise<Response> {
+    return accepted(await requestAround(route, options));
   }
 
   /** A success's JSON, or undefined for one with no body. */
-  async function read<T>(response: Response): Promise<T> {
-    if (!(await response.clone().text()).trim()) return undefined as T;
-    return readJson<T>(response);
-  }
-
-  async function send<T>(path: string, init?: RequestInit): Promise<T> {
-    return read<T>(await respond(path, init));
+  async function read(response: Response): Promise<unknown> {
+    if (!(await response.clone().text()).trim()) return undefined;
+    return readJson(response);
   }
 
   return {
-    get: (path) => send(path),
-    file: (path) => respond(path),
-    upload: async (path, body, onProgress, signal) => read(await accepted(await sendUpload(api.url(path), body, onProgress, signal))),
-    post: (path, body) =>
-      send(path, body === undefined ? { method: "POST" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    get: (async (route: string, options?: RouteFill & RequestInit) => read(await respond(route, options))) as ControlRequests["get"],
+    file: ((route: string, options?: RouteFill & RequestInit) => respond(route, options)) as ControlRequests["file"],
+    upload: (async (route: string, body: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal) =>
+      read(await accepted(await sendUpload(api.url(routePath(route)), body, onProgress, signal)))) as ControlRequests["upload"],
+    post: (async (route: string, body?: unknown, options?: RouteFill & RequestInit) =>
+      read(await respond(route, { ...jsonPost(body), ...options }))) as ControlRequests["post"]
   };
 }

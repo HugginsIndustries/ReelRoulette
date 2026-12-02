@@ -23,13 +23,12 @@ import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
 import { countText } from "../text/countText";
-import type { components } from "../types/openapi.generated";
+import type { ServerEventPayloads } from "../types/serverContracts";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
 import type { AutoTag } from "./autoTag";
 import type { TagCatalog } from "./tagCatalog";
 import {
   addCategoryToOrder,
-  autoTagAppliedFromResponse,
   categoryNameProblem,
   categoryOptions,
   categoryShowInBase,
@@ -496,9 +495,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     const load = ++loads;
     // It asks with the items it edits, for how many of them hold each tag, so it can't share the catalog's own load,
     // which asks with none; the catalog takes the categories and tags it answers all the same.
-    const loaded = (await api.postJson("/api/tag-editor/model", { itemIds: state.itemIds.slice() })) as TagEditorModel | null;
-    const model = loaded || { categories: [], tags: [], tagCounts: [], itemCount: 0 };
-    options.tagCatalog?.take(loaded);
+    const model = await api.postJson("/api/tag-editor/model", { itemIds: state.itemIds.slice() });
+    options.tagCatalog?.take(model);
     if (load === loads) {
       update({ model, order: state.order.length > 0 ? state.order : initialCategoryOrder(model) });
     }
@@ -596,16 +594,17 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   /** Sends one step. Answers the count Tag apply answered, the named items in the library, and otherwise null. */
   async function postStep(handle: TagSaveHandle, step: TagSaveStep): Promise<number | null> {
     const request = tagSaveRequest(step);
-    const response = await api.post(request.path, request.body);
-    if (!response.ok) {
-      throw await refusalError(response);
-    }
     let count: number | null = null;
-    if (step.kind === "apply-auto-tag") {
-      saves.noteAutoTagResult(handle, autoTagAppliedFromResponse(await response.json().catch(() => null)));
-    } else if (step.kind === "apply-item-tags") {
-      const answer = (await response.json().catch(() => null)) as components["schemas"]["BulkChangeResponse"] | null;
-      count = typeof answer?.count === "number" ? answer.count : null;
+    // Auto-tag apply answers the tags it wrote, and Tag apply how many of the items are in the library.
+    if (request.route === "/api/autotag/apply") {
+      saves.noteAutoTagResult(handle, (await api.postJson(request.route, request.body)).applied);
+    } else if (request.route === "/api/tag-editor/apply-item-tags") {
+      count = (await api.postJson(request.route, request.body)).count;
+    } else {
+      const response = await api.post(request.route, request.body);
+      if (!response.ok) {
+        throw await refusalError(response);
+      }
     }
     retargetTag(step);
     return count;
@@ -685,21 +684,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /** An item-tags event: this page's own save, or another client's change, possibly a catalog rename or delete. */
-  function applyItemTagsEvent(payload: any): void {
-    const echo = {
-      itemIds: payload.resolvedItemIds || payload.ResolvedItemIds || [],
-      addedTags: payload.addedTags || payload.AddedTags || [],
-      removedTags: payload.removedTags || payload.RemovedTags || []
-    };
-    const catalogReplacedTag = payload.catalogReplacedTag || payload.CatalogReplacedTag || null;
+  function applyItemTagsEvent(payload: ServerEventPayloads["itemTagsChanged"]): void {
+    const echo = { itemIds: payload.resolvedItemIds, addedTags: payload.addedTags, removedTags: payload.removedTags };
     handleIncomingItemTags(
-      {
-        resolvedItemIds: echo.itemIds,
-        addedTags: echo.addedTags,
-        removedTags: echo.removedTags,
-        catalogReplacedTag,
-        catalogReplacementTag: payload.catalogReplacementTag || payload.CatalogReplacementTag || null
-      },
+      payload,
       {
         tagFilterCanChangeMembership,
         retarget: retargetTag,
@@ -714,12 +702,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
             return;
           }
           saves.sweep();
-          void library.session.applyTags({
-            resolvedItemIds: echo.itemIds,
-            addedTags: echo.addedTags,
-            removedTags: echo.removedTags,
-            catalogReplacedTag
-          });
+          void library.session.applyTags(payload);
           if (handling.reloadBecauseFilterCleared) {
             void library.session.reloadLoaded();
           }

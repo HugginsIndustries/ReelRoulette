@@ -8,10 +8,10 @@ import {
   planTagEditorSave,
   retargetTagFilter,
   runTagEditorSave,
-  type IncomingItemTags,
   type TaggedItem,
   type TagSaveStep
 } from "../library/tagSave";
+import type { ServerEventPayloads } from "../types/serverContracts";
 import { noTagNamed } from "./serverReasons";
 
 const people = { id: "people", name: "People", sortOrder: 0 };
@@ -546,7 +546,7 @@ describe("tag save apply", () => {
 });
 
 describe("handleIncomingItemTags", () => {
-  function applyIncoming(payload: IncomingItemTags) {
+  function applyIncoming(payload: ServerEventPayloads["itemTagsChanged"]) {
     const selected = ["Night"];
     const excluded = ["Night"];
     let seen: { selected: string[]; excluded: string[]; reloadBecauseFilterCleared: boolean } | null = null;
@@ -584,7 +584,9 @@ describe("handleIncomingItemTags", () => {
     expect(applyIncoming({
       resolvedItemIds: ["a"],
       addedTags: ["Late"],
-      removedTags: ["Night"]
+      removedTags: ["Night"],
+      catalogReplacedTag: null,
+      catalogReplacementTag: null
     })).toEqual({
       selected: ["Night"],
       excluded: ["Night"],
@@ -597,7 +599,8 @@ describe("handleIncomingItemTags", () => {
       resolvedItemIds: ["a"],
       addedTags: [],
       removedTags: ["Night"],
-      catalogReplacedTag: "Night"
+      catalogReplacedTag: "Night",
+      catalogReplacementTag: null
     })).toEqual({
       selected: [],
       excluded: [],

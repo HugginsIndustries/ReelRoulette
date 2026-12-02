@@ -8,8 +8,7 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore, PlayingItem } from "../state/appStore";
 import type { ServerConnection } from "../state/serverConnection";
 import { countText } from "../text/countText";
-import type { components } from "../types/openapi.generated";
-import type { BulkItemStateChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
+import type { ServerEventPayloads } from "../types/serverContracts";
 
 type Flags = Pick<PlayingItem, "isFavorite" | "isBlacklisted">;
 
@@ -35,11 +34,8 @@ export interface ItemFlagsOptions {
   notifications: Pick<Notifications, "notify">;
 }
 
-/** The server's answer to a favorite or blacklist change: the item's id and both its flags. */
-type LibraryStateResponse = components["schemas"]["LibraryStateResponse"];
-
 /** The Other devices popup for a favorite or blacklist set or cleared on `count` items at once. */
-function bulkItemStateText(payload: BulkItemStateChangedPayload, count: number): string {
+function bulkItemStateText(payload: ServerEventPayloads["bulkItemStateChanged"], count: number): string {
   const items = countText(count, "item");
   if (payload.flag === "favorite") {
     return payload.value
@@ -82,10 +78,10 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
     const nextValue = !item[flag];
     // The item the request acts on, named as the now-playing line names it, though another may play by the answer.
     const fileName = playingFileName(item);
-    const path = isFavorite ? "/api/favorite" : "/api/blacklist";
-    const answer = await readWithNotice<LibraryStateResponse>(dialogs, `${isFavorite ? "Favorite" : "Blacklist"} update failed`, () =>
+    const route = isFavorite ? "/api/favorite" : "/api/blacklist";
+    const answer = await readWithNotice(dialogs, `${isFavorite ? "Favorite" : "Blacklist"} update failed`, () =>
       // The client id comes back on the change's event, so this device can tell its own change from another's.
-      api.postJson(path, { itemId: item.itemId, [flag]: nextValue, clientId: store.identity.clientId })
+      api.postJson(route, { itemId: item.itemId, [flag]: nextValue, clientId: store.identity.clientId })
     );
     if (!answer) return;
     take(answer.itemId, answer);
@@ -101,10 +97,9 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
 
   store.current.subscribe(show);
 
-  connection.on("itemStateChanged", (payload: ItemStateChangedPayload | null | undefined) => {
-    const itemId = payload?.itemId;
-    if (!payload || !itemId) return;
-    take(itemId, { isFavorite: !!payload.isFavorite, isBlacklisted: !!payload.isBlacklisted });
+  connection.on("itemStateChanged", (payload) => {
+    const itemId = payload.itemId;
+    take(itemId, payload);
     // This device's own change already said so, as Your actions. An event without a client id counts as another
     // device's.
     // An item in a source the active profile hides doesn't pop up.
@@ -119,17 +114,16 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
           ? "Removed from blacklist on another device"
           : "Removed from favorites on another device";
     // The log leaves the file name out.
-    notifications.notify({ kind: "devices", text, detail: basenameFromPath(payload.path || ""), key: `sync:${itemId}` });
+    notifications.notify({ kind: "devices", text, detail: basenameFromPath(payload.path), key: `sync:${itemId}` });
   });
 
   connection.on("bulkItemStateChanged", (payload) => {
-    if (!payload) return;
-    for (const item of payload.items ?? []) {
+    for (const item of payload.items) {
       take(item.itemId, item);
     }
     // As for one item's change, this device's own batch already said so, and one without a client id is another's. It
     // counts only the items it changed that the active profile shows, and with none it doesn't pop up.
-    const count = shownChangeCount(payload.items ?? [], store.profileSourceIds.peek());
+    const count = shownChangeCount(payload.items, store.profileSourceIds.peek());
     if ((payload.clientId && payload.clientId === store.identity.clientId) || count === 0) {
       return;
     }

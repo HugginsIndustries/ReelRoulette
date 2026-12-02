@@ -6,28 +6,17 @@ import { findPresetById } from "../presets/presetNames";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
 import { createSseClient, type EventSourceLike, type SseClient } from "../events/sseClient";
 import type { Notifications } from "../notifications/notifications";
-import type { ProfilesChangedPayload } from "../profiles/profileModel";
 import { showsPreset } from "../profiles/profileVisibility";
-import type { components } from "../types/openapi.generated";
-import type {
-  BulkItemRatingChangedPayload,
-  BulkItemStateChangedPayload,
-  ItemsRemovedPayload,
-  RefreshKeptSource,
-  RefreshStatusChangedPayload,
-  RefreshStatusSnapshot
-} from "../types/serverContracts";
+import type { RefreshKeptSource, RefreshStatusSnapshot, ServerEventPayloads } from "../types/serverContracts";
 import type { AppApi } from "./appApi";
 import { PRESET_MENU_LOAD_FAILED, PRESET_MENU_NO_LIBRARY, type ApiPreset, type AppStore } from "./appStore";
 import { createCoalescedRefresh } from "./coalescedRefresh";
 import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
-import { serverCapabilitiesOf, serverVersionOf } from "./serverVersion";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";
+import { jsonPost } from "../api/routes";
 
-type RandomCycleChangedPayload = components["schemas"]["RandomCycleChangedPayload"];
-type SourceAddedPayload = components["schemas"]["SourceAddedPayload"];
-type SourceUpdatedPayload = components["schemas"]["SourceUpdatedPayload"];
-type SourceRemovedPayload = components["schemas"]["SourceRemovedPayload"];
+/** A listener for the server event `K`, with its payload. */
+type EventListener<K extends keyof ServerEventPayloads> = (payload: ServerEventPayloads[K]) => void;
 
 /** A version check that gets no answer in this time counts as not reaching the server. */
 export const VERSION_CHECK_TIMEOUT_MS = 10_000;
@@ -55,31 +44,34 @@ export interface ServerConnectionEvents {
    * is answered with 401, makes it not ready again until a check finds it ready.
    */
   serverReady: () => void;
-  itemStateChanged: (payload: any) => void;
+  /** An item was favorited, unfavorited, blacklisted, or unblacklisted, on this device or another. */
+  itemStateChanged: EventListener<"itemStateChanged">;
   /** Several items were favorited, unfavorited, blacklisted, or unblacklisted at once, on this device or another. */
-  bulkItemStateChanged: (payload: BulkItemStateChangedPayload) => void;
+  bulkItemStateChanged: EventListener<"bulkItemStateChanged">;
   /** An item's rating changed, on this device or another. */
-  itemRatingChanged: (payload: any) => void;
+  itemRatingChanged: EventListener<"itemRatingChanged">;
   /** Several items were rated, or had their rating cleared, at once, on this device or another. */
-  bulkItemRatingChanged: (payload: BulkItemRatingChangedPayload) => void;
+  bulkItemRatingChanged: EventListener<"bulkItemRatingChanged">;
   /** Items were removed from the library and their files deleted. */
-  itemsRemoved: (payload: ItemsRemovedPayload) => void;
-  playbackRecorded: (payload: any) => void;
-  itemTagsChanged: (payload: any) => void;
+  itemsRemoved: EventListener<"itemsRemoved">;
+  /** An item's play was recorded, on this device or another. */
+  playbackRecorded: EventListener<"playbackRecorded">;
+  /** Items gained or lost tags, as a tag edit, a tag apply, or a catalog rename or delete of a tag changed them. */
+  itemTagsChanged: EventListener<"itemTagsChanged">;
   /** The tag catalog changed, with its categories and tags as they now are. */
-  tagCatalogChanged: (payload: any) => void;
+  tagCatalogChanged: EventListener<"tagCatalogChanged">;
   /** A source was enabled or disabled, which changes the sources the Filter tab lists. */
-  sourceStateChanged: (payload: any) => void;
+  sourceStateChanged: EventListener<"sourceStateChanged">;
   /** A source was added; a refresh brings in its files. */
-  sourceAdded: (payload: SourceAddedPayload) => void;
+  sourceAdded: EventListener<"sourceAdded">;
   /** A source's name, its media types, or both changed. */
-  sourceUpdated: (payload: SourceUpdatedPayload) => void;
+  sourceUpdated: EventListener<"sourceUpdated">;
   /** A source was removed with its items. */
-  sourceRemoved: (payload: SourceRemovedPayload) => void;
+  sourceRemoved: EventListener<"sourceRemoved">;
   /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
-  profilesChanged: (payload: ProfilesChangedPayload) => void;
+  profilesChanged: EventListener<"profilesChanged">;
   /** A pick or a reset, on this device or another, changed a profile's shuffle cycle. */
-  randomCycleChanged: (payload: RandomCycleChangedPayload) => void;
+  randomCycleChanged: EventListener<"randomCycleChanged">;
   /** A refresh run finished or failed, with its status. Sent once per run. */
   refreshCompleted: (snapshot: RefreshStatusSnapshot) => void;
   /**
@@ -91,7 +83,7 @@ export interface ServerConnectionEvents {
    * The server could not replay missed events. The refresh progress has cleared, and the presets reload shortly, as for
    * a preset event, sending `presetsReloaded` once they have.
    */
-  resyncRequired: (payload: any) => void;
+  resyncRequired: EventListener<"resyncRequired">;
   /**
    * The presets reloaded for a burst of preset events or a resync, and the store took them, the applied preset's new
    * filter included when the store followed it.
@@ -304,8 +296,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     }
 
     try {
-      const presets = await api.getJson("/api/presets");
-      const list: ApiPreset[] = Array.isArray(presets) ? presets : [];
+      const list = await api.getJson("/api/presets");
       // The server turned out to have no library while they loaded; the check that finds it ready again loads them
       // again.
       if (store.noLibrary.peek()) {
@@ -334,8 +325,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
    * events in a burst keeps its first record, counts as another device's when any of them came from one, and as hidden
    * when the active profile hid it as any of them arrived. An event without a client id counts as another device's.
    */
-  function recordPresetEvent(payload: Partial<components["schemas"]["PresetCatalogChangedPayload"]>): void {
-    const id = typeof payload.presetId === "string" ? payload.presetId : null;
+  function recordPresetEvent(payload: ServerEventPayloads["presetCatalogChanged"]): void {
+    const id = payload.presetId;
     if (id !== null) {
       const anotherDevice = !payload.clientId || payload.clientId !== store.identity.clientId;
       const hidden = !showsPreset(store.profileHidden.peek(), id);
@@ -404,18 +395,18 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       return;
     }
     const version = outcome.value;
-    const libraryState = typeof version?.libraryState === "string" ? version.libraryState.trim() : "";
+    const libraryState = version.libraryState;
     const libraryReady = libraryState === "ready";
-    const settingsMessage = typeof version?.settingsMessage === "string" && version.settingsMessage ? version.settingsMessage : null;
+    const settingsMessage = version.settingsMessage || null;
     // It pops up as the page first finds the server running with default settings, not on each check of that run.
     const newlyDefaultSettings = settingsMessage !== null && store.settingsMessage.peek() === null;
     lastCheck = "reached";
     batch(() => {
-      store.serverVersion.value = serverVersionOf(version);
-      store.serverCapabilities.value = serverCapabilitiesOf(version);
+      store.serverVersion.value = version.assetsVersion;
+      store.serverCapabilities.value = version.capabilities;
       store.pairingRequired.value = false;
       store.libraryState.value = libraryState;
-      store.libraryMessage.value = libraryReady ? null : typeof version?.libraryMessage === "string" ? version.libraryMessage : null;
+      store.libraryMessage.value = libraryReady ? null : (version.libraryMessage ?? null);
       store.settingsMessage.value = settingsMessage;
       updateReconnecting();
     });
@@ -548,25 +539,25 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         sourceStateChanged(payload) {
           emit("sourceStateChanged", payload);
         },
-        sourceAdded(payload: SourceAddedPayload) {
+        sourceAdded(payload) {
           emit("sourceAdded", payload);
         },
-        sourceUpdated(payload: SourceUpdatedPayload) {
+        sourceUpdated(payload) {
           emit("sourceUpdated", payload);
         },
-        sourceRemoved(payload: SourceRemovedPayload) {
+        sourceRemoved(payload) {
           emit("sourceRemoved", payload);
         },
         presetCatalogChanged(payload) {
           recordPresetEvent(payload);
         },
-        profilesChanged(payload: ProfilesChangedPayload) {
+        profilesChanged(payload) {
           emit("profilesChanged", payload);
         },
-        randomCycleChanged(payload: RandomCycleChangedPayload) {
+        randomCycleChanged(payload) {
           emit("randomCycleChanged", payload);
         },
-        refreshStatusChanged(payload: RefreshStatusChangedPayload) {
+        refreshStatusChanged(payload) {
           const snapshot = payload.snapshot;
           // A running refresh shows on the player's indicator; how it ended pops up.
           const progress = refreshProgress(snapshot);
@@ -618,11 +609,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     // Around the pairing prompt, since a 401 here is a wrong token, which says so rather than asking for pairing.
     let response: Response;
     try {
-      response = await api.requestAroundPairing("/api/pair", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: trimmed })
-      });
+      response = await api.requestAroundPairing("/api/pair", jsonPost({ token: trimmed }));
     } catch (error) {
       noticeRequestFailure(dialogs, "Pairing failed", error);
       return;

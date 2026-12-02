@@ -67,6 +67,7 @@ import {
   continueButton,
   typeToken
 } from "./pageHarness";
+import { testItemResponse } from "../contractFixtures";
 
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
@@ -4167,7 +4168,7 @@ describe("the player's rating", () => {
 
     // A change made elsewhere that the server announced only with a resync.
     server.on("POST", "/api/library/item", (call) =>
-      json({ id: VIDEO_ITEM.id, sourceId: "s1", fileName: VIDEO_ITEM.displayName, mediaType: 0, isFavorite: false, isBlacklisted: true, rating: 4, tags: [] })
+      json(testItemResponse({ id: VIDEO_ITEM.id, fileName: VIDEO_ITEM.displayName, isBlacklisted: true, rating: 4 }))
     );
     page.stream().emit("resyncRequired", 3, { reason: "bulkItemStateChanged", lastEventId: 2, currentRevision: 3 });
     await flush();

@@ -1,3 +1,4 @@
+import type { ApiRoute } from "../api/routes";
 import { compareTagNames } from "../library/tagNameOrder";
 import { planTagEditorSave, type TagSaveStep } from "../library/tagSave";
 import type { Profile } from "../profiles/profileModel";
@@ -815,8 +816,21 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   });
 }
 
+/** The routes the save steps post to. */
+type TagSaveRoute = Extract<
+  ApiRoute<"post">,
+  | "/api/tag-editor/upsert-category"
+  | "/api/tag-editor/delete-category"
+  | "/api/tag-editor/upsert-tag"
+  | "/api/tag-editor/rename-tag"
+  | "/api/tag-editor/delete-tag"
+  | "/api/profiles/visibility"
+  | "/api/tag-editor/apply-item-tags"
+  | "/api/autotag/apply"
+>;
+
 export interface TagSaveRequest {
-  path: string;
+  route: TagSaveRoute;
   body: unknown;
   /** Names the step in a failed save's message, such as "Tag apply failed.". */
   label: string;
@@ -827,56 +841,44 @@ export function tagSaveRequest(step: TagSaveStep): TagSaveRequest {
   switch (step.kind) {
     case "upsert-category":
       return {
-        path: "/api/tag-editor/upsert-category",
+        route: "/api/tag-editor/upsert-category",
         body: { id: step.id, name: step.name, sortOrder: step.sortOrder, ...(step.onlyProfileId ? { onlyProfileId: step.onlyProfileId } : {}) },
         label: "Category update"
       };
     case "delete-category":
       return {
-        path: "/api/tag-editor/delete-category",
+        route: "/api/tag-editor/delete-category",
         body: { categoryId: step.categoryId, newCategoryId: null },
         label: "Category delete"
       };
     case "upsert-tag":
       return {
-        path: "/api/tag-editor/upsert-tag",
+        route: "/api/tag-editor/upsert-tag",
         body: { name: step.name, categoryId: step.categoryId || "", ...(step.onlyProfileId ? { onlyProfileId: step.onlyProfileId } : {}) },
         label: "Tag update"
       };
     case "rename-tag":
       return {
-        path: "/api/tag-editor/rename-tag",
+        route: "/api/tag-editor/rename-tag",
         body: { oldName: step.oldName, newName: step.newName, newCategoryId: step.newCategoryId },
         label: "Tag rename"
       };
     case "delete-tag":
-      return { path: "/api/tag-editor/delete-tag", body: { name: step.name }, label: "Tag delete" };
+      return { route: "/api/tag-editor/delete-tag", body: { name: step.name }, label: "Tag delete" };
     case "set-visibility":
-      return { path: "/api/profiles/visibility", body: step.request, label: "Visibility update" };
+      return { route: "/api/profiles/visibility", body: step.request, label: "Visibility update" };
     case "apply-item-tags":
       return {
-        path: "/api/tag-editor/apply-item-tags",
+        route: "/api/tag-editor/apply-item-tags",
         body: { itemIds: step.itemIds, addTags: step.addTags, removeTags: step.removeTags },
         label: "Tag apply"
       };
     case "apply-auto-tag":
       return {
-        path: "/api/autotag/apply",
+        route: "/api/autotag/apply",
         body: { assignments: step.assignments.map((assignment) => ({ tagName: assignment.tagName, itemPaths: assignment.itemPaths })) },
         label: "Auto-tag apply"
       };
   }
 }
 
-/** The tags each auto-tag assignment newly wrote, from the apply response. */
-export function autoTagAppliedFromResponse(body: unknown): Array<{ tagName: string; changedItemIds: string[] }> {
-  const response = body as { applied?: unknown; Applied?: unknown } | null;
-  const rows = response?.applied || response?.Applied || [];
-  if (!Array.isArray(rows)) {
-    return [];
-  }
-  return rows.map((row) => ({
-    tagName: String(row?.tagName || row?.TagName || ""),
-    changedItemIds: Array.isArray(row?.changedItemIds) ? row.changedItemIds : Array.isArray(row?.ChangedItemIds) ? row.ChangedItemIds : []
-  }));
-}

@@ -136,14 +136,14 @@ function mediaType(response: Response): string {
  * Reads a JSON body, as `application/json` or any `+json` type. Any other content type, or a body that doesn't parse,
  * throws an `UnexpectedResponseError` that names the type, in place of a `SyntaxError`.
  */
-export async function readJson<T = any>(response: Response): Promise<T> {
+export async function readJson(response: Response): Promise<unknown> {
   const type = mediaType(response);
   const described = type || "no content type";
   if (type !== "application/json" && !(type.startsWith("application/") && type.endsWith("+json"))) {
     throw new UnexpectedResponseError(described);
   }
   try {
-    return (await response.json()) as T;
+    return (await response.json()) as unknown;
   } catch (error) {
     if (error instanceof SyntaxError) {
       throw new UnexpectedResponseError(described);
@@ -152,14 +152,17 @@ export async function readJson<T = any>(response: Response): Promise<T> {
   }
 }
 
+/** A refusal's body, whose `error` and `code` are read only when they are text. */
+type RefusalBody = { error?: unknown; code?: unknown };
+
 /**
  * The error for a response whose status isn't a success, with the server's reason and code when its
  * `{ "error": ..., "code": ... }` body gives them.
  */
 export async function refusalError(response: Response): Promise<HttpStatusError> {
-  let body: { error?: unknown; code?: unknown } | null = null;
+  let body: RefusalBody | null = null;
   try {
-    body = await readJson(response);
+    body = (await readJson(response)) as RefusalBody | null;
   } catch {
     // A body that isn't JSON gives neither.
   }

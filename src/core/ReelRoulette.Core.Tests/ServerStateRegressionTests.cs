@@ -72,8 +72,6 @@ public sealed class ServerStateRegressionTests
         Assert.Equal("item-1", payload.ItemId);
         Assert.Equal("client-a", payload.ClientId);
         Assert.Equal("session-1", payload.SessionId);
-        Assert.Null(payload.PlayCount);
-        Assert.Null(payload.LastPlayedUtc);
     }
 
     [Fact]
@@ -94,8 +92,7 @@ public sealed class ServerStateRegressionTests
         var envelope = Assert.Single(replay.Events);
         var payload = Assert.IsType<PlaybackRecordedPayload>(envelope.Payload);
         Assert.Equal(9, payload.PlayCount);
-        Assert.NotNull(payload.LastPlayedUtc);
-        Assert.InRange(payload.LastPlayedUtc!.Value, nowUtc.AddSeconds(-1), nowUtc.AddSeconds(1));
+        Assert.InRange(payload.LastPlayedUtc, nowUtc.AddSeconds(-1), nowUtc.AddSeconds(1));
     }
 
     [Fact]

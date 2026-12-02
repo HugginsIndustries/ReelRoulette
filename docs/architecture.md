@@ -110,6 +110,10 @@ flowchart LR
 - `/api/version` gives the server's version, its library state, and its capabilities. The WebUI doesn't compare versions, since the server always serves the WebUI that talks to it, and the update notice covers a page left open while the server is updated.
 - Capabilities are worked out per request: `api.showInFileManager`, the only one, is listed only for a direct request from the server machine while the server has a desktop session, so the list can't be cached or shared between callers.
 - Generated client contracts should stay in sync with OpenAPI and be verified in normal gates.
+- The WebUI's requests name their route as the generated `paths` type names it, such as `/api/profiles/{profileId}/state`, with the values that fill its path and query, and `src/api/routes.ts` builds the path they request from it.
+  - `getJson`, `postJson`, and admin's control requests answer with the route's generated response type, so the typecheck checks every field the WebUI reads.
+  - `src/types/serverContracts.ts` maps each event the server sends to its payload schema's name in the contract, and through it to the generated type, which the event stream's handlers and every listener take. The typecheck fails, naming the schema, while the contract has a `*Payload` schema the map doesn't name.
+  - A hand-written reader stays only where it converts values, such as an item's times into milliseconds, and takes the generated type.
 
 ## Eventing and Projection
 

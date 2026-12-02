@@ -1,3 +1,13 @@
+import {
+  jsonPost,
+  requestInitOf,
+  routePath,
+  type ApiRoute,
+  type JsonRoute,
+  type RouteOptionsArg,
+  type RouteFill,
+  type RouteResponse
+} from "../api/routes";
 import { createServerRequester, readJson, refusalError, sendRequest } from "../api/serverRequest";
 import { createLog, type Log } from "../logging/log";
 
@@ -12,20 +22,29 @@ export interface AppApi {
   /** Sends a request to the server, as `fetch` does, with the failures above. */
   request: typeof fetch;
   /**
-   * Sends a request whose 401 doesn't mean this device needs pairing: pairing's own, whose 401 is a wrong token, and
-   * the `/control` routes', whose 401 means the control token is needed. It goes around the pairing prompt, so only a
-   * request that couldn't reach the server throws, as a `ServerUnreachableError`.
+   * Sends a request to `route`, its path filled as for `post`, whose 401 doesn't mean this device needs pairing:
+   * pairing's own, whose 401 is a wrong token, and the `/control` routes', whose 401 means the control token is needed.
+   * It goes around the pairing prompt, so only a request that couldn't reach the server throws, as a
+   * `ServerUnreachableError`.
    */
-  requestAroundPairing(path: string, init?: RequestInit): Promise<Response>;
-  /** Posts a JSON body. The caller checks the response. */
-  post(path: string, payload?: unknown, options?: RequestInit): Promise<Response>;
+  requestAroundPairing<R extends ApiRoute<"get" | "post">>(route: R, ...options: RouteOptionsArg<R, "get" | "post">): Promise<Response>;
   /**
-   * Reads a JSON response. A failed status throws an `HttpStatusError`, with the server's reason when it gave one, and
-   * a body that isn't JSON an `UnexpectedResponseError`.
+   * Posts a JSON body, or none without a payload, to `route`, its path filled from the options' `params` and `query`, as
+   * `routePath` fills it. The caller checks the response.
    */
-  getJson(path: string, options?: RequestInit): Promise<any>;
-  /** Posts a JSON body and reads the JSON response, failing as `getJson` does. */
-  postJson(path: string, payload?: unknown, options?: RequestInit): Promise<any>;
+  post<R extends ApiRoute<"post">>(route: R, payload?: unknown, ...options: RouteOptionsArg<R, "post">): Promise<Response>;
+  /**
+   * Reads `route`'s JSON answer, typed as the contract types it, its path filled as for `post`. A failed status throws
+   * an `HttpStatusError`, with the server's reason when it gave one, and a body that isn't JSON an
+   * `UnexpectedResponseError`.
+   */
+  getJson<R extends JsonRoute<"get">>(route: R, ...options: RouteOptionsArg<R, "get">): Promise<RouteResponse<R, "get">>;
+  /** Posts a JSON body to `route` and reads its JSON answer, failing as `getJson` does. */
+  postJson<R extends JsonRoute<"post">>(
+    route: R,
+    payload?: unknown,
+    ...options: RouteOptionsArg<R, "post">
+  ): Promise<RouteResponse<R, "post">>;
   /** Logs a structured entry to the server's `last.log`, as `logging/log.ts` describes. Best effort: a failure is ignored. */
   log: Log;
   /**
@@ -55,24 +74,15 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     return new URL(normalized, `${base}/`).toString();
   }
 
-  function post(path: string, payload?: unknown, requestOptions: RequestInit = {}): Promise<Response> {
-    return request(url(path), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload || {}),
-      ...requestOptions
-    });
+  /** Posts to the route's path, as `AppApi.post` describes. */
+  function postRoute(route: string, payload: unknown, options: RouteFill & RequestInit = {}): Promise<Response> {
+    return request(url(routePath(route, options)), { ...jsonPost(payload), ...requestInitOf(options) });
   }
 
-  const { log, relay } = createLog((entry) =>
-    send(url("/api/logs/client"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(entry)
-    })
-  );
+  const { log, relay } = createLog((entry) => send(url("/api/logs/client"), jsonPost(entry)));
 
-  async function readSuccess(response: Response): Promise<any> {
+  /** A success's JSON, or the refusal `getJson` describes. */
+  async function readSuccess(response: Response): Promise<unknown> {
     if (!response.ok) {
       throw await refusalError(response);
     }
@@ -82,16 +92,14 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
   return {
     url,
     request,
-    requestAroundPairing(path, requestOptions) {
-      return sendRequest(send, url(path), requestOptions);
-    },
-    post,
-    async getJson(path, requestOptions = {}) {
-      return readSuccess(await request(url(path), requestOptions));
-    },
-    async postJson(path, payload, requestOptions = {}) {
-      return readSuccess(await post(path, payload, requestOptions));
-    },
+    // The contract's types check each caller's route, values, and read; here every route is a string.
+    requestAroundPairing: ((route: string, options?: RouteFill & RequestInit) =>
+      sendRequest(send, url(routePath(route, options)), requestInitOf(options))) as AppApi["requestAroundPairing"],
+    post: postRoute as AppApi["post"],
+    getJson: (async (route: string, options?: RouteFill & RequestInit) =>
+      readSuccess(await request(url(routePath(route, options)), requestInitOf(options)))) as AppApi["getJson"],
+    postJson: (async (route: string, payload: unknown, options?: RouteFill & RequestInit) =>
+      readSuccess(await postRoute(route, payload, options))) as AppApi["postJson"],
     log,
     relayLog: relay
   };

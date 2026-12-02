@@ -9,13 +9,16 @@ import {
   type RandomPickOutcome,
   type RandomPickSend
 } from "../playback/randomPick";
-import { answerCycle, randomAnswer } from "./randomAnswer";
+import type { RouteResponse } from "../api/routes";
+import { answerCycle } from "./randomAnswer";
 import { LIBRARY_EMPTY } from "./serverReasons";
 
+type RandomPickAnswer = RouteResponse<"/api/random", "post">;
+
 interface SentRequest {
-  body: string;
+  body: unknown;
   signal: AbortSignal;
-  resolve: (response: Response) => void;
+  resolve: (answer: RandomPickAnswer) => void;
   reject: (error: unknown) => void;
 }
 
@@ -23,7 +26,7 @@ interface SentRequest {
 function heldSend(): { sent: SentRequest[]; send: RandomPickSend } {
   const sent: SentRequest[] = [];
   const send: RandomPickSend = (body, signal) =>
-    new Promise<Response>((resolve, reject) => {
+    new Promise<RandomPickAnswer>((resolve, reject) => {
       sent.push({ body, signal, resolve, reject });
     });
   return { sent, send };
@@ -37,12 +40,14 @@ function randomItem(id: string) {
     mediaType: "video" as const,
     mediaUrl: `/api/media/${id}`,
     isFavorite: false,
-    isBlacklisted: false
+    isBlacklisted: false,
+    rating: null
   };
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** The server's answer: the picked item, or null when nothing is eligible, with the cycle numbers `answerCycle` gives. */
+function pickAnswer(item: RandomPickAnswer["item"]): RandomPickAnswer {
+  return { item, cycle: answerCycle(item) };
 }
 
 describe("randomPick", () => {
@@ -61,9 +66,9 @@ describe("randomPick", () => {
   it("sends the pick and answers what the server picked", async () => {
     const { sent, send } = heldSend();
     const pick = sendRandomPick(send, { press: 1 });
-    expect(JSON.parse(sent[0]!.body)).toEqual({ press: 1 });
+    expect(sent[0]!.body).toEqual({ press: 1 });
 
-    sent[0]!.resolve(randomAnswer(randomItem("a")));
+    sent[0]!.resolve(pickAnswer(randomItem("a")));
     await expect(pick).resolves.toEqual({ kind: "picked", item: randomItem("a"), cycle: answerCycle(true) });
   });
 
@@ -84,16 +89,20 @@ describe("randomPick", () => {
   });
 
   it("maps each kind of answer", async () => {
-    const answers: Array<() => Promise<Response>> = [
+    const answers: Array<() => Promise<RandomPickAnswer>> = [
       async () => {
         throw new UnauthorizedError();
       },
-      async () => jsonResponse({ error: LIBRARY_EMPTY }, 503),
-      async () => randomAnswer(null),
+      async () => {
+        throw new HttpStatusError(503, LIBRARY_EMPTY);
+      },
+      async () => pickAnswer(null),
       async () => {
         throw new TypeError("Failed to fetch");
       },
-      async () => new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })
+      async () => {
+        throw new UnexpectedResponseError("text/html");
+      }
     ];
     const pick = () => sendRandomPick(() => answers.shift()!(), {});
 

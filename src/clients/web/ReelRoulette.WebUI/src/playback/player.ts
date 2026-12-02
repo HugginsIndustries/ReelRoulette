@@ -347,13 +347,7 @@ export function createPlayer(options: PlayerOptions): Player {
     request: (callback) => requestAnimationFrame(callback),
     cancel: (id) => cancelAnimationFrame(id)
   };
-  const sendPick: RandomPickSend = (body, signal) =>
-    api.request(api.url("/api/random"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      signal
-    });
+  const sendPick: RandomPickSend = (body, signal) => api.postJson("/api/random", body, { signal });
 
   const playButton = signal<PlayButtonView>({ disabled: false, showsPause: false });
   const paused = signal(true);
@@ -1447,7 +1441,7 @@ export function createPlayer(options: PlayerOptions): Player {
     const outcome = await sendRandomPick(sendPick, currentRandomPickRequest(store));
     pickWaiting = false;
     // The cycle is the one of the profile the pick was sent in.
-    if ((outcome.kind === "picked" || outcome.kind === "none") && outcome.cycle && switches === profileSwitches) {
+    if ((outcome.kind === "picked" || outcome.kind === "none") && switches === profileSwitches) {
       store.randomCycle.value = outcome.cycle;
     }
     try {

@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { ControlSessionEnded, createControlRequests } from "../api/controlRequest";
+import { routePath, type RouteFill } from "../api/routes";
 import { HttpStatusError } from "../api/serverRequest";
+import type { AppApi } from "../state/appApi";
 
-function answering(response: Response) {
-  return createControlRequests({ requestAroundPairing: async () => response, url: (path) => path });
+/** Control requests whose every request gets `response`, keeping in `requested` the path each one filled. */
+function answering(response: Response, requested: string[] = []) {
+  return createControlRequests({
+    requestAroundPairing: (async (route: string, options?: RouteFill & RequestInit) => {
+      requested.push(routePath(route, options));
+      return response;
+    }) as AppApi["requestAroundPairing"],
+    url: (path) => path
+  });
 }
 
 function json(body: unknown, status = 200): Response {
@@ -11,9 +20,15 @@ function json(body: unknown, status = 200): Response {
 }
 
 describe("control requests", () => {
-  it("reads a success's JSON, and a success with no body as nothing", async () => {
-    await expect(answering(json({ id: "s1" })).post("/api/sources/s1/update", { displayName: "Films" })).resolves.toEqual({ id: "s1" });
-    await expect(answering(new Response(null, { status: 200 })).post("/api/sources/s1/remove")).resolves.toBeUndefined();
+  it("reads a success's JSON, and a success with no body as nothing, from the route's path", async () => {
+    const requested: string[] = [];
+    await expect(
+      answering(json({ id: "s1" }), requested).post("/api/sources/{sourceId}/update", { displayName: "Films" }, { params: { sourceId: "s1" } })
+    ).resolves.toEqual({ id: "s1" });
+    await expect(
+      answering(new Response(null, { status: 200 }), requested).post("/api/sources/{sourceId}/remove", undefined, { params: { sourceId: "s 2" } })
+    ).resolves.toBeUndefined();
+    expect(requested).toEqual(["/api/sources/s1/update", "/api/sources/s%202/remove"]);
   });
 
   it("takes a control route's 401, and an admin route's 403 that needs the control token, as the control session ending", async () => {

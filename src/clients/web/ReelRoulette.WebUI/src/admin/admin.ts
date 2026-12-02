@@ -21,21 +21,15 @@ type ServerUpdateStatusResponse = Schemas["ServerUpdateStatusResponse"];
 type ServerUpdateActionResponse = Schemas["ServerUpdateActionResponse"];
 type WebRuntimeSettingsSnapshot = Schemas["WebRuntimeSettingsSnapshot"];
 type ControlRuntimeSettingsSnapshot = Schemas["ControlRuntimeSettingsSnapshot"];
-type ControlSettingsApplyResponse = Schemas["ControlSettingsApplyResponse"];
 type StartupLaunchStatus = Schemas["StartupLaunchStatus"];
-type StartupLaunchResult = Schemas["StartupLaunchResult"];
 type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
-type RestartResponse = Schemas["RestartResponse"];
 type SourceStatsResponse = Schemas["SourceStatsResponse"];
-type SourceResponse = Schemas["SourceResponse"];
 type SourceMediaTypes = Schemas["SourceMediaTypes"];
-type SourcePathCheckResponse = Schemas["SourcePathCheckResponse"];
 type RefreshStatusSnapshot = Schemas["RefreshStatusSnapshot"];
 type RefreshSettingsSnapshot = Schemas["RefreshSettingsSnapshot"];
 type RefreshSettingsUpdateRequest = Schemas["RefreshSettingsUpdateRequest"];
 type BackupSettingsSnapshot = Schemas["BackupSettingsSnapshot"];
 type BackupSettingsUpdateRequest = Schemas["BackupSettingsUpdateRequest"];
-type ClearPlaybackStatsResponse = Schemas["ClearPlaybackStatsResponse"];
 
 export type AdminPage = "admin" | "activity";
 
@@ -241,7 +235,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadStatus(quiet: boolean): Promise<void> {
     try {
-      const status = await control.get<ControlStatusResponse>("/control/status");
+      const status = await control.get("/control/status");
       const hadLibrary = data.peek().status?.libraryState === "ready";
       set({ status });
       if (status.libraryState !== "ready") {
@@ -256,7 +250,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadLibrary(): Promise<void> {
     try {
-      set({ library: await control.get<LibraryStatsResponse>("/api/library/stats") });
+      set({ library: await control.get("/api/library/stats") });
     } catch (error) {
       // The Library line stays empty; the status says whether there is a library.
       failed(OPEN_FAILED, error, true);
@@ -265,7 +259,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadRefresh(): Promise<void> {
     try {
-      set({ refresh: await control.get<RefreshStatusSnapshot>("/api/refresh/status") });
+      set({ refresh: await control.get("/api/refresh/status") });
     } catch (error) {
       // The Library refresh card's line says no refresh has run until one finishes.
       failed(OPEN_FAILED, error, true);
@@ -274,7 +268,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadRefreshSettings(quiet: boolean): Promise<void> {
     try {
-      set({ refreshSettings: await control.get<RefreshSettingsSnapshot>("/api/refresh/settings") });
+      set({ refreshSettings: await control.get("/api/refresh/settings") });
     } catch (error) {
       failed(OPEN_FAILED, error, quiet);
     }
@@ -282,7 +276,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadBackupSettings(): Promise<void> {
     try {
-      set({ backup: await control.get<BackupSettingsSnapshot>("/api/backup/settings") });
+      set({ backup: await control.get("/api/backup/settings") });
     } catch (error) {
       failed(OPEN_FAILED, error);
     }
@@ -316,9 +310,15 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
    * Sends a change to a source and pops up `text`, answering whether it was made. Either way the library's totals are
    * read again, so the Sources card shows the sources as the server has them, a switch a failure left included.
    */
-  async function sourceChange(source: SourceStatsResponse, action: string, body: unknown, what: string, text: string): Promise<boolean> {
+  async function sourceChange(
+    source: SourceStatsResponse,
+    action: "update" | "enabled" | "remove",
+    body: unknown,
+    what: string,
+    text: string
+  ): Promise<boolean> {
     try {
-      await control.post<SourceResponse | undefined>(`/api/sources/${encodeURIComponent(source.sourceId)}/${action}`, body);
+      await control.post(`/api/sources/{sourceId}/${action}`, body, { params: { sourceId: source.sourceId } });
       done(text);
       return true;
     } catch (error) {
@@ -331,7 +331,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadUpdate(quiet: boolean): Promise<void> {
     try {
-      set({ update: await control.get<ServerUpdateStatusResponse>("/control/update/status") });
+      set({ update: await control.get("/control/update/status") });
     } catch (error) {
       failed(OPEN_FAILED, error, quiet);
     }
@@ -340,9 +340,9 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   async function loadSettings(): Promise<void> {
     try {
       const [web, settings, startup] = await Promise.all([
-        control.get<WebRuntimeSettingsSnapshot>("/api/web-runtime/settings"),
-        control.get<ControlRuntimeSettingsSnapshot>("/control/settings"),
-        control.get<StartupLaunchStatus>("/control/startup")
+        control.get("/api/web-runtime/settings"),
+        control.get("/control/settings"),
+        control.get("/control/startup")
       ]);
       batch(() => {
         set({ web, control: settings, startup });
@@ -388,9 +388,12 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   }
 
   /** Sends an update action and takes the update status it answers; a refused action shows its reason. */
-  async function updateAction(path: string, what: string): Promise<ServerUpdateActionResponse | null> {
+  async function updateAction(
+    route: "/control/update/check" | "/control/update/download" | "/control/update/apply",
+    what: string
+  ): Promise<ServerUpdateActionResponse | null> {
     try {
-      const answer = await control.post<ServerUpdateActionResponse>(path);
+      const answer = await control.post(route);
       set({ update: answer });
       if (!answer.accepted) void dialogs.notice(`${what}: ${answer.message}`, `${what}.`);
       return answer;
@@ -401,12 +404,12 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   }
 
   /**
-   * Saves a settings card's changed fields, the route keeping the rest, takes the server's answer as `key`, and pops up
-   * `text`, answering whether they were saved.
+   * Saves a settings card's changed fields with `save`, which takes the server's answer, the route keeping the rest, and
+   * pops up `text`, answering whether they were saved.
    */
-  async function saveSettings(key: "refreshSettings" | "backup", path: string, changes: unknown, what: string, text: string): Promise<boolean> {
+  async function saveSettings(save: () => Promise<void>, what: string, text: string): Promise<boolean> {
     try {
-      set({ [key]: await control.post<AdminData[typeof key]>(path, changes) });
+      await save();
       done(text);
       return true;
     } catch (error) {
@@ -415,9 +418,9 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     }
   }
 
-  async function lifecycle(path: string, what: string, text: string): Promise<void> {
+  async function lifecycle(route: "/control/restart" | "/control/stop", what: string, text: string): Promise<void> {
     try {
-      await control.post<RestartResponse>(path);
+      await control.post(route);
       done(text);
     } catch (error) {
       failed(what, error);
@@ -499,7 +502,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     async saveWebAccess(values) {
       if (!data.peek().web) return false;
       try {
-        const web = await control.post<WebRuntimeSettingsSnapshot>("/api/web-runtime/settings", {
+        const web = await control.post("/api/web-runtime/settings", {
           port: values.port,
           bindOnLan: values.bindOnLan,
           mdnsEnabled: values.mdnsEnabled,
@@ -533,7 +536,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         if (!confirmed) return false;
       }
       try {
-        const answer = await control.post<ControlSettingsApplyResponse>("/control/settings", {
+        const answer = await control.post("/control/settings", {
           adminAuthMode: "TokenRequired",
           adminSharedToken: token,
           devChannelEnabled: values.devChannel
@@ -553,7 +556,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       let saved = true;
       if (startup?.supported && values.launchOnStartup !== startup.launchServerOnStartup) {
         try {
-          const result = await control.post<StartupLaunchResult>("/control/startup", { launchServerOnStartup: values.launchOnStartup });
+          const result = await control.post("/control/startup", { launchServerOnStartup: values.launchOnStartup });
           set({ startup: { supported: result.supported, launchServerOnStartup: result.launchServerOnStartup, message: result.message } });
         } catch (error) {
           failed("Saving Launch Server on Startup failed", error);
@@ -568,7 +571,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     async checkSourcePath(rootPath, options) {
       const body: Schemas["SourcePathRequest"] = options?.forImport ? { rootPath, forImport: true } : { rootPath };
       try {
-        const answer = await control.post<SourcePathCheckResponse>("/api/sources/check-path", body);
+        const answer = await control.post("/api/sources/check-path", body);
         return answer.message?.trim() || null;
       } catch (error) {
         failed("Checking the path failed", error, true);
@@ -578,7 +581,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
     async addSource(rootPath, mediaTypes) {
       try {
-        await control.post<SourceResponse>("/api/sources/add", { rootPath, mediaTypes } satisfies Schemas["AddSourceRequest"]);
+        await control.post("/api/sources/add", { rootPath, mediaTypes } satisfies Schemas["AddSourceRequest"]);
         done("Source added. Refreshing the library…");
         return { added: true };
       } catch (error) {
@@ -617,19 +620,29 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       }
     },
 
-    saveRefreshSettings: (changes) => saveSettings("refreshSettings", "/api/refresh/settings", changes, "Saving refresh settings failed", "Refresh settings saved."),
+    saveRefreshSettings: (changes) =>
+      saveSettings(
+        async () => set({ refreshSettings: await control.post("/api/refresh/settings", changes) }),
+        "Saving refresh settings failed",
+        "Refresh settings saved."
+      ),
 
     async clearAllPlaybackStats() {
       if (!(await dialogs.confirm({ message: CLEAR_ALL_STATS_MESSAGE, confirmLabel: "Clear", danger: true }))) return;
       try {
         // The route clears every item only with allItems, and an id list only those items.
-        await control.post<ClearPlaybackStatsResponse>("/api/playback/clear-stats", { allItems: true } satisfies Schemas["ClearPlaybackStatsRequest"]);
+        await control.post("/api/playback/clear-stats", { allItems: true } satisfies Schemas["ClearPlaybackStatsRequest"]);
         done("Cleared the library's playback stats.");
       } catch (error) {
         failed("Clearing the playback stats failed", error);
       }
     },
 
-    saveBackupSettings: (changes) => saveSettings("backup", "/api/backup/settings", changes, "Saving backup settings failed", "Backup settings saved.")
+    saveBackupSettings: (changes) =>
+      saveSettings(
+        async () => set({ backup: await control.post("/api/backup/settings", changes) }),
+        "Saving backup settings failed",
+        "Backup settings saved."
+      )
   };
 }

@@ -1,6 +1,5 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { errorText, UnauthorizedError } from "../api/serverRequest";
-import type { LibraryStats } from "../info/infoModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
@@ -53,12 +52,9 @@ export function createLibraryBaseline(options: LibraryBaselineOptions): LibraryB
       return;
     }
     try {
-      const stats = (await api.getJson("/api/library/stats")) as LibraryStats | null;
+      const stats = await api.getJson("/api/library/stats");
       failing = false;
-      const baseline = stats?.global?.baselineLoudnessLufs;
-      if (typeof baseline === "number" && Number.isFinite(baseline)) {
-        lufs.value = baseline;
-      }
+      lufs.value = stats.global.baselineLoudnessLufs;
     } catch (error) {
       // A 401's pairing prompt is the only thing to act on, and the server is ready again once the device pairs.
       if (error instanceof UnauthorizedError) {

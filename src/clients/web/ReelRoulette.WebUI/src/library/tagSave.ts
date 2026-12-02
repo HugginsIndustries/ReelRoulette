@@ -1,6 +1,7 @@
 import { requestFailure, UnauthorizedError, type RequestFailure } from "../api/serverRequest";
 import { tagFold, type SetVisibilityRequest } from "../profiles/profileVisibility";
 import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID } from "../tags/uncategorized";
+import type { ServerEventPayloads } from "../types/serverContracts";
 import { mergeLibraryItemTags } from "./libraryQuerySession";
 
 export type TagSaveCategory = {
@@ -302,13 +303,8 @@ export function undoTagChanges(items: TaggedItem[], undos: readonly TagUndo[]): 
   }
 }
 
-export type IncomingItemTags = {
-  resolvedItemIds?: readonly string[] | null;
-  addedTags?: readonly string[] | null;
-  removedTags?: readonly string[] | null;
-  catalogReplacedTag?: string | null;
-  catalogReplacementTag?: string | null;
-};
+/** What a tag event says about a catalog rename or delete of a tag. */
+export type IncomingItemTags = Pick<ServerEventPayloads["itemTagsChanged"], "catalogReplacedTag" | "catalogReplacementTag">;
 
 export type IncomingTagHandling = {
   hadTagFilter: boolean;
@@ -336,11 +332,11 @@ export function handleIncomingItemTags(
 }
 
 function catalogRetargetStep(payload: IncomingItemTags): TagSaveStep | null {
-  const oldName = String(payload.catalogReplacedTag ?? "").trim();
+  const oldName = payload.catalogReplacedTag?.trim();
   if (!oldName) {
     return null;
   }
-  const newName = String(payload.catalogReplacementTag ?? "").trim();
+  const newName = payload.catalogReplacementTag?.trim();
   if (!newName) {
     return { kind: "delete-tag", name: oldName };
   }

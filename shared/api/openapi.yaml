@@ -3642,13 +3642,10 @@ components:
 
     FilterState:
       type: object
-      additionalProperties: true
       description: |
         A library filter, as clients send it and presets store it. Browse, its counts, and random picks apply
         it the same way. Every field is optional, so `{}` is a valid filter, and each field's default applies
-        when it is missing, or null where the field allows it. Fields not listed here are allowed and ignored,
-        including the older `favoritesOnly` and `excludeBlacklisted`, which the catalog's upgrade rewrote into
-        `favoritesMode` and `blacklistedMode` in every stored preset.
+        when it is missing, or null where the field allows it. Fields not listed here are allowed and ignored.
       properties:
         favoritesMode:
           type: string
@@ -3826,9 +3823,8 @@ components:
             - $ref: "#/components/schemas/FilterState"
             - type: "null"
           description: >-
-            The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied,
-            and with the older `favoritesOnly` and `excludeBlacklisted` rewritten into `favoritesMode` and
-            `blacklistedMode` by the catalog's upgrade. Null for another kind's preset.
+            The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied.
+            Null for another kind's preset.
         values:
           anyOf:
             - $ref: "#/components/schemas/ProfileValues"
@@ -4154,7 +4150,19 @@ components:
     LibraryProjectionItem:
       type: object
       description: One library item. List query adds thumbnail layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read.
-      additionalProperties: true
+      required:
+        - id
+        - sourceId
+        - fullPath
+        - relativePath
+        - fileName
+        - mediaType
+        - isFavorite
+        - isBlacklisted
+        - playCount
+        - fingerprintAlgorithm
+        - fingerprintVersion
+        - tags
       properties:
         id:
           type: string
@@ -4701,6 +4709,7 @@ components:
         - isBlacklisted
         - previousIsFavorite
         - previousIsBlacklisted
+        - clientId
       properties:
         itemId:
           type: string
@@ -4734,6 +4743,7 @@ components:
         - value
         - count
         - items
+        - clientId
       properties:
         flag:
           type: string
@@ -4793,6 +4803,7 @@ components:
         - rating
         - count
         - items
+        - clientId
       properties:
         rating:
           type: number
@@ -4860,6 +4871,7 @@ components:
         - sourceId
         - rating
         - previousRating
+        - clientId
       properties:
         itemId:
           type: string
@@ -4887,6 +4899,11 @@ components:
       type: object
       required:
         - itemId
+        - clientId
+        - sessionId
+        - playCount
+        - lastPlayedUtc
+        - previousLastPlayedUtc
       properties:
         itemId:
           type: string
@@ -4900,13 +4917,11 @@ components:
         playCount:
           type: integer
           format: int32
-          nullable: true
           description: Play count after this play.
         lastPlayedUtc:
           type: string
           format: date-time
-          nullable: true
-          description: Last-played time after this play.
+          description: Last-played time after this play, which is when it was recorded.
         previousLastPlayedUtc:
           type: string
           format: date-time
@@ -6434,7 +6449,7 @@ components:
 
     ItemTagsChangedPayload:
       type: object
-      required: [resolvedItemIds, addedTags, removedTags]
+      required: [resolvedItemIds, addedTags, removedTags, catalogReplacedTag, catalogReplacementTag]
       properties:
         resolvedItemIds:
           type: array
@@ -6452,11 +6467,11 @@ components:
         catalogReplacedTag:
           type: string
           nullable: true
-          description: Set when this event renames or deletes the tag in the catalog. Absent for a per-item edit.
+          description: Set when this event renames or deletes the tag in the catalog. Null for a per-item edit.
         catalogReplacementTag:
           type: string
           nullable: true
-          description: The new name when catalogReplacedTag is a rename. Absent when that tag was deleted.
+          description: The new name when catalogReplacedTag is a rename. Null when that tag was deleted, and for a per-item edit.
 
     TagCatalogChangedPayload:
       type: object

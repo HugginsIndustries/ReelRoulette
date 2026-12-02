@@ -1,5 +1,5 @@
 import { buildEventsUrl, parseEventEnvelope } from "./eventEnvelope";
-import type { ServerEventEnvelope } from "../types/serverContracts";
+import type { ServerEventEnvelope, ServerEventPayloads, ServerEventType } from "../types/serverContracts";
 
 export const SSE_RECONNECT_DELAY_MS = 1000;
 
@@ -10,7 +10,10 @@ export interface SseIdentity {
   deviceName: string;
 }
 
-export type SseEventHandler = (payload: any, envelope: ServerEventEnvelope<unknown>) => void;
+/** A handler for each server event the client acts on, with the event's payload, never null, and its envelope. */
+export type SseEventHandlers = {
+  [K in ServerEventType]?: (payload: ServerEventPayloads[K], envelope: ServerEventEnvelope<ServerEventPayloads[K]>) => void;
+};
 
 export interface EventSourceLike {
   onopen: ((ev: Event) => unknown) | null;
@@ -22,7 +25,7 @@ export interface EventSourceLike {
 export interface SseClientOptions {
   sseUrl: string;
   identity: SseIdentity;
-  handlers: Record<string, SseEventHandler>;
+  handlers: SseEventHandlers;
   onOpen?: () => void;
   onError?: () => void;
   /** After each event, `streamOpened` included, the revision the stream now resumes from. */
@@ -101,15 +104,15 @@ export function createSseClient(options: SseClientOptions): SseClient {
       reconnectTimer = setTimeout(connect, reconnectDelayMs);
     };
 
-    const handlers: Record<string, SseEventHandler | undefined> = { streamOpened: undefined, ...options.handlers };
+    const handlers: SseEventHandlers = { streamOpened: undefined, ...options.handlers };
     for (const [eventType, handler] of Object.entries(handlers)) {
       opened.addEventListener(eventType, (event) => {
         if (source !== opened) {
           return;
         }
-        let envelope: ServerEventEnvelope<unknown>;
+        let envelope: ServerEventEnvelope;
         try {
-          envelope = parseEventEnvelope<unknown>(event.data);
+          envelope = parseEventEnvelope(event.data);
         } catch {
           return;
         }
@@ -118,7 +121,8 @@ export function createSseClient(options: SseClientOptions): SseClient {
         if (envelope.payload == null || !handler) {
           return;
         }
-        handler(envelope.payload, envelope);
+        // The stream sends each event under its name, so the payload is that event's.
+        (handler as (payload: unknown, envelope: ServerEventEnvelope) => void)(envelope.payload, envelope);
       });
     }
   }

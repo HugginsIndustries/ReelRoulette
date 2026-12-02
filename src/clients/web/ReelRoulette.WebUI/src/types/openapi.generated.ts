@@ -1893,9 +1893,7 @@ export interface components {
         /**
          * @description A library filter, as clients send it and presets store it. Browse, its counts, and random picks apply
          *     it the same way. Every field is optional, so `{}` is a valid filter, and each field's default applies
-         *     when it is missing, or null where the field allows it. Fields not listed here are allowed and ignored,
-         *     including the older `favoritesOnly` and `excludeBlacklisted`, which the catalog's upgrade rewrote into
-         *     `favoritesMode` and `blacklistedMode` in every stored preset.
+         *     when it is missing, or null where the field allows it. Fields not listed here are allowed and ignored.
          */
         FilterState: {
             /**
@@ -1986,8 +1984,6 @@ export interface components {
              *     `addedRange` is. Items without a date created are left out. Defaults to no limit.
              */
             createdRange?: components["schemas"]["FilterDateRangePreset"] | components["schemas"]["FilterCustomDateRange"] | null;
-        } & {
-            [key: string]: unknown;
         };
         /**
          * @description A date range that rolls with the clock, as a filter's `addedRange` or `createdRange`, matched in any case.
@@ -2012,7 +2008,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["PresetKind"];
             name: string;
-            /** @description The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied, and with the older `favoritesOnly` and `excludeBlacklisted` rewritten into `favoritesMode` and `blacklistedMode` by the catalog's upgrade. Null for another kind's preset. */
+            /** @description The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied. Null for another kind's preset. */
             filterState?: components["schemas"]["FilterState"] | null;
             /** @description The values of a settings or randomization preset, as they were posted. Null for a filter preset. */
             values?: components["schemas"]["ProfileValues"] | null;
@@ -2188,22 +2184,22 @@ export interface components {
         };
         /** @description One library item. List query adds thumbnail layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read. */
         LibraryProjectionItem: {
-            id?: string;
-            sourceId?: string;
+            id: string;
+            sourceId: string;
             /** @description The file's full path on the server. */
-            fullPath?: string;
-            fileName?: string;
-            relativePath?: string;
-            mediaType?: number | string;
-            isFavorite?: boolean;
-            isBlacklisted?: boolean;
+            fullPath: string;
+            fileName: string;
+            relativePath: string;
+            mediaType: number | string;
+            isFavorite: boolean;
+            isBlacklisted: boolean;
             /** Format: int32 */
-            playCount?: number;
-            fingerprintAlgorithm?: string;
+            playCount: number;
+            fingerprintAlgorithm: string;
             /** Format: int32 */
-            fingerprintVersion?: number;
+            fingerprintVersion: number;
             /** @description The item's tag names. */
-            tags?: string[];
+            tags: string[];
             /**
              * Format: double
              * @description The rating in stars, from 0.5 to 5 in half-star steps, present only for a rated item.
@@ -2276,8 +2272,6 @@ export interface components {
              * @description Generated thumbnail height in pixels when the catalog has it.
              */
             thumbnailHeight?: number | null;
-        } & {
-            [key: string]: unknown;
         };
         RandomRequest: {
             /**
@@ -2530,7 +2524,7 @@ export interface components {
             /** @description The source the item is in, so a client can leave out a change to an item its profile hides. */
             sourceId: string;
             /** @description The client that made the change, from its favorite or blacklist request, or null when the request named none. */
-            clientId?: string | null;
+            clientId: string | null;
         };
         /** @description Published by `POST /api/bulk/item-state` when any named item is in the library, for all of them at once, when it lists at most 1,000 changed items; past that, the route publishes `resyncRequired` in its place. */
         BulkItemStateChangedPayload: {
@@ -2549,7 +2543,7 @@ export interface components {
             /** @description The items whose favorite or blacklist this change changed. The others already had the requested state. */
             items: components["schemas"]["BulkItemState"][];
             /** @description The client that made the change, from its request, or null when the request named none. */
-            clientId?: string | null;
+            clientId: string | null;
         };
         BulkItemState: {
             itemId: string;
@@ -2577,7 +2571,7 @@ export interface components {
             /** @description The items whose rating this change changed. The others already had the requested rating. */
             items: components["schemas"]["BulkItemRating"][];
             /** @description The client that made the change, from its request, or null when the request named none. */
-            clientId?: string | null;
+            clientId: string | null;
         };
         BulkItemRating: {
             itemId: string;
@@ -2615,28 +2609,28 @@ export interface components {
              */
             previousRating: number | null;
             /** @description The client that made the change, from its rating request, or null when the request named none. */
-            clientId?: string | null;
+            clientId: string | null;
         };
         PlaybackRecordedPayload: {
             /** @description Catalog item id of the file that was played. */
             itemId: string;
-            clientId?: string | null;
-            sessionId?: string | null;
+            clientId: string | null;
+            sessionId: string | null;
             /**
              * Format: int32
              * @description Play count after this play.
              */
-            playCount?: number | null;
+            playCount: number;
             /**
              * Format: date-time
-             * @description Last-played time after this play.
+             * @description Last-played time after this play, which is when it was recorded.
              */
-            lastPlayedUtc?: string | null;
+            lastPlayedUtc: string;
             /**
              * Format: date-time
              * @description Last-played time from before this play. Null when the file had never been played.
              */
-            previousLastPlayedUtc?: string | null;
+            previousLastPlayedUtc: string | null;
         };
         /**
          * @description Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
@@ -3421,10 +3415,10 @@ export interface components {
             resolvedItemIds: string[];
             addedTags: string[];
             removedTags: string[];
-            /** @description Set when this event renames or deletes the tag in the catalog. Absent for a per-item edit. */
-            catalogReplacedTag?: string | null;
-            /** @description The new name when catalogReplacedTag is a rename. Absent when that tag was deleted. */
-            catalogReplacementTag?: string | null;
+            /** @description Set when this event renames or deletes the tag in the catalog. Null for a per-item edit. */
+            catalogReplacedTag: string | null;
+            /** @description The new name when catalogReplacedTag is a rename. Null when that tag was deleted, and for a per-item edit. */
+            catalogReplacementTag: string | null;
         };
         TagCatalogChangedPayload: {
             reason: string;

@@ -1,7 +1,8 @@
 import type { ServerEventEnvelope } from "../types/serverContracts";
 
-export function parseEventEnvelope<TPayload>(raw: string): ServerEventEnvelope<TPayload> {
-  const parsed = JSON.parse(raw) as ServerEventEnvelope<TPayload>;
+/** An event as the stream sent it, whose payload its handler takes by the event's name. */
+export function parseEventEnvelope(raw: string): ServerEventEnvelope {
+  const parsed = JSON.parse(raw) as ServerEventEnvelope;
   if (!parsed || typeof parsed.revision !== "number" || typeof parsed.eventType !== "string") {
     throw new Error("Invalid server event envelope.");
   }

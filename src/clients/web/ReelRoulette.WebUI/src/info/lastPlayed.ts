@@ -10,10 +10,9 @@ export interface LastPlayedBeforePlay {
   /** The playing item changed, to `itemId` or to nothing. Playing the same item again keeps what an event said. */
   started(itemId: string | null | undefined): void;
   /**
-   * A playback event for `itemId`, with its `previousLastPlayedUtc` as it came: null for an item never played before,
-   * or undefined when the event left it out, which changes nothing.
+   * A playback event for `itemId`, with its `previousLastPlayedUtc` as it came: null for an item never played before.
    */
-  recorded(itemId: string | null | undefined, previousLastPlayedUtc: unknown): void;
+  recorded(itemId: string, previousLastPlayedUtc: string | null): void;
   /** The time to show for the playing item, in UTC milliseconds, or null for Never, given the item's own time. */
   shownFor(itemLastPlayedUtcMs: number | null): number | null;
 }
@@ -43,7 +42,7 @@ export function createLastPlayedBeforePlay(): LastPlayedBeforePlay {
     },
     recorded(itemId, previousLastPlayedUtc) {
       const key = idKey(itemId);
-      if (!key || previousLastPlayedUtc === undefined) {
+      if (!key) {
         return;
       }
       const utcMs = parseUtcMs(previousLastPlayedUtc);

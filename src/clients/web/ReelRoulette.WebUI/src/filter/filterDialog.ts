@@ -24,6 +24,7 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
+import type { TagEditorModel } from "../tags/tagEditorModel";
 import { localDayText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 import { createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
@@ -50,7 +51,6 @@ import {
   type FilterAction,
   type FilterField,
   type FilterSource,
-  type FilterTagModel,
   type GeneralDraft,
   type GeneralField,
   type TagChipAction
@@ -83,7 +83,7 @@ interface FilterDialogState extends PresetDraftState<PresetRow> {
   working: FilterState;
   general: GeneralDraft;
   sources: FilterSource[];
-  tagModel: FilterTagModel | null;
+  tagModel: TagEditorModel | null;
   /**
    * The active profile's default filter as the tab holds it, which Default loads, Update on Default writes the filter
    * into, and Apply saves.
@@ -418,7 +418,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     return new Set(device.read(EXPANDED_CATEGORIES_KEY, [] as string[], isKeyList));
   }
 
-  async function loadRemote(): Promise<{ sources: FilterSource[]; tagModel: FilterTagModel | null; presets: PresetRow[] }> {
+  async function loadRemote(): Promise<{ sources: FilterSource[]; tagModel: TagEditorModel | null; presets: PresetRow[] }> {
     const [sourceList, tagModel] = await Promise.all([
       // The store takes every source, which the Library tab's Filters line counts as the tab lists them, the profile's.
       options.sources.load(),
@@ -429,7 +429,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     await connection.loadPresets();
     return {
       sources: profileSourcesOf(sourceList),
-      tagModel: tagModel as FilterTagModel | null,
+      tagModel,
       presets: presetRows(store.filterPresets.peek())
     };
   }
@@ -508,13 +508,13 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       clientId: store.identity.clientId
     } satisfies Schemas["UpdateProfileRequest"];
     const outcome = await withTimeout(
-      (signal) => api.postJson(`/api/profiles/${encodeURIComponent(profile.id)}/update`, body, { signal }),
+      (signal) => api.postJson("/api/profiles/{profileId}/update", body, { params: { profileId: profile.id }, signal }),
       PLAYBACK_REQUEST_TIMEOUT_MS
     );
     switch (outcome.kind) {
       case "answered":
         update({ savedDefaultFilter: current.defaultFilter });
-        return outcome.value as Profile;
+        return outcome.value;
       case "timedOut": {
         const { text, logText } = noAnswerFailure(failed, PLAYBACK_REQUEST_TIMEOUT_MS);
         void dialogs.notice(text, logText);
@@ -836,7 +836,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
         return;
       }
       const checked = current.general.sourceChecked;
-      takeSourceChecks(current, current.sources.map((source, other) => other === index || (source.isEnabled === false && !!checked[other])));
+      takeSourceChecks(current, current.sources.map((source, other) => other === index || (!source.isEnabled && !!checked[other])));
     },
 
     typeDuration(which, text) {

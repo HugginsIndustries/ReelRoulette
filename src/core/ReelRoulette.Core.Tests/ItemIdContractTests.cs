@@ -621,7 +621,8 @@ public sealed class ItemIdContractTests : IDisposable
     }
 
     // An item with every optional value: its single read sends exactly the fields the schema names, but the browse
-    // page's thumbnail layout fields, and the page sends only fields the schema names.
+    // page's thumbnail layout fields, and the page sends only fields the schema names. An item with none: its single read
+    // sends exactly the fields the schema requires, and the page sends each of them for every item.
     [Fact]
     public void LibraryProjectionItem_NamesEveryFieldTheServerSends()
     {
@@ -652,16 +653,22 @@ public sealed class ItemIdContractTests : IDisposable
                     RatingHalfStars = 7,
                     DateAddedUtc = at,
                     Tags = ["Ann"]
-                }
+                },
+                new SeedItem("bare", Path.Combine(_tempDir, "bare.mp4")) { SourceId = "s1" }
             ]);
         var operations = CreateOperations(CatalogOpen.Host(_tempDir));
         var named = OpenApiSpec.ReadSchemaProperties("LibraryProjectionItem");
+        var required = OpenApiSpec.ReadSchemaRequired("LibraryProjectionItem");
         string[] pageOnly = ["hasThumbnail", "thumbnailVersion", "thumbnailWidth", "thumbnailHeight"];
 
         var read = operations.ReadLibraryItem("full")!.AsObject().Select(property => property.Key).Order(StringComparer.Ordinal);
         Assert.Equal(named.Except(pageOnly), read);
-        var page = operations.QueryLibrary(new LibraryQueryRequest()).Body!["items"]!.AsArray().Single()!.AsObject();
-        Assert.All(page.Select(property => property.Key), field => Assert.Contains(field, named));
+        var bare = operations.ReadLibraryItem("bare")!.AsObject().Select(property => property.Key).Order(StringComparer.Ordinal);
+        Assert.Equal(required, bare);
+        var page = operations.QueryLibrary(new LibraryQueryRequest()).Body!["items"]!.AsArray().Select(item => item!.AsObject()).ToList();
+        Assert.Equal(2, page.Count);
+        Assert.All(page.SelectMany(item => item.Select(property => property.Key)), field => Assert.Contains(field, named));
+        Assert.All(page, item => Assert.Superset(required, item.Select(property => property.Key).ToHashSet()));
     }
 
     public void Dispose()

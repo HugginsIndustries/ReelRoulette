@@ -53,12 +53,7 @@ import { DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight } from "./libraryGridLayou
 import { readLibraryItem } from "./libraryItemRead";
 import { libraryOverlayMessage, type LibraryOverlayMessage } from "./libraryOverlayModel";
 import { playRefusalFailure } from "./libraryPlayModel";
-import {
-  parseItemSummary,
-  parseLibraryIds,
-  parseLibraryQueryPage,
-  type LibraryProjectionItem
-} from "./libraryProjectionModel";
+import { libraryQueryPageOf, type LibraryProjectionItem } from "./libraryProjectionModel";
 import {
   LIBRARY_QUERY_SEARCH_DEBOUNCE_MS,
   createLibraryQuerySession,
@@ -378,7 +373,7 @@ export function createLibrary(options: LibraryOptions): Library {
   });
 
   async function postQuery(request: LibraryQueryRequest, abort: AbortSignal) {
-    const raw = await api.postJson(
+    const answer = await api.postJson(
       "/api/library/query",
       {
         filterState: request.filterState,
@@ -391,7 +386,7 @@ export function createLibrary(options: LibraryOptions): Library {
       },
       { signal: abort }
     );
-    return parseLibraryQueryPage(raw);
+    return libraryQueryPageOf(answer);
   }
 
   function showChrome(snap: LibraryQuerySessionSnapshot): void {
@@ -702,11 +697,11 @@ export function createLibrary(options: LibraryOptions): Library {
     const request = new AbortController();
     selectAllRequest = request;
     try {
-      const raw = await api.postJson("/api/library/query-ids", session.matchQuery(), { signal: request.signal });
+      const { ids } = await api.postJson("/api/library/query-ids", session.matchQuery(), { signal: request.signal });
       if (request.signal.aborted) {
         return;
       }
-      selection.addAll(parseLibraryIds(raw));
+      selection.addAll(ids);
     } catch (error) {
       if (!request.signal.aborted) {
         noticeRequestFailure(dialogs, "Select all failed", error);
@@ -732,7 +727,7 @@ export function createLibrary(options: LibraryOptions): Library {
     selectionCheck = request;
     const sent = selection.ids();
     try {
-      const raw = await api.postJson(
+      const { ids } = await api.postJson(
         "/api/library/query-ids",
         { ...session.matchQuery(), itemIds: sent },
         { signal: request.signal }
@@ -740,7 +735,7 @@ export function createLibrary(options: LibraryOptions): Library {
       if (request.signal.aborted) {
         return;
       }
-      const matching = new Set(parseLibraryIds(raw));
+      const matching = new Set(ids);
       selection.remove(sent.filter((id) => !matching.has(id)));
     } catch (error) {
       // A 401 shows only the pairing prompt, which the request has asked for, and sent its line.
@@ -770,7 +765,7 @@ export function createLibrary(options: LibraryOptions): Library {
       return loaded;
     }
     try {
-      return parseItemSummary(await api.postJson("/api/library/item-summary", { itemIds: ids }, { signal: abort }));
+      return await api.postJson("/api/library/item-summary", { itemIds: ids }, { signal: abort });
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         return "unauthorized";
@@ -965,15 +960,14 @@ export function createLibrary(options: LibraryOptions): Library {
   tagCatalog.catalog.subscribe(() => loadCatalogForRandomLine());
   // The player updates the playing item and its buttons first.
   // An item in a source the active profile hides can't be in the window or come into it, so its changes are left out.
-  const shown = <T extends { sourceId?: string | null }>(items: readonly T[]): T[] =>
+  const shown = <T extends { sourceId: string }>(items: readonly T[]): T[] =>
     items.filter((item) => showsSource(store.profileSourceIds.peek(), item.sourceId));
   connection.on("itemStateChanged", (payload) => {
-    if (!payload?.itemId || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) return;
-    void session.applyFavorites([payload]);
+    void session.applyFavorites(shown([payload]));
   });
   // A batch reloads the window at most once, and otherwise patches each loaded tile it names.
   connection.on("bulkItemStateChanged", (payload) => {
-    void session.applyFavorites(shown(payload?.items ?? []));
+    void session.applyFavorites(shown(payload.items));
   });
   connection.on("playbackRecorded", (payload) => {
     void session.applyPlayback(payload);
@@ -981,11 +975,10 @@ export function createLibrary(options: LibraryOptions): Library {
   // Under Only unrated, a minimum rating, or the rating sort, a rating change can take a tile out, bring an item in, or
   // move one.
   connection.on("itemRatingChanged", (payload) => {
-    if (!payload?.itemId || !showsSource(store.profileSourceIds.peek(), payload.sourceId)) return;
-    void session.applyRatings([payload]);
+    void session.applyRatings(shown([payload]));
   });
   connection.on("bulkItemRatingChanged", (payload) => {
-    void session.applyRatings(shown(payload?.items ?? []));
+    void session.applyRatings(shown(payload.items));
   });
   // Server events reload the loaded window keeping its scroll, one reload at a time, a burst of them sharing one, as a
   // source's removal sends its items' removal and the source's together.
@@ -995,7 +988,7 @@ export function createLibrary(options: LibraryOptions): Library {
   connection.on("refreshCompleted", () => requestEventReload());
   // Removed items leave the selection at once, and the window with its reload.
   connection.on("itemsRemoved", (payload) => {
-    selection.remove(payload?.itemIds ?? []);
+    selection.remove(payload.itemIds);
     requestEventReload();
   });
   // A resync reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled, as on a

@@ -1,12 +1,7 @@
-import { parseRating } from "../rating/rating";
-import type { ItemRatingChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
-import type { LibraryProjectionItem } from "./libraryProjectionModel";
+import type { ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
+import { parseUtcMs, type LibraryProjectionItem } from "./libraryProjectionModel";
 
-export interface PlaybackRecordedPayload {
-  itemId?: string | null;
-  playCount?: number | null;
-  lastPlayedUtc?: string | number | null;
-}
+export type PlaybackRecordedPayload = ServerEventPayloads["playbackRecorded"];
 
 /** The loaded tiles by catalog id, built once per event so a batch looks each of its items up at once. */
 export type ProjectionItemIndex = ReadonlyMap<string, LibraryProjectionItem>;
@@ -28,26 +23,23 @@ export function findProjectionItem(
 }
 
 /** Puts the event's favorite and blacklist on the loaded tile with its id, saying whether they changed. */
-export function applyItemStateChanged(index: ProjectionItemIndex, payload: ItemStateChangedPayload): boolean {
+export function applyItemStateChanged(index: ProjectionItemIndex, payload: ItemStateChange): boolean {
   const item = findProjectionItem(index, payload.itemId);
-  const nextFavorite = payload.isFavorite === true;
-  const nextBlacklisted = payload.isBlacklisted === true;
-  if (!item || (item.isFavorite === nextFavorite && item.isBlacklisted === nextBlacklisted)) {
+  if (!item || (item.isFavorite === payload.isFavorite && item.isBlacklisted === payload.isBlacklisted)) {
     return false;
   }
-  item.isFavorite = nextFavorite;
-  item.isBlacklisted = nextBlacklisted;
+  item.isFavorite = payload.isFavorite;
+  item.isBlacklisted = payload.isBlacklisted;
   return true;
 }
 
 /** Puts the event's rating on the loaded tile with its id, saying whether it changed. */
-export function applyItemRatingChanged(index: ProjectionItemIndex, payload: ItemRatingChangedPayload): boolean {
+export function applyItemRatingChanged(index: ProjectionItemIndex, payload: ItemRatingChange): boolean {
   const item = findProjectionItem(index, payload.itemId);
-  const rating = parseRating(payload.rating);
-  if (!item || item.rating === rating) {
+  if (!item || item.rating === payload.rating) {
     return false;
   }
-  item.rating = rating;
+  item.rating = payload.rating;
   return true;
 }
 
@@ -58,34 +50,12 @@ export function applyPlaybackRecorded(index: ProjectionItemIndex, payload: Playb
     return false;
   }
 
-  const hasPlayCount = typeof payload.playCount === "number" && Number.isFinite(payload.playCount);
-  const parsedLastPlayed = parsePlaybackLastPlayedUtcMs(payload.lastPlayedUtc);
-  if (!hasPlayCount && parsedLastPlayed == null) {
+  const lastPlayedUtcMs = parseUtcMs(payload.lastPlayedUtc);
+  if (item.playCount === payload.playCount && item.lastPlayedUtcMs === lastPlayedUtcMs) {
     return false;
   }
 
-  const nextPlayCount = hasPlayCount ? Math.max(0, Math.trunc(payload.playCount as number)) : item.playCount;
-  const nextLastPlayedUtcMs = parsedLastPlayed ?? item.lastPlayedUtcMs;
-
-  if (item.playCount === nextPlayCount && item.lastPlayedUtcMs === nextLastPlayedUtcMs) {
-    return false;
-  }
-
-  item.playCount = nextPlayCount;
-  item.lastPlayedUtcMs = nextLastPlayedUtcMs;
+  item.playCount = payload.playCount;
+  item.lastPlayedUtcMs = lastPlayedUtcMs;
   return true;
-}
-
-function parsePlaybackLastPlayedUtcMs(value: string | number | null | undefined): number | null {
-  if (value == null) {
-    return null;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string" && value.trim()) {
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
 }

@@ -22,6 +22,8 @@ import { createCopyText } from "../ui/copyText";
 import { createContextMenu } from "../ui/menuModel";
 import { enterProfile, LOADED_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
+import type { components } from "../types/openapi.generated";
+import { testItemResponse, testSource } from "./contractFixtures";
 
 const PLAYED: PlayingItem = {
   id: "/media/clip 1.mp4",
@@ -39,15 +41,17 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function libraryItems(count: number, overrides: Record<string, unknown> = {}) {
-  return Array.from({ length: count }, (_, index) => ({
-    id: `item-${index + 1}`,
-    sourceId: "source-1",
-    fileName: `clip ${index + 1}.mp4`,
-    thumbnailWidth: 1920,
-    thumbnailHeight: 1080,
-    ...overrides
-  }));
+function libraryItems(count: number, overrides: Partial<components["schemas"]["LibraryProjectionItem"]> = {}) {
+  return Array.from({ length: count }, (_, index) =>
+    testItemResponse({
+      id: `item-${index + 1}`,
+      sourceId: "source-1",
+      fileName: `clip ${index + 1}.mp4`,
+      thumbnailWidth: 1920,
+      thumbnailHeight: 1080,
+      ...overrides
+    })
+  );
 }
 
 /** The Library tab's page, which the panel shows and hides around the library's `open` and `close`. */
@@ -1149,7 +1153,6 @@ describe("events", () => {
     await settle();
     expect(t.queries()).toHaveLength(sent + 1);
 
-    t.emit("itemStateChanged", { isFavorite: true });
     t.emit("playbackRecorded", { itemId: "item-2", playCount: 3 });
     await settle();
     expect(t.queries()).toHaveLength(sent + 1);
@@ -1192,8 +1195,8 @@ describe("events", () => {
 });
 
 describe("kept sources", () => {
-  const PHONE = { id: "src-phone", displayName: "Phone backup", rootPath: "/media/phone", isEnabled: true };
-  const CAMERA = { id: "src-camera", displayName: "Camera", rootPath: "/media/camera", isEnabled: true };
+  const PHONE = testSource({ id: "src-phone", displayName: "Phone backup", rootPath: "/media/phone" });
+  const CAMERA = testSource({ id: "src-camera", displayName: "Camera", rootPath: "/media/camera" });
   const PHONE_NOTICE =
     "Library refresh found no media files in Phone backup (/media/phone), so it kept the library's 2 items from there. If the folder is on a drive or share, check that it's connected.";
   const LOG_TEXT = "Library refresh kept the items of sources whose folder listed no media files";
@@ -1599,7 +1602,7 @@ describe("menus", () => {
 
     await t.library.openTileMenu("item-3", POINT);
     expect(t.contextMenu.view.peek()!.point).toEqual(POINT);
-    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show info", "Clear playback stats…", "Delete file…"]);
+    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"]);
     expect(t.grid.ringed.at(-1)).toBe("item-3");
     expect(t.requests("/api/library/item-summary")).toEqual([]);
 
@@ -1617,6 +1620,7 @@ describe("menus", () => {
       "Edit tags…",
       "Show info",
       "Clear playback stats… (No playback stats to clear)",
+      "Copy path",
       "Delete file…"
     ]);
   });

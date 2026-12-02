@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { HttpStatusError, ServerUnreachableError } from "../api/serverRequest";
 import { createDefaultFilterState, filterStateFromApiObject, type ApiFilterState, type FilterState } from "../filter/filterStateModel";
 import { createDefaultBrowseControls, type LibraryBrowseControls } from "../library/libraryBrowseModel";
-import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
+import type { LibraryProjectionItem, LibraryQueryPage } from "../library/libraryProjectionModel";
+import type { PlaybackRecordedPayload } from "../library/libraryProjectionSync";
 import {
   LIBRARY_QUERY_RELOAD_LIMIT,
   LIBRARY_QUERY_WINDOW_SIZE,
@@ -12,7 +13,6 @@ import {
   libraryQueryShouldFill,
   libraryQueryTagSaveEffect,
   libraryQueryTileEffect,
-  type LibraryQueryPage,
   type LibraryQueryRequest,
   type LibraryTileChange
 } from "../library/libraryQuerySession";
@@ -28,7 +28,7 @@ interface TileEffectCase {
   removedTags?: string[];
   rating?: number | null;
   previousRating?: number | null;
-  playCount?: number | null;
+  playCount?: number;
   /** A filter as the wire carries it, read the way the WebUI reads one. */
   filter: ApiFilterState;
   sortMode: string;
@@ -38,6 +38,11 @@ interface TileEffectCase {
 const tileEffectCases = JSON.parse(
   readFileSync(new URL("./fixtures/library-tile-effect.json", import.meta.url), "utf8")
 ) as TileEffectCase[];
+
+/** A `playbackRecorded` event for a play of `itemId`, whose play count is now `playCount`, from a client the test doesn't name. */
+function played(itemId: string, playCount: number): PlaybackRecordedPayload {
+  return { itemId, clientId: null, sessionId: null, playCount, lastPlayedUtc: "2026-10-01T00:00:00Z", previousLastPlayedUtc: null };
+}
 
 function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): LibraryProjectionItem {
   return {
@@ -276,7 +281,7 @@ describe("libraryQuerySession", () => {
     await session.ensureLoaded(filter, controls());
     session.setOverlayVisible(false);
 
-    await session.applyFavorites([{ itemId: "a", isFavorite: true, isBlacklisted: false }]);
+    await session.applyFavorites([{ itemId: "a", isFavorite: true, isBlacklisted: false, previousIsFavorite: false, previousIsBlacklisted: false }]);
 
     expect(calls).toBe(1);
     expect(session.snapshot().items[0]?.isFavorite).toBe(true);
@@ -290,8 +295,8 @@ describe("libraryQuerySession", () => {
     });
     await session.ensureLoaded(createDefaultFilterState(), controls());
 
-    await session.applyFavorites([{ itemId: "a", path: "/media/a.mp4", isFavorite: true, isBlacklisted: false }]);
-    await session.applyPlayback({ itemId: "b", playCount: 1 });
+    await session.applyFavorites([{ itemId: "a", isFavorite: true, isBlacklisted: false, previousIsFavorite: false, previousIsBlacklisted: false }]);
+    await session.applyPlayback(played("b", 1));
 
     expect(calls).toBe(1);
     expect(session.snapshot().items[0]?.isFavorite).toBe(true);
@@ -308,7 +313,7 @@ describe("libraryQuerySession", () => {
     session.setOverlayVisible(false);
     session.noteScroll(80);
 
-    await session.applyFavorites([{ itemId: "a", isFavorite: false, isBlacklisted: true }]);
+    await session.applyFavorites([{ itemId: "a", isFavorite: false, isBlacklisted: true, previousIsFavorite: false, previousIsBlacklisted: false }]);
 
     expect(calls).toEqual([0, 0]);
     expect(session.snapshot().items.map((entry) => entry.id)).toEqual(["b"]);
@@ -366,10 +371,6 @@ describe("libraryQuerySession", () => {
       previousIsBlacklisted: true
     }]);
     expect(calls).toBe(2);
-
-    // Without the values before it, the item may have entered or left.
-    await session.applyFavorites([{ itemId: "other", isFavorite: false, isBlacklisted: true }]);
-    expect(calls).toBe(3);
   });
 
   it("reloads under Only never played for the first play of an item that is not loaded, and not for a later one", async () => {
@@ -380,11 +381,11 @@ describe("libraryQuerySession", () => {
     });
     await session.ensureLoaded({ ...createDefaultFilterState(), onlyNeverPlayed: true }, controls());
 
-    await session.applyPlayback({ itemId: "other", playCount: 1 });
+    await session.applyPlayback(played("other", 1));
     expect(calls).toBe(2);
 
     // One played before was already out.
-    await session.applyPlayback({ itemId: "other", playCount: 2 });
+    await session.applyPlayback(played("other", 2));
     expect(calls).toBe(2);
   });
 
@@ -434,14 +435,13 @@ describe("libraryQuerySession", () => {
 
     await session.applyFavorites([{
       itemId: "id-lower",
-      path: "/media/clip.mp4",
       isFavorite: true,
       isBlacklisted: false,
       previousIsFavorite: false,
       previousIsBlacklisted: false
     }]);
-    await session.applyPlayback({ itemId: "id-lower", playCount: 2 });
-    await session.applyTags({ resolvedItemIds: ["id-lower"], addedTags: ["Night"], removedTags: [] });
+    await session.applyPlayback(played("id-lower", 2));
+    await session.applyTags({ resolvedItemIds: ["id-lower"], addedTags: ["Night"], removedTags: [], catalogReplacedTag: null });
 
     const [upper, lower] = session.snapshot().items;
     expect(calls).toBe(1);
@@ -459,13 +459,13 @@ describe("libraryQuerySession", () => {
     await session.ensureLoaded(createDefaultFilterState(), controls());
     session.setOverlayVisible(false);
 
-    await session.applyPlayback({ itemId: "a", playCount: 3 });
+    await session.applyPlayback(played("a", 3));
     expect(calls).toBe(1);
     expect(session.snapshot().items[0]?.playCount).toBe(3);
 
     await session.resetQuery(createDefaultFilterState(), controls({ sortMode: "PlayCount", sortDescending: true }));
     const afterSort = calls;
-    await session.applyPlayback({ itemId: "a", playCount: 4 });
+    await session.applyPlayback(played("a", 4));
     expect(calls).toBe(afterSort + 1);
     expect(session.snapshot().scrollTop).toBe(0);
   });
@@ -512,7 +512,7 @@ describe("libraryQuerySession", () => {
     await Promise.resolve();
     expect(calls).toContain(LIBRARY_QUERY_WINDOW_SIZE);
 
-    const reloading = session.applyPlayback({ itemId: "kept-0", playCount: 2 });
+    const reloading = session.applyPlayback(played("kept-0", 2));
     await reloading;
     releaseAppend(page([item("stale-append")], 450, 450));
     await filling;
@@ -613,7 +613,7 @@ describe("libraryQuerySession", () => {
     });
     const loading = session.ensureLoaded(createDefaultFilterState(), controls());
     await Promise.resolve();
-    const updating = session.applyFavorites([{ itemId: "missing", isFavorite: true, isBlacklisted: false }]);
+    const updating = session.applyFavorites([{ itemId: "missing", isFavorite: true, isBlacklisted: false, previousIsFavorite: false, previousIsBlacklisted: false }]);
     await Promise.resolve();
     releaseFirst(page([item("stale")], 1, 1));
     await Promise.all([loading, updating]);
@@ -693,7 +693,7 @@ describe("libraryQuerySession", () => {
     scrolls.length = 0;
 
     const searching = session.resetQuery(createDefaultFilterState(), controls({ searchQuery: "clip" }));
-    const updating = session.applyFavorites([{ itemId: "tile-3", isFavorite: true, isBlacklisted: false }]);
+    const updating = session.applyFavorites([{ itemId: "tile-3", isFavorite: true, isBlacklisted: false, previousIsFavorite: false, previousIsBlacklisted: false }]);
     releaseSearch(page([item("stale")], 1, 1));
     await Promise.all([searching, updating]);
 
@@ -713,19 +713,19 @@ describe("libraryQuerySession", () => {
       return page([item("a", { tags: calls.length > 1 ? ["Night"] : ["Day"] })], 1, 1);
     });
     await session.ensureLoaded(createDefaultFilterState(), controls());
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Night"], removedTags: ["Day"] });
+    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Night"], removedTags: ["Day"], catalogReplacedTag: null });
     expect(session.snapshot().items[0]?.tags).toEqual(["Night"]);
     expect(calls).toHaveLength(1);
 
     await session.resetQuery({ ...createDefaultFilterState(), selectedTags: ["Night"] }, controls());
-    await session.applyTags({ resolvedItemIds: ["other"], addedTags: ["Night"], removedTags: [] });
+    await session.applyTags({ resolvedItemIds: ["other"], addedTags: ["Night"], removedTags: [], catalogReplacedTag: null });
     expect(calls).toHaveLength(3);
 
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Beach"], removedTags: [] });
+    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Beach"], removedTags: [], catalogReplacedTag: null });
     expect(calls).toHaveLength(3);
     expect(session.snapshot().items[0]?.tags).toEqual(["Night", "Beach"]);
 
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: [], removedTags: ["Night"] });
+    await session.applyTags({ resolvedItemIds: ["a"], addedTags: [], removedTags: ["Night"], catalogReplacedTag: null });
     expect(calls).toHaveLength(4);
   });
 
@@ -940,7 +940,7 @@ describe("library query decisions", () => {
       removedTags: entry.removedTags ?? [],
       rating: entry.rating ?? null,
       previousRating: entry.previousRating ?? null,
-      playCount: entry.playCount ?? null
+      playCount: entry.playCount
     };
     expect(libraryQueryTileEffect(change, filterStateFromApiObject(entry.filter), entry.sortMode)).toBe(entry.expected);
   });

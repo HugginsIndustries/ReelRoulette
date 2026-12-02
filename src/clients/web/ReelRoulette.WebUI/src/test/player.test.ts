@@ -17,6 +17,7 @@ import type { ServerConnection, ServerConnectionEvents } from "../state/serverCo
 import { enterProfile, LOADED_PROFILE, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { randomAnswer } from "./randomAnswer";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "./serverReasons";
+import { testItemResponse } from "./contractFixtures";
 
 const VIDEO: PlayingItem = {
   id: "/media/clip.mp4",
@@ -1626,7 +1627,7 @@ describe("createPlayer", () => {
     const page = setup();
     page.play(VIDEO);
     page.replies.set("/api/library/item", () =>
-      json({ id: VIDEO.id, sourceId: "s1", fileName: VIDEO.displayName, mediaType: 0, isFavorite: false, isBlacklisted: true, rating: null, tags: [] })
+      json(testItemResponse({ id: VIDEO.id, fileName: VIDEO.displayName, isBlacklisted: true }))
     );
     page.emit("resyncRequired", {});
     expect(page.requests("/api/library/item").map((request) => request.body)).toEqual([{ id: "item-video" }]);
@@ -1673,8 +1674,6 @@ describe("createPlayer", () => {
     page.emit("itemStateChanged", { itemId: "item-video", path: "/media/clip.mp4", isFavorite: false, isBlacklisted: true });
     expect(page.player.blacklisted.value).toBe(false);
 
-    // An event without an item changes nothing and says nothing.
-    page.emit("itemStateChanged", { path: "/media/clip.mp4", isFavorite: true });
     // The file name shows on the second line, which the log leaves out, as it does every popup's.
     expect(page.notified).toEqual([
       { kind: "devices", text: "Added to favorites on another device", detail: "clip.mp4", key: "sync:item-video" },

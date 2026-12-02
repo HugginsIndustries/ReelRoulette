@@ -391,11 +391,11 @@ function SourceRows({ view }: { view: FilterDialogView }) {
     flagged: view.flagged.sources,
     reveal: { from: filterDialog.reveal, field: "sources", show: () => showSection(filterDialog.tab.peek()) }
   });
-  const first = view.sources.findIndex((source) => source.isEnabled !== false);
+  const first = view.sources.findIndex((source) => source.isEnabled);
   return (
     <>
       {view.sources.map((source, index) => {
-        const enabled = source.isEnabled !== false;
+        const enabled = source.isEnabled;
         const validation = !enabled ? undefined : index === first ? pair.control : pair.partner;
         const row = <SourceRow key={index} index={index} source={source} checked={!!view.general.sourceChecked[index]} validation={validation} />;
         // A row moving into or out of the wrapper mounts again, so its menu registers on its new label.
@@ -431,7 +431,7 @@ function SourceRow({
   const { filterDialog, filterMenus } = useApp();
   const element = useRef<HTMLLabelElement>(null);
   useMenuSurface(element, () => filterMenus.sourceGroups(index));
-  const enabled = source.isEnabled !== false;
+  const enabled = source.isEnabled;
   return (
     <label class="menu-surface" ref={element} title={enabled ? undefined : SOURCE_OFF_REASON}><input {...validation} type="checkbox" id={`filter-src-${index}`} data-source-id={source.id} checked={checked} disabled={!enabled} onChange={(event) => filterDialog.checkSource(index, event.currentTarget.checked)} /> {sourceLabel(source)}</label>
   );

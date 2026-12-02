@@ -36,6 +36,9 @@ function item(overrides: Partial<LibraryProjectionItem> = {}): LibraryProjection
   };
 }
 
+/** A `playbackRecorded` event's fields that name no client or session, for an item's first play. */
+const FIRST_PLAY = { clientId: null, sessionId: null, previousLastPlayedUtc: null };
+
 describe("libraryProjectionSync", () => {
   it("findProjectionItem matches by item id", () => {
     const items = [item({ id: "abc" }), item({ id: "def", fileName: "other.mp4" })];
@@ -56,9 +59,9 @@ describe("libraryProjectionSync", () => {
     ];
     const index = indexProjectionItems(items);
 
-    applyItemStateChanged(index, { itemId: "id-lower", path: "/media/clip.mp4", isFavorite: true, isBlacklisted: false });
-    applyItemRatingChanged(index, { itemId: "id-lower", path: "/media/clip.mp4", rating: 4 });
-    applyPlaybackRecorded(index, { itemId: "id-lower", playCount: 3, lastPlayedUtc: 5000 });
+    applyItemStateChanged(index, { itemId: "id-lower", isFavorite: true, isBlacklisted: false, previousIsFavorite: false, previousIsBlacklisted: false });
+    applyItemRatingChanged(index, { itemId: "id-lower", rating: 4, previousRating: null });
+    applyPlaybackRecorded(index, { ...FIRST_PLAY, itemId: "id-lower", playCount: 3, lastPlayedUtc: "2024-06-01T00:00:00.000Z" });
 
     expect(items.map((entry) => entry.isFavorite)).toEqual([false, true]);
     expect(items.map((entry) => entry.rating)).toEqual([null, 4]);
@@ -70,7 +73,9 @@ describe("libraryProjectionSync", () => {
     const changed = applyItemStateChanged(indexProjectionItems(items), {
       itemId: "i1",
       isFavorite: true,
-      isBlacklisted: false
+      isBlacklisted: false,
+      previousIsFavorite: false,
+      previousIsBlacklisted: false
     });
     expect(changed).toBe(true);
     expect(items[0]?.isFavorite).toBe(true);
@@ -81,7 +86,9 @@ describe("libraryProjectionSync", () => {
     const changed = applyItemStateChanged(indexProjectionItems(items), {
       itemId: "i1",
       isFavorite: true,
-      isBlacklisted: false
+      isBlacklisted: false,
+      previousIsFavorite: false,
+      previousIsBlacklisted: false
     });
     expect(changed).toBe(false);
   });
@@ -89,9 +96,9 @@ describe("libraryProjectionSync", () => {
   it("applyItemRatingChanged says whether the loaded tile's rating changed", () => {
     const items = [item({ rating: 3 })];
     const index = indexProjectionItems(items);
-    expect(applyItemRatingChanged(index, { itemId: "i1", rating: 3 })).toBe(false);
-    expect(applyItemRatingChanged(index, { itemId: "missing", rating: 2 })).toBe(false);
-    expect(applyItemRatingChanged(index, { itemId: "i1", rating: null })).toBe(true);
+    expect(applyItemRatingChanged(index, { itemId: "i1", rating: 3, previousRating: null })).toBe(false);
+    expect(applyItemRatingChanged(index, { itemId: "missing", rating: 2, previousRating: null })).toBe(false);
+    expect(applyItemRatingChanged(index, { itemId: "i1", rating: null, previousRating: null })).toBe(true);
     expect(items[0]?.rating).toBeNull();
   });
 
@@ -99,6 +106,7 @@ describe("libraryProjectionSync", () => {
     const items = [item({ playCount: 1, lastPlayedUtcMs: 1000 })];
     const lastPlayedUtc = "2024-06-01T00:00:00.000Z";
     const changed = applyPlaybackRecorded(indexProjectionItems(items), {
+      ...FIRST_PLAY,
       itemId: "i1",
       playCount: 5,
       lastPlayedUtc
@@ -108,11 +116,10 @@ describe("libraryProjectionSync", () => {
     expect(items[0]?.lastPlayedUtcMs).toBe(Date.parse(lastPlayedUtc));
   });
 
-  it("applyPlaybackRecorded leaves playCount and lastPlayedUtc when those fields are missing", () => {
-    const items = [item({ playCount: 2, lastPlayedUtcMs: 1000 })];
-    const changed = applyPlaybackRecorded(indexProjectionItems(items), { itemId: "i1" });
+  it("applyPlaybackRecorded says nothing changed when the tile already has the event's play count and time", () => {
+    const lastPlayedUtc = "2024-06-01T00:00:00.000Z";
+    const items = [item({ playCount: 2, lastPlayedUtcMs: Date.parse(lastPlayedUtc) })];
+    const changed = applyPlaybackRecorded(indexProjectionItems(items), { ...FIRST_PLAY, itemId: "i1", playCount: 2, lastPlayedUtc });
     expect(changed).toBe(false);
-    expect(items[0]?.playCount).toBe(2);
-    expect(items[0]?.lastPlayedUtcMs).toBe(1000);
   });
 });

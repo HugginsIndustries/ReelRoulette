@@ -194,12 +194,8 @@ export function createLogViewer({ control, failed }: LogViewerOptions): LogViewe
     };
   }
 
-  async function fetchLog(asked: LogQuery): Promise<LogViewerResponse> {
-    const params = new URLSearchParams();
-    for (const [name, value] of Object.entries(asked)) {
-      for (const one of Array.isArray(value) ? value : [value]) params.append(name, String(one));
-    }
-    return control.get<LogViewerResponse>(`/control/log-viewer?${params}`);
+  function fetchLog(asked: LogQuery): Promise<LogViewerResponse> {
+    return control.get("/control/log-viewer", { query: asked });
   }
 
   function toRows(lines: readonly string[]): LogRow[] {

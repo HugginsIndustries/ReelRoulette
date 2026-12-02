@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSseClient, nextEventRevision, SSE_RECONNECT_DELAY_MS } from "../events/sseClient";
-import type { SseEventHandler } from "../events/sseClient";
+import type { SseEventHandlers } from "../events/sseClient";
+import type { ServerEventType } from "../types/serverContracts";
 
 class FakeEventSource {
   public onopen: ((ev: Event) => unknown) | null = null;
@@ -42,15 +43,14 @@ const revisionCases = JSON.parse(
   readFileSync(new URL("./fixtures/event-revision.json", import.meta.url), "utf8")
 ) as RevisionCase[];
 
-const EVENT_TYPES = ["itemStateChanged", "playbackRecorded", "itemTagsChanged", "refreshStatusChanged", "resyncRequired"];
+const EVENT_TYPES: ServerEventType[] = ["itemStateChanged", "playbackRecorded", "itemTagsChanged", "refreshStatusChanged", "resyncRequired"];
 
 function setup() {
   const sources: FakeEventSource[] = [];
   const received: Array<{ eventType: string; payload: unknown }> = [];
-  const handlers: Record<string, SseEventHandler> = {};
-  for (const eventType of EVENT_TYPES) {
-    handlers[eventType] = (payload) => received.push({ eventType, payload });
-  }
+  const handlers: SseEventHandlers = Object.fromEntries(
+    EVENT_TYPES.map((eventType) => [eventType, (payload: unknown) => received.push({ eventType, payload })])
+  );
   const onOpen = vi.fn();
   const onError = vi.fn();
   const onRevision = vi.fn();

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { adjustmentText, fileRows, loudnessText, orderTags, timeAgo, truePeakText } from "../info/infoModel";
-import { parseLibraryItem, type LibraryProjectionItem } from "../library/libraryProjectionModel";
+import { projectionItemOf, type LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { hiddenInProfile } from "../profiles/profileVisibility";
+import type { components } from "../types/openapi.generated";
+import { testItemResponse } from "./contractFixtures";
 import { KIDS_PROFILE } from "./profileFixtures";
 
 const NOW = Date.parse("2026-10-13T20:00:00Z");
@@ -9,8 +11,8 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-function item(fields: Record<string, unknown>): LibraryProjectionItem {
-  return parseLibraryItem({ id: "item-1", sourceId: "s1", fileName: "clip.mp4", mediaType: 0, ...fields })!;
+function item(fields: Partial<components["schemas"]["LibraryProjectionItem"]>): LibraryProjectionItem {
+  return projectionItemOf(testItemResponse({ fileName: "clip.mp4", ...fields }));
 }
 
 const rowsOf = (from: LibraryProjectionItem, exactTimes = false) =>

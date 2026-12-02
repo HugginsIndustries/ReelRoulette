@@ -569,7 +569,8 @@ public sealed class LibraryOperationsService
                 Found = true,
                 ItemId = recorded.Id,
                 PlayCount = recorded.PlayCount,
-                LastPlayedUtc = recorded.LastPlayedUtc,
+                // The catalog always records a play's time with it.
+                LastPlayedUtc = recorded.LastPlayedUtc!.Value,
                 PreviousLastPlayedUtc = recorded.PreviousLastPlayedUtc
             };
         }

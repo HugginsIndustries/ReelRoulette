@@ -68,9 +68,9 @@ export function createFilterMenus({ filterDialog, store, copyText }: FilterMenus
       if (!view || !source) {
         return null;
       }
-      const enabled = source.isEnabled !== false;
+      const enabled = source.isEnabled;
       const checked = view.general.sourceChecked;
-      const othersChecked = view.sources.some((other, at) => at !== index && other.isEnabled !== false && checked[at]);
+      const othersChecked = view.sources.some((other, at) => at !== index && other.isEnabled && checked[at]);
       const name = sourceName(source);
       return [
         enabled && checked[index] && !othersChecked

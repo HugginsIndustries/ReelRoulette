@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { KEPT_SOURCES_LOG_TEXT, keptSourcesMessage } from "../library/keptSources";
+import { testSource } from "./contractFixtures";
 
-const PHONE = { id: "src-phone", displayName: "Phone backup", rootPath: "/media/phone" };
-const CAMERA = { id: "src-camera", displayName: "/media/camera", rootPath: "/media/camera" };
-const ARCHIVE = { id: "src-archive", displayName: "", rootPath: "/mnt/archive" };
+const PHONE = testSource({ id: "src-phone", displayName: "Phone backup", rootPath: "/media/phone" });
+const CAMERA = testSource({ id: "src-camera", displayName: "/media/camera", rootPath: "/media/camera" });
+const ARCHIVE = testSource({ id: "src-archive", displayName: "", rootPath: "/mnt/archive" });
 
 describe("keptSourcesMessage", () => {
   it("names one source with its folder, as the Filter tab labels it", () => {

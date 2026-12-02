@@ -1,9 +1,8 @@
 import { requestFailure } from "../api/serverRequest";
 import type { FilterState, FlagFilterMode } from "../filter/filterStateModel";
 import { cloneFilterState, createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
-import { parseRating } from "../rating/rating";
 import type { components } from "../types/openapi.generated";
-import type { ItemRatingChangedPayload, ItemStateChangedPayload } from "../types/serverContracts";
+import type { ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
 import {
   createDefaultBrowseControls,
   formatBrowseResultSummary,
@@ -11,7 +10,7 @@ import {
   type LibrarySortMode
 } from "./libraryBrowseModel";
 import { DEFAULT_GRID_OVERSCAN_PX } from "./libraryGridVirtualizer";
-import type { LibraryProjectionItem } from "./libraryProjectionModel";
+import type { LibraryProjectionItem, LibraryQueryPage } from "./libraryProjectionModel";
 import {
   applyItemRatingChanged,
   applyItemStateChanged,
@@ -47,12 +46,6 @@ export interface LibraryQueryRequest extends LibraryMatchQuery {
   sortDescending: boolean;
   offset: number;
   limit: number;
-}
-
-export interface LibraryQueryPage {
-  items: LibraryProjectionItem[];
-  totalCount: number;
-  searchBaselineCount: number;
 }
 
 export interface LibraryQuerySessionSnapshot {
@@ -93,14 +86,11 @@ export interface LibraryQuerySessionEvent {
   failureStatus?: number | null;
 }
 
-export interface ItemTagsChangedPayload {
-  /** Catalog item ids of the changed files. */
-  resolvedItemIds?: readonly string[] | null;
-  addedTags?: readonly string[] | null;
-  removedTags?: readonly string[] | null;
-  /** Set when a catalog rename or delete caused the change. */
-  catalogReplacedTag?: string | null;
-}
+/** The items a tag change reached, the tags it added and removed, and the tag a catalog rename or delete replaced. */
+export type ItemTagsChange = Pick<
+  ServerEventPayloads["itemTagsChanged"],
+  "resolvedItemIds" | "addedTags" | "removedTags" | "catalogReplacedTag"
+>;
 
 export interface LibraryTileFlags {
   isFavorite: boolean;
@@ -121,7 +111,8 @@ export interface LibraryTileChange {
   removedTags?: readonly string[] | null;
   rating?: number | null;
   previousRating?: number | null;
-  playCount?: number | null;
+  /** A play's count after it, which every playback change carries. */
+  playCount?: number;
 }
 
 export type LibraryTileEffectFilter = Pick<
@@ -147,11 +138,11 @@ export interface LibraryQuerySession {
    * Applies one event's favorite and blacklist changes, one item's or a batch's: the window reloads once when any of
    * them calls for it, and otherwise each loaded tile is patched.
    */
-  applyFavorites(changes: readonly ItemStateChangedPayload[]): Promise<void>;
+  applyFavorites(changes: readonly ItemStateChange[]): Promise<void>;
   applyPlayback(payload: PlaybackRecordedPayload): Promise<void>;
-  applyTags(payload: ItemTagsChangedPayload): Promise<void>;
+  applyTags(payload: ItemTagsChange): Promise<void>;
   /** Applies one event's rating changes, one item's or a batch's, as `applyFavorites` does. */
-  applyRatings(changes: readonly ItemRatingChangedPayload[]): Promise<void>;
+  applyRatings(changes: readonly ItemRatingChange[]): Promise<void>;
   writeTags(updates: readonly { itemId: string; tags: readonly string[] }[]): void;
   reviseStoredFilter(revise: (selected: string[], excluded: string[]) => void): void;
   reloadLoaded(): Promise<void>;
@@ -215,11 +206,9 @@ export function libraryQueryTileEffect(
       break;
     case "playback":
       // A first play takes an item out of Only never played. A loaded tile was never played, and an item that is not
-      // loaded was when the play brought its count to 1, which a missing count is taken for.
+      // loaded was when the play brought its count to 1.
       reload =
-        sortMode === "LastPlayed" ||
-        sortMode === "PlayCount" ||
-        (filter.onlyNeverPlayed && (change.loaded || (change.playCount ?? 1) === 1));
+        sortMode === "LastPlayed" || sortMode === "PlayCount" || (filter.onlyNeverPlayed && (change.loaded || change.playCount === 1));
       break;
     case "tags":
       reload = tagChangeReloads(change, filter);
@@ -306,13 +295,6 @@ export function libraryQueryReplayKind(
   return null;
 }
 
-/** The event's favorite and blacklist from before the change, when it carries both. */
-function eventPreviousFlags(payload: ItemStateChangedPayload): LibraryTileFlags | null {
-  if (typeof payload.previousIsFavorite !== "boolean" || typeof payload.previousIsBlacklisted !== "boolean") {
-    return null;
-  }
-  return { isFavorite: payload.previousIsFavorite, isBlacklisted: payload.previousIsBlacklisted };
-}
 
 export function mergeLibraryItemTags(
   tags: readonly string[],
@@ -599,9 +581,9 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
             kind: "favorite",
             loaded: loaded != null,
             before: loaded
-              ? { isFavorite: !!loaded.isFavorite, isBlacklisted: !!loaded.isBlacklisted }
-              : eventPreviousFlags(payload),
-            after: { isFavorite: !!payload.isFavorite, isBlacklisted: !!payload.isBlacklisted }
+              ? { isFavorite: loaded.isFavorite, isBlacklisted: loaded.isBlacklisted }
+              : { isFavorite: payload.previousIsFavorite, isBlacklisted: payload.previousIsBlacklisted },
+            after: { isFavorite: payload.isFavorite, isBlacklisted: payload.isBlacklisted }
           };
         })
       );
@@ -662,16 +644,16 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
       await run(inFlight === "reset" ? "reset" : "reload");
     },
     async applyTags(payload) {
-      const ids = (payload.resolvedItemIds ?? []).map((id) => String(id).trim()).filter(Boolean);
+      const ids = payload.resolvedItemIds;
       if (ids.length === 0 || (!hasResult && !inFlight)) {
         return;
       }
-      const added = payload.addedTags ?? [];
-      const removed = payload.removedTags ?? [];
+      const added = payload.addedTags;
+      const removed = payload.removedTags;
       const index = indexProjectionItems(items);
       // A catalog rename or delete also retargets the filter, so it keeps reloading under any tag filter.
       const effect: LibraryQueryTileEffect =
-        String(payload.catalogReplacedTag ?? "").trim() && libraryQueryTagSaveEffect(filterState) === "reload"
+        payload.catalogReplacedTag && libraryQueryTagSaveEffect(filterState) === "reload"
           ? "reload"
           : batchEffect(
               ids.map((id): LibraryTileChange => ({
@@ -708,8 +690,8 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         changes.map((payload): LibraryTileChange => ({
           kind: "rating",
           loaded: findProjectionItem(index, payload.itemId) != null,
-          rating: parseRating(payload.rating),
-          previousRating: parseRating(payload.previousRating)
+          rating: payload.rating,
+          previousRating: payload.previousRating
         }))
       );
       const replay = libraryQueryReplayKind(inFlight, effect);

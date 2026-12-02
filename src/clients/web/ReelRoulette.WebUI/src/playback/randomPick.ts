@@ -1,11 +1,11 @@
 import { serializeFilterStateForApi, type FilterState } from "../filter/filterStateModel";
-import { PLAYBACK_REQUEST_TIMEOUT_MS, readJson, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
+import type { RouteResponse } from "../api/routes";
+import { PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import { randomPickOptionsRequest, type RandomOptions } from "../random/randomOptions";
 import type { AppStore, RandomCycle } from "../state/appStore";
 import type { components } from "../types/openapi.generated";
 
-type PlaybackItemResponse = components["schemas"]["PlaybackItemResponse"];
-type RandomPickResponse = components["schemas"]["RandomPickResponse"];
+type RandomPickResponse = RouteResponse<"/api/random", "post">;
 export type RandomPickRequest = components["schemas"]["RandomRequest"];
 
 export interface RandomPickInputs {
@@ -43,9 +43,9 @@ export function currentRandomPickRequest(
 
 export type RandomPickOutcome =
   /** The picked item, and the profile's Shuffle cycle numbers after the pick. */
-  | { kind: "picked"; item: PlaybackItemResponse; cycle: RandomCycle | null }
+  | { kind: "picked"; item: NonNullable<RandomPickResponse["item"]>; cycle: RandomCycle }
   /** The server found nothing eligible for the filter, and its cycle numbers say so. */
-  | { kind: "none"; cycle: RandomCycle | null }
+  | { kind: "none"; cycle: RandomCycle }
   | { kind: "unauthorized" }
   /** The server refused the pick, with an `HttpStatusError`, or the request failed. */
   | { kind: "failed"; error: unknown }
@@ -53,11 +53,11 @@ export type RandomPickOutcome =
   | { kind: "timedOut"; timeoutMs: number };
 
 /**
- * Sends one `POST /api/random` body; the signal cancels it. A send that couldn't reach the server throws a
- * `ServerUnreachableError`, as `sendRequest` does, so its message reads the same in every browser, and a 401 throws an
- * `UnauthorizedError` once it asks for pairing, as `api.request` does.
+ * Sends one `POST /api/random` body and reads its answer, as `api.postJson` does; the signal cancels it. A refusal
+ * throws an `HttpStatusError`, a send that couldn't reach the server a `ServerUnreachableError`, so its message reads the
+ * same in every browser, and a 401 an `UnauthorizedError` once it asks for pairing.
  */
-export type RandomPickSend = (body: string, signal: AbortSignal) => Promise<Response>;
+export type RandomPickSend = (body: unknown, signal: AbortSignal) => Promise<RandomPickResponse>;
 
 /**
  * Sends a random pick. A pick the server does not answer within the timeout is cancelled and resolves as timed out, and
@@ -68,7 +68,7 @@ export async function sendRandomPick(
   body: unknown,
   timeoutMs: number = PLAYBACK_REQUEST_TIMEOUT_MS
 ): Promise<RandomPickOutcome> {
-  const outcome = await withTimeout((signal) => request(send, JSON.stringify(body), signal), timeoutMs);
+  const outcome = await withTimeout((signal) => request(send, body, signal), timeoutMs);
   switch (outcome.kind) {
     case "answered":
       return outcome.value;
@@ -80,16 +80,9 @@ export async function sendRandomPick(
   }
 }
 
-async function request(send: RandomPickSend, body: string, signal: AbortSignal): Promise<RandomPickOutcome> {
+async function request(send: RandomPickSend, body: unknown, signal: AbortSignal): Promise<RandomPickOutcome> {
   try {
-    const response = await send(body, signal);
-    if (!response.ok) {
-      return { kind: "failed", error: await refusalError(response) };
-    }
-
-    const data = await readJson<Partial<RandomPickResponse> | null>(response);
-    const item = data?.item;
-    const cycle = data?.cycle ?? null;
+    const { item, cycle } = await send(body, signal);
     if (!item?.mediaUrl) {
       return { kind: "none", cycle };
     }

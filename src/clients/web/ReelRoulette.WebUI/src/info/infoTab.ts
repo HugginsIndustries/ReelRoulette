@@ -13,6 +13,7 @@ import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { currentNoLibraryText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { TagCatalog } from "../tags/tagCatalog";
+import type { ServerEventPayloads } from "../types/serverContracts";
 import {
   adjustmentText,
   fileRows,
@@ -24,6 +25,9 @@ import {
   type LibraryStats
 } from "./infoModel";
 import { createLastPlayedBeforePlay } from "./lastPlayed";
+
+/** An item an item or bulk event names, with its source. */
+type ItemInSource = Pick<ServerEventPayloads["itemStateChanged"], "itemId" | "sourceId">;
 
 /**
  * The panel's Info tab: the playing file's info, that of the selected file, which Show info in the library's menus
@@ -70,11 +74,6 @@ export interface InfoTabOptions {
 }
 
 const EXACT_TIMES_KEY = "info.exactTimes";
-
-/** The library stats, whose totals count the profile with `profileId`'s sources, or every source without one. */
-function statsPath(profileId: string | null): string {
-  return profileId === null ? "/api/library/stats" : `/api/library/stats?profileId=${encodeURIComponent(profileId)}`;
-}
 
 interface LoadedItem {
   itemId: string;
@@ -160,7 +159,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     const chosen = selected.peek();
     try {
       const [loadedStats, item, chosenItem] = await Promise.all([
-        api.getJson(statsPath(store.activeProfileId.peek())) as Promise<LibraryStats>,
+        // The library stats, whose totals count the active profile's sources, or every source for the default profile.
+        api.getJson("/api/library/stats", { query: { profileId: store.activeProfileId.peek() ?? undefined } }),
         // An item that has left the library reads as null, so the library still loads: the playing file shows only its
         // name and path, and the selected file none.
         itemId ? readLibraryItem(api, itemId) : null,
@@ -200,23 +200,21 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     request();
   });
   connection.on("playbackRecorded", (payload) => {
-    const previous = payload && typeof payload === "object" && "previousLastPlayedUtc" in payload ? payload.previousLastPlayedUtc : undefined;
-    lastPlayed.recorded(payload?.itemId, previous);
+    lastPlayed.recorded(payload.itemId, payload.previousLastPlayedUtc);
     lastPlayedChanged.value += 1;
     request();
   });
   // An item in a source the active profile hides changes neither its totals nor, unless it plays or is selected, a file
   // the tab shows.
-  const affects = (item: { itemId?: string | null; sourceId?: string | null } | null | undefined) =>
-    !!item &&
-    (showsSource(store.profileSourceIds.peek(), item.sourceId) ||
-      item.itemId === store.current.peek()?.itemId ||
-      item.itemId === selected.peek()?.id);
-  const requestFor = (payload: { itemId?: string | null; sourceId?: string | null } | null | undefined) => {
+  const affects = (item: ItemInSource) =>
+    showsSource(store.profileSourceIds.peek(), item.sourceId) ||
+    item.itemId === store.current.peek()?.itemId ||
+    item.itemId === selected.peek()?.id;
+  const requestFor = (payload: ItemInSource) => {
     if (affects(payload)) request();
   };
-  const requestForAny = (payload: { items?: readonly { itemId?: string | null; sourceId?: string | null }[] } | null | undefined) => {
-    if ((payload?.items ?? []).some(affects)) request();
+  const requestForAny = (payload: { items: readonly ItemInSource[] }) => {
+    if (payload.items.some(affects)) request();
   };
   connection.on("itemStateChanged", requestFor);
   connection.on("bulkItemStateChanged", requestForAny);

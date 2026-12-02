@@ -393,7 +393,7 @@ function SourceChecks({
     <>
       {sources.map((source, index) => {
         const row = (
-          <label key={source.id} title={source.isEnabled === false ? SOURCE_OFF_REASON : undefined}>
+          <label key={source.id} title={source.isEnabled ? undefined : SOURCE_OFF_REASON}>
             <input
               {...(index === 0 ? pair.control : pair.partner)}
               type="checkbox"

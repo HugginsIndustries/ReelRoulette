@@ -7,6 +7,8 @@ import { createAppStore } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { KIDS_PROFILE as KIDS, MAIN_PROFILE as MAIN, profileList, profileState, profileValues, TRAVEL_PROFILE as TRAVEL } from "./profileFixtures";
+import type { AppApi } from "../state/appApi";
+import { routePath, type RouteFill } from "../api/routes";
 
 const LIST = "/api/profiles";
 const state = (id: string) => `/api/profiles/${id}/state`;
@@ -45,11 +47,11 @@ function setup(active: Profile | null = KIDS) {
   const loader = createProfileLoader({
     store,
     api: {
-      getJson: (path, options) =>
+      getJson: ((route: string, options?: RouteFill & RequestInit) =>
         new Promise((answer, fail) => {
-          requests.push({ path, signal: options?.signal, answer, fail, done: false });
+          requests.push({ path: routePath(route, options), signal: options?.signal ?? undefined, answer, fail, done: false });
           options?.signal?.addEventListener("abort", () => fail(new DOMException("The operation was aborted.", "AbortError")));
-        }),
+        })) as unknown as AppApi["getJson"],
       relayLog: async (_level, message) => void relayed.push(message)
     },
     connection: { on: (event: string, listener: (payload?: any) => void) => void (listeners[event] = listener) } as never,

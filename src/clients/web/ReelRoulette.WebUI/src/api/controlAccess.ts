@@ -2,6 +2,7 @@ import { signal, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { AppApi } from "../state/appApi";
 import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
+import { jsonPost } from "./routes";
 import { noticeRequestFailure, refusalError } from "./serverRequest";
 
 export const CONTROL_TOKEN_TITLE = "Control token";
@@ -114,11 +115,7 @@ export function createControlAccess({ api, dialogs }: ControlAccessOptions): Con
       const sent = token.trim();
       sending = true;
       try {
-        const response = await api.requestAroundPairing("/control/pair", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: sent })
-        });
+        const response = await api.requestAroundPairing("/control/pair", jsonPost({ token: sent }));
         if (response.ok) {
           finish(true);
           return;

@@ -5,7 +5,6 @@ import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 import {
   tagsByCategory,
   addCategoryToOrder,
-  autoTagAppliedFromResponse,
   categoryNameProblem,
   categoryOptions,
   categoryShowInBase,
@@ -767,7 +766,7 @@ describe("saving", () => {
 
   it("sends each step to its route, and Auto Tag files by path", () => {
     expect(tagSaveRequest({ kind: "upsert-category", id: "c", name: "C", sortOrder: 2 })).toEqual({
-      path: "/api/tag-editor/upsert-category",
+      route: "/api/tag-editor/upsert-category",
       body: { id: "c", name: "C", sortOrder: 2 },
       label: "Category update"
     });
@@ -786,26 +785,21 @@ describe("saving", () => {
     });
     const request = { changes: [{ kind: "category" as const, id: "c", showsInNewProfiles: true, profileIds: [] }], clientId: "client-1" };
     expect(tagSaveRequest({ kind: "set-visibility", request })).toEqual({
-      path: "/api/profiles/visibility",
+      route: "/api/profiles/visibility",
       body: request,
       label: "Visibility update"
     });
     expect(tagSaveRequest({ kind: "rename-tag", oldName: "A", newName: "B", newCategoryId: null })).toMatchObject({
-      path: "/api/tag-editor/rename-tag",
+      route: "/api/tag-editor/rename-tag",
       label: "Tag rename"
     });
     expect(tagSaveRequest({ kind: "delete-tag", name: "T" })).toMatchObject({ body: { name: "T" }, label: "Tag delete" });
     expect(tagSaveRequest({ kind: "apply-item-tags", itemIds: ["i"], addTags: ["A"], removeTags: [] }).label).toBe("Tag apply");
     expect(
       tagSaveRequest({ kind: "apply-auto-tag", assignments: [{ tagName: "S", itemPaths: ["C:\\s.mp4"], itemIds: ["i"] }] })
-    ).toEqual({ path: "/api/autotag/apply", body: { assignments: [{ tagName: "S", itemPaths: ["C:\\s.mp4"] }] }, label: "Auto-tag apply" });
+    ).toEqual({ route: "/api/autotag/apply", body: { assignments: [{ tagName: "S", itemPaths: ["C:\\s.mp4"] }] }, label: "Auto-tag apply" });
   });
 
-  it("reads which files each Auto Tag assignment changed", () => {
-    expect(autoTagAppliedFromResponse({ applied: [{ tagName: "S", changedItemIds: ["i"] }] })).toEqual([{ tagName: "S", changedItemIds: ["i"] }]);
-    expect(autoTagAppliedFromResponse({ Applied: [{ TagName: "S", ChangedItemIds: ["i"] }] })).toEqual([{ tagName: "S", changedItemIds: ["i"] }]);
-    expect(autoTagAppliedFromResponse(null)).toEqual([]);
-  });
 });
 
 describe("tagsByCategory", () => {

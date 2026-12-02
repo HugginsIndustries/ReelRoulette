@@ -14,7 +14,7 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import type { ProfileSaves } from "../state/profileSaves";
 import type { ServerConnection } from "../state/serverConnection";
-import { defaultProfileOf, type Profile, type ProfileListResponse, type ProfileState } from "./profileModel";
+import { defaultProfileOf, type Profile, type ProfileState } from "./profileModel";
 import type { NewProfiles } from "./profileVisibility";
 
 /**
@@ -82,7 +82,7 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
   /** Reads what the profile with `id` keeps, once this page's changes to it have been sent. */
   async function readState(id: string, signal: AbortSignal): Promise<ProfileState> {
     await saves.settled();
-    return (await api.getJson(`/api/profiles/${encodeURIComponent(id)}/state`, { signal })) as ProfileState;
+    return api.getJson("/api/profiles/{profileId}/state", { params: { profileId: id }, signal });
   }
 
   function enter(id: string, state: ProfileState, logText: string | null): void {
@@ -127,9 +127,9 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
 
   async function loadList(signal?: AbortSignal): Promise<void> {
     const taken = store.profileListsTaken();
-    const answer = (await api.getJson("/api/profiles", { signal })) as ProfileListResponse | null;
+    const answer = await api.getJson("/api/profiles", { signal });
     // A newer list, such as a write's, can overtake it.
-    if (store.profileListsTaken() === taken && Array.isArray(answer?.profiles)) {
+    if (store.profileListsTaken() === taken) {
       takeList(answer.profiles, null, answer.newProfiles ?? undefined);
     }
   }
@@ -230,9 +230,7 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
   connection.on("serverReady", refresh);
   connection.on("resyncRequired", refresh);
   connection.on("profilesChanged", (payload) => {
-    if (Array.isArray(payload?.profiles)) {
-      takeList(payload.profiles, payload.clientId ?? null, payload.newProfiles ?? undefined);
-    }
+    takeList(payload.profiles, payload.clientId, payload.newProfiles);
   });
 
   return {

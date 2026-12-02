@@ -14,9 +14,6 @@ export type ProfileState = components["schemas"]["ProfileStateResponse"];
 /** `GET /api/profiles`: every profile, the default first, and what a profile added later would hide. */
 export type ProfileListResponse = components["schemas"]["ProfileListResponse"];
 
-/** `profilesChanged`: every profile after a change to them or to what they hide, and the client that made it. */
-export type ProfilesChangedPayload = components["schemas"]["ProfilesChangedPayload"];
-
 export const PROFILE_NAME_PROBLEM = "Use a name no other profile has.";
 
 /** Why a default profile's Delete… is disabled. */

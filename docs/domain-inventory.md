@@ -667,12 +667,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - reloads the presets once for each burst of `presetCatalogChanged` events and `resyncRequired`, through `coalescedRefresh.ts`, keeping each event's preset as the page held it when the event came, so the store can follow the active preset and another device's changes pop up, sending `presetsReloaded` once the store has them.
   - passes server events to the player, the library, the tag editor, the ratings, and the profiles, `itemRatingChanged` and `profilesChanged` among them, and the sources a refresh kept, by id, once the run's source stage has finished, and again only when a run's list changes.
   - sends `stopped` when it stops, as when the app unmounts, so nothing waiting to load again goes on.
-- `src/clients/web/ReelRoulette.WebUI/src/state/serverVersion.ts`
-  - what the WebUI reads from `/api/version`: the capabilities the server lists, as text, and its release version, `assetsVersion`, for Diagnostics.
 - `src/clients/web/ReelRoulette.WebUI/src/state/webUiBuild.ts`
   - a WebUI build as a page names it, the `/assets/` addresses of its module script and stylesheets, read from the page's own document or from a fetched `index.html` through the browser's `DOMParser`, or none for a page that loads no module script from `/assets/`, as one from Vite's dev server; whether two builds are the same; and the module script's file name, which a log line names.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appApi.ts`
-  - API URLs, the page's requests through the shared request helper (`request`), posts, JSON reads (`getJson` and `postJson`, which throw an `HttpStatusError` for a failed status), and the log API (`log`) and the temporary log relay (`relayLog`), both from `logging/log.ts`, which send past the helper. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`).
+  - API URLs, the page's requests through the shared request helper (`request`), posts (`post`, which answers the server's response), JSON reads (`getJson` and `postJson`, which answer with the route's generated type and throw an `HttpStatusError` for a failed status), each named by its route in the contract, and the log API (`log`) and the temporary log relay (`relayLog`), both from `logging/log.ts`, which send past the helper. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`), named by their route as well.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appServices.ts`
   - builds one page's:
     - store, API, fullscreen, notifications, which close the popups on entering fullscreen while the popup settings say so, in-app dialogs, which keep each notice in the list, server connection, with the page's own build as its document names it at start, side panel.
@@ -1006,7 +1004,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/keptSources.ts`
   - the kept-source notice's wording, naming each source as the Filter tab labels it with the items kept, and its `last.log` text, which names no folder.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionModel.ts`
-  - library item parse, for one item and a list-query page, with duration read as seconds and a rating in stars, or null for any value that isn't a half-star step from 0.5 to 5, the ids a query-ids answer names, and an item-summary answer's counts.
+  - an item as the WebUI keeps it, from the contract's item: its times in milliseconds, its media type by name, and null for what it lacks, for one item and a list-query page.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionSync.ts`
   - pure SSE patch helpers for favorite, blacklist, playback, and rating fields on loaded tiles, matched by item id only, for one item or a batch.
 - `src/clients/web/ReelRoulette.WebUI/src/selection/selection.ts`
@@ -1076,6 +1074,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the context that gives components the page's store, API, and server connection (`useApp`).
 - `src/clients/web/ReelRoulette.WebUI/src/main.ts`
   - bootstrap entrypoint. The theme applies before it runs, from `index.html`'s boot script, and the page follows it from `App.tsx`.
+- `src/clients/web/ReelRoulette.WebUI/src/api/routes.ts`
+  - the contract's routes and, by route, the values that fill each one's path and query and its answer's type, from the generated `paths`, and the path a request asks for, built from its route and values.
 - `src/clients/web/ReelRoulette.WebUI/src/api/coreApi.ts`
   - client and session ids (`rr_clientId` in `localStorage`, `rr_sessionId` in `sessionStorage`, reached through `browserStorage`), client type and device name, and `requestPlayItem`, 10 s at most, for library tile play, history steps, and fresh media URLs that count no play.
 - `src/clients/web/ReelRoulette.WebUI/src/api/serverRequest.ts`
@@ -1091,7 +1091,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/api/controlAccess.ts`
   - whether this device may do an admin action, from `GET /control/access`, and on its 401 the control-token prompt: the token typed, empty disabling Continue quietly, `POST /control/pair` on Continue, an accepted token allowing the action, and a wrong one keeping the prompt open with the server's reason in the field until the token changes.
 - `src/clients/web/ReelRoulette.WebUI/src/api/controlRequest.ts`
-  - admin's requests to the control routes, and the `/api` routes admin uses, web runtime, refresh, and backup settings, the refresh status and start, library stats, the sources, clearing playback stats, the duplicate scan and apply, the library export, import, and import cancel, and the backup list, JSON but for the library export's download and the import's upload, around the pairing prompt: a 401, or a 403 with `control_token_required`, throws `ControlSessionEnded`, and any other refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there.
+  - admin's requests to the control routes, and the `/api` routes admin uses, web runtime, refresh, and backup settings, the refresh status and start, library stats, the sources, clearing playback stats, the duplicate scan and apply, the library export, import, and import cancel, and the backup list, JSON but for the library export's download and the import's upload, around the pairing prompt: a 401, or a 403 with `control_token_required`, throws `ControlSessionEnded`, and any other refusal carries the server's reason from its `error`, or its `message` where a route words its refusal there. Each request names its route, as the app's own requests do, and answers with the route's generated type.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
   - the admin service: opening behind the control access, the page shown, what it has read (status, update status, web, control, startup, refresh, and backup settings, the library's totals, and the last refresh's status), reading the status every 3 seconds and the update status every 15 while it shows, reading the totals again on source changes, finished refreshes, removed items, and resyncs, asking for the token again when the control session ends, the update actions with this page's download under way, restart, stop, starting a refresh, checking a source's path, adding a source, saving its name and media types (asking first when that removes items), turning it on or off, and removing it after asking, clearing every item's playback stats, and the saves, the Web access and Control cards' fields reset by their own revisions and the refresh and backup saves sending only the fields that changed.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
@@ -1107,7 +1107,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`
   - the Admin tab's cards and their default order, and this device's layout under `admin.layout`: the user's columns or the default, the list cards' heights in steps, whether Edit Layout is on, saving, and Reset Layout, which asks first.
 - `src/clients/web/ReelRoulette.WebUI/src/events/sseClient.ts`
-  - the WebUI's one event stream: resume with the last event ID after an error, revision tracking, which it reports after each event, and handler dispatch for each event type.
+  - the WebUI's one event stream: resume with the last event ID after an error, revision tracking, which it reports after each event, and handler dispatch for each event type, each handler taking its event's payload type.
 - `src/clients/web/ReelRoulette.WebUI/src/events/eventEnvelope.ts`
   - event envelope parsing/building utilities.
 - `src/clients/web/ReelRoulette.WebUI/src/events/refreshStatusProjection.ts`
@@ -1127,7 +1127,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/types/openapi.generated.ts`
   - generated TS contracts from OpenAPI.
 - `src/clients/web/ReelRoulette.WebUI/src/types/serverContracts.ts`
-  - short names for the generated contract types the WebUI reads, such as the refresh status and the event payloads.
+  - the map from each event the server sends to its payload schema's name and generated type, with a typecheck that it names every `*Payload` schema in the contract, the parts of an item event that one change and a batch share, and short names for the refresh status.
 
 Boundary:
 

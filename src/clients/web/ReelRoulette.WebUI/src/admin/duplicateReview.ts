@@ -7,7 +7,6 @@ import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 
 type Schemas = components["schemas"];
-type DuplicateScanResponse = Schemas["DuplicateScanResponse"];
 type DuplicateApplyResponse = Schemas["DuplicateApplyResponse"];
 export type DuplicateFile = Schemas["DuplicateGroupItemResponse"];
 
@@ -195,7 +194,7 @@ export function createDuplicateReview({ control, dialogs, device, done, failed }
       scanning.value = true;
       const closed = closes;
       try {
-        const answer = await control.post<DuplicateScanResponse>("/api/duplicates/scan", scanRequest(scope.peek()));
+        const answer = await control.post("/api/duplicates/scan", scanRequest(scope.peek()));
         if (closes !== closed) return;
         const best = startsAt.peek() === "best";
         batch(() => {
@@ -231,7 +230,7 @@ export function createDuplicateReview({ control, dialogs, device, done, failed }
         .filter((group): group is ReviewGroup & { keep: string } => group.keep !== null)
         .map((group) => ({ keepItemId: group.keep, itemIds: group.files.map((file) => file.itemId) }));
       try {
-        const answer = await control.post<DuplicateApplyResponse>("/api/duplicates/apply", { selections } satisfies Schemas["DuplicateApplyRequest"]);
+        const answer = await control.post("/api/duplicates/apply", { selections } satisfies Schemas["DuplicateApplyRequest"]);
         batch(() => {
           groups.value = null;
           line.value = `Deleted ${countText(answer.deletedOnDisk, "file")}.`;

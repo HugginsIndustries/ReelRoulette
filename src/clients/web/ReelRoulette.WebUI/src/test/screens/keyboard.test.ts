@@ -26,6 +26,7 @@ import {
   stubVideoFrames,
   type MountedPage
 } from "./pageHarness";
+import { testItemResponse } from "../contractFixtures";
 
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
@@ -858,7 +859,7 @@ describe("the Info tab's rating", () => {
   /** A server that plays two videos, reads each one rated 2 stars for the Info tab, and takes ratings. */
   function ratingServer(): FakeServer {
     const server = takeRatings(serverPicking(VIDEO_ITEM, SECOND_VIDEO));
-    server.on("POST", "/api/library/item", (call) => json({ id: call.body?.id, sourceId: "s1", fileName: "clip.mp4", mediaType: 0, rating: 2, tags: [] }));
+    server.on("POST", "/api/library/item", (call) => json(testItemResponse({ id: call.body?.id, fileName: "clip.mp4", rating: 2 })));
     return server;
   }
 

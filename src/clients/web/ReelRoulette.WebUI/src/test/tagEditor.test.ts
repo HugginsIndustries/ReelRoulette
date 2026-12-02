@@ -259,14 +259,18 @@ async function settle(): Promise<void> {
 }
 
 /**
- * Sends the editor server events, as the connection does, each with `payload`, and lets the load they ask for gather
- * and arrive.
+ * Sends the editor server events, as the connection does, each with its payload as the server sends it: a catalog
+ * change with the server's catalog, and a resync after a gap. Then lets the load they ask for gather and arrive.
  */
-async function serverEvents(context: ReturnType<typeof setup>, events: string[], payload: unknown = {}): Promise<void> {
+async function serverEvents(context: ReturnType<typeof setup>, events: Array<"tagCatalogChanged" | "resyncRequired">): Promise<void> {
+  const payloads = {
+    tagCatalogChanged: { reason: "upsertTag", categories: context.server.model.categories, tags: context.server.model.tags },
+    resyncRequired: { reason: "gap", lastEventId: 1, currentRevision: 3 }
+  };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     for (const event of events) {
-      context.listeners[event]?.(payload);
+      context.listeners[event]?.(payloads[event]);
     }
     await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
   } finally {
@@ -1603,16 +1607,12 @@ describe("saving", () => {
     context.editor.toggleTag("Bob", "add");
     context.editor.save();
     await settle();
-    context.listeners.itemTagsChanged!({ resolvedItemIds: ["item-1"], addedTags: ["Bob"], removedTags: [] });
+    const event = { resolvedItemIds: ["item-1"], addedTags: ["Bob"], removedTags: [], catalogReplacedTag: null, catalogReplacementTag: null };
+    context.listeners.itemTagsChanged!(event);
     expect(context.session.applyTags).not.toHaveBeenCalled();
 
-    context.listeners.itemTagsChanged!({ resolvedItemIds: ["item-1"], addedTags: ["Bob"], removedTags: [] });
-    expect(context.session.applyTags).toHaveBeenCalledWith({
-      resolvedItemIds: ["item-1"],
-      addedTags: ["Bob"],
-      removedTags: [],
-      catalogReplacedTag: null
-    });
+    context.listeners.itemTagsChanged!(event);
+    expect(context.session.applyTags).toHaveBeenCalledWith(event);
   });
 
   it("applies another client's tag delete to the applied filter, and reloads once the filter has no tags left", async () => {
@@ -1870,9 +1870,6 @@ describe("Auto Tag", () => {
     // A change that keeps its tags, such as a rename of another tag or one that only changes the case, keeps it.
     listeners.tagCatalogChanged!({ reason: "renameTag", categories: [], tags: tags("Beach", "Bob", "sunset") });
     expect(autoTag.view.value.hasRun).toBe(true);
-    // A reply it can't read keeps it too.
-    listeners.tagCatalogChanged!({ reason: "renameTag" });
-    expect(autoTag.view.value.hasRun).toBe(true);
 
     listeners.tagCatalogChanged!({ reason: "deleteTag", categories: [], tags: tags("Beach", "Bob") });
     expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
@@ -1982,7 +1979,7 @@ describe("Auto Tag", () => {
 });
 
 describe("server events", () => {
-  it.each(["tagCatalogChanged", "resyncRequired"])("%s loads the tags again while it shows without changes", async (event) => {
+  it.each(["tagCatalogChanged", "resyncRequired"] as const)("%s loads the tags again while it shows without changes", async (event) => {
     const context = setup();
     await openOn(context);
     context.server.model.tags.push({ name: "Alice", categoryId: "people" });
@@ -1996,7 +1993,7 @@ describe("server events", () => {
     expect(context.notices).toEqual([]);
   });
 
-  it.each(["tagCatalogChanged", "resyncRequired"])("%s keeps the changes and loads nothing while it has some", async (event) => {
+  it.each(["tagCatalogChanged", "resyncRequired"] as const)("%s keeps the changes and loads nothing while it has some", async (event) => {
     const context = setup();
     const { editor } = context;
     await openOn(context);

@@ -32,11 +32,12 @@ import { HIDDEN_PRESET_NAME_PROBLEM, PRESET_NAME_PROBLEM, editPresetNameProblem 
 import { TAG_MATCH_MODE, createDefaultFilterState, type FilterState, type FlagFilterMode } from "../filter/filterStateModel";
 import type { ProfileHidden } from "../profiles/profileVisibility";
 import { EMPTY_FIELD, isFlagged } from "../validation/fieldValidation";
+import { testSource } from "./contractFixtures";
 
 const SOURCES: FilterSource[] = [
-  { id: "Source-1", displayName: "Movies", rootPath: "C:\\movies" },
-  { id: "source-2", displayName: null, rootPath: "C:\\photos" },
-  { id: "source-3", isEnabled: false }
+  testSource({ id: "Source-1", displayName: "Movies", rootPath: "C:\\movies" }),
+  testSource({ id: "source-2", displayName: null, rootPath: "C:\\photos" }),
+  testSource({ id: "source-3", isEnabled: false })
 ];
 
 const FLAG_MODES: readonly FlagFilterMode[] = ["off", "only", "excluded"];
@@ -239,10 +240,10 @@ describe("filterWithGeneralDraft", () => {
 });
 
 describe("sourceChecksForLoaded", () => {
-  const A: FilterSource = { id: "source-a", displayName: "A" };
-  const B: FilterSource = { id: "source-b", displayName: "B" };
-  const C: FilterSource = { id: "source-c", displayName: "C" };
-  const D: FilterSource = { id: "source-d", displayName: "D" };
+  const A = testSource({ id: "source-a", displayName: "A" });
+  const B = testSource({ id: "source-b", displayName: "B" });
+  const C = testSource({ id: "source-c", displayName: "C" });
+  const D = testSource({ id: "source-d", displayName: "D" });
 
   it("carries each shown source's check over by id, through a reorder and a source removed, and checks a new one as the filter includes it", () => {
     const shown = draft({ sourceChecked: [true, false, false] });
@@ -366,7 +367,7 @@ describe("filterFieldProblems", () => {
     expect(problem([true, false, false])).toBeNull();
     expect(problem([false, true, false])).toBeNull();
     expect(problem([], [])).toBeNull();
-    expect(problem([false], [{ id: "off", isEnabled: false }])).toBeNull();
+    expect(problem([false], [testSource({ id: "off", isEnabled: false })])).toBeNull();
     expect(SOURCES_PROBLEM).toBe("Check at least one source.");
   });
 
@@ -624,7 +625,7 @@ describe("sources", () => {
 
   it("labels a source by its display name and its folder, or whichever it has, then its id", () => {
     expect(SOURCES.map(sourceLabel)).toEqual(["Movies (C:\\movies)", "C:\\photos", "source-3"]);
-    expect(sourceLabel({ id: "s", displayName: "C:\\movies", rootPath: "C:\\movies" })).toBe("C:\\movies");
-    expect(sourceLabel({ id: "s", displayName: "Movies" })).toBe("Movies");
+    expect(sourceLabel(testSource({ id: "s", displayName: "C:\\movies", rootPath: "C:\\movies" }))).toBe("C:\\movies");
+    expect(sourceLabel(testSource({ id: "s", displayName: "Movies" }))).toBe("Movies");
   });
 });

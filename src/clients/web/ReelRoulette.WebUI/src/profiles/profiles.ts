@@ -170,7 +170,9 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       return false;
     }
     try {
-      const response = await api.post(`/api/profiles/${encodeURIComponent(id)}/delete`, { clientId: store.identity.clientId } satisfies Schemas["DeleteProfileRequest"]);
+      const response = await api.post("/api/profiles/{profileId}/delete", { clientId: store.identity.clientId } satisfies Schemas["DeleteProfileRequest"], {
+        params: { profileId: id }
+      });
       if (!response.ok) {
         throw await refusalError(response);
       }
@@ -280,20 +282,24 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       let saved: Profile;
       try {
         saved = adding
-          ? ((await api.postJson("/api/profiles/add", {
+          ? await api.postJson("/api/profiles/add", {
               name: fields.name,
               color: fields.color,
               ...sources,
               ...hidden,
               clientId: store.identity.clientId
-            } satisfies Schemas["AddProfileRequest"])) as Profile)
-          : ((await api.postJson(`/api/profiles/${encodeURIComponent(own!.id)}/update`, {
-              name: fields.name,
-              color: fields.color,
-              // The default profile always shows every source, tag, and preset.
-              ...(own!.isDefault ? {} : { ...sources, ...hidden }),
-              clientId: store.identity.clientId
-            } satisfies Schemas["UpdateProfileRequest"])) as Profile);
+            } satisfies Schemas["AddProfileRequest"])
+          : await api.postJson(
+              "/api/profiles/{profileId}/update",
+              {
+                name: fields.name,
+                color: fields.color,
+                // The default profile always shows every source, tag, and preset.
+                ...(own!.isDefault ? {} : { ...sources, ...hidden }),
+                clientId: store.identity.clientId
+              } satisfies Schemas["UpdateProfileRequest"],
+              { params: { profileId: own!.id } }
+            );
       } catch (error) {
         noticeRequestFailure(dialogs, adding ? "Adding the profile failed" : "Saving the profile failed", error);
         return false;

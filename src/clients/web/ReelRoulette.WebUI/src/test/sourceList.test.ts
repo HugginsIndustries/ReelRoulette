@@ -4,7 +4,9 @@ import { HttpStatusError, UnauthorizedError } from "../api/serverRequest";
 import type { FilterSource } from "../filter/filterDialogModel";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import type { ServerConnectionEvents } from "../state/serverConnection";
+import type { AppApi } from "../state/appApi";
 import { createSourceList } from "../state/sourceList";
+import { testSource } from "./contractFixtures";
 
 /** A source list over a fake `getJson` whose answers wait until the test settles them, and a connection's events. */
 function setup() {
@@ -12,10 +14,10 @@ function setup() {
   const requests: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
   const relayed: string[] = [];
   const api = {
-    getJson: (path: string) => {
+    getJson: ((path: string) => {
       expect(path).toBe("/api/sources");
       return new Promise((resolve, reject) => requests.push({ resolve, reject }));
-    },
+    }) as unknown as AppApi["getJson"],
     relayLog: async (level: string, message: string) => {
       relayed.push(`${level} ${message}`);
     }
@@ -31,8 +33,8 @@ function setup() {
   return { store, requests, relayed, emit, sources: createSourceList({ store, api, connection }) };
 }
 
-const VIDEOS = { id: "videos", displayName: "Videos" };
-const PHOTOS = { id: "photos", displayName: "Photos" };
+const VIDEOS = testSource({ id: "videos", displayName: "Videos" });
+const PHOTOS = testSource({ id: "photos", displayName: "Photos" });
 
 afterEach(() => {
   vi.useRealTimers();

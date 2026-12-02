@@ -8,8 +8,8 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import type { ServerConnection } from "../state/serverConnection";
 import { countText } from "../text/countText";
-import type { BulkItemRatingChangedPayload, ItemRatingChangedPayload } from "../types/serverContracts";
-import { parseRating, RATING_KEY_PAUSE_MS, ratingText } from "./rating";
+import type { ServerEventPayloads } from "../types/serverContracts";
+import { RATING_KEY_PAUSE_MS, ratingText } from "./rating";
 
 /** An item as a rating control shows it: its id, its file's name for the popups, and the rating it shows now. */
 export interface RatedItem {
@@ -63,9 +63,9 @@ function changeText(rating: number | null): string {
 }
 
 /** The Other devices popup for a rating set, or cleared, on `count` items at once. */
-function bulkRatingText(payload: BulkItemRatingChangedPayload, count: number): string {
+function bulkRatingText(payload: ServerEventPayloads["bulkItemRatingChanged"], count: number): string {
   const items = countText(count, "item");
-  const rating = parseRating(payload.rating);
+  const rating = payload.rating;
   return rating === null
     ? `Cleared the rating on ${items} on another device`
     : `Rated ${items} ${ratingText(rating)} on another device`;
@@ -138,10 +138,8 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
     }
   }
 
-  connection.on("itemRatingChanged", (payload: ItemRatingChangedPayload | null | undefined) => {
-    const itemId = payload?.itemId;
-    if (!payload || !itemId) return;
-    const rating = parseRating(payload.rating);
+  connection.on("itemRatingChanged", (payload) => {
+    const { itemId, rating } = payload;
     keepConfirmed(itemId, rating);
     changed();
     // This device's own change already said so, as Your actions. An event without a client id counts as another
@@ -153,19 +151,18 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
     notifications.notify({
       kind: "devices",
       text: `${changeText(rating)} on another device`,
-      detail: basenameFromPath(payload.path || ""),
+      detail: basenameFromPath(payload.path),
       key: `sync-rating:${itemId}`
     });
   });
   connection.on("bulkItemRatingChanged", (payload) => {
-    if (!payload) return;
-    for (const item of payload.items ?? []) {
-      keepConfirmed(item.itemId, parseRating(item.rating));
+    for (const item of payload.items) {
+      keepConfirmed(item.itemId, item.rating);
     }
     changed();
     // As for one item's change, this device's own batch already said so, and one without a client id is another's. It
     // counts only the items it changed that the active profile shows, and with none it doesn't pop up.
-    const count = shownChangeCount(payload.items ?? [], store.profileSourceIds.peek());
+    const count = shownChangeCount(payload.items, store.profileSourceIds.peek());
     if ((payload.clientId && payload.clientId === store.identity.clientId) || count === 0) {
       return;
     }

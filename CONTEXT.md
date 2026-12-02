@@ -10,6 +10,7 @@ ReelRoulette is a thin-client, API-first system:
 - Core/server owns domain logic and authoritative state.
 - The WebUI is the only client, an orchestration/render layer over API + SSE.
 - Shared contracts (`shared/api/openapi.yaml`) drive the WebUI's requests and the generated types it checks them against.
+  - The WebUI names each request by its route in the contract, and reads each answer and each server event with its generated type, so a field the contract drops or renames fails the typecheck where the WebUI reads it.
 
 ## Current Implemented Capabilities
 
@@ -121,7 +122,7 @@ ReelRoulette is a thin-client, API-first system:
   - Both counts are cached until the next catalog write, so later pages, appends, and reloads of the same query do not count again.
   - A page holds up to 10,000 items.
   - Each request writes one `last.log` line with its elapsed time.
-  - A filter's `favoritesMode` and `blacklistedMode` each keep only those items, leave them out, or ignore them, and the older `favoritesOnly` and `excludeBlacklisted` are ignored.
+  - A filter's `favoritesMode` and `blacklistedMode` each keep only those items, leave them out, or ignore them.
 - Random selection uses that filter, plus the request's video and photo options, reads each eligible item's id, path, play count, last played, date added, modified time, and rating, and, only while Spread by tags is on, every item's tags in one read, then reads the picked item by id, and does not keep a full-catalog cache.
   - `POST /api/random` picks with the options its request sends, each missing one at its default:
     - Shuffle with Remember plays for 1, 7, 30 (the default), or 90 days or until everything has played, and Spread by folder, on by default.

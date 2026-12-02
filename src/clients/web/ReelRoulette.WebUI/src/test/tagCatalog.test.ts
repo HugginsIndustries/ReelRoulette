@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 import { describe, expect, it, vi } from "vitest";
+import type { AppApi } from "../state/appApi";
 import { createTagCatalog } from "../tags/tagCatalog";
 
 const CATALOG = {
@@ -14,7 +15,7 @@ function setup(needed = signal(false)) {
   const handlers = new Map<string, (payload: any) => void>();
   const postJson = vi.fn(async () => CATALOG);
   const catalog = createTagCatalog({
-    api: { postJson },
+    api: { postJson: postJson as unknown as AppApi["postJson"] },
     connection: { on: (event: string, handler: (payload: any) => void) => void handlers.set(event, handler) } as any,
     needed
   });
@@ -54,16 +55,12 @@ describe("tag catalog", () => {
     expect(catalog.catalog.value).toEqual({ categories: CATALOG.categories, tags: CATALOG.tags });
   });
 
-  it("takes a catalog change from any client, and keeps what it has for a payload that isn't a catalog", () => {
+  it("takes a catalog change from any client", () => {
     const { catalog, send } = setup();
     catalog.take(CATALOG);
 
     send("tagCatalogChanged", { reason: "rename", categories: [], tags: [{ name: "Shore", categoryId: "" }] });
     expect(catalog.catalog.value).toEqual({ categories: [], tags: [{ name: "Shore", categoryId: "" }] });
-
-    send("tagCatalogChanged", { reason: "rename" });
-    catalog.take(null);
-    expect(catalog.catalog.value?.tags).toEqual([{ name: "Shore", categoryId: "" }]);
   });
 
   it("drops the catalog on a resync, which may have missed a change, and loads it again when asked", async () => {

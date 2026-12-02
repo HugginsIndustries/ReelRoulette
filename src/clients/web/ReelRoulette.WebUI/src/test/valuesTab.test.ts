@@ -13,6 +13,8 @@ import type { FieldProblem } from "../validation/fieldValidation";
 import { createFakePresets, type FakePreset } from "./fakePresetServer";
 import { memoryStorage } from "./memoryStorage";
 import { KIDS_PROFILE, MAIN_PROFILE, profileState } from "./profileFixtures";
+import { routePath, type RouteFill } from "../api/routes";
+import type { AppApi } from "../state/appApi";
 
 const NOT_SAVED = "The server couldn't write to the library.";
 const NIGHT: FakePreset = { id: "night", kind: "settings", name: "Night", values: { dark: true, step: 5 } };
@@ -68,7 +70,8 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
       ? new Response(JSON.stringify({ error: NOT_SAVED }), { status: 500, headers: { "Content-Type": "application/json" } })
       : (fake.answer("POST", path, body) ?? new Response(null, { status: 200 }));
   const api = {
-    post: (path: string, body?: any, options?: RequestInit) => {
+    post: ((route: string, body?: any, options?: RouteFill & RequestInit) => {
+      const path = routePath(route, options);
       if (!Array.from(held).some((part) => path.endsWith(part))) {
         sent.push({ path, body, signal: options?.signal, answer: () => {} });
         return Promise.resolve(answerOf(path, body));
@@ -77,7 +80,7 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
         sent.push({ path, body, signal: options?.signal, answer });
         options?.signal?.addEventListener("abort", () => fail(new DOMException("Aborted", "AbortError")));
       });
-    }
+    }) as unknown as AppApi["post"]
   };
   const dialogs = {
     notice: async (text: string) => void notices.push(text),

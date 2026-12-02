@@ -1,20 +1,11 @@
 import { browserStorage } from "../state/deviceStore";
 import type { AppApi } from "../state/appApi";
-import {
-  PLAYBACK_REQUEST_TIMEOUT_MS,
-  readJson,
-  refusalError,
-  withTimeout,
-  type HttpStatusError,
-  type TimedOutcome
-} from "./serverRequest";
-import type { components } from "../types/openapi.generated";
-
-type PlaybackItemResponse = components["schemas"]["PlaybackItemResponse"];
+import type { RouteResponse } from "./routes";
+import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, withTimeout, type TimedOutcome } from "./serverRequest";
 
 export type PlayItemSuccess = {
   ok: true;
-  response: PlaybackItemResponse;
+  response: RouteResponse<"/api/play/{itemId}", "post">;
 };
 
 /** A play the server refused, with its status and, when it gave them, its reason and code. */
@@ -94,33 +85,28 @@ export interface PlayItemOptions {
 /**
  * Plays an item through `POST /api/play/{itemId}`, waiting at most `PLAYBACK_REQUEST_TIMEOUT_MS`, as `withTimeout`
  * waits. A refusal answers a `PlayItemFailure`, read as `refusalError` reads it. A request that couldn't reach the
- * server fails with a `ServerUnreachableError`, a 401 with the `UnauthorizedError` of `api.request`, and a success whose
+ * server fails with a `ServerUnreachableError`, a 401 with the `UnauthorizedError` of `api.postJson`, and a success whose
  * body isn't JSON with an `UnexpectedResponseError`.
  */
 export function requestPlayItem(
-  api: Pick<AppApi, "request" | "url">,
+  api: Pick<AppApi, "postJson">,
   itemId: string,
   identity: { clientId: string; sessionId: string },
   options: PlayItemOptions = {}
 ): Promise<TimedOutcome<PlayItemResult>> {
   return withTimeout(async (signal): Promise<PlayItemResult> => {
-    const response = await api.request(api.url(`/api/play/${encodeURIComponent(itemId)}`), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        clientId: identity.clientId,
-        sessionId: identity.sessionId,
-        ...(options.recordPlayback === false ? { recordPlayback: false } : {})
-      }),
-      signal
-    });
-
-    if (response.ok) {
-      return { ok: true, response: await readJson<PlaybackItemResponse>(response) };
+    const body = {
+      clientId: identity.clientId,
+      sessionId: identity.sessionId,
+      ...(options.recordPlayback === false ? { recordPlayback: false } : {})
+    };
+    try {
+      return { ok: true, response: await api.postJson("/api/play/{itemId}", body, { params: { itemId }, signal }) };
+    } catch (error) {
+      if (error instanceof HttpStatusError && !(error instanceof UnauthorizedError)) {
+        return { ok: false, refusal: error };
+      }
+      throw error;
     }
-
-    return { ok: false, refusal: await refusalError(response) };
   }, PLAYBACK_REQUEST_TIMEOUT_MS);
 }

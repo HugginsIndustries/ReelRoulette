@@ -5,6 +5,8 @@ import type { KeptFilter } from "../state/appStore";
 import { createProfileSaves, type ValuesSave } from "../state/profileSaves";
 import { createProfileValues, readBoolean, type KeptValues } from "../state/profileValues";
 import { profileState } from "./profileFixtures";
+import type { AppApi } from "../state/appApi";
+import { requestInitOf, routePath, type RouteFill } from "../api/routes";
 
 const FILTER: KeptFilter = { filterState: { onlyNeverPlayed: true } as NonNullable<KeptFilter>["filterState"], presetId: null, unchanged: false };
 const NOT_SAVED = "The server couldn't write to the library.";
@@ -23,10 +25,10 @@ function setup(kept: KeptValues = {}) {
   let choose!: (filter: KeptFilter) => void;
   const saves = createProfileSaves({
     api: {
-      post: (path, payload, options) =>
+      post: ((route: string, payload: unknown, options?: RouteFill & RequestInit) =>
         new Promise((answer, fail) => {
-          sent.push({ path, payload, options, answer, fail });
-        })
+          sent.push({ path: routePath(route, options), payload, options: requestInitOf(options), answer, fail });
+        })) as unknown as AppApi["post"]
     },
     dialogs: { notice: (text) => new Promise((close) => notices.push({ text, close })) },
     values,

@@ -1,3 +1,4 @@
+import type { RouteResponse } from "../api/routes";
 import { noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, readJson, refusalError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
@@ -21,6 +22,12 @@ import { editPresetNameProblem, newPresetNameProblem, type PresetBase } from "./
 import { mergeLists, planWrites, presetLoopReason, sameLists, type PresetHolding, type PresetWrite } from "./presetWrites";
 
 type Schemas = components["schemas"];
+
+/**
+ * The route a new preset is posted to. Apply's writes go out as responses, which it decides on, so the create's answer,
+ * which gives the preset's id, is read as this route's.
+ */
+const ADD_PRESET_ROUTE = "/api/presets/add";
 
 /** A tab's presets, with the changes Apply hasn't saved, without what is worked out from them after each change. */
 export interface PresetDraftState<R extends PresetBase> {
@@ -319,14 +326,14 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
   /** Sends one of Apply's preset writes, by id, with this device's client id. */
   function sendWrite(write: PresetWrite<R>, request: RequestInit): Promise<Response> {
     const clientId = store.identity.clientId;
-    const route = (id: string, action: string) => `/api/presets/${encodeURIComponent(id)}/${action}`;
+    const byId = (presetId: string) => ({ ...request, params: { presetId } });
     switch (write.kind) {
       case "delete":
-        return api.post(route(write.id, "delete"), { clientId } satisfies Schemas["DeletePresetRequest"], request);
+        return api.post("/api/presets/{presetId}/delete", { clientId } satisfies Schemas["DeletePresetRequest"], byId(write.id));
       case "rename":
-        return api.post(route(write.id, "rename"), { name: write.name, clientId } satisfies Schemas["RenamePresetRequest"], request);
+        return api.post("/api/presets/{presetId}/rename", { name: write.name, clientId } satisfies Schemas["RenamePresetRequest"], byId(write.id));
       case "update":
-        return api.post(route(write.id, "update"), { ...kind.updated(write.preset), clientId } satisfies Schemas["UpdatePresetRequest"], request);
+        return api.post("/api/presets/{presetId}/update", { ...kind.updated(write.preset), clientId } satisfies Schemas["UpdatePresetRequest"], byId(write.id));
       case "create": {
         // "Only this profile" names the profile; "All profiles" sends none.
         const onlyProfileId = tab.peek()!.onlyProfiles[write.id] ?? null;
@@ -337,7 +344,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
           ...(onlyProfileId === null ? {} : { onlyProfileId }),
           clientId
         } satisfies Schemas["AddPresetRequest"];
-        return api.post("/api/presets/add", body, request);
+        return api.post(ADD_PRESET_ROUTE, body, request);
       }
       case "reorder": {
         // After the creates, so each new preset has the id the server gave it.
@@ -376,7 +383,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
         return;
       }
       case "create": {
-        const id = String(((await readJson(response)) as ApiPreset).id);
+        const { id } = (await readJson(response)) as RouteResponse<typeof ADD_PRESET_ROUTE, "post">;
         const after = tab.peek()!;
         const renamed = (ref: string | null) => (ref === write.id ? id : ref);
         // Saved, it no longer needs its creation answer, and a held Show in moves to its new id.

@@ -64,7 +64,7 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         Assert.Equal("orch-item", payload.ItemId);
         Assert.Equal("client-a", payload.ClientId);
         Assert.Equal("session-b", payload.SessionId);
-        Assert.NotNull(payload.PlayCount);
+        Assert.Equal(1, payload.PlayCount);
     }
 
     [Fact]
