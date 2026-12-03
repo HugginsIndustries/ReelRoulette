@@ -217,6 +217,7 @@ Last milestone completed: M13g
 - `run-server.ps1` parses without errors after `-RequireAuth` was removed. It wasn't run, since it uses the user's real data.
 - Docs updated: `README.md`, `docs/dev-setup.md`, `CONTEXT.md`, `docs/architecture.md`, `docs/domain-inventory.md`, this file's Ownership Boundaries, `CHANGELOG.md`, and the testing checklist's Release Specific checks.
 - `docs/api.md` needed no change, since it names neither the README nor the scripts.
+- The spot check on main after `c3ff1429` passed. It asked for a read of `README.md` as someone installing ReelRoulette, and a look at the Scripts and commands section at the top of `docs/dev-setup.md`.
 
 #### Release checks
 
