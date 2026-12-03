@@ -54,7 +54,11 @@ v0.15.1 rebuilds the server's log, rewrites the README for people who use ReelRo
 
 ## Verification
 
-<!-- TODO: manual validation -->
+The full build and all the automated tests passed on v0.15.1, along with a smoke test of the packaged Linux server.
+
+The last test build, v0.15.1-dev.1, got a short check. On the CachyOS desktop running the server, the in-app update from v0.15.0 worked, and so did the tray's restart and stop. The admin section showed the server's version and how long it had been running, and browsing the library and playing videos worked in Firefox on the desktop and on a Pixel 8 Pro over Tailscale.
+
+Nothing failed.
 
 ## Notes
 

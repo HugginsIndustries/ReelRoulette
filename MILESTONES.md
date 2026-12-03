@@ -9,7 +9,6 @@ An outline of upcoming releases and the milestones each one ships, in order. Eac
 
 The WebUI is the only client on every device from v0.15.0, which removes the desktop client. The native Android client is dropped.
 
-- **v0.15.1 — Structured log foundation and code health**: Write `last.log` as structured JSON Lines behind a typed, privacy-safe log API, filter it in the Log Viewer, and tidy the code, release workflow, and docs. M13a, M13b, M13c, M13d, M13e, M13f, M13g, M13h.
 - **v0.16.0 — Extended metadata**: Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. P54, P4.
 - **v0.17.0 — Playback sessions**: Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it. P2a, P2b, P2c, P2d, P2f, P2g, P2h, P6, P61.
 - **v0.18.0 — Structured log migration**: Move every server and WebUI log to the structured API. P27d, P27e, P27g.

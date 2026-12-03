@@ -9,6 +9,22 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+---
+
+## [0.15.1] — For the Record (2026-12-02)
+
+### Added
+
 - **Minimum log level:** `logging.minimumLevel` in `core-settings.json` sets the lowest level `last.log` keeps, from `trace` to `fatal`, after a restart. It's `info` by default.
 
 ### Changed
@@ -22,8 +38,6 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 - **Backup settings edited by hand:** A hand edit to the backup settings in `core-settings.json` now needs a server restart, as its other settings do. Changes saved in admin still apply at once.
 - **README for users:** The README is now a guide to installing and using ReelRoulette on Windows and Linux, with the packages it needs on Debian and Ubuntu, Fedora, and Arch-based distributions, a manual for the app's features and keyboard shortcuts, and troubleshooting. Building from source, the scripts, verification, and releasing moved to `docs/dev-setup.md`, which now starts with every script and command and lists the development prerequisites per distribution.
 
-### Deprecated
-
 ### Removed
 
 - **`run-server.ps1 -RequireAuth`:** The switch is gone, since the saved Authentication setting in admin always decided whether the server asks for pairing.
@@ -34,8 +48,6 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 - **Server without a desktop:** On Linux, a server started with a session bus but no desktop, such as over SSH, now runs without the tray instead of writing a warning that the tray ended on every start.
 - **Merging tags:** Renaming a tag to another tag's name no longer leaves the new name twice in presets and filters that held both, so turning it off in the Filter tab takes one click.
-
-### Security
 
 ---
 
@@ -1198,7 +1210,8 @@ Write **[Unreleased]** bullets at the same level as the released sections below.
 
 ---
 
-[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.13.0...v0.14.0
