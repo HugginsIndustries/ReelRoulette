@@ -192,10 +192,11 @@ Control-plane endpoints under `/control/*` provide:
   - clients' entries, which `POST /api/logs/client` checks first;
   - the server's hand-written entries and Avalonia's warnings and errors.
 - The writer sets each entry's time and id, and drops one below the minimum level, `logging.minimumLevel` in `core-settings.json`.
+  - The minimum level is `trace`, `debug`, `info`, `warn`, `error`, or `fatal`, and `info` by default or for an unknown name. The server reads it as it starts, so a change applies after a restart.
   - From loggers outside the app, such as ASP.NET Core's, `ServerLogProvider` takes only warnings and errors. Its filter rules are its own, so the console's levels don't change what it takes, and it doesn't change what the console shows.
   - An exception logged through `ILogger` is written only as its root cause's type, its code, and where in the app's own code it happened, never its message or stack trace.
   - An entry from a logger outside the app keeps only its message template, its placeholders unfilled, since its values can hold a path or a URL with a token. `ServerLogProvider` decides that by the logger's category, so a scope that gives the entry another `comp` doesn't change it.
-  - `AvaloniaLastLogSink` writes Avalonia's warnings and errors the same way, with their area and the sending object's type in `data`, and the first exception among their values as `data.error`.
+  - `AvaloniaLastLogSink` writes Avalonia's warnings and errors the same way, with their area and the sending object's type in `data`, and the first exception among their values as `data.error`, each once per run, by its area and template.
 - A restart keeps the log, and rotation limits its size:
   - An entry that would take `last.log` past 25 MB (26,214,400 bytes) makes it `last.log.1` and starts a new `last.log`. The ten newest of those are kept, `last.log.1` the newest, so the log takes up to 275 MB.
   - The older ones move up one number only as far as the first unused one, or over `last.log.10` when there is none. So a rotation that fails part way, as while another program holds `last.log` open on Windows, loses no more of them when the next entry tries again.

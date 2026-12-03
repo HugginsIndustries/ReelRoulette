@@ -20,6 +20,50 @@ Use this document for public GitHub releases. Rules:
 
 ---
 
+## v0.15.1 — For the Record
+
+When something goes wrong, you can now find out why. The server keeps a lasting record of what it does, and the admin section lets you search all of it.
+
+v0.15.1 rebuilds the server's log, rewrites the README for people who use ReelRoulette, and tidies up a lot behind the scenes.
+
+## What's New
+
+**A log that remembers.** Restarting the server no longer wipes its log, so you can see what led up to a restart. Each start is marked with the version it ran, and a server that can't start, say because its port is taken, now says so in the log. When the log gets big, it starts a new file and keeps the ten before it. Messages that used to show only in the server's terminal window, such as update checks, land in the log too.
+
+**Find what went wrong, fast.** The admin section's Log Viewer now loads older entries as you scroll, back into older log files, instead of showing only the latest lines. Filter by level, category, or component, search for any text, such as an id, and open an entry to see everything it recorded. Times show in your own device's time.
+
+**Fewer private details.** Most errors the server records now say what kind of error it was and where in the code it happened, instead of the full error text, which can name your files. Messages from the libraries the server is built on leave out paths and web addresses too.
+
+**A README written for you.** The README is now a guide to using ReelRoulette: installing it on Windows and Linux, what to install first on Debian, Ubuntu, Fedora, or Arch, its features and keyboard shortcuts, and what to try when something goes wrong.
+
+## Also in This Release
+
+- The server's terminal window now shows only starts, stops, restarts, updates, warnings, and errors. Everything else goes only to the log.
+- The Filter tab opens a little faster.
+- On Linux, a server started without a desktop, such as over SSH, runs without the tray instead of logging a warning every time it starts.
+- Renaming a tag to another tag's name no longer leaves that name twice in presets and filters.
+
+## What's Coming
+
+- Titles, years, genres, and more that you can edit for each file.
+- Playback that picks the right format for each device and remembers where you were.
+- Every part of ReelRoulette writing to the new log, so it tells the whole story.
+- Faster, sturdier refreshes and thumbnails on big libraries over a network share.
+- Accounts and a PIN, with control over who sees which sources.
+- More polish, with tooltips, animations, and shortcuts you can change.
+
+## Verification
+
+<!-- TODO: manual validation -->
+
+## Notes
+
+- **There's no recovery page anymore.** If ReelRoulette won't load after an update, install a release that worked from GitHub Releases, as the README explains.
+- **Older log lines don't show in the Log Viewer.** Lines written before the update stay in the log file, but the Log Viewer shows only the new kind.
+- **After a restart, the terminal goes quiet.** If you started the server from a terminal and restart it from the admin section or the tray, the new server doesn't write there. Its log still has everything.
+
+---
+
 ## v0.15.0 — One for All
 
 One app, every screen. ReelRoulette in your browser is now the whole app, on your computer, your tablet, and your phone.

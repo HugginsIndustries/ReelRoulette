@@ -81,7 +81,7 @@ Keep this file short and enforceable. For details, use `CONTEXT.md`, `MILESTONES
   - `pwsh ./tools/scripts/reset-checklist.ps1`
   - `pwsh ./tools/scripts/check-milestones.ps1`, which only reads.
   - `pwsh ./tools/scripts/cut-changelog.ps1`, which edits `CHANGELOG.md` and changes nothing if a check fails.
-  - `pwsh ./tools/scripts/tests/test-scripts.ps1`, which runs them and `reset-checklist.ps1` against fixtures, checks `webui-packages.ps1`'s install decision, and runs `copy-live-data.sh` on fixture data folders, in a temporary folder.
+  - `pwsh ./tools/scripts/tests/test-scripts.ps1`, which runs them and `reset-checklist.ps1` against fixtures, checks `webui-packages.ps1`'s install decision, runs `copy-live-data.sh` on fixture data folders and `set-release-version.ps1` in small repos it creates, each in a temporary folder, and checks that `docs/dev-setup.md` lists every script and npm script and has the version example `set-release-version.ps1` rewrites.
   - `./tools/scripts/copy-live-data.sh`, with `--thumbnails` or `--logs` when you need those, which copies the user's live data folder into a new `artifacts/scratch/live-copy-<timestamp>/` folder and prints its path.
   - `./tools/scripts/verify-linux-packaged-server-smoke.sh`, which runs an isolated packaged server, and `pwsh ./tools/scripts/verify-web-deploy.ps1`. Each runs `npm ci` first, the smoke test only when it builds its own AppImage, when the WebUI's packages are missing or older than `package-lock.json`, as after the setup hook couldn't copy them or a merge changed `package-lock.json`; then ask the user before running it.
   - `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION} -NoRunVerify`, when asked to set the release version.

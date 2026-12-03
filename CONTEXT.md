@@ -52,7 +52,7 @@ ReelRoulette is a thin-client, API-first system:
   - `/api/version` then reports `settingsMessage`, which says so and how to get the saved settings back, for that server run, and is null otherwise.
   - The refresh, backup, and web runtime settings posts save only the fields their body sends, and each field left out or null keeps its stored value; a blank `sharedToken` clears the web runtime's token.
 - `last.log` holds structured entries, one JSON object per line, from the server and from `POST /api/logs/client` alike, all through one writer (`ServerLogService`). `docs/api.md` describes them.
-  - Entries below `logging.minimumLevel`, `info` by default, aren't written. From loggers outside the app, such as ASP.NET Core's, only warnings and errors are.
+  - Entries below `logging.minimumLevel`, `info` by default, aren't written. The server reads it only as it starts, so a change applies after a restart. From loggers outside the app, such as ASP.NET Core's, only warnings and errors are.
   - A restart keeps the log. At 25 MB, `last.log` becomes `last.log.1`, and the ten newest of those are kept.
   - Each run starts with an entry giving its version, process id, and listen URL, and a failure to start is logged.
   - An exception logged through the server's loggers (`ILogger`) is written only as its type, its code, and the class and method of the app's own code it happened in, never its message.

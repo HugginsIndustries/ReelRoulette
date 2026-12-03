@@ -16,10 +16,10 @@ Run `pwsh ./tools/scripts/reset-checklist.ps1` to clear check states and `Failed
 
 ## Test Run Metadata
 
-- Test date/time: 2026-12-01 03:35:35
+- Test date/time: 2026-12-02 16:17:55
 - Tester: Christian Huggins
-- Release version: v0.15.0
-- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM (server, quick check after the in-app update from the previous release)
+- Release version: v0.15.1
+- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM, best effort (server, one quick check of the Setup.exe install and the in-app update from the previous release)
 
 ---
 
@@ -45,10 +45,10 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
-- [x] The WebUI loads, browses the library, and plays a video on a phone.
-- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-- [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
+- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [ ] The WebUI loads, browses the library, and plays a video on a phone.
+- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -59,7 +59,7 @@ A quick pass over the basics no automated test covers end to end.
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
 - [ ] The first dev release run after the release workflow's cleanup builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
-- [ ] The README's install steps match the files on the v0.15.1 GitHub release, a `-Setup.exe` and an `.AppImage`.
+  - Pending: the release workflow hasn't run since the cleanup; its last run was v0.15.0's tag, so the first v0.15.1 dev build will show it.
 
 ### Manual checks
 
@@ -69,14 +69,14 @@ These need a person, real devices, or the Windows VM.
 
 During the pass, on the release's dev build:
 
-- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
+- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
-- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [x] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
+- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
+- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
 
 After committing the release, before tagging:
 
@@ -91,7 +91,7 @@ After tagging, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [x] PASS
+  - [ ] PASS
   - [ ] FAIL
-- [x] All failures and skipped checks documented.
-- [x] Ready to tag.
+- [ ] All failures and skipped checks documented.
+- [ ] Ready to tag.

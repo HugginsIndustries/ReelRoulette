@@ -239,7 +239,7 @@ Boundary:
 
 Includes:
 
-- control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, log endpoints),
+- control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, `/control/log-viewer`),
 - control-plane auth in `src/core/ReelRoulette.Server/Auth/ServerPairingAuthMiddleware.cs` (localhost trusted, as `LocalRequest` decides; every other address needs the control token), whose one check the admin actions on `/api` routes use too (deleting files, duplicate apply, every source route but `GET /api/sources`, the library export, the library import, and the backup list), and control token generation in `CoreSettingsService`,
 - startup-launch control surface (`/control/startup`),
 - admin diagnostics.

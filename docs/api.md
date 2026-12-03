@@ -569,7 +569,7 @@ Reconnect/resync behavior:
 - `POST /api/web-runtime/settings`
 - Web runtime snapshot fields include `port`, `bindOnLan` (shown as **Allow remote connections**), `mdnsEnabled` (defaults to `true`; when `false`, remote connections still apply but the server does not advertise `{lanHostname}.local` on the network), `lanHostname`, `authMode`, and `sharedToken`.
   - `POST` saves the fields its body sends, and each field it leaves out or sends as null keeps its stored value; a blank `sharedToken` clears the token.
-  - The server always serves the WebUI, so there is no setting that turns it off, and an `enabled` stored in `core-settings.json` by an earlier version is ignored.
+  - The server always serves the WebUI, so there is no setting that turns it off.
 
 ### Backup settings
 
@@ -758,12 +758,13 @@ Reconnect/resync behavior:
   - what the code that logs them gives, through a logging scope for `ILogger` (`ServerLogFields`, which can also give `cat` and `data`) or as arguments for other entries;
   - for `ILogger`, `comp` from the last part of the logger's category, usually the class that logged it, such as `UpdateService`, or `framework` for a logger outside the app, such as ASP.NET Core's, and `op` from the event's name, if it has one;
   - otherwise `comp` `server` and `op` `Log`.
-- Loggers outside the app, whose entries have `comp` `framework`, are written only at `warn` and above, whatever the console's levels and the minimum level are. Avalonia's warnings and errors have that `comp` too.
+- Loggers outside the app, whose entries have `comp` `framework`, are written only at `warn` and above, or from the minimum level when that is higher, whatever the console's levels are. Avalonia's warnings and errors have that `comp` too.
 - An entry from a logger outside the app has its message template as `msg`, with its placeholders unfilled and none of the values it logged, which can hold a path or a URL with a token. Its exception is `data.error`.
   - From ASP.NET Core and other `ILogger` loggers, `op` is the event's name, or `Log`. One whose state has no template has the `msg` "No message template.".
   - From Avalonia, `data` has its `area`, such as `Binding`, and `source`, the type of the object that logged it, and the first exception among its values as `error`.
+  - Each Avalonia warning or error is written once per run, by its area and template, since every tray menu opening raises the same ones again.
 - The baseline components, which new code can add to:
-  - Server: `api`, `auth`, `sse`, `playback`, `refresh.pipeline`, `storage`, and `framework` for loggers outside the app. Until their code moves to them, most server entries have the class name or `server` that the rules above give them.
+  - Server: `lifecycle` for the server's start, stop, restart, and update entries, `api`, `auth`, `sse`, `playback`, `refresh.pipeline`, `storage`, and `framework` for loggers outside the app. Until their code moves to them, most server entries have the class name or `server` that the rules above give them.
   - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, and `web.sse`, through its log API, and `legacy` for its log relay.
 - The WebUI's log relay is temporary, until each of its lines moves to the log API. It sends the WebUI's text lines as they are, with `comp` `legacy` and `op` `unmigrated`, each at its own level and without the log API's checks, and is the only path that sends `legacy`. `docs/architecture.md` describes the log API and its privacy rules.
 

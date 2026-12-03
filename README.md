@@ -309,6 +309,7 @@ reel.example.com {
   - **Panel:** Auto-Pause.
   - **Keyboard shortcuts:** the list of shortcuts.
   - **Diagnostics:** versions and connection details, to copy when reporting a problem.
+  - **Developer:** Don't record plays in this profile, which leaves play counts as they were, and Show layout measurements.
 - The **bell** at the player's top left counts unread messages and lists them, under **Now** for what's going on and **Recent** for past messages.
 - Popups show short messages over the player for a few seconds. Swipe one sideways, or press its close button, to dismiss it.
 
@@ -362,7 +363,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces.
 - **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
-- **Activity:** the **Log Viewer**, which shows the server's log with filters, and the devices connected now.
+- **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, and **API events**, the server's recent incoming and outgoing events.
 
 ### Running in the background
 

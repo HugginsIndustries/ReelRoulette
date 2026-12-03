@@ -91,8 +91,10 @@ Install them on:
   - `/control/settings`
   - `/control/startup`
   - `/control/pair`
+  - `/control/access`
   - `/control/restart`
   - `/control/stop`
+  - `/control/update/*` (check, download, apply, status)
   - `/control/log-viewer`
 - Health and version: `/health` and `/api/version`.
 
@@ -117,9 +119,9 @@ Runtime notes:
 - API, SSE, media, and WebUI are served from the same host.
 - When the WebUI's folder or its `index.html` is missing, opening the app gets a plain 404, and `last.log` gets a warning saying which.
 - Default listen URL/port is `http://localhost:45123` unless overridden by runtime settings or script parameters.
-- Windows runtime uses tray-hosted ServerApp behavior (no visible command prompt when launched as app binary). On Linux, tray appears when a status notifier/tray is available; otherwise the host runs headless deterministically.
+- Windows runtime uses tray-hosted ServerApp behavior (no visible command prompt when launched as app binary). On Linux, the tray starts in a desktop session, with `DISPLAY` or `WAYLAND_DISPLAY` set, and the host runs headless otherwise, even with a session bus, as over SSH. A desktop without a tray host, such as plain GNOME, runs the tray with no visible icon.
 - The tray's menu is in the README's [Running in the background](../README.md#running-in-the-background).
-- `Launch Server on Startup` can be toggled from the tray and the WebUI's admin section and applies immediately (no restart required). A `dotnet run` session reports it unavailable, since only the app binary registers.
+- `Launch Server on Startup` applies at once from the tray, and from the admin section's Control card when its Save is pressed, with no restart. A `dotnet run` session reports it unavailable, since only the app binary registers.
 - **Linux packaged/binary:** XDG autostart writes `reelroulette-server.desktop` under your XDG autostart directory with `Exec=`/`Path=` from the stable server path (**`APPIMAGE`** when running an AppImage, so autostart does not capture `/tmp/.mount_*`, and the process path otherwise); ServerApp sets ASP.NET `ContentRootPath` to `AppContext.BaseDirectory` so login autostart still loads `appsettings` and `wwwroot` when cwd is not the install folder.
 
 ## Verification Workflow
@@ -129,7 +131,7 @@ Runtime notes:
 - `dotnet build ReelRoulette.sln`
 - `dotnet test ReelRoulette.sln`
 - Server host tests open the tray menu window Avalonia uses on Windows, headlessly with `Avalonia.Headless`, and check that it shows every menu item.
-- Core, server, and server host tests set `REELROULETTE_DATA_DIR` to a temporary folder, removed when the run ends, so server code they run never falls back to your real data folders. On Linux they also point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders.
+- Core and server host tests set `REELROULETTE_DATA_DIR` to a temporary folder, removed when the run ends, so server code they run never falls back to your real data folders. On Linux they also point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders.
 
 ### WebUI verification
 
@@ -341,7 +343,7 @@ All shipping packages are produced by **`.github/workflows/release.yml`** (tag p
 
 - Windows output is a per-user **`Setup.exe`** that installs under `%LocalAppData%`, with no MSI and no elevation.
 - Linux output is a Velopack **AppImage**-style bundle.
-- Update channels follow `{os}-server` for stable and `{os}-server-dev` for dev builds.
+- A stable tag publishes to both `{os}-server` and `{os}-server-dev`, so the dev channel also gets stable releases, and a dev tag publishes only to `{os}-server-dev`.
 - Windows release legs run on GitHub-hosted runners; packing for Windows locally is optional.
 
 ### Linux AppImage menu integration
