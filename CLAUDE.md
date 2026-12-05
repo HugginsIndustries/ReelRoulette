@@ -38,6 +38,7 @@ These run without approval:
 - `pwsh ./tools/scripts/tests/test-scripts.ps1`. It:
   - checks `webui-packages.ps1`'s install decision;
   - runs `copy-live-data.sh` and `set-release-version.ps1` against folders and small repos it creates;
+  - runs `run-server.ps1` with stand-in tools;
   - checks that `docs/dev-setup.md` lists every script and npm script and has the version example `set-release-version.ps1` rewrites.
 - `./tools/scripts/copy-live-data.sh`, with `--thumbnails` or `--logs` when needed. It copies the developer's live data folder into a new `artifacts/scratch/live-copy-<timestamp>/` folder and prints its path.
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh`, which runs an isolated packaged server, and `pwsh ./tools/scripts/verify-web-deploy.ps1`.
@@ -54,13 +55,13 @@ Checks for a change:
 ## Data safety
 
 - **Live data:** never open, write to, or run anything against the developer's live config, library, or settings folders, except `copy-live-data.sh`, which only reads them. To measure or inspect their data, work on the copy it makes, and isolate tests and experiments from real settings.
-- **Never run `run-server.ps1` from a worktree on the real data.** A branch that changes the catalog's schema would upgrade the developer's library, so main's server would refuse it.
+- **A branch's server never opens the real data.** A branch that changes the catalog's schema would upgrade the developer's library, so main's server would refuse it. `run-server.ps1` refuses to run from a worktree without `-OnCopy`.
 - **No builds under a running server:** the developer's server runs from the main checkout's build output, so never build in the main checkout while it runs.
 - **Verification and smoke scripts** under `tools/scripts/` that start a server:
   - Isolate application data in a fresh temporary directory per run, and remove it afterward, including on failure. Set `REELROULETTE_DATA_DIR` to it on every OS, and on Linux also `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, since desktop integration such as autostart and menu entries uses those.
   - Stop the server they started, by its handle or PID, before removing the directory, including on failure and interrupt: a graceful shutdown with a short timeout, then a forced kill.
   - Never point them at the developer's real settings tree.
-  - Dev-run helpers such as `run-server.ps1` use real settings on purpose and aren't isolated.
+  - `run-server.ps1` uses the real settings on purpose, except with `-OnCopy`.
 - **Tests never read or write the developer's real settings, or send logs to a running server.** The Core tests get this from `TestIsolation`'s module initializer, which the ServerApp tests also compile. A new test project needs the same.
 - **Test paths:** a test that resolves a path with `Path.GetFullPath`, or remaps it, roots it under the test's temp directory with `Path.Combine`, never a hard-coded Unix root like `/media`, since CI runs on Windows. Literals only stored and compared as text are fine.
 - **Test waits:** a Core test that waits for something uses `TestWait.Limit`, directly or through `TestWait`'s other waits, never a shorter limit, since CI's Windows disk can stall for seconds.
@@ -68,12 +69,15 @@ Checks for a change:
 
 ## Testing a branch
 
-Until `run-server.ps1` can run a worktree's server on a copy of the live data, the developer tests on main:
-1. The advisor lands the branch.
-2. The developer restarts their server from main and tests it.
-3. Only then is main pushed.
+The developer tests a branch before it merges, from its worktree, on a copy of their data:
+1. Stop the main server.
+2. Run `pwsh <worktree>/tools/scripts/run-server.ps1 -OnCopy`, with the worktree's full path. It runs the branch's server on a fresh copy of the live data, on the usual port, so the phone and iPad connect as usual, and deletes the copy when it stops.
+3. Restart the main server afterward.
 
-This overrides the user-level rule that the developer tests a branch before it merges.
+What to know while testing:
+- Only the catalog and settings are copied. The media files are the real ones, so moving or deleting files acts on them.
+- Each device's browser storage is shared with the main server.
+- Restart in the app only stops the server.
 
 ## Code and product rules
 
@@ -117,4 +121,3 @@ This overrides the user-level rule that the developer tests a branch before it m
 ## Overrides
 
 - **No compatibility code** (`~/.claude/rules/code-and-tests.md`): add or keep no code, contract fields, tests, or docs for old clients or leftover old data, such as retired fields in saved presets, and never give them as a reason for a design. The exception is upgrades for the developer's own catalog and server settings, which still run.
-- **Testing a branch before it merges** (`~/.claude/CLAUDE.md`): the developer tests on main for now, as "Testing a branch" says.
