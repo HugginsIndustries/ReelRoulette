@@ -465,7 +465,7 @@ In the data folder:
 - Building ReelRoulette from source, its scripts, and how to release it: `docs/dev-setup.md`
 - Current implemented capability inventory: `CONTEXT.md`
 - Milestone planning and tracking: `MILESTONES.md`
-- Completed milestones: `MILESTONES-COMPLETED.md`
+- What changed and when, with the decisions behind it: `docs/history.md`
 - Known bugs: `ISSUES.md`
 - API contract and endpoint/event behavior: `docs/api.md`
 - Domain-level implementation inventory: `docs/domain-inventory.md`

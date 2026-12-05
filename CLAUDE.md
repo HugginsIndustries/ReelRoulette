@@ -17,7 +17,8 @@ Each doc has one job. Move text found in the wrong doc.
 
 - `README.md`: installing and using ReelRoulette on Windows and Linux, for end users, with troubleshooting.
 - `CONTEXT.md`: current implemented capabilities across the server and the WebUI.
-- `MILESTONES.md`, `MILESTONES-COMPLETED.md`, and `ISSUES.md`: the tracker, in the tracker skill's format.
+- `MILESTONES.md` and `ISSUES.md`: the tracker, in the tracker skill's format.
+- `docs/history.md`: what landed on main, by date, newest first, in the tracker skill's format.
 - `CHANGELOG.md`, `RELEASE-NOTES.md`, and `docs/checklists/testing-checklist.md`: the release records and the release pass.
 - `docs/architecture.md`: the architecture and its rationale.
 - `docs/api.md` and `shared/api/openapi.yaml`: API behavior, and the contract's source of truth.
@@ -111,7 +112,7 @@ What to know while testing:
   - `release.yml` builds the Windows and Linux servers with Velopack, for the dev and stable channels. It uploads them to B2, and mirrors a stable release to GitHub, where the only attached files are the AppImage and the Setup.exe.
   - After the squash merge, CI must pass on Linux and Windows.
   - The developer then creates the GitHub release on that commit: tag `v{VERSION}`, title `v{VERSION} — {Release Name}`, and the release notes entry as its body. Creating it tags the commit and runs `release.yml`.
-- **History:** `MILESTONES-COMPLETED.md` describes tooling and a desktop client that have since been retired. Treat it as history, not instructions. Packaging is Velopack through `release.yml`. The Inno, AppImage, portable, and install scripts no longer exist, and the WebUI is the only client.
+- **History:** `docs/history.md`'s older entries describe tooling and a desktop client that have since been retired. Treat them as history, not instructions. Packaging is Velopack through `release.yml`. The Inno, AppImage, portable, and install scripts no longer exist, and the WebUI is the only client.
 
 ## For the advisor
 

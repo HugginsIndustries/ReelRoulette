@@ -267,5 +267,5 @@ Control-plane endpoints under `/control/*` provide:
 - `docs/domain-inventory.md`: ownership-first implementation map.
 - `CONTEXT.md`: concise capability and repository context.
 - `MILESTONES.md`: planning, scope tracking, and acceptance evidence.
-- `MILESTONES-COMPLETED.md`: completed milestones and their evidence.
+- `docs/history.md`: what landed on main, by date, with the decisions made and the numbers worth keeping.
 - `ISSUES.md`: known bugs, until they are fixed.

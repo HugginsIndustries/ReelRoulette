@@ -413,11 +413,12 @@ Reset testing checklist state, including `Failed:`, `Skipped:`, and `Pending:` n
 
 ### Milestone checks
 
-Check `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance rules:
+Check `MILESTONES.md` and `docs/history.md` against the tracker skill's format and upkeep rules. The checker only reads, so it can run at any time:
 
-- `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1`, run from the repo, checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing milestone title; and that active and planned entries follow the structure of the tracker skill's entry format.
-- `-BaseRef <ref>` also checks that `MILESTONES-COMPLETED.md` only grew by entries moved in from Active or Planned since `<ref>`, newest on top. On a branch, pass its merge base with main, `$(git merge-base main HEAD)`.
-- `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed entries that were planned after the tag. A base without `MILESTONES-COMPLETED.md` is refused.
+- `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1`, run from the repo or a worktree, checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing or completed milestone's title; that active and planned entries follow the tracker skill's entry format; and that the history keeps its layout of dated sections, newest first, with one to eight one-line bullets per entry.
+- `-BaseRef <ref>` also checks that the history only grew at the top since `<ref>`, and that each newly completed milestone was active or planned there. On a branch, pass its merge base with main, `$(git merge-base main HEAD)`; on main, `HEAD`.
+- `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed milestones that were planned after the tag.
+- A base from before the project kept `docs/history.md` is refused, so run without `-BaseRef` when comparing against one, as the tracker skill describes.
 
 ## Troubleshooting
 

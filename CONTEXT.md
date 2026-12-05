@@ -1621,7 +1621,7 @@ For full setup/run details and every script and command use `docs/dev-setup.md`.
 ## Related Docs and Ownership
 
 - `MILESTONES.md`: roadmap, scope, acceptance criteria, verification evidence.
-- `MILESTONES-COMPLETED.md`: completed milestones and their evidence.
+- `docs/history.md`: what landed on main, by date, with the decisions made and the numbers worth keeping.
 - `ISSUES.md`: known bugs, until they are fixed.
 - `README.md`: installing and using ReelRoulette on Windows and Linux, for end users, with troubleshooting.
 - `docs/api.md`: endpoint/event/contract baseline.
