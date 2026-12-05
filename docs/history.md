@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-05
 
+### Docs: Start the design doc with the bell and Ctrl+wheel decisions
+
+- Started `docs/design.md` for the product's lasting design decisions, as every project now has one, and moved its two product decisions there from `CLAUDE.md`: server problems go to the bell, and Ctrl+wheel is reserved for the app's zoom.
+- Both are marked as the developer's: the bell came from the developer's design preferences, and the Ctrl+wheel rule from a review finding the developer declined.
+- The rest of `CLAUDE.md`'s code and product rules stay there, since they say how to build the app rather than what it does.
+
 ### Docs: Convert the completed milestones into a dated history
 
 - Converted the 141 completed milestones, M0 to M13h, into condensed entries in this history, and deleted the 15,590-line `MILESTONES-COMPLETED.md`, whose full entries stay at `87e2515d:MILESTONES-COMPLETED.md`.

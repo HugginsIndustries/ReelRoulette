@@ -19,6 +19,7 @@ Each doc has one job. Move text found in the wrong doc.
 - `CONTEXT.md`: current implemented capabilities across the server and the WebUI.
 - `MILESTONES.md` and `ISSUES.md`: the tracker, in the tracker skill's format.
 - `docs/history.md`: what landed on main, by date, newest first, in the tracker skill's format.
+- `docs/design.md`: the product's lasting design decisions: what it does and why.
 - `CHANGELOG.md`, `RELEASE-NOTES.md`, and `docs/checklists/testing-checklist.md`: the release records and the release pass.
 - `docs/architecture.md`: the architecture and its rationale.
 - `docs/api.md` and `shared/api/openapi.yaml`: API behavior, and the contract's source of truth.
@@ -92,8 +93,6 @@ What to know while testing:
 - **Styling:** controls take the shared classes in the WebUI's `styles.css`, such as `.btn`, `.icon-btn`, and `.ctl`, and their shared variants.
 - **Failures:** a failure users see is worded with `requestFailure` and the helpers beside it in `api/serverRequest.ts`. Status codes go only to `last.log`. The server's `error` reasons that a user can meet are full sentences written for users.
 - **Blocked settings:** settings that can't work together use the validation pattern, as Favorites only with Blacklisted only does.
-- **Server problems go to the bell:** a server state worth reporting only when something is wrong, such as running without a library or an unreadable settings file, shows as a lasting state in the bell's Now list, with a popup when the page connects. It never becomes a permanent line in an admin card. Lines useful every day stay in their cards.
-- **Ctrl+wheel:** the player cancels every wheel event over it, Ctrl+wheel and pinch included, on purpose. Ctrl+wheel is reserved for the app's own zoom later.
 
 ## Worktrees
 
