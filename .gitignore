@@ -19,11 +19,8 @@ obj/
 
 # Claude
 .claude/*
-!.claude/skills/
-!.claude/agents/
 !.claude/hooks/
 !.claude/settings.json
-!.claude/advisor.md
 
 # Local .NET CLI/XDG scratch (dev-only)
 .dotnet/
@@ -53,7 +50,7 @@ AppData/
 
 # Local docs
 PROMPTS.txt
-# Each worktree's commit message draft (see docs/commit-messages.md)
+# Each worktree's commit message draft (its format is in the tracker skill)
 COMMIT-MESSAGE.txt
 
 # Node/web artifacts

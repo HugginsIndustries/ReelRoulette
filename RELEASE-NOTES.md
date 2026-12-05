@@ -1,22 +1,7 @@
 <!-- markdownlint-disable MD024 -->
-# GitHub Release Notes
+# Release Notes
 
-**Release Notes Style Guide**
-
-Use this document for public GitHub releases. Rules:
-
-- **Write a catchy release title.** A short, creative subtitle that captures the personality of the release — think 2–5 words max, punchy and memorable. It doesn't need to list every feature; it should *feel* like the release. Examples: *"Now Leaving Windows-Only,"* *"Packed and Ready,"* *"Everywhere at Once."* Lead with the version number, follow with the subtitle.
-- **Lead with impact, not mechanics.** Open each section with why it matters to the user, not what changed in the code. "Move your library without the headache" beats "zip-based export/import with per-source remapping."
-- **Write like a person, not a changelog.** Contractions are fine. Short punchy sentences are good. Dry passive voice is not.
-- **The intro should earn attention.** One or two sentences that set the mood for the release — what's the big story? Why does this one matter? Don't just restate the title.
-- **Group by user benefit, not code area.** "ReelRoulette in your browser got a serious upgrade" is a section. "Web client changes" is not.
-- **Planned Features should read like a teaser, not a ticket backlog.** No implementation details, no technical jargon — just what the user will eventually be able to do.
-- **Keep Notes short and practical.** Only include caveats that will actually trip someone up. No boilerplate.
-- **One voice throughout.** Confident, direct, slightly informal. Avoid "this release introduces," "we are pleased to announce," and similar filler.
-
----
-
-## RELEASE NOTES
+The notes published with each GitHub release, newest first. Their format and style are in the pre-release skill.
 
 ---
 

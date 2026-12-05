@@ -469,7 +469,7 @@ In the data folder:
 - Known bugs: `ISSUES.md`
 - API contract and endpoint/event behavior: `docs/api.md`
 - Domain-level implementation inventory: `docs/domain-inventory.md`
-- Contributor/agent workflow notes: `AGENTS.md`
+- Contributor and agent rules: `CLAUDE.md`
 
 ## Third-Party Components
 

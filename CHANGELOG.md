@@ -1,9 +1,7 @@
 # Changelog
 <!-- markdownlint-disable MD024 -->
 
-This file follows a Keep a Changelog style format.
-
-Write **[Unreleased]** bullets at the same level as the released sections below. One user-visible outcome per bullet, a few sentences at most: what changed and why it matters. Combine related work into one bullet. Leave out implementation edge cases, internal invariants, and step-by-step behavior. Keep this note here; do not copy it into a released section.
+This file follows a Keep a Changelog style format. Its style rules are in the tracker skill.
 
 ## [Unreleased]
 

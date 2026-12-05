@@ -13,11 +13,9 @@ Scripts in `tools/scripts/`:
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh [path to AppImage]`: builds a Velopack server AppImage, or takes one, and checks it headlessly. See [Packaged-server smoke (Linux)](#packaged-server-smoke-linux).
 - `pwsh ./tools/scripts/stage-webui-assets.ps1 -RepoRoot <repo> -PublishDir <folder>`: builds the WebUI and copies it into a server publish folder's `wwwroot`. `release.yml` and the packaged-server smoke run it.
 - `pwsh ./tools/scripts/set-release-version.ps1`: sets the release version everywhere it appears, from `-Version` or from `.version`. See [Release Versioning](#release-versioning).
-- `pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"`: moves `CHANGELOG.md`'s `[Unreleased]` section into a release section and updates the footer links.
-- `pwsh ./tools/scripts/reset-checklist.ps1`: resets `docs/checklists/testing-checklist.md` for a new pre-release pass. `-KeepMetadata` keeps its run metadata.
-- `pwsh ./tools/scripts/check-milestones.ps1`: checks `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance rules. `-BaseRef <ref>` and `-Release` add the history checks. See [Milestone checks](#milestone-checks).
 - `./tools/scripts/copy-live-data.sh`: copies your live data folder into `artifacts/scratch/` to inspect or measure. `--thumbnails` and `--logs` add those. See [Copy of your data](#copy-of-your-data).
-- `pwsh ./tools/scripts/tests/test-scripts.ps1`: tests `check-milestones.ps1`, `cut-changelog.ps1`, `reset-checklist.ps1`, `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1` against fixtures and small folders it creates, and checks this list and the version example below. See [Script tests](#script-tests).
+- `pwsh ./tools/scripts/tests/test-scripts.ps1`: tests `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1` against small folders and repos it creates, and checks this list and the version example below. See [Script tests](#script-tests).
+- The milestone checker, the changelog cutter, and the checklist reset script are the developer's user-level tools, kept with the tracker skill rather than in this repo. See [Milestone checks](#milestone-checks).
 - `tools/scripts/webui-packages.ps1` is not run on its own: `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1` load it to install the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install.
 
 .NET commands:
@@ -165,7 +163,6 @@ From `src/clients/web/ReelRoulette.WebUI`:
 ### Script tests
 
 - `pwsh ./tools/scripts/tests/test-scripts.ps1` runs on Linux, in a temporary folder it removes afterward:
-  - It runs `check-milestones.ps1`, `cut-changelog.ps1`, and `reset-checklist.ps1` against the fixtures in `tools/scripts/tests/fixtures/`.
   - It checks when `webui-packages.ps1` decides the WebUI's packages need installing.
   - It runs `copy-live-data.sh` on data folders it creates.
   - It runs `set-release-version.ps1` in small repositories it creates, and checks that it sets every version and this guide's example, and that `-NoDocUpdates` leaves the example as it was.
@@ -174,7 +171,7 @@ From `src/clients/web/ReelRoulette.WebUI`:
 
 ### Pre-release pass
 
-- For the pre-release pass, use `docs/checklists/testing-checklist.md` and `pwsh ./tools/scripts/reset-checklist.ps1`.
+- The pre-release pass uses `docs/checklists/testing-checklist.md`, run with the pre-release skill.
 
 ## Auth and Runtime Settings Notes
 
@@ -395,21 +392,21 @@ This updates:
 GitHub / B2 release flow:
 
 1. Run `set-release-version.ps1` with the release's version.
-2. Run `pwsh ./tools/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"` to move `[Unreleased]` into the release section and update the footer compare links. It changes nothing if `[Unreleased]` is empty, the version already exists, or a heading is not one of the standard six.
+2. Cut the changelog with `pwsh ~/.claude/skills/tracker/scripts/cut-changelog.ps1 -Version {VERSION} -Name "{Release Name}"`, which moves `[Unreleased]` into the release section and updates the footer compare links. It changes nothing if `[Unreleased]` is empty, the version already exists, or a heading is not one of the standard six.
 3. Commit and push.
 4. Create and publish the GitHub release for the **`v*`** tag matching `.version`, on that commit, with its release notes. Publishing it creates the tag, and **`release.yml`** then builds all matrix legs and publishes to B2 (stable also uploads to GitHub).
 
 Reset testing checklist state, including `Failed:`, `Skipped:`, and `Pending:` notes, for a fresh run. Release version is filled from `.version` without its `-dev.N` suffix:
 
-- `pwsh ./tools/scripts/reset-checklist.ps1`
-- `pwsh ./tools/scripts/reset-checklist.ps1 -KeepMetadata`
+- `pwsh ~/.claude/skills/tracker/scripts/reset-checklist.ps1`
+- `pwsh ~/.claude/skills/tracker/scripts/reset-checklist.ps1 -KeepMetadata`
 
 ### Milestone checks
 
 Check `MILESTONES.md` and `MILESTONES-COMPLETED.md` against their maintenance rules:
 
-- `pwsh ./tools/scripts/check-milestones.ps1` checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing milestone title; and that active and planned entries follow the structure of the Entry Format in `MILESTONES.md`.
-- `-BaseRef <ref>` also checks that `MILESTONES-COMPLETED.md` only grew by entries moved in from Active or Planned since `<ref>`, newest on top. The skills pass the branch's merge base with main, `$(git merge-base main HEAD)`.
+- `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1`, run from the repo, checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing milestone title; and that active and planned entries follow the structure of the tracker skill's entry format.
+- `-BaseRef <ref>` also checks that `MILESTONES-COMPLETED.md` only grew by entries moved in from Active or Planned since `<ref>`, newest on top. On a branch, pass its merge base with main, `$(git merge-base main HEAD)`.
 - `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed entries that were planned after the tag. A base without `MILESTONES-COMPLETED.md` is refused.
 
 ## Troubleshooting

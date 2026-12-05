@@ -1,20 +1,6 @@
 # ReelRoulette Known Issues
 
-This file holds known issues: things that behave wrong. Improvements are planned work and go in `MILESTONES.md`.
-
-- An issue is fixed either by a milestone whose Scope names it by its title here, or on its own in a `Bugfix:` commit.
-- When an issue is fixed, delete it from this file. The commit always records the fix, and `CHANGELOG.md` records it only when users would notice it, as its style note says.
-
-Each issue is a `###` heading with a short title, then these bullets:
-
-- **What goes wrong**: the wrong behavior.
-- **How to make it happen**: the steps or conditions that trigger it.
-- **How much it matters**: how often it happens and what it costs.
-- **Since**: the first release it is in, such as "v0.14.1".
-- **Where**: the code involved, when known.
-- **Intended fix**: how the user has decided to fix it, when that is settled.
-
-Mark a fact that was run or measured "(measured)" and one reasoned but not checked "(inferred)". An unmarked fact was read from the code, the docs, or git history.
+Known bugs: things that behave wrong. Improvements are planned work and go in `MILESTONES.md`. Its format is in the tracker skill.
 
 ## Tags and presets
 

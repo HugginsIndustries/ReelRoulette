@@ -25,4 +25,4 @@ if [[ -d "$main_webui/node_modules" ]] && cmp -s "$root/$webui/package-lock.json
   echo "Copied the WebUI's node_modules from the main checkout into this worktree."
   exit 0
 fi
-echo "This worktree has no $webui/node_modules, and it couldn't be copied from the main checkout because the package-lock.json files differ or the main checkout has none. Ask the user before running npm ci there."
+echo "This worktree has no $webui/node_modules, and it couldn't be copied from the main checkout because the package-lock.json files differ or the main checkout has none. Ask the developer before running npm ci there."

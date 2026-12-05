@@ -1598,7 +1598,7 @@ ReelRoulette is a thin-client, API-first system:
 - `src/clients/`:
   - `web/ReelRoulette.WebUI`: the only client.
 - `shared/api/openapi.yaml`: API contract source of truth.
-- `tools/scripts/`: runtime, verify, and release scripts, each listed in `docs/dev-setup.md`'s Scripts and commands (`run-server.ps1`, `verify-web-deploy.ps1`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `reset-checklist.ps1`, `check-milestones.ps1`, `cut-changelog.ps1`, `copy-live-data.sh`, and `tests/test-scripts.ps1`, which tests `check-milestones.ps1`, `cut-changelog.ps1`, `reset-checklist.ps1`, `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1`, and checks dev-setup's list and version example).
+- `tools/scripts/`: runtime, verify, and release scripts, each listed in `docs/dev-setup.md`'s Scripts and commands (`run-server.ps1`, `verify-web-deploy.ps1`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `copy-live-data.sh`, and `tests/test-scripts.ps1`, which tests `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1`, and checks dev-setup's list and version example).
 
 ## Working Commands (Canonical Set)
 
