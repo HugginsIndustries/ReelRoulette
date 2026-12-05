@@ -1,7 +1,8 @@
 #!/usr/bin/env pwsh
 # Checks webui-packages.ps1's install decision on WebUI folders it creates, runs copy-live-data.sh on data folders it
-# creates, and runs set-release-version.ps1 in small repos it creates. Each of these cases works in a temporary folder
-# that is removed afterward. Last, reading the repo's own files, it checks that docs/dev-setup.md has the one example
+# creates, runs run-server.ps1 in small git repos and worktrees it creates, with stand-ins for npm and dotnet, and runs
+# set-release-version.ps1 in small repos it creates. Each of these cases works in a temporary folder that is removed
+# afterward. Last, reading the repo's own files, it checks that docs/dev-setup.md has the one example
 # set-release-version.ps1 rewrites, and that its Scripts and commands section lists every script in tools/scripts and
 # every WebUI npm script.
 $ErrorActionPreference = "Stop"
@@ -27,6 +28,24 @@ function Invoke-Tool {
     }
     catch {
         return [pscustomobject]@{ Code = 1; Output = $_.Exception.Message }
+    }
+}
+
+# Runs $Body with $Variables set, a $null value removing one, and puts each back as it was afterward. Set-Item removes a
+# variable for $null, where [Environment]::SetEnvironmentVariable would get an empty value.
+function Invoke-WithEnvironment {
+    param([hashtable]$Variables, [scriptblock]$Body)
+
+    $saved = @{}
+    foreach ($key in $Variables.Keys) {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+        Set-Item -LiteralPath "Env:$key" -Value $Variables[$key]
+    }
+    try {
+        return & $Body
+    }
+    finally {
+        foreach ($key in $saved.Keys) { Set-Item -LiteralPath "Env:$key" -Value $saved[$key] }
     }
 }
 
@@ -133,23 +152,15 @@ try {
             REELROULETTE_DATA_DIR = $null
         }
         foreach ($key in $Environment.Keys) { $variables[$key] = $Environment[$key] }
-        $saved = @{}
-        foreach ($key in $variables.Keys) {
-            $saved[$key] = [Environment]::GetEnvironmentVariable($key)
-            [Environment]::SetEnvironmentVariable($key, $variables[$key])
-        }
-        try {
+        return Invoke-WithEnvironment $variables {
             $errorsPath = Join-Path $workDir "$Name.stderr"
             $output = & bash $scriptCopy @Arguments 2>$errorsPath
-            return [pscustomobject]@{
+            [pscustomobject]@{
                 Code = $LASTEXITCODE
                 Output = ($output -join "`n").Trim()
                 Errors = (Get-Content -Path $errorsPath -Raw)
                 Scratch = Join-Path $repo "artifacts" "scratch"
             }
-        }
-        finally {
-            foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
         }
     }
 
@@ -333,6 +344,189 @@ fi
         if ($result.Code -ne 1) { return "expected exit 1, got $($result.Code). Errors:`n$($result.Errors)" }
         if (-not $result.Errors.Contains("No ReelRoulette data folder at $missing.")) { return "errors do not name the folder:`n$($result.Errors)" }
         if (Test-Path $result.Scratch) { return "a scratch folder was created" }
+    }
+
+    Write-Host ""
+    Write-Host "run-server.ps1"
+
+    # Stand-ins for npm and dotnet, put first on PATH. Each records its call in $STUB_CALLS. npm run build writes a WebUI
+    # build. dotnet writes what the server would get to $STUB_SERVER, as name=value lines: its variables, and the names
+    # in its data folder as "data". Then it exits with $STUB_DOTNET_EXIT.
+    $stubDir = Join-Path $workDir "run-server-bin"
+    New-Item -ItemType Directory -Path $stubDir | Out-Null
+    Set-Content -Path (Join-Path $stubDir "npm") -Value @'
+#!/usr/bin/env bash
+echo "npm $*" >> "$STUB_CALLS"
+if [[ "$*" == "run build" ]]; then
+    mkdir -p dist
+    echo "<!doctype html>" > dist/index.html
+fi
+'@
+    Set-Content -Path (Join-Path $stubDir "dotnet") -Value @'
+#!/usr/bin/env bash
+echo "dotnet $*" >> "$STUB_CALLS"
+{
+    for name in REELROULETTE_DATA_DIR XDG_CONFIG_HOME XDG_DATA_HOME CoreServer__ListenUrl ServerApp__EnableSelfRestart; do
+        echo "$name=${!name}"
+    done
+    if [[ -d "$REELROULETTE_DATA_DIR" ]]; then
+        echo "data=$(ls -A -- "$REELROULETTE_DATA_DIR" | LC_ALL=C sort | paste -sd, -)"
+    fi
+} > "$STUB_SERVER"
+exit "$STUB_DOTNET_EXIT"
+'@
+    & chmod +x (Join-Path $stubDir "npm") (Join-Path $stubDir "dotnet")
+
+    # The variables run-server.ps1 sets for the server, which it must put back as they were.
+    $serverVariableNames = @(
+        "REELROULETTE_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ServerApp__EnableSelfRestart",
+        "ServerApp__WebUiStaticRootPath", "CoreServer__ListenUrl", "CoreServer__BindOnLan", "CoreServer__TrustLocalhost",
+        "CoreServer__PairingToken"
+    )
+
+    # Makes a git repo under the work folder and returns the checkout run-server.ps1 runs from: the repo, or with
+    # -Worktree a worktree of it. The checkout gets copies of run-server.ps1 and the scripts it runs, and a WebUI folder.
+    function New-ServerCheckout {
+        param([string]$Name, [switch]$Worktree)
+
+        $repo = Join-Path $workDir $Name
+        & git init -q $repo
+        if ($LASTEXITCODE -ne 0) { throw "git init failed" }
+        $checkout = $repo
+        if ($Worktree.IsPresent) {
+            $checkout = Join-Path $workDir "$Name-worktree"
+            & git -C $repo worktree add -q --orphan -b worktree $checkout
+            if ($LASTEXITCODE -ne 0) { throw "git worktree add failed" }
+        }
+        $scripts = Join-Path $checkout "tools" "scripts"
+        New-Item -ItemType Directory -Path $scripts | Out-Null
+        Copy-Item -Path (Join-Path $scriptsDir "run-server.ps1"), (Join-Path $scriptsDir "webui-packages.ps1"), $copier -Destination $scripts
+        $webUi = Join-Path $checkout "src" "clients" "web" "ReelRoulette.WebUI"
+        New-Item -ItemType Directory -Path $webUi | Out-Null
+        Set-Content -Path (Join-Path $webUi "package-lock.json") -Value "{}"
+        return $checkout
+    }
+
+    # Runs a checkout's run-server.ps1 in this session with the stand-ins first on PATH, and REELROULETTE_DATA_DIR at
+    # $Data as the live data. HOME and the XDG folders point into the work folder, so no lookup can reach real data.
+    # Returns its exit code and output, the stand-ins' calls, what the server got, and the server variables the run
+    # left changed in the session.
+    function Invoke-RunServer {
+        param([string]$Checkout, [string]$Data, [hashtable]$Parameters = @{}, [int]$ServerExitCode = 0)
+
+        $name = Split-Path $Checkout -Leaf
+        $callsPath = Join-Path $workDir "$name.calls"
+        $serverPath = Join-Path $workDir "$name.server"
+        $runEnvironment = @{
+            PATH = "$stubDir$([System.IO.Path]::PathSeparator)$env:PATH"
+            HOME = Join-Path $workDir "$name-home"
+            STUB_CALLS = $callsPath
+            STUB_SERVER = $serverPath
+            STUB_DOTNET_EXIT = "$ServerExitCode"
+        }
+        foreach ($variable in $serverVariableNames) { $runEnvironment[$variable] = $null }
+        $runEnvironment.REELROULETTE_DATA_DIR = $Data
+        $runEnvironment.XDG_CONFIG_HOME = Join-Path $workDir "$name-home" ".config"
+        $runEnvironment.XDG_DATA_HOME = Join-Path $workDir "$name-home" ".local" "share"
+
+        return Invoke-WithEnvironment $runEnvironment {
+            $run = Invoke-Tool (Join-Path $Checkout "tools" "scripts" "run-server.ps1") $Parameters
+            $server = @{}
+            if (Test-Path $serverPath) {
+                foreach ($line in Get-Content -Path $serverPath) {
+                    $key, $value = $line -split "=", 2
+                    $server[$key] = $value
+                }
+            }
+            [pscustomobject]@{
+                Code = $run.Code
+                Output = $run.Output
+                Calls = @(if (Test-Path $callsPath) { Get-Content -Path $callsPath })
+                Server = $server
+                Changed = @($serverVariableNames | Where-Object { [Environment]::GetEnvironmentVariable($_) -cne $runEnvironment[$_] })
+            }
+        }
+    }
+
+    Test-Case "refuses to run from a git worktree without -OnCopy, before building or starting anything" {
+        $run = Invoke-RunServer (New-ServerCheckout "server-worktree" -Worktree) (Join-Path $workDir "server-worktree-live")
+        if ($run.Code -eq 0) { return "expected a refusal, got exit 0:`n$($run.Output)" }
+        if ($run.Calls) { return "it ran: $($run.Calls -join '; ')" }
+        if (-not $run.Output.Contains("worktree")) { return "it failed for another reason:`n$($run.Output)" }
+    }
+
+    Test-Case "runs from a main checkout on the live data, and leaves the session's variables as they were" {
+        $data = Join-Path $workDir "server-main-live"
+        $run = Invoke-RunServer (New-ServerCheckout "server-main") $data
+        if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
+        if ($run.Calls -cnotcontains "npm run build" -or -not ($run.Calls -cmatch '^dotnet run ')) { return "calls: $($run.Calls -join '; ')" }
+        if ($run.Server.REELROULETTE_DATA_DIR -cne $data) { return "the server got data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
+        if ($run.Server.ServerApp__EnableSelfRestart) { return "self-restart was set to '$($run.Server.ServerApp__EnableSelfRestart)'" }
+        if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
+    }
+
+    Test-Case "-OnCopy from a worktree runs the server on a fresh copy of the live data on port 45123, and deletes it afterward" {
+        $data = New-DataFolder (Join-Path $workDir "server-copy-live")
+        $before = Get-FolderSnapshot $data
+        $checkout = New-ServerCheckout "server-copy" -Worktree
+        $run = Invoke-RunServer $checkout $data @{ OnCopy = $true }
+        if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
+        $copy = $run.Server.REELROULETTE_DATA_DIR
+        $scratch = Join-Path $checkout "artifacts" "scratch"
+        $problems = @()
+        if (-not $copy -or (Split-Path $copy) -cne $scratch -or (Split-Path $copy -Leaf) -notmatch '^live-copy-') {
+            return "the server got data folder '$copy'"
+        }
+        if ($run.Server.data -cne "core-settings.json,library.db,thumbnails") { $problems += "the copy held $($run.Server.data)" }
+        if ($run.Server.XDG_CONFIG_HOME -cne (Join-Path $copy "xdg-config")) { $problems += "XDG_CONFIG_HOME was '$($run.Server.XDG_CONFIG_HOME)'" }
+        if ($run.Server.XDG_DATA_HOME -cne (Join-Path $copy "xdg-data")) { $problems += "XDG_DATA_HOME was '$($run.Server.XDG_DATA_HOME)'" }
+        if ($run.Server.CoreServer__ListenUrl -cne "http://localhost:45123") { $problems += "the listen URL was '$($run.Server.CoreServer__ListenUrl)'" }
+        if ($run.Server.ServerApp__EnableSelfRestart -cne "false") { $problems += "self-restart was '$($run.Server.ServerApp__EnableSelfRestart)'" }
+        $left = @(Get-ChildItem -Path $scratch -Force)
+        if ($left) { $problems += "the scratch folder still holds: $($left.Name -join ', ')" }
+        if ((Get-FolderSnapshot $data) -cne $before) { $problems += "the live data changed" }
+        if ($run.Changed) { $problems += "left changed in the session: $($run.Changed -join ', ')" }
+        if ($problems) { return $problems -join "`n" }
+    }
+
+    Test-Case "-OnCopy deletes the copy and puts the session's variables back when the server fails" {
+        $data = New-DataFolder (Join-Path $workDir "server-copy-failed-live")
+        $checkout = New-ServerCheckout "server-copy-failed" -Worktree
+        $run = Invoke-RunServer $checkout $data @{ OnCopy = $true } -ServerExitCode 3
+        if ($run.Code -eq 0) { return "expected a failure, got exit 0" }
+        if (-not $run.Server.REELROULETTE_DATA_DIR) { return "the server never started:`n$($run.Output)" }
+        $left = @(Get-ChildItem -Path (Join-Path $checkout "artifacts" "scratch") -Force)
+        if ($left) { return "the scratch folder still holds: $($left.Name -join ', ')" }
+        if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
+    }
+
+    # The printed path is all that stands between run-server.ps1 and a recursive delete, so a copier that prints a folder
+    # other than a new copy must stop the run before the server starts, and leave that folder as it was.
+    function Test-PrintedFolderRefused {
+        param([string]$Name, [scriptblock]$GetPrinted)
+
+        $data = New-DataFolder (Join-Path $workDir "$Name-live")
+        $checkout = New-ServerCheckout $Name -Worktree
+        $printed = & $GetPrinted $data $checkout
+        New-Item -ItemType Directory -Path $printed -Force | Out-Null
+        Set-Content -Path (Join-Path $printed "keep.txt") -Value "kept"
+        Set-Content -Path (Join-Path $checkout "tools" "scripts" "copy-live-data.sh") -Value "#!/usr/bin/env bash`nprintf '%s\n' '$printed'"
+        $before = Get-FolderSnapshot $printed
+        $run = Invoke-RunServer $checkout $data @{ OnCopy = $true }
+        $problems = @()
+        if ($run.Code -eq 0) { $problems += "expected a failure, got exit 0" }
+        if ($run.Calls -cmatch '^dotnet ') { $problems += "the server started with data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
+        if (-not (Test-Path $printed) -or (Get-FolderSnapshot $printed) -cne $before) { $problems += "the printed folder $printed changed" }
+        if ($run.Changed) { $problems += "left changed in the session: $($run.Changed -join ', ')" }
+        if ($problems) { return $problems -join "`n" }
+    }
+
+    Test-Case "-OnCopy stops before the server starts when the copier prints the live data folder, and leaves it as it was" {
+        Test-PrintedFolderRefused "server-printed-live" { param($data, $checkout) $data }
+    }
+
+    Test-Case "-OnCopy stops before the server starts when the copier prints the scratch folder, and leaves it as it was" {
+        Test-PrintedFolderRefused "server-printed-scratch" { param($data, $checkout) Join-Path $checkout "artifacts" "scratch" }
     }
 
     Write-Host ""

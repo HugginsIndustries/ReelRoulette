@@ -1598,7 +1598,7 @@ ReelRoulette is a thin-client, API-first system:
 - `src/clients/`:
   - `web/ReelRoulette.WebUI`: the only client.
 - `shared/api/openapi.yaml`: API contract source of truth.
-- `tools/scripts/`: runtime, verify, and release scripts, each listed in `docs/dev-setup.md`'s Scripts and commands (`run-server.ps1`, `verify-web-deploy.ps1`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `copy-live-data.sh`, and `tests/test-scripts.ps1`, which tests `webui-packages.ps1`, `copy-live-data.sh`, and `set-release-version.ps1`, and checks dev-setup's list and version example).
+- `tools/scripts/`: runtime, verify, and release scripts, each listed in `docs/dev-setup.md`'s Scripts and commands (`run-server.ps1`, `verify-web-deploy.ps1`, `webui-packages.ps1`, which those two and `stage-webui-assets.ps1` share to install the WebUI's packages, `verify-linux-packaged-server-smoke.sh`, `set-release-version.ps1`, `stage-webui-assets.ps1`, `copy-live-data.sh`, and `tests/test-scripts.ps1`, which tests `webui-packages.ps1`, `copy-live-data.sh`, `run-server.ps1`, and `set-release-version.ps1`, and checks dev-setup's list and version example).
 
 ## Working Commands (Canonical Set)
 
@@ -1608,7 +1608,7 @@ For full setup/run details and every script and command use `docs/dev-setup.md`.
 - `dotnet test ReelRoulette.sln`
 - `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj` (Windows runtime; tray when available, otherwise headless)
 - `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj` (non-Windows runtime; tray when available, otherwise headless)
-- `pwsh ./tools/scripts/run-server.ps1` (installs the WebUI's packages when needed, builds the WebUI, and runs the server, serving a copy of that build in `artifacts/run-server/webui/`, so another build reaches it only when the script runs again)
+- `pwsh ./tools/scripts/run-server.ps1` (installs the WebUI's packages when needed, builds the WebUI, and runs the server, serving a copy of that build in `artifacts/run-server/webui/`, so another build reaches it only when the script runs again; `-OnCopy` runs it on a fresh copy of the live data, deleted when the server stops, on Linux only, and is the only way it runs from a git worktree)
 - `npm run verify` (in `src/clients/web/ReelRoulette.WebUI`)
 
 ## Guardrails for Contributors and Agents
