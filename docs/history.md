@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-05
 
+### Docs: Drop the design doc's statuses and marks of who decided
+
+- `docs/design.md`'s entries no longer end with a status and a mark of whose decision it was, since the standard's design docs dropped them: an entry's current text is the decision, and this history keeps whose it was.
+
 ### Docs: Start the design doc with the bell and Ctrl+wheel decisions
 
 - Started `docs/design.md` for the product's lasting design decisions, as every project now has one, and moved its two product decisions there from `CLAUDE.md`: server problems go to the bell, and Ctrl+wheel is reserved for the app's zoom.
