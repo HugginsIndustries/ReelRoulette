@@ -15,7 +15,7 @@ Scripts in `tools/scripts/`:
 - `pwsh ./tools/scripts/set-release-version.ps1`: sets the release version everywhere it appears, from `-Version` or from `.version`. See [Release Versioning](#release-versioning).
 - `./tools/scripts/copy-live-data.sh`: copies your live data folder into `artifacts/scratch/` to inspect or measure. `--thumbnails` and `--logs` add those. See [Copy of your data](#copy-of-your-data).
 - `pwsh ./tools/scripts/tests/test-scripts.ps1`: tests `webui-packages.ps1`, `copy-live-data.sh`, `run-server.ps1`, and `set-release-version.ps1` against small folders and repos it creates, and checks this list and the version example below. See [Script tests](#script-tests).
-- The milestone checker, the changelog cutter, and the checklist reset script are the developer's user-level tools, kept with the tracker skill rather than in this repo. See [Milestone checks](#milestone-checks).
+- The milestone checker, the doc checker, the changelog cutter, and the checklist reset script are the developer's user-level tools, kept with the tracker skill rather than in this repo. See [Milestone checks](#milestone-checks) and [Doc checks](#doc-checks).
 - `tools/scripts/webui-packages.ps1` is not run on its own: `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1` load it to install the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install.
 
 .NET commands:
@@ -419,6 +419,10 @@ Check `MILESTONES.md` and `docs/history.md` against the tracker skill's format a
 - `-BaseRef <ref>` also checks that the history only grew at the top since `<ref>`, that each newly completed milestone was in `MILESTONES.md` there, and that each milestone started there kept its ID and left only by completing. On a branch, pass its merge base with main, `$(git merge-base main HEAD)`; on main, `HEAD`.
 - `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed milestones that were planned after the tag.
 - A base from before the project kept `docs/history.md` is refused, so run without `-BaseRef` when comparing against one, as the tracker skill describes.
+
+### Doc checks
+
+- `pwsh ~/.claude/skills/tracker/scripts/check-docs.ps1`, run from the repo or a worktree, checks every tracked Markdown file but the planning and history docs for lines over 800 characters, outside fenced code and tables, and `docs/architecture.md` for its 50,000-character budget. It only reads.
 
 ## Troubleshooting
 

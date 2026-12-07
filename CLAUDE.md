@@ -48,11 +48,13 @@ These run without approval:
   - When it would, ask before running it.
 - `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION} -NoRunVerify`, when asked to set the version.
 - `sqlite3 -readonly`, against a copy in `artifacts/scratch/`.
+- `pwsh ~/.claude/skills/tracker/scripts/check-docs.ps1`: the current-state docs' line limit and the architecture doc's size.
 
 Checks for a change:
 - the build and tests, for code;
 - `npm run verify`, for WebUI or contract changes;
-- SystemChecks, for Core changes.
+- SystemChecks, for Core changes;
+- `check-docs.ps1`, for docs changes.
 
 ## Data safety
 

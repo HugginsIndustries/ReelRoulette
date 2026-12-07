@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-06
 
+### Docs: Check the docs' line limit, and split domain-inventory's three longest bullets
+
+- The standard now keeps every line of a current-state doc within 800 characters and the architecture doc within 50,000, checked by the user-level `check-docs.ps1`, which `CLAUDE.md` lists for docs changes and `docs/dev-setup.md` describes.
+- Its first run found three bullets over the limit in `docs/domain-inventory.md`, catalog backups, admin's cards, and the admin service, now split into sub-bullets with the same content.
+- ReelRoulette's architecture doc is 30,307 characters, within the budget.
+
 ### Docs: Take landed milestones out of Depends on, with conditions on starting in Starts when
 
 - Removed every landed milestone from the Depends on bullets, so an entry with one still waits on a milestone, and one without waits on none (the developer's: "so then milestones are clear whether they are ready to go or not without having to look through history and other milestones").
