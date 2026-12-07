@@ -10,7 +10,6 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 
 - **Status**: ⏳ Planned
 - **Goal**: Each item can have a title, year, genre, creator or artist, album or series, and comment, stored in the catalog and edited in the app, for one item or several at once. Soon after v0.15.0 ships.
-- **Depends on**: WebUI Multi-Select and Bulk Actions, whose selection edits several items at once.
 
 #### Decisions
 
@@ -115,7 +114,7 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 
 - **Status**: ⏳ Planned
 - **Goal**: Import tags and metadata from media files and write them back, through the server. It may be dropped rather than built.
-- **Depends on**: Item Ratings, whose rating it reads from and writes to media files, and Extended Metadata, whose fields it reads from and writes to media files.
+- **Depends on**: Extended Metadata, whose fields it reads from and writes to media files.
 
 #### Scope
 
@@ -295,7 +294,6 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - **Status**: ⏳ Planned
 - **Goal**: The server remembers playback position for the WebUI on every device and counts only plays that start.
-- **Depends on**: WebUI Developer Settings, whose Don't record plays in this profile every recorded play still follows.
 
 #### Scope
 
@@ -458,7 +456,6 @@ Move every server and WebUI log to the structured API.
 
 - **Status**: ⏳ Planned
 - **Goal**: The server logs its meaningful decisions and failures as structured entries, not only transport events.
-- **Depends on**: Structured Log Schema, Writer, and Ingestion.
 
 #### Scope
 
@@ -511,7 +508,6 @@ Move every server and WebUI log to the structured API.
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI logs its key flows as structured entries instead of relaying notification text.
-- **Depends on**: Structured Log API and Privacy Rules.
 
 #### Scope
 
@@ -740,7 +736,6 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 - **Status**: ⏳ Planned
 - **Goal**: A tag rename or delete reaches every device without listing each item that holds the tag, so its `itemTagsChanged` can go through the 1,000-item cap the other item events use, and a rename or delete of a tag no file has reaches other devices too. Low priority.
-- **Depends on**: WebUI Multi-Select and Bulk Actions, whose 1,000-item cap the rename's and delete's events go through.
 
 #### Scope
 
@@ -765,7 +760,6 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 - **Status**: ⏳ Planned
 - **Goal**: A catalog write no longer pays a flush to disk each, so bulk changes such as adding thousands of files or a metadata backfill spend seconds on writes rather than minutes.
-- **Depends on**: Admin Library Catalog Transfer, whose running-server import and backup restore the keeper connection is released for.
 
 #### Decisions
 
@@ -858,7 +852,6 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 - **Status**: ⏳ Planned
 - **Goal**: A thumbnail that fails isn't made again on every refresh until its file changes, so a file that can't be thumbnailed isn't read from the share again at each refresh.
-- **Depends on**: Library Refresh Progress and Summary, whose finished summary counts failed thumbnails.
 
 #### Scope
 
@@ -886,7 +879,6 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - **Status**: ⏳ Planned
 - **Goal**: Every path that reads or serves library items asks one server-side source access policy, which allows everything until per-user permissions exist.
-- **Depends on**: Library Profiles, whose source condition in the library query the policy joins.
 
 #### Scope
 
@@ -953,7 +945,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - **Status**: ⏳ Planned
 - **Goal**: LAN and remote clients log in with an account PIN and get a session; localhost stays trusted.
-- **Depends on**: Account Store, and Reverse Proxy and HTTPS Access.
+- **Depends on**: Account Store.
 
 #### Scope
 
@@ -1084,7 +1076,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - **Status**: ⏳ Planned
 - **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, and profiles, and the library's data from before accounts belongs to the first account.
-- **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, Admin First-Run Setup, whose first admin account takes the existing data, Library Profiles, Profile Tag and Preset Visibility, and Profile Settings and Presets, whose profile state and presets move to accounts.
+- **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, and Admin First-Run Setup, whose first admin account takes the existing data.
 
 #### Scope
 
@@ -1226,7 +1218,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - **Status**: ⏳ Planned
 - **Goal**: The header's profile picker also switches accounts, opening another account with its PIN.
-- **Depends on**: Library Profiles, whose picker it extends, Per-Account Library Data, and WebUI Login Gate, whose PIN prompt it opens.
+- **Depends on**: Per-Account Library Data and WebUI Login Gate, whose PIN prompt it opens.
 
 #### Scope
 
@@ -1259,7 +1251,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - **Status**: ⏳ Planned
 - **Goal**: Admins choose which sources each user sees, and the source access policy enforces it.
-- **Depends on**: Source Access Policy, Account Administration, and Admin Source Management.
+- **Depends on**: Source Access Policy and Account Administration.
 
 #### Scope
 
@@ -1482,7 +1474,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - **Status**: ⏳ Planned
 - **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them in each profile.
-- **Depends on**: Animations, whose style these animations follow, and Profile Settings and Presets, whose Settings tab and settings presets keep the choices.
+- **Depends on**: Animations, whose style these animations follow.
 
 #### Scope
 
@@ -1511,7 +1503,6 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - **Status**: ⏳ Planned
 - **Goal**: Let WebUI users rebind keyboard shortcuts in each profile while keeping the defaults.
-- **Depends on**: WebUI Keyboard Shortcuts, which adds the default bindings and the shortcut reference, and Profile Settings and Presets, whose Settings tab and settings presets keep the bindings.
 
 #### Scope
 
@@ -1568,7 +1559,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - **Status**: ⏳ Planned
 - **Goal**: With Enhanced audio on, the volume slider goes above 100%, so a quiet video can play louder than the device's own volume allows.
-- **Depends on**: WebUI Loudness Normalization, whose limiter keeps a boost from clipping, and it starts only once the user has used loudness normalization and Enhanced audio for a while and decides a boost is still needed.
+- **Starts when**: Once the user has used loudness normalization and Enhanced audio for a while and decides a boost is still needed.
 
 #### Scope
 
@@ -1600,7 +1591,6 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - **Status**: ⏳ Planned
 - **Goal**: Library tiles show each item's rating. Low priority, since the rating filters and sorts already find files by their rating, and rating badges would clutter the tiles.
-- **Depends on**: Item Ratings, WebUI Grid Row Reuse and Zoom, which updates a tile in place, and Rating Filter and Sort, whose rating change kind in the tile effect rule decides whether a rating change patches a tile or reloads the window.
 
 #### Scope
 
@@ -1625,7 +1615,6 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - **Status**: ⏳ Planned
 - **Goal**: Dragging the library grid's scrollbar, or an optional timeline rail of the results' dates, letters, or ratings, reaches any part of the results without loading every page before it. Low priority, since filters, sorts, and search already find files without scrolling far down the grid.
-- **Depends on**: WebUI Grid Row Reuse and Zoom, and WebUI Multi-Select and Bulk Actions, whose Library look slice puts the grid's scrollbar in the Library tab's right margin, where the timeline rail goes.
 
 #### Slices
 
@@ -1773,7 +1762,7 @@ Wrap the WebUI in an optional desktop app for native folder browsing and Save as
 
 - **Status**: ⏳ Planned
 - **Goal**: An optional desktop app wraps the WebUI as-is and adds the native features a browser can't offer: browsing for a source folder and saving the library export with Save as.
-- **Depends on**: Admin Source Management, whose add-folder field gets Browse, and Admin Library Catalog Transfer, whose export gets Save as, and it starts only once the new UI has been in daily use.
+- **Starts when**: Once the new UI has been in daily use.
 
 #### Scope
 

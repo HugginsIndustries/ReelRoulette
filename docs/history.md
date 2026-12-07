@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-06
 
+### Docs: Take landed milestones out of Depends on, with conditions on starting in Starts when
+
+- Removed every landed milestone from the Depends on bullets, so an entry with one still waits on a milestone, and one without waits on none (the developer's: "so then milestones are clear whether they are ready to go or not without having to look through history and other milestones").
+- 19 of the 26 bullets named landed milestones, and 13 bullets remain; the dropped explanations' facts were already in their entries' Scope or Traps.
+- WebUI Volume Boost's and Desktop App Shell's conditions on starting moved to Starts when bullets, since every milestone their Depends on named had landed.
+
 ### Docs: Group the planned milestones by release, each with an ID in build order
 
 - `MILESTONES.md` moved to the standard's layout of one section per planned release, v0.16.0 to v0.23.0, each with its sentence and then its milestones in build order, in place of the Planned Releases outline and the Active and Planned Milestones lists.
