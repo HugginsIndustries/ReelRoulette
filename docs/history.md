@@ -2,6 +2,15 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-06
+
+### Docs: Group the planned milestones by release, each with an ID in build order
+
+- `MILESTONES.md` moved to the standard's layout of one section per planned release, v0.16.0 to v0.23.0, each with its sentence and then its milestones in build order, in place of the Planned Releases outline and the Active and Planned Milestones lists.
+- Each release has its own series, following M13, and letters its milestones in build order, so the 45 planned milestones' P IDs became M14a to M21a (the developer's: "each planned release gets it's own first number").
+- Promotion went: the session that starts a milestone checks its entry against the code, and the renamed release skill starts the next release after publishing (the developer's: "it becomes the last step in the `pre-release` skill after release is shipped").
+- The entries moved unchanged apart from their headings, the "(measured before promotion" marks, and one Traps line that named promotion; the testing checklist, the release notes' introduction, and dev-setup's release pass and milestone checks were reworded to match.
+
 ## 2026-12-05
 
 ### Docs: Drop the design doc's statuses and marks of who decided

@@ -40,7 +40,7 @@ A quick pass over the basics no automated test covers end to end.
 
 ## Release Specific
 
-> Add checks for features or changes in the current release. They are cleared when the next release is promoted. A check that should run every release becomes an automated test.
+> Add checks for features or changes in the current release. They are cleared when the next release starts. A check that should run every release becomes an automated test.
 
 ### Agent checks
 

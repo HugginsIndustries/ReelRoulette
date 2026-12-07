@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD024 -->
 # Release Notes
 
-The notes published with each GitHub release, newest first. Their format and style are in the pre-release skill.
+The notes published with each GitHub release, newest first. Their format and style are in the release skill.
 
 ---
 

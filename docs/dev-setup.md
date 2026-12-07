@@ -179,9 +179,9 @@ From `src/clients/web/ReelRoulette.WebUI`:
   - It checks that this guide has exactly one example `set-release-version.ps1` rewrites, as [Release Versioning](#release-versioning) describes.
   - It checks that [Scripts and commands](#scripts-and-commands) names every script in `tools/scripts/` and `tools/scripts/tests/` but `webui-packages.ps1`, that every script it names exists, and that it has an `npm run <name>` item for every WebUI `npm` script but `prebuild`, and none for a script `package.json` doesn't have.
 
-### Pre-release pass
+### Release pass
 
-- The pre-release pass uses `docs/checklists/testing-checklist.md`, run with the pre-release skill.
+- The release pass uses `docs/checklists/testing-checklist.md`, run with the release skill.
 
 ## Auth and Runtime Settings Notes
 
@@ -415,8 +415,8 @@ Reset testing checklist state, including `Failed:`, `Skipped:`, and `Pending:` n
 
 Check `MILESTONES.md` and `docs/history.md` against the tracker skill's format and upkeep rules. The checker only reads, so it can run at any time:
 
-- `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1`, run from the repo or a worktree, checks that milestone IDs appear only in section headers, the tracker line, and the Planned Releases outline; that the outline and the sections agree; that every milestone title in a `Depends on` bullet, and every milestone a `Not included` bullet names after "which is", is an existing or completed milestone's title; that active and planned entries follow the tracker skill's entry format; and that the history keeps its layout of dated sections, newest first, with one to eight one-line bullets per entry.
-- `-BaseRef <ref>` also checks that the history only grew at the top since `<ref>`, and that each newly completed milestone was active or planned there. On a branch, pass its merge base with main, `$(git merge-base main HEAD)`; on main, `HEAD`.
+- `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1`, run from the repo or a worktree, checks `MILESTONES.md` and `docs/history.md` against the tracker skill's rules: the release sections and the milestones' IDs in them, the entries' format and references, and the history's layout of dated sections, newest first, with one to eight one-line bullets per entry.
+- `-BaseRef <ref>` also checks that the history only grew at the top since `<ref>`, that each newly completed milestone was in `MILESTONES.md` there, and that each milestone started there kept its ID and left only by completing. On a branch, pass its merge base with main, `$(git merge-base main HEAD)`; on main, `HEAD`.
 - `-BaseRef <previous release tag> -Release` does the same across a release, allowing completed milestones that were planned after the tag.
 - A base from before the project kept `docs/history.md` is refused, so run without `-BaseRef` when comparing against one, as the tracker skill describes.
 
