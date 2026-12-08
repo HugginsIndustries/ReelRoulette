@@ -302,7 +302,8 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - `95930942`'s search hunks are interleaved with the genre and creator sections and with the renames of `FilterTagChip` to `FilterChip` and `toggleFilterTag` to `toggleFilterValue` and the `chipCounts` refactor, so the search is ported by hand onto main's `FilterTagChip` and inline counts (inferred).
 - On main, the files the search touches are byte-identical to `95930942`'s parent (measured: `git diff --stat`).
 - The search is about 50–60 lines of code and 35–40 lines of tests: one model test, one Filter screen test with its `searchField` helper, and the controller test for Filter by this tag (inferred: a count of the diff).
-- The uncommitted change lives only in `/home/christian/dev/ReelRoulette/.claude/worktrees/genre-creator-values-ee3b01`, and its controller test names a genre section (`__filter_genres__`), so it needs trimming.
+- The Filter by this tag fix is uncommitted, only in `/home/christian/dev/ReelRoulette/.claude/worktrees/genre-creator-values-ee3b01`, which stays until this slice is ported.
+- That fix's controller test names a genre section (`__filter_genres__`), so it needs trimming.
 - That change's `noun` prop on `TagCategory` serves only "Expand genres" and "Expand creators", so it isn't ported.
 - `TagCategory` renders every chip, limited only by collapsing.
 - The developer's People category holds 184 tags and ASMRtist 65 (measured on a copy, 2026-12-08).

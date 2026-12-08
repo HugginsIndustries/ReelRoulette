@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Say where Title and Release Date's tag search fix waits
+
+- Title and Release Date's Tag search slice says the Filter by this tag fix it ports is uncommitted in the dropped Genre and Creator Values worktree, which stays until the slice is ported.
+
 ### Docs: Narrow metadata to a title and release date with genres, directors, series, and editions as tags, and plan removing the profile question
 
 - Genre and Creator Values left the plan without landing: genres and directors become tags in tag categories rather than metadata fields (the developer's: "yes, both as tags. solves the problem without creating a split system and unneeded complexity"), since the developer keeps a tag category per kind of content so creators don't mix (the developer's: "a plain creator tag doesn't really fit with how i organize my library").
