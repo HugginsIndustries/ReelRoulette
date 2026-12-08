@@ -1,6 +1,6 @@
 import { effect } from "@preact/signals";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { PANEL_MIN_WIDTH } from "../panel/panelHost";
+import { PANEL_MIN_WIDTH, type PanelMode, type PanelSide } from "../panel/panelLayout";
 import { useApp } from "./appContext";
 
 /** The Library controls' width from which the preset and search share a row, as the stylesheet's query says. */
@@ -26,13 +26,21 @@ interface Placed {
   top: number;
 }
 
+/** The details box's name for where the panels go. */
+const LAYOUT_NAMES: Record<PanelMode, string> = {
+  split: "two panels beside the player",
+  merged: "merged beside the player",
+  overlay: "overlay"
+};
+
 /** What the figures show, as last measured. */
 interface Figures {
   /** The window's width and height, which the rulers show. */
   width: number;
   height: number;
   safe: Insets;
-  panel: Placed | null;
+  /** Each panel that shows, by the side it sits on. */
+  panels: (Placed & { side: PanelSide })[];
   player: Placed | null;
   grid: Placed | null;
   box: { lines: string[]; left: number; bottom: number; scale: number };
@@ -62,7 +70,7 @@ function safeArea(probe: HTMLElement): Insets {
 
 /**
  * Show layout measurements, from the Settings tab's Developer section: while it is on, figures over the page show the
- * window's, the panel's, and the player's widths at what they measure, the Library grid's row height and gap during a
+ * window's, each panel's, and the player's widths at what they measure, the Library grid's row height and gap during a
  * zoom, and a box at the bottom left the details the layout goes by. They follow the layout as it changes, let taps
  * through, and sit in the stage, so they show in fullscreen. While it is off nothing renders and nothing is observed.
  */
@@ -87,25 +95,30 @@ function MeasuredFigures() {
       const height = document.documentElement.clientHeight;
       const overlay = panel.mode.peek() === "overlay";
 
-      // The panel's own box, since as the overlay it covers the window rather than taking its width beside the player.
-      let panelFigure: Placed | null = null;
-      const panelElement = document.getElementById("panel");
-      const panelBox = panelElement?.getBoundingClientRect();
-      if (panelElement && panelBox && !panelElement.hidden && panelBox.width > 0) {
-        const tabs = panelElement.querySelector(".panel-tabs")?.getBoundingClientRect().bottom ?? panelBox.top;
-        const shown = Math.round(panelBox.width);
-        panelFigure = {
-          text: overlay ? `${shown} px` : `${shown} px (${PANEL_MIN_WIDTH}–${panel.maxWidth.peek()})`,
-          left: panelBox.left + panelBox.width / 2,
+      // Each panel's own box, since as the overlay it covers the window rather than taking its width beside the player.
+      // The frames are in the page in their order, whatever side each sits on.
+      const panelFigures: Figures["panels"] = [];
+      document.querySelectorAll<HTMLElement>(".panel").forEach((element, index) => {
+        const view = panel.frames[index];
+        const box = element.getBoundingClientRect();
+        if (!view || element.hidden || box.width <= 0) {
+          return;
+        }
+        const tabs = element.querySelector(".panel-tabs")?.getBoundingClientRect().bottom ?? box.top;
+        const shown = Math.round(box.width);
+        panelFigures.push({
+          side: view.side.peek(),
+          text: overlay ? `${shown} px` : `${shown} px (${PANEL_MIN_WIDTH}–${view.maxWidth.peek()})`,
+          left: box.left + box.width / 2,
           top: tabs + 2
-        };
-      }
+        });
+      });
 
       // The player's width, unless the overlay panel covers the player.
       let playerFigure: Placed | null = null;
       const playerWidth = panel.playerWidth.peek();
       const column = document.querySelector(".player-col");
-      if (column && playerWidth > 0 && !(overlay && panel.isOpen.peek())) {
+      if (column && playerWidth > 0 && !panel.coversPlayer.peek()) {
         const box = column.getBoundingClientRect();
         const buttons = panel.shortScreen.peek() && !fullscreen.active.peek() ? Math.max(CORNER_BUTTONS_TOP, safe.top) : CORNER_BUTTONS_TOP;
         const below = panel.playerNarrow.peek() ? PLAYER_FIGURE_BELOW.narrow : PLAYER_FIGURE_BELOW.wide;
@@ -129,7 +142,7 @@ function MeasuredFigures() {
         controls >= LIBRARY_CONTROLS_ROW_WIDTH ? `${LIBRARY_CONTROLS_ROW_WIDTH} or wider` : `under ${LIBRARY_CONTROLS_ROW_WIDTH}`;
       const lines = [
         `Pixel ratio: ${decimal(window.devicePixelRatio || 1)}`,
-        `Layout: ${overlay ? "overlay" : "beside the player"}${panel.shortScreen.peek() ? " · short screen" : ""}`,
+        `Layout: ${LAYOUT_NAMES[panel.mode.peek()]}${panel.shortScreen.peek() ? " · short screen" : ""}`,
         `Safe area: ${safe.top} top · ${safe.right} right · ${safe.bottom} bottom · ${safe.left} left`,
         `Library controls: ${controls ? `${controls} px, ${controlsRow}` : "not showing"}`,
         `Pointer: ${panel.coarsePointer.peek() ? "touch" : "mouse"}`,
@@ -150,7 +163,7 @@ function MeasuredFigures() {
         bottom: height - (visible?.offsetTop ?? 0) - (visible?.height ?? height) + (BOX_MARGIN + safe.bottom) * scale
       };
 
-      return { width, height, safe, panel: panelFigure, player: playerFigure, grid: gridFigure, box };
+      return { width, height, safe, panels: panelFigures, player: playerFigure, grid: gridFigure, box };
     }
 
     // Changes come in bursts, as while the panel's handle is dragged, so the figures follow once a frame.
@@ -165,7 +178,7 @@ function MeasuredFigures() {
     // What nothing else measures: the panel's box, the Library controls, and the safe areas, which the probe's padding
     // holds. The panel host measures the player column, and its signals say when it does.
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-    for (const element of [document.getElementById("panel"), document.getElementById("library-controls")]) {
+    for (const element of [...document.querySelectorAll(".panel"), document.getElementById("library-controls")]) {
       if (element) {
         observer?.observe(element);
       }
@@ -177,12 +190,15 @@ function MeasuredFigures() {
     installed?.addEventListener?.("change", schedule);
     // The panel host's, fullscreen's, and the library's changes, and the first figures.
     const stopFollowing = effect(() => {
-      panel.isOpen.value;
+      panel.layout.value;
       panel.mode.value;
       panel.shortScreen.value;
       panel.coarsePointer.value;
-      panel.width.value;
-      panel.maxWidth.value;
+      for (const frame of panel.frames) {
+        frame.width.value;
+        frame.maxWidth.value;
+        frame.side.value;
+      }
       panel.playerWidth.value;
       fullscreen.active.value;
       library.gridZoom.value;
@@ -224,7 +240,9 @@ function Shown({ figures }: { figures: Figures }) {
       <div id="layout-window-height" class="dev-figure dev-note is-upward" style={at(safe.left + 24, (safe.top + height - safe.bottom) / 2)}>
         {`${height} px`}
       </div>
-      <Figure id="layout-panel-width" placed={figures.panel} />
+      {figures.panels.map((placed) => (
+        <Figure key={placed.side} id={`layout-panel-width-${placed.side}`} placed={placed} />
+      ))}
       <Figure id="layout-player-width" placed={figures.player} />
       <Figure id="layout-grid-zoom" placed={figures.grid} />
       <div

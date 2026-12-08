@@ -1,51 +1,57 @@
-import { computed, signal, type ReadonlySignal } from "@preact/signals";
-import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
+import type { DeviceStore } from "../state/deviceStore";
+import {
+  anyOpen,
+  buttonSides,
+  closeAll,
+  closePanel,
+  fitWidths,
+  isShortScreen,
+  mergedSource,
+  PANEL_SIDES,
+  PANEL_TABS,
+  panelModeFor,
+  PLAYER_MIN_WIDTH,
+  readLayout,
+  resizeWidths,
+  moveMerged,
+  moveTab,
+  moveTabMerged,
+  otherSide,
+  reorderTab,
+  showTab,
+  swapSides as swapLayoutSides,
+  toggleAll,
+  togglePanel,
+  toggleTab,
+  visibleSides,
+  widestWidth,
+  withWidths,
+  type PanelLayout,
+  type PanelMode,
+  type PanelSide,
+  type PanelTab
+} from "./panelLayout";
 
-export type PanelTab = "library" | "tags" | "info" | "filter" | "randomization" | "settings";
-/** To the right of the player, or as a full-screen overlay over it. */
-export type PanelMode = "side" | "overlay";
-
-export const PANEL_TABS: readonly PanelTab[] = ["library", "tags", "info", "filter", "randomization", "settings"];
-export const PANEL_MIN_WIDTH = 360;
-export const PANEL_DEFAULT_WIDTH = 420;
-/** The narrowest the player gets beside the panel. */
-export const PLAYER_MIN_WIDTH = 400;
-/** Below this viewport width the panel is the overlay. */
-export const OVERLAY_BELOW_WIDTH = 800;
-/**
- * On a touch screen below this viewport height, as a phone on its side, the panel is the overlay and the page shows
- * only the player.
- */
-export const OVERLAY_TOUCH_BELOW_HEIGHT = 500;
 /**
  * A player narrower than this is narrow: the player's indicator moves below its corner buttons. It goes by the player
- * column's measured width, since the panel beside it narrows it too.
+ * column's measured width, since the panels beside it narrow it too.
  */
 export const NARROW_PLAYER_BELOW_WIDTH = 600;
 /** The resize handle's width as the stylesheet sets it, for a mouse and for a touch screen, while it can't be measured. */
 const HANDLE_WIDTH = { fine: 12, coarse: 20 };
 
-const OPEN_KEY = "panel.open";
-const TAB_KEY = "panel.tab";
-const WIDTH_KEY = "panel.width";
-
-function isPanelTab(value: unknown): value is PanelTab {
-  return (PANEL_TABS as readonly unknown[]).includes(value);
-}
-
-function isWidth(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
+const LAYOUT_KEY = "panel.layout";
 
 /** What a tab does as it shows and hides. */
 export interface PanelTabHooks {
-  /** The tab shows, its page already shown: the panel opened on it, or it was chosen. */
+  /** The tab shows, its page already shown: its panel opened on it, or it was chosen. */
   enter(): void;
-  /** The tab is about to hide. False keeps it showing; each tab now agrees, keeping its changes while it is hidden. */
-  leave(): boolean | Promise<boolean>;
+  /** The tab hides, keeping its changes while it is hidden. */
+  leave(): void;
 }
 
-/** The window's size and pointer, which decide where the panel goes. */
+/** The window's size and pointer, which decide where the panels go. */
 export interface PanelViewport {
   width(): number;
   height(): number;
@@ -65,66 +71,133 @@ export interface HiddenElement {
   hidden: boolean;
 }
 
-export interface PanelElements {
-  /** The stage, whose width bounds the panel's. */
-  stage: { readonly clientWidth: number };
+/** One of the two panel frames, which shows the panel of the side whose tabs it holds. */
+export type PanelFrame = 0 | 1;
+export const PANEL_FRAMES: readonly PanelFrame[] = [0, 1];
+
+/** A frame's panel and the handle on its player-facing edge, which sits beside the panel, not in it. */
+export interface FrameElements {
   panel: HiddenElement & { contains(node: Node | null): boolean };
-  /** The handle, measured while it shows. It sits beside the panel, not in it. */
-  handle: HiddenElement & { readonly offsetWidth: number; contains(node: Node | null): boolean };
-  pages: Record<PanelTab, HiddenElement>;
+  /** Measured while it shows. */
+  handle: HiddenElement & { readonly offsetWidth: number };
+}
+
+export interface PanelElements {
+  /** The stage, whose width bounds the panels'. */
+  stage: MeasuredElement;
+  frames: readonly [FrameElements, FrameElements];
+}
+
+/** A frame as the page shows it. */
+export interface FrameView {
+  /** The side whose tabs, pages, and state it holds, which swapping the panels' sides changes without moving a page. */
+  readonly holds: ReadonlySignal<PanelSide>;
+  /** The side of the player it sits on: its own side while split, or the merged panel's. */
+  readonly side: ReadonlySignal<PanelSide>;
+  /** Whether it shows. */
+  readonly shows: ReadonlySignal<boolean>;
+  /** Whether its tab row lists every tab, as the merged panel's does, while merged. Only one frame's row does. */
+  readonly listsAll: ReadonlySignal<boolean>;
+  /** Its width beside the player: its remembered width, within what the stage allows now. */
+  readonly width: ReadonlySignal<number>;
+  /** The widest its handle can make it, leaving the player its minimum width and another panel its narrowest. */
+  readonly maxWidth: ReadonlySignal<number>;
+}
+
+/** A handle's drag: each width it moves to, then the end, which remembers the widths, or a cancel, which puts them back. */
+export interface PanelResize {
+  to(width: number): void;
+  end(): void;
+  cancel(): void;
 }
 
 /**
- * The side panel, at the player's right: whether it is open, the tab it shows, its width beside the player, and whether it sits
- * beside the player or covers it as the overlay. Its tabs hold the library, the tag editor, the file and library info, the filter, the
- * random pick options, and the settings. The host shows and hides the panel and its pages by their `hidden`, before a tab's `enter`, so a tab
- * measures itself shown. It remembers whether the panel is open, its tab, and width on this device.
+ * The side panels: the tabs in up to two panels, one on each side of the player, or merged into one beside it or over
+ * it as the overlay, as the window's size says. Its tabs hold the library, the tag editor, the file and library info,
+ * the filter, the random pick options, and the settings. The layout, which tabs sit on which side, which panels are open
+ * and the tab each shows, and their widths, is kept on this device.
+ *
+ * The page renders two frames, each holding one side's tabs' pages; a frame's side is a matter of order on the stage,
+ * so swapping the panels or merging and splitting them moves no page. The host shows and hides the frames, their handles,
+ * and the pages by their `hidden`, before a tab's `enter`, so a tab measures itself shown.
  */
 export interface PanelHost {
-  readonly isOpen: ReadonlySignal<boolean>;
-  /** The tab shown while the panel is open, and the one it opens on next. */
-  readonly tab: ReadonlySignal<PanelTab>;
+  readonly layout: ReadonlySignal<PanelLayout>;
   readonly mode: ReadonlySignal<PanelMode>;
-  /** A phone on its side, where the panel is the overlay and the page shows only the player. */
+  /** Whether any panel is open. */
+  readonly anyOpen: ReadonlySignal<boolean>;
+  /** The overlay is open, covering the player. */
+  readonly coversPlayer: ReadonlySignal<boolean>;
+  /** A phone on its side, where the merged panel is the overlay and the page shows only the player. */
   readonly shortScreen: ReadonlySignal<boolean>;
   /** A touch screen, by the `(pointer: coarse)` media query. */
   readonly coarsePointer: ReadonlySignal<boolean>;
-  /** The panel's width beside the player: the remembered width, within what the stage allows now. */
-  readonly width: ReadonlySignal<number>;
-  /** The widest the panel can be beside the player, leaving the player its minimum width. */
-  readonly maxWidth: ReadonlySignal<number>;
   /** The player column's width, or 0 while it isn't laid out. */
   readonly playerWidth: ReadonlySignal<number>;
   /** The player column is narrower than 600 px, so the player's indicator sits below its corner buttons. */
   readonly playerNarrow: ReadonlySignal<boolean>;
+  readonly frames: readonly [FrameView, FrameView];
+
+  /** Whether `tab` shows. Read in a render or an effect, it follows the layout. */
+  shows(tab: PanelTab): boolean;
+  /** The sides with a button on the player: each side with tabs while split, or the merged panel's side. */
+  buttonSides(): PanelSide[];
+  /** Whether the panel `side`'s button opens and closes is open. */
+  buttonOpen(side: PanelSide): boolean;
+  /** The tabs the panel `side`'s button opens holds: its side's while split, or every tab while merged. */
+  buttonTabs(side: PanelSide): readonly PanelTab[];
 
   /** Gives the host each tab's hooks. Called once, after the tabs' services exist. */
   connectTabs(hooks: Record<PanelTab, PanelTabHooks>): void;
-  /** Takes the rendered elements and shows a panel remembered open. Its tab waits for `startRememberedTab`. */
+  /** Takes the frames and shows the panels remembered open. Their tabs wait for `startRememberedTabs`. */
   attach(elements: PanelElements): void;
+  /** Takes a tab's page as it renders in its frame, showing or hiding it as the layout says. */
+  attachPage(tab: PanelTab, page: HiddenElement): void;
+  /** Lets a tab's page go as it leaves its frame, unless the tab's page in its new frame has already taken its place. */
+  detachPage(tab: PanelTab, page: HiddenElement): void;
   /**
-   * Starts the tab of a panel remembered open, once the server is ready or turns out to have no library, so the tab
-   * loads nothing before then. Does nothing once the panel has been opened or closed since the page loaded.
+   * Starts the tabs of panels remembered open, once the server is ready or turns out to have no library, so they load
+   * nothing before then. A tab hidden or shown since the page loaded has already been started or let go.
    */
-  startRememberedTab(): void;
+  startRememberedTabs(): void;
   detach(): void;
   /**
    * Takes the player column, or lets it go with null. Its width is measured whenever the host measures, as the window,
-   * the stage, or the column itself resizes, the panel opens or closes, or its handle changes its width.
+   * the stage, or the column itself resizes, a panel opens or closes, or a handle changes a width.
    */
   attachPlayer(column: MeasuredElement | null): void;
-  /** The panel button: opens the panel on its last tab, or closes it as `close` does. */
-  toggle(): Promise<void>;
-  /** Opens the panel on `tab`, or shows `tab` in the open panel, once the tab it leaves agrees. */
-  showTab(tab: PanelTab): Promise<void>;
+  /** Shows `tab` in the panel that holds it, opening that panel, and leaves the other as it is. */
+  showTab(tab: PanelTab): void;
+  /** A tab's shortcut: shows the tab, or closes its panel while it shows. */
+  toggleTab(tab: PanelTab): void;
+  /** A panel's button: opens the panel on its last tab, or closes it. While merged, the one button opens the front side and closes every side. */
+  togglePanel(side: PanelSide): void;
+  /** A panel's Close. Focus inside a panel that hides goes to the page, so keys don't go to a text field it hides. */
+  closePanel(side: PanelSide): void;
+  /** P: closes every open panel, or with none open, opens every panel that has tabs. */
+  toggleAll(): void;
+  /** Closes the overlay, which covers the player. Beside the player the panels stay open. */
+  closeIfOverlay(): void;
+  /** Moves the tab at `from` in `side`'s row to `to`, counted among the row's tabs. */
+  reorderTab(side: PanelSide, from: number, to: number): void;
   /**
-   * Closes the panel once its tab agrees. Focus inside it goes to the page, so keys don't go to a text field it hides.
+   * Moves `tab` to the other side's row at `index`, where it shows, opening that side's panel. Its page renders in the
+   * other frame from then on, and a side left without tabs hides.
    */
-  close(): Promise<void>;
-  /** Closes the panel as the overlay, which covers the player. Beside the player it stays open. */
-  closeIfOverlay(): Promise<void>;
-  /** Sets the width beside the player, within its limits, and remembers it when `remember`. */
-  setWidth(width: number, remember: boolean): void;
+  moveTab(tab: PanelTab, index: number): void;
+  /**
+   * Moves a panel dragged by its grip to the other side of the player: swapping sides with the panel there while two
+   * panels can show, or merged, moving the merged panel, which while one side holds every tab is that side's, so the
+   * sides swap.
+   */
+  movePanel(): void;
+  /** Starts a drag of `frame`'s handle, from the widths that show now. */
+  beginResize(frame: PanelFrame): PanelResize;
+  /**
+   * The width `side`'s panel would open at if `tab` moved there now: beside the panel `tab` leaves, in the room two
+   * panels share, or alone when `tab` is that panel's last.
+   */
+  openingWidth(side: PanelSide, tab: PanelTab): number;
 }
 
 export interface PanelHostOptions {
@@ -151,68 +224,113 @@ function windowViewport(): PanelViewport {
   };
 }
 
-/**
- * A touch screen below 500 px of viewport height, as a phone on its side. It goes by the viewport and the pointer,
- * never the user agent.
- */
-export function isShortScreen(viewport: Pick<PanelViewport, "height" | "coarsePointer">): boolean {
-  return viewport.coarsePointer() && viewport.height() < OVERLAY_TOUCH_BELOW_HEIGHT;
-}
-
-/**
- * Where the panel goes: the overlay below 800 px of viewport width, or on a short screen; otherwise beside the player.
- * It goes by the viewport and the pointer, never the user agent.
- */
-export function panelModeFor(viewport: Pick<PanelViewport, "width" | "height" | "coarsePointer">): PanelMode {
-  return viewport.width() < OVERLAY_BELOW_WIDTH || isShortScreen(viewport) ? "overlay" : "side";
-}
+const keepAnything = (value: unknown): value is unknown => true;
 
 export function createPanelHost(options: PanelHostOptions): PanelHost {
   const { device } = options;
   const viewport = options.viewport ?? windowViewport();
+  const size = () => ({ width: viewport.width(), height: viewport.height(), coarsePointer: viewport.coarsePointer() });
 
-  const isOpen = signal(device.read(OPEN_KEY, false, isBoolean));
-  const tab = signal(device.read(TAB_KEY, "library", isPanelTab));
-  const remembered = signal(Math.max(PANEL_MIN_WIDTH, device.read(WIDTH_KEY, PANEL_DEFAULT_WIDTH, isWidth)));
-  const mode = signal(panelModeFor(viewport));
-  const shortScreen = signal(isShortScreen(viewport));
-  const stageWidth = signal(viewport.width());
+  const layout = signal(readLayout(device.read<unknown>(LAYOUT_KEY, undefined, keepAnything)));
+  const mode = signal(panelModeFor(size()));
+  const shortScreen = signal(isShortScreen(size()));
   const coarsePointer = signal(viewport.coarsePointer());
-  /** The handle's width while it shows, or 0 before it has been measured. */
+  const stageWidth = signal(viewport.width());
+  /** A handle's width while it shows, or 0 before one has been measured. */
   const handleWidth = signal(0);
   const playerWidth = signal(0);
+  /** The side whose tabs each frame holds. */
+  const holds = signal<readonly [PanelSide, PanelSide]>(["left", "right"]);
   // A column not laid out, which measures 0, is not narrow.
   const playerNarrow = computed(() => playerWidth.value > 0 && playerWidth.value < NARROW_PLAYER_BELOW_WIDTH);
+  const visible = computed(() => visibleSides(layout.value, mode.value));
+  const isAnyOpen = computed(() => anyOpen(layout.value));
+  const coversPlayer = computed(() => mode.value === "overlay" && isAnyOpen.value);
 
-  /** The widest the panel can be while leaving the player its minimum width. */
-  const maxWidth = computed(() => {
+  /** What `count` panels share beside the player, each with its handle, leaving the player its minimum width. */
+  function room(count: number): number {
     const handle = handleWidth.value || (coarsePointer.value ? HANDLE_WIDTH.coarse : HANDLE_WIDTH.fine);
-    return Math.max(PANEL_MIN_WIDTH, stageWidth.value - handle - PLAYER_MIN_WIDTH);
+    return stageWidth.value - count * handle - PLAYER_MIN_WIDTH;
+  }
+
+  /** The remembered width of the panel holding `side`'s tabs: its own while split, or the merged panel's. */
+  function remembered(side: PanelSide): number {
+    return mode.value === "split" ? layout.value[side].width : layout.value.merged.width;
+  }
+
+  /** The widths a handle's drag shows while it lasts, by side, or null. */
+  const dragged = signal<Partial<Record<PanelSide, number>> | null>(null);
+
+  /**
+   * The widths the panels that show take, by side: a handle's drag's own while it lasts, and otherwise the remembered
+   * widths within the room, and a hidden side's width as it would show alone.
+   */
+  const widths = computed(() => {
+    const shown = visible.value;
+    const fitted = fitWidths(shown.map(remembered), room(Math.max(1, shown.length)));
+    const bySide = {} as Record<PanelSide, number>;
+    for (const side of PANEL_SIDES) {
+      const at = shown.indexOf(side);
+      bySide[side] = dragged.value?.[side] ?? (at >= 0 ? fitted[at]! : fitWidths([remembered(side)], room(1))[0]!);
+    }
+    return bySide;
   });
-  const width = computed(() => Math.round(Math.min(Math.max(remembered.value, PANEL_MIN_WIDTH), maxWidth.value)));
+
+  function frameView(frame: PanelFrame): FrameView {
+    const held = computed(() => holds.value[frame]);
+    const shows = computed(() => visible.value.includes(held.value));
+    return {
+      holds: held,
+      side: computed(() => (mode.value === "split" ? held.value : layout.value.merged.side)),
+      shows,
+      // The merged row is in the frame that shows, or while the merged panel is closed, the one it opens on.
+      listsAll: computed(() => mode.value !== "split" && (mergedSource(layout.value) ?? layout.value.front) === held.value),
+      width: computed(() => widths.value[held.value]),
+      maxWidth: computed(() => {
+        const count = Math.max(1, visible.value.length);
+        return widestWidth(room(count), count - 1);
+      })
+    };
+  }
+  const frames = [frameView(0), frameView(1)] as const;
 
   let hooks: Record<PanelTab, PanelTabHooks> | null = null;
   let elements: PanelElements | null = null;
+  const pages: Partial<Record<PanelTab, HiddenElement>> = {};
   let stopWatching: (() => void) | null = null;
   let stageObserver: ResizeObserver | null = null;
   let playerColumn: MeasuredElement | null = null;
   let playerObserver: ResizeObserver | null = null;
-  /** A tab is deciding whether it can be left. */
-  let leaving = false;
-  /** The panel was remembered open, and its tab waits for the server to be ready or have no library. */
-  let rememberedTabWaits = false;
+  /** The tabs whose `enter` has run and whose `leave` hasn't. */
+  const entered = new Set<PanelTab>();
+  /** Tabs remembered showing, which wait for the server to be ready or have no library. */
+  const held = new Set<PanelTab>();
+  /** The tabs that show, as `render` last showed them. */
+  let shownTabs: readonly PanelTab[] = [];
 
   /**
-   * Reads the window, the stage, and the handle again. The stage is the window's width before it renders, and a
-   * hidden handle keeps the width it was last measured at.
+   * Reads the window, the stage, and the handles again, showing the panels a new mode says. The stage is the window's
+   * width before it renders.
    */
   function measure(): void {
-    mode.value = panelModeFor(viewport);
-    shortScreen.value = isShortScreen(viewport);
-    coarsePointer.value = viewport.coarsePointer();
-    stageWidth.value = elements?.stage.clientWidth || viewport.width();
-    if (elements?.handle.offsetWidth) {
-      handleWidth.value = elements.handle.offsetWidth;
+    const next = panelModeFor(size());
+    measureSizes();
+    if (next !== mode.peek()) {
+      mode.value = next;
+      render();
+    }
+  }
+
+  /** Reads the sizes the widths go by: the stage's, the handles', and the player column's. */
+  function measureSizes(): void {
+    const now = size();
+    shortScreen.value = isShortScreen(now);
+    coarsePointer.value = now.coarsePointer;
+    stageWidth.value = elements?.stage.clientWidth || now.width;
+    // A hidden handle keeps the width it was last measured at.
+    const handle = elements?.frames.map((frame) => frame.handle.offsetWidth).find((width) => width > 0);
+    if (handle) {
+      handleWidth.value = handle;
     }
     measurePlayer();
   }
@@ -222,90 +340,108 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
     playerWidth.value = playerColumn?.clientWidth ?? 0;
   }
 
+  function tabsShowing(): PanelTab[] {
+    return visible.peek().flatMap((side) => layout.peek()[side].shown ?? []);
+  }
+
+  /**
+   * Shows the frames, their handles, and the pages the layout and the mode say, and tells each tab that hides or
+   * shows, a hidden one first. Focus inside a frame that hides goes to the page.
+   */
   function render(): void {
     if (!elements) {
       return;
     }
-    const open = isOpen.peek();
-    elements.panel.hidden = !open;
-    elements.handle.hidden = !open;
-    for (const name of PANEL_TABS) {
-      elements.pages[name].hidden = !open || name !== tab.peek();
-    }
-    if (open) {
-      measure();
-    } else {
-      // The player widens as the panel beside it closes.
-      measurePlayer();
-    }
-  }
-
-  function enter(): void {
-    hooks?.[tab.peek()].enter();
-  }
-
-  /** Asks the tab showing whether it can be left. True while the panel is closed. */
-  async function leaveShown(): Promise<boolean> {
-    if (!isOpen.peek() || !hooks) {
-      return true;
-    }
-    leaving = true;
-    try {
-      return await hooks[tab.peek()].leave();
-    } finally {
-      leaving = false;
-    }
-  }
-
-  function openOn(next: PanelTab): void {
-    rememberedTabWaits = false;
-    tab.value = next;
-    isOpen.value = true;
-    device.write(TAB_KEY, next);
-    device.write(OPEN_KEY, true);
-    render();
-    enter();
-  }
-
-  async function close(): Promise<void> {
-    if (!isOpen.peek() || leaving || !(await leaveShown())) {
-      return;
+    const next = tabsShowing();
+    for (const tab of shownTabs) {
+      if (!next.includes(tab)) {
+        held.delete(tab);
+        if (entered.delete(tab)) {
+          hooks?.[tab].leave();
+        }
+      }
     }
     const focused = typeof document === "undefined" ? null : document.activeElement;
-    const hadFocus = !!elements && !!focused && elements.panel.contains(focused);
-    rememberedTabWaits = false;
-    isOpen.value = false;
-    device.write(OPEN_KEY, false);
-    render();
-    if (hadFocus) {
-      (focused as HTMLElement).blur?.();
+    PANEL_FRAMES.forEach((frame, index) => {
+      const { panel, handle } = elements!.frames[index]!;
+      const shows = visible.peek().includes(holds.peek()[frame]);
+      if (!shows && !panel.hidden && focused && panel.contains(focused)) {
+        (focused as HTMLElement).blur?.();
+      }
+      panel.hidden = !shows;
+      handle.hidden = !shows;
+    });
+    for (const tab of PANEL_TABS) {
+      const page = pages[tab];
+      if (page) {
+        page.hidden = !next.includes(tab);
+      }
+    }
+    shownTabs = next;
+    measureSizes();
+    for (const tab of next) {
+      if (!entered.has(tab) && !held.has(tab)) {
+        entered.add(tab);
+        hooks?.[tab].enter();
+      }
     }
   }
 
-  async function showTab(next: PanelTab): Promise<void> {
-    if (leaving) {
+  /**
+   * Takes the next layout, whose sides are swapped from the last, keeps it, and shows it. Each frame holds the other
+   * side from now on, so it keeps its tabs and their pages.
+   */
+  function applySwapped(next: PanelLayout): void {
+    batch(() => {
+      holds.value = [holds.peek()[1], holds.peek()[0]];
+      layout.value = next;
+    });
+    device.write(LAYOUT_KEY, next);
+    render();
+  }
+
+  function swapSides(): void {
+    applySwapped(swapLayoutSides(layout.peek()));
+  }
+
+  /** Takes the next layout, keeps it on the device, and shows it. */
+  function apply(next: PanelLayout): void {
+    if (next === layout.peek()) {
       return;
     }
-    if (!isOpen.peek()) {
-      openOn(next);
-      return;
-    }
-    if (next === tab.peek() || !(await leaveShown())) {
-      return;
-    }
-    openOn(next);
+    layout.value = next;
+    device.write(LAYOUT_KEY, next);
+    render();
   }
 
   return {
-    isOpen,
-    tab,
+    layout,
     mode,
+    anyOpen: isAnyOpen,
+    coversPlayer,
     shortScreen,
     coarsePointer,
-    width,
-    maxWidth,
     playerWidth,
     playerNarrow,
+    frames,
+
+    shows(tab) {
+      const current = layout.value;
+      return visible.value.some((side) => current[side].shown === tab);
+    },
+
+    buttonSides() {
+      return buttonSides(layout.value, mode.value);
+    },
+
+    buttonOpen(side) {
+      return mode.value === "split" ? layout.value[side].open : isAnyOpen.value;
+    },
+
+    buttonTabs(side) {
+      const current = layout.value;
+      return mode.value === "split" ? current[side].tabs : [...current.left.tabs, ...current.right.tabs];
+    },
 
     connectTabs(connected) {
       hooks = connected;
@@ -313,21 +449,36 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
     attach(attached) {
       elements = attached;
-      measure();
+      mode.value = panelModeFor(size());
+      // The tabs that show now wait for the server.
+      for (const tab of tabsShowing()) {
+        held.add(tab);
+      }
       render();
       stopWatching = viewport.watch(measure);
       if (typeof ResizeObserver !== "undefined" && typeof Element !== "undefined" && attached.stage instanceof Element) {
         stageObserver = new ResizeObserver(() => measure());
         stageObserver.observe(attached.stage);
       }
-      rememberedTabWaits = isOpen.peek();
     },
 
-    startRememberedTab() {
-      if (rememberedTabWaits) {
-        rememberedTabWaits = false;
-        enter();
+    attachPage(tab, page) {
+      pages[tab] = page;
+      page.hidden = !shownTabs.includes(tab);
+    },
+
+    detachPage(tab, page) {
+      if (pages[tab] === page) {
+        delete pages[tab];
       }
+    },
+
+    startRememberedTabs() {
+      for (const tab of held) {
+        entered.add(tab);
+        hooks?.[tab].enter();
+      }
+      held.clear();
     },
 
     detach() {
@@ -349,24 +500,98 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       measurePlayer();
     },
 
-    toggle() {
-      return isOpen.peek() ? close() : showTab(tab.peek());
+    showTab(tab) {
+      apply(showTab(layout.peek(), tab));
     },
 
-    showTab,
-    close,
+    toggleTab(tab) {
+      apply(toggleTab(layout.peek(), tab, mode.peek()));
+    },
+
+    togglePanel(side) {
+      apply(togglePanel(layout.peek(), side, mode.peek()));
+    },
+
+    closePanel(side) {
+      apply(closePanel(layout.peek(), side, mode.peek()));
+    },
+
+    toggleAll() {
+      apply(toggleAll(layout.peek()));
+    },
 
     closeIfOverlay() {
-      return mode.peek() === "overlay" ? close() : Promise.resolve();
+      if (mode.peek() === "overlay") {
+        apply(closeAll(layout.peek()));
+      }
     },
 
-    setWidth(next, remember) {
-      remembered.value = Math.round(Math.min(Math.max(next, PANEL_MIN_WIDTH), maxWidth.peek()));
-      // The stage has taken the new width by now, so the player column measures what is left beside the panel.
-      measurePlayer();
-      if (remember) {
-        device.write(WIDTH_KEY, remembered.peek());
+    reorderTab(side, from, to) {
+      apply(reorderTab(layout.peek(), side, from, to));
+    },
+
+    moveTab(tab, index) {
+      if (mode.peek() === "split") {
+        apply(moveTab(layout.peek(), tab, index));
+        return;
       }
+      const moved = moveTabMerged(layout.peek(), tab, index);
+      if (moved.swapped) {
+        applySwapped(moved.layout);
+      } else {
+        apply(moved.layout);
+      }
+    },
+
+    movePanel() {
+      const current = layout.peek();
+      if (mode.peek() !== "split" && current.left.tabs.length > 0 && current.right.tabs.length > 0) {
+        apply(moveMerged(current, otherSide(current.merged.side)));
+      } else {
+        swapSides();
+      }
+    },
+
+    openingWidth(side, tab) {
+      const next = moveTab(layout.peek(), tab, layout.peek()[side].tabs.length);
+      const shown = visibleSides(next, mode.peek());
+      const fitted = fitWidths(shown.map((each) => next[each].width), room(Math.max(1, shown.length)));
+      return fitted[shown.indexOf(side)] ?? fitWidths([next[side].width], room(1))[0]!;
+    },
+
+    beginResize(frame) {
+      const side = holds.peek()[frame];
+      const shown = visible.peek();
+      const order = [side, ...shown.filter((other) => other !== side)];
+      const start = order.map((each) => widths.peek()[each]);
+      const space = room(Math.max(1, shown.length));
+      return {
+        to(width) {
+          const next = resizeWidths(start, width, space);
+          const bySide: Partial<Record<PanelSide, number>> = {};
+          order.forEach((each, index) => (bySide[each] = next[index]));
+          dragged.value = bySide;
+          // The stage has taken the new widths by now, so the player column measures what is left beside the panels.
+          measurePlayer();
+        },
+        end() {
+          const shownWidths = dragged.peek();
+          if (shownWidths) {
+            // The panels keep the widths they show, so a drag in a narrower window leaves them as it showed them.
+            batch(() => {
+              layout.value = withWidths(layout.peek(), mode.peek(), shownWidths);
+              dragged.value = null;
+            });
+            device.write(LAYOUT_KEY, layout.peek());
+          }
+        },
+        cancel() {
+          if (dragged.peek()) {
+            dragged.value = null;
+            measurePlayer();
+          }
+        }
+      };
     }
   };
 }

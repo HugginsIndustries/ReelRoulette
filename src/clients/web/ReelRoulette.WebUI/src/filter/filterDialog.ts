@@ -109,7 +109,7 @@ export interface FilterDialogView extends FilterDialogState, Omit<PresetDraftVie
   applied: FilterState;
   /**
    * The tab holds unsaved changes: a working filter, as its General fields read, that differs from the applied filter,
-   * as after Clear all, or a preset list that differs from the saved one. Its tab, the panel button, and Apply show a
+   * as after Clear all, or a preset list that differs from the saved one. Its tab, its panel's button, and Apply show a
    * dot, and it keeps them when it shows again. Apply and Discard changes work only while it does.
    */
   unsaved: boolean;
@@ -786,7 +786,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       } finally {
         applying.value = false;
       }
-      void panel.closeIfOverlay();
+      panel.closeIfOverlay();
       notifications.notify({ kind: "actions", text: "Filters applied.", key: "filter" });
       await library.commitQuery();
     },
@@ -927,7 +927,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       dialog.showTab("tags");
       // Showing the tab starts it over from the applied filter while it holds no changes, and loads it, so the tags'
       // categories come from the catalog as it is now, which a tag saved since it last showed has changed.
-      await panel.showTab("filter");
+      panel.showTab("filter");
       await opening;
       const current = view.peek();
       if (!current) {

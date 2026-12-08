@@ -165,20 +165,24 @@ reel.example.com {
 
 - Many buttons show only an icon. Point at one with a mouse to see its name. This guide names the icon where a step depends on it.
 - **The top bar** shows the logo, the name and length of what's playing, your profile's button, and **Admin**.
-  - Click the playing file's name to see its details in the panel's Info tab.
+  - Click the playing file's name to see its details in the Info tab.
 - **The player** fills the rest. Before anything plays, tap it to play something at random.
-  - The bell at its top left lists notifications.
-  - At its top right are four buttons: the panel button, a rectangle with a bar on its right side, then the star for rating, the heart for favorites, and the thumbs-down for the blacklist.
+  - The bell at its top left lists notifications. With tabs in a left panel, that panel's button, a rectangle with a bar on its left side, sits beside it.
+  - At its top right are four buttons: the right panel's button, a rectangle with a bar on its right side, then the star for rating, the heart for favorites, and the thumbs-down for the blacklist.
   - Its controls along the bottom are Previous, Play/Pause, Next, Random, Loop, Autoplay, Fullscreen, the time bar, Mute, and volume.
   - The controls hide after 3 seconds without activity, and come back when you tap the player or move the mouse over it. **Hide player controls** in Settings changes this.
   - Messages such as **Reconnecting…** or a library refresh's progress show at its top.
   - When ReelRoulette has been updated, **ReelRoulette updated · Tap to reload** appears there. Tap it to load the new version.
-- **The panel** opens with the panel button.
-  - Its six tabs are icons, in this order: **Library**, a window of tiles; **Tags**, a `#`; **Info**, an `i` in a circle; **Filter**, a funnel; **Randomization**, a die; and **Settings**, a gear.
-  - On a wide screen it sits beside the player. Drag the bar between them to change its width.
+- **The panels** hold the tabs, one on each side of the player, on a screen at least 1,200 px wide.
+  - The six tabs are icons. They start in one panel on the right, in this order: **Library**, a window of tiles; **Tags**, a `#`; **Info**, an `i` in a circle; **Filter**, a funnel; **Randomization**, a die; and **Settings**, a gear.
+  - Each panel opens and closes with its own button on the player, on its own side, and closes with its own **Close**.
+  - On a wide screen a panel sits beside the player. Drag the bar between them to change its width. With two panels, widening one narrows the other once the player is at its narrowest.
+  - Showing a tab, from a menu or a link, opens the panel that holds it and leaves the other panel as it is.
+  - Drag a tab's icon along its row to reorder the tabs, or to the other side of the player to move the tab into a panel there, which opens it. Drag a panel by the thin bar along its top to move it to the other side.
+  - In a window narrower than 1,200 px the two panels become one, whose tab row lists the left panel's tabs, a thin line, then the right panel's. Drag a tab across the line to move it to the other panel. Widen the window and both come back.
   - On a phone, or in a narrow window, it covers the whole screen.
   - The Filter, Randomization, and Settings tabs keep your changes until you press **Apply**, the floppy-disk icon at the tab's foot. The curved arrow beside it, **Discard changes**, drops them.
-  - An orange dot on a tab, and on the panel button, means it has changes you haven't saved.
+  - An orange dot on a tab, and on its panel's button, means it has changes you haven't saved.
 - **Right-click** with a mouse, or **long-press** on a touch screen, to open a menu of actions for the player, a library tile, a tag, a preset, a source, a profile, or a notification.
 
 ### Playing
@@ -202,9 +206,9 @@ reel.example.com {
 - **Enhanced audio**, on at first, processes the sound in ReelRoulette:
   - **Loudness normalization**, on at first, evens out loudness between videos.
   - **Compression**, off at first, evens it out within a video.
-- **Auto-Pause** in Settings pauses playback while the panel is open, and plays on when it closes:
-  - **Responsive**, at first, pauses only while the panel or the admin section covers the player, not while the panel sits beside it.
-  - **Always** pauses whenever the panel opens.
+- **Auto-Pause** in Settings pauses playback while a panel is open, and plays on when it closes:
+  - **Responsive**, at first, pauses only while the panel or the admin section covers the player, not while panels sit beside it.
+  - **Always** pauses while any panel is open.
   - **Never** keeps playing.
 
 ### Rating, favorites, and the blacklist
@@ -345,13 +349,11 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 | I / O | Set the loop's start or end where the video is, turning Loop on |
 | X | Clear the loop markers |
 | [ / ] | Volume down or up |
-| 1 to 6 | Open Library, Tags, Info, Filter, Randomization, or Settings |
 | T | Tags |
 | S | Settings |
-| P | Show or hide the panel |
+| P | Show or hide the panels |
 | Shift+F | Fullscreen |
 | H | These shortcuts |
-| Esc | Close the top dialog, menu, or panel, clear a selection, or leave fullscreen |
 
 ### The admin section
 

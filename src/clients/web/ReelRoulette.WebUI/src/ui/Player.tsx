@@ -5,7 +5,7 @@ import { createMediaGestures } from "../playback/mediaGestures";
 import { formatPlaybackTime } from "../playback/nowPlaying";
 import type { Player as PlayerModel } from "../playback/player";
 import { ratingText } from "../rating/rating";
-import { anyUnsaved } from "../state/appServices";
+import type { PanelSide, PanelTab } from "../panel/panelLayout";
 import { useApp } from "./appContext";
 import { useLightDismiss } from "./LightDismiss";
 import type { MenuGroups } from "./menuModel";
@@ -312,7 +312,8 @@ export function Player() {
       <SeekIndicator />
       <div id="overlay-controls" class="overlay-controls" ref={overlay} onTouchStart={stopPropagation} onTouchMove={stopPropagation} onTouchEnd={stopPropagation} onClick={stopPropagation}>
         <NotifyButton />
-        <PanelButton />
+        <PanelButton side="left" />
+        <PanelButton side="right" />
         <RatingButton />
         <button id="favorite-btn" class={lit(`${OVERLAY_TOGGLE} overlay-corner-btn`, player.favorite.value)} aria-label="Favorite" title="Favorite" onClick={press(player.toggleFavorite)}><span class="material-symbol-icon">favorite</span></button>
         <button id="blacklist-btn" class={lit(`${OVERLAY_TOGGLE} overlay-corner-btn`, player.blacklisted.value)} aria-label="Blacklist" title="Blacklist" onClick={press(player.toggleBlacklist)}><span class="material-symbol-icon">thumb_down</span></button>
@@ -511,9 +512,8 @@ function SeekIndicator() {
  * The playing item's rating: the star at the top right, orange with the rating in its badge while the item is rated,
  * and the popover it opens, the Info tab's stars at the player's center. Pressing the star does nothing while nothing
  * plays or while the server asks for pairing. The stars are built anew each time it opens, so no preview is left from
- * the last time. A click, tap, or drag that sets a rating closes it, as do Escape and a press elsewhere, which still
- * does what it does. So do another item playing, a volume change, and the panel opening. Escape comes to it before
- * anything else, except while an in-app dialog is open.
+ * the last time. A click, tap, or drag that sets a rating closes it, as does a press elsewhere, which still does what
+ * it does. So do another item playing, a volume change, and a panel opening.
  */
 function RatingButton() {
   const { playerRating } = useApp();
@@ -525,8 +525,7 @@ function RatingButton() {
   useLightDismiss({
     open: playerRating.popoverOpen,
     keepsOpen: (target) => button.current!.contains(target) || popover.current!.contains(target),
-    onPressOutside: playerRating.closePopover,
-    onEscape: playerRating.closePopover
+    onPressOutside: playerRating.closePopover
   });
 
   function onClick(event: Event): void {
@@ -564,17 +563,23 @@ function RatingButton() {
 }
 
 /**
- * Opens the panel on its last tab, or closes it. Its icon shows whether it is open, and it is
- * orange while the panel is open. While any tab holds unsaved changes, an orange dot marks it and its name says so, so they aren't forgotten while the panel is closed.
+ * A panel's button, on its own side: opens the panel on its last tab, or closes it, and while merged, the one button
+ * opens and closes the merged panel. It shows while its side has a panel: tabs while split, or the merged panel. Its
+ * icon shows its side and whether its panel is open, and it is orange while the panel is open. While any of its panel's
+ * tabs holds unsaved changes, an orange dot marks it and its name says so, so they aren't forgotten while the panel is
+ * closed. It names its side while two buttons show.
  */
-function PanelButton() {
+function PanelButton({ side }: { side: PanelSide }) {
   const { panel, unsaved } = useApp();
-  const open = panel.isOpen.value;
-  const held = anyUnsaved(unsaved.value);
-  const label = (open ? "Close panel" : "Open panel") + (held ? ", unsaved changes" : "");
+  const sides = panel.buttonSides();
+  const open = panel.buttonOpen(side);
+  const changes: Partial<Record<PanelTab, boolean>> = unsaved.value;
+  const held = panel.buttonTabs(side).some((tab) => changes[tab]);
+  const name = sides.length > 1 ? `${side} panel` : "panel";
+  const label = `${open ? "Close" : "Open"} ${name}${held ? ", unsaved changes" : ""}`;
   return (
-    <button id="panel-btn" class={lit(`${OVERLAY_TOGGLE} overlay-corner-btn`, open)} aria-label={label} title={label} onClick={press(panel.toggle)}>
-      <span class="material-symbol-icon">{open ? "right_panel_close" : "right_panel_open"}</span>
+    <button id={`${side}-panel-btn`} class={lit(`${OVERLAY_TOGGLE} overlay-corner-btn`, open)} hidden={!sides.includes(side)} aria-label={label} title={label} onClick={press(() => panel.togglePanel(side))}>
+      <span class="material-symbol-icon">{`${side}_panel_${open ? "close" : "open"}`}</span>
       <span class="unsaved-dot" hidden={!held}></span>
     </button>
   );

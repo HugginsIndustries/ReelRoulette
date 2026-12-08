@@ -173,7 +173,9 @@ export interface LibraryTransfer {
    * Cancel there leaves the dialog open.
    */
   replace(remap: SourceRemap[]): Promise<void>;
-  /** The import dialog's Cancel, Escape, or a click outside: cancels the import waiting in the dialog. */
+  /**
+   * The import dialog's Cancel, Android's back gesture, or a click outside: cancels the import waiting in the dialog.
+   */
   cancelRemap(): void;
   /**
    * Admin closing: cancels the import while its file uploads, ending the upload, or while the import dialog asks for

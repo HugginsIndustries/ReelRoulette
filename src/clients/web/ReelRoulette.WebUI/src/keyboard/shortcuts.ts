@@ -1,4 +1,4 @@
-import { PANEL_TABS, type PanelHost, type PanelTab } from "../panel/panelHost";
+import type { PanelHost } from "../panel/panelHost";
 import type { AudioStage } from "../playback/audioStage";
 import type { Player } from "../playback/player";
 import type { StageFullscreen } from "../playback/stageFullscreen";
@@ -8,7 +8,7 @@ import type { Settings } from "../settings/settings";
 /** The actions that set the playing item's rating to 1 to 5 stars, in order. */
 const RATE_ACTIONS = ["rate1", "rate2", "rate3", "rate4", "rate5"] as const;
 
-/** What a shortcut does. A panel tab's name opens the panel on that tab, or closes it when that tab is open. */
+/** What a shortcut does. Tags and Settings show their tab, or close its panel while it shows. */
 export type ShortcutAction =
   | "playOrPause"
   | "seekBack"
@@ -31,7 +31,8 @@ export type ShortcutAction =
   | "clearLoop"
   | "volumeDown"
   | "volumeUp"
-  | PanelTab
+  | "tags"
+  | "settings"
   | "panel"
   | "fullscreen"
   | "shortcuts";
@@ -67,12 +68,7 @@ export interface ShortcutLine {
   bindings: readonly ShortcutBinding[];
 }
 
-/**
- * The shortcuts, as the Settings tab's reference lists them, and every key bound, so the two can't differ. Esc is the
- * bell's list's, the rating's popover's, the Selection actions menu's, the context menu's, and the stage's own
- * (`src/ui/Notifications.tsx`, `src/ui/Player.tsx`, `src/ui/LibraryOverlay.tsx`, `src/ui/Menu.tsx`, `src/ui/Stage.tsx`),
- * and an open dialog's before them.
- */
+/** The shortcuts, as the Settings tab's reference lists them, and every key bound, so the two can't differ. */
 export const SHORTCUT_LINES: readonly ShortcutLine[] = [
   {
     keys: ["K", "Space"],
@@ -150,19 +146,12 @@ export const SHORTCUT_LINES: readonly ShortcutLine[] = [
       { key: "]", action: "volumeUp" }
     ]
   },
-  {
-    keys: ["1", "6"],
-    join: "–",
-    text: "Open Library, Tags, Info, Filter, Randomization, or Settings; the open tab's key closes the panel",
-    bindings: PANEL_TABS.map((tab, index) => ({ key: String(index + 1), action: tab }))
-  },
   { keys: ["T"], text: "Tags", bindings: [{ key: "t", action: "tags" }] },
   { keys: ["S"], text: "Settings", bindings: [{ key: "s", action: "settings" }] },
-  { keys: ["P"], text: "Show or hide the panel", bindings: [{ key: "p", action: "panel" }] },
+  { keys: ["P"], text: "Show or hide the panels", bindings: [{ key: "p", action: "panel" }] },
   { keys: ["Shift+F"], text: "Fullscreen", bindings: [{ key: "f", shift: true, action: "fullscreen" }] },
   // Not ?, which Firefox takes for its quick find.
-  { keys: ["H"], text: "These shortcuts", bindings: [{ key: "h", action: "shortcuts" }] },
-  { keys: ["Esc"], text: "Close the top dialog, a menu, the notifications list, the rating stars, or the panel, clear selection, or leave fullscreen", bindings: [] }
+  { keys: ["H"], text: "These shortcuts", bindings: [{ key: "h", action: "shortcuts" }] }
 ];
 
 /** The actions a key held down repeats; every other key acts once per press. */
@@ -218,8 +207,7 @@ const FUNCTION_KEY = /^F([1-9]|1[0-2])$/;
 /**
  * The page takes the key press, so the key does what a shortcut binds it to, or nothing, which keeps every plain key
  * free for shortcuts: any key pressed outside a text field, a dropdown, or editable text, but one the focused element
- * already handled, one pressed with Ctrl, Alt, or Meta, or F1 to F12, which stay the browser's, and Escape, which closes
- * what is open.
+ * already handled, one pressed with Ctrl, Alt, or Meta, or F1 to F12 or Escape, which stay the browser's.
  */
 export function pageTakesKey(press: KeyPress): boolean {
   if (press.defaultPrevented || press.ctrlKey || press.altKey || press.metaKey) return false;
@@ -253,25 +241,19 @@ export interface ShortcutServices {
     "playOrPause" | "seekBy" | "stepFrame" | "setLoopMarkHere" | "clearLoopMarks" | "previous" | "next" | "pickRandom" | "toggleFavorite" | "toggleBlacklist" | "toggleAutoplay"
   >;
   audio: Pick<AudioStage, "toggleMute" | "stepVolume" | "volumeShown">;
-  panel: Pick<PanelHost, "isOpen" | "tab" | "showTab" | "close" | "toggle">;
+  panel: Pick<PanelHost, "showTab" | "toggleTab" | "toggleAll">;
   fullscreen: Pick<StageFullscreen, "toggle">;
   settings: Pick<Settings, "seekStep" | "revealShortcuts">;
   rating: Pick<PlayerRating, "set" | "step">;
 }
 
-function isPanelTab(action: ShortcutAction): action is PanelTab {
-  return (PANEL_TABS as readonly string[]).includes(action);
+/** Shows Settings, then asks it to show the shortcuts. */
+function showShortcuts({ panel, settings }: ShortcutServices): void {
+  panel.showTab("settings");
+  settings.revealShortcuts();
 }
 
-/** Opens Settings, then asks it to show the shortcuts, once the tab the panel leaves has let it go. */
-async function showShortcuts({ panel, settings }: ShortcutServices): Promise<void> {
-  await panel.showTab("settings");
-  if (panel.isOpen.peek() && panel.tab.peek() === "settings") {
-    settings.revealShortcuts();
-  }
-}
-
-/** Does what `action` says, as the player's controls, its rating stars, the panel button, and the panel's tabs do. */
+/** Does what `action` says, as the player's controls, its rating stars, the panel buttons, and the panels' tabs do. */
 export function runShortcut(action: ShortcutAction, services: ShortcutServices): void {
   const { player, audio, panel, fullscreen, settings, rating } = services;
   switch (action) {
@@ -317,19 +299,19 @@ export function runShortcut(action: ShortcutAction, services: ShortcutServices):
     case "volumeUp":
       if (audio.volumeShown.peek()) audio.stepVolume(action === "volumeUp" ? 1 : -1);
       return;
+    case "tags":
+    case "settings":
+      return panel.toggleTab(action);
     case "panel":
-      return void panel.toggle();
+      return panel.toggleAll();
     case "fullscreen":
       return fullscreen.toggle();
     case "shortcuts":
-      return void showShortcuts(services);
+      return showShortcuts(services);
   }
   const stars = (RATE_ACTIONS as readonly string[]).indexOf(action) + 1;
   if (stars > 0) {
     return rating.set(stars, { byKey: true });
-  }
-  if (isPanelTab(action)) {
-    void (panel.isOpen.peek() && panel.tab.peek() === action ? panel.close() : panel.showTab(action));
   }
 }
 

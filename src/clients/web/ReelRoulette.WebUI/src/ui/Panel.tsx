@@ -1,123 +1,201 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { PANEL_TABS, type PanelTab } from "../panel/panelHost";
+import { computed, effect } from "@preact/signals";
+import type { ComponentType } from "preact";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { PANEL_FRAMES, type PanelFrame } from "../panel/panelHost";
+import { PANEL_TABS, type PanelTab } from "../panel/panelLayout";
 import { useApp } from "./appContext";
 import { FilterDialog } from "./FilterDialog";
 import { InfoTab } from "./InfoTab";
 import { LibraryOverlay } from "./LibraryOverlay";
 import { RandomizationTab } from "./RandomizationTab";
+import { trackDrag } from "./drag";
+import { dragPanel, dragTab } from "./panelDrag";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { SettingsTab } from "./SettingsTab";
 import { TagEditor } from "./TagEditor";
 
-const TABS: Record<PanelTab, { label: string; icon: string }> = {
-  library: { label: "Library", icon: "browse" },
-  tags: { label: "Tags", icon: "tag" },
-  info: { label: "Info", icon: "info" },
-  filter: { label: "Filter", icon: "filter_alt" },
-  randomization: { label: "Randomization", icon: "casino" },
-  settings: { label: "Settings", icon: "settings" }
+const TABS: Record<PanelTab, { label: string; icon: string; Page: ComponentType }> = {
+  library: { label: "Library", icon: "browse", Page: LibraryOverlay },
+  tags: { label: "Tags", icon: "tag", Page: TagEditor },
+  info: { label: "Info", icon: "info", Page: InfoTab },
+  filter: { label: "Filter", icon: "filter_alt", Page: FilterDialog },
+  randomization: { label: "Randomization", icon: "casino", Page: RandomizationTab },
+  settings: { label: "Settings", icon: "settings", Page: SettingsTab }
 };
 
-/**
- * The side panel and the handle that resizes it. The panel host shows and hides the panel, the handle, and the tab
- * pages by their `hidden`, so it is rendered once here and never changed; the tab row and the handle render apart
- * from the pages, so choosing a tab or dragging the handle doesn't render the pages again.
- */
-export function Panel() {
-  const { api, panel } = useApp();
-  const handle = useRef<HTMLDivElement>(null);
-  const aside = useRef<HTMLElement>(null);
-  const library = useRef<HTMLElement>(null);
-  const tags = useRef<HTMLElement>(null);
-  const info = useRef<HTMLElement>(null);
-  const filter = useRef<HTMLElement>(null);
-  const randomization = useRef<HTMLElement>(null);
-  const settings = useRef<HTMLElement>(null);
+interface FrameRefs {
+  panel: { current: HTMLElement | null };
+  handle: { current: HTMLDivElement | null };
+}
 
-  // The pages' own effects have run by now, so a tab remembered open can start once the server has been checked.
+/**
+ * The two side panels, each a frame with the handle on its player-facing edge, its tab row and Close, and the pages
+ * of the tabs its side holds. The panel host shows and hides the frames, the handles, and the pages by their `hidden`,
+ * and each frame's side and width are set as they change, so the frames are rendered once here; the tab rows, the
+ * handles, and each frame's pages render apart, so choosing a tab or dragging a handle doesn't render a page again, and
+ * only a tab moving to the other side renders its page in the other frame.
+ */
+export function Panels() {
+  const { panel } = useApp();
+  const refs: [FrameRefs, FrameRefs] = [
+    { panel: useRef<HTMLElement>(null), handle: useRef<HTMLDivElement>(null) },
+    { panel: useRef<HTMLElement>(null), handle: useRef<HTMLDivElement>(null) }
+  ];
+
+  // The pages' own effects have run by now, so tabs remembered showing can start once the server has been checked.
   useLayoutEffect(() => {
     panel.attach({
-      stage: aside.current!.parentElement!,
-      panel: aside.current!,
-      handle: handle.current!,
-      pages: {
-        library: library.current!,
-        tags: tags.current!,
-        info: info.current!,
-        filter: filter.current!,
-        randomization: randomization.current!,
-        settings: settings.current!
-      }
+      stage: refs[0].panel.current!.parentElement!,
+      frames: [
+        { panel: refs[0].panel.current!, handle: refs[0].handle.current! },
+        { panel: refs[1].panel.current!, handle: refs[1].handle.current! }
+      ]
     });
     return () => panel.detach();
   }, []);
 
-  const relay = api.relayLog;
   return (
     <>
-      <PanelHandle element={handle} />
-      <aside id="panel" class="panel" aria-label="Panel" hidden ref={aside}>
-        <PanelTabs />
-        <section id="panel-page-library" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-library" hidden ref={library}>
-          <ScreenBoundary screen="library" relay={relay}>
-            <LibraryOverlay />
-          </ScreenBoundary>
-        </section>
-        <section id="panel-page-tags" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-tags" hidden ref={tags}>
-          <ScreenBoundary screen="tags" relay={relay}>
-            <TagEditor />
-          </ScreenBoundary>
-        </section>
-        <section id="panel-page-info" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-info" hidden ref={info}>
-          <ScreenBoundary screen="info" relay={relay}>
-            <InfoTab />
-          </ScreenBoundary>
-        </section>
-        <section id="panel-page-filter" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-filter" hidden ref={filter}>
-          <ScreenBoundary screen="filter" relay={relay}>
-            <FilterDialog />
-          </ScreenBoundary>
-        </section>
-        <section id="panel-page-randomization" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-randomization" hidden ref={randomization}>
-          <ScreenBoundary screen="randomization" relay={relay}>
-            <RandomizationTab />
-          </ScreenBoundary>
-        </section>
-        <section id="panel-page-settings" class="panel-page" role="tabpanel" aria-labelledby="panel-tab-settings" hidden ref={settings}>
-          <ScreenBoundary screen="settings" relay={relay}>
-            <SettingsTab />
-          </ScreenBoundary>
-        </section>
-      </aside>
+      {PANEL_FRAMES.map((frame) => (
+        <Frame key={frame} frame={frame} refs={refs[frame]} />
+      ))}
     </>
   );
 }
 
 /**
- * The row of icon-only tabs, and the panel's Close. While a tab holds unsaved changes, an orange dot marks its icon and
- * its name says so.
+ * One frame: on the left or the right of the player, its order on the stage putting it there, named for its side
+ * while two panels have buttons, with the grip along its top edge that drags it to the other side.
  */
-function PanelTabs() {
+function Frame({ frame, refs }: { frame: PanelFrame; refs: FrameRefs }) {
+  const { panel } = useApp();
+  const view = panel.frames[frame];
+
+  useLayoutEffect(
+    () =>
+      effect(() => {
+        const aside = refs.panel.current!;
+        const handle = refs.handle.current!;
+        const side = view.side.value;
+        aside.dataset.side = side;
+        handle.dataset.side = side;
+        aside.style.setProperty("--panel-width", `${view.width.value}px`);
+        const named = panel.buttonSides().length > 1;
+        aside.setAttribute("aria-label", named ? `${side === "left" ? "Left" : "Right"} panel` : "Panel");
+      }),
+    []
+  );
+
+  return (
+    <>
+      <PanelHandle frame={frame} element={refs.handle} />
+      <aside class="panel" aria-label="Panel" hidden ref={refs.panel}>
+        <div class="panel-grip" title="Move panel" onPointerDown={(event) => dragPanel(event, frame, refs.panel.current!, panel)}>
+          <span class="handle-grip is-across"></span>
+        </div>
+        <PanelTabs frame={frame} />
+        <FramePages frame={frame} />
+      </aside>
+    </>
+  );
+}
+
+/** The pages of the tabs the frame's side holds, in the tabs' first order, so reordering a row moves no page. */
+function FramePages({ frame }: { frame: PanelFrame }) {
+  const { api, panel } = useApp();
+  const view = panel.frames[frame];
+  // Which tabs it holds, as a key, so a change that leaves them, such as a reorder, renders no page.
+  const held = useMemo(
+    () =>
+      computed(() => {
+        const tabs = panel.layout.value[view.holds.value].tabs;
+        return PANEL_TABS.filter((tab) => tabs.includes(tab)).join(" ");
+      }),
+    []
+  );
+  // Each page's ref lets go of the element it took, so a page leaving this frame never lets go of the one the other
+  // frame has rendered in its place.
+  const attach = useMemo(() => {
+    const each = {} as Record<PanelTab, (page: HTMLElement | null) => void>;
+    for (const tab of PANEL_TABS) {
+      let taken: HTMLElement | null = null;
+      each[tab] = (page) => {
+        if (page) {
+          taken = page;
+          panel.attachPage(tab, page);
+        } else if (taken) {
+          panel.detachPage(tab, taken);
+          taken = null;
+        }
+      };
+    }
+    return each;
+  }, []);
+  const tabs = held.value ? (held.value.split(" ") as PanelTab[]) : [];
+  return (
+    <>
+      {tabs.map((tab) => {
+        const { Page } = TABS[tab];
+        return (
+          <section key={tab} id={`panel-page-${tab}`} class="panel-page" role="tabpanel" aria-labelledby={`panel-tab-${tab}`} hidden ref={attach[tab]}>
+            <ScreenBoundary screen={tab} relay={api.relayLog}>
+              <Page />
+            </ScreenBoundary>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * The row of icon-only tabs, and the panel's Close: the frame's own side's tabs, or while merged, the left side's
+ * tabs, a thin divider, and the right side's, in the one frame whose row lists every tab. While a tab holds unsaved
+ * changes, an orange dot marks its icon and its name says so. A tab's icon drags, and a tap on it shows it.
+ */
+function PanelTabs({ frame }: { frame: PanelFrame }) {
   const { panel, unsaved } = useApp();
-  const shown = panel.tab.value;
+  const view = panel.frames[frame];
+  const layout = panel.layout.value;
+  const holds = view.holds.value;
+  const listsAll = view.listsAll.value;
+  const merged = panel.mode.value !== "split";
+  const shown = layout[holds].shown;
   // The Library tab holds no changes, so it has no dot.
   const dots: Record<PanelTab, boolean | null> = { library: null, ...unsaved.value };
+
+  const tab = (name: PanelTab) => {
+    const { label, icon } = TABS[name];
+    const held = dots[name];
+    return (
+      <button key={name} type="button" id={`panel-tab-${name}`} class="tab panel-tab" role="tab" aria-selected={name === shown ? "true" : "false"} aria-label={held ? `${label}, unsaved changes` : label} title={held ? `${label} (unsaved changes)` : label} onPointerDown={(event) => dragTab(event, name, event.currentTarget as HTMLElement, panel)} onClick={() => panel.showTab(name)}>
+        <span class="material-symbol-icon">{icon}</span>
+        {held === null ? null : <span class="unsaved-dot" hidden={!held}></span>}
+      </button>
+    );
+  };
+
+  let row: preact.ComponentChildren = null;
+  if (listsAll) {
+    // The divider shows while both sides hold tabs, and while a tab drags, so it can be dropped across it.
+    const divided = layout.left.tabs.length > 0 && layout.right.tabs.length > 0;
+    row = (
+      <>
+        {layout.left.tabs.map(tab)}
+        <span key="divider" class="panel-tab-divider" hidden={!divided}></span>
+        {layout.right.tabs.map(tab)}
+      </>
+    );
+  } else if (!merged) {
+    row = layout[holds].tabs.map(tab);
+  }
   return (
     <div class="panel-tabs">
       <div class="panel-tablist" role="tablist" aria-label="Panel tabs">
-        {PANEL_TABS.map((name) => {
-          const { label, icon } = TABS[name];
-          const held = dots[name];
-          return (
-            <button key={name} type="button" id={`panel-tab-${name}`} class="tab panel-tab" role="tab" aria-selected={name === shown ? "true" : "false"} aria-label={held ? `${label}, unsaved changes` : label} title={held ? `${label} (unsaved changes)` : label} onClick={() => void panel.showTab(name)}>
-              <span class="material-symbol-icon">{icon}</span>
-              {held === null ? null : <span class="unsaved-dot" hidden={!held}></span>}
-            </button>
-          );
-        })}
+        {row}
       </div>
       <span class="panel-tabs-spacer"></span>
-      <button type="button" id="panel-close-btn" class="icon-btn" aria-label="Close panel" title="Close" onClick={() => void panel.close()}>
+      <button type="button" class="icon-btn panel-close-btn" aria-label="Close panel" title="Close" onClick={() => panel.closePanel(holds)}>
         <span class="material-symbol-icon">close</span>
       </button>
     </div>
@@ -125,11 +203,12 @@ function PanelTabs() {
 }
 
 /**
- * The handle between the player and the panel. Dragging it sets the panel's width within its limits; the width is
- * remembered once the drag ends. A click that doesn't drag leaves the remembered width, which can be wider than the
- * window allows.
+ * The handle on the panel's player-facing edge. Dragging it sets the panel's width within its limits, and with two
+ * panels beside the player, once the player is at its minimum width, it shrinks the other; the widths are remembered
+ * once the drag ends, and a cancelled pointer puts them back. A click that doesn't drag leaves the remembered widths,
+ * which can be wider than the window allows.
  */
-function PanelHandle({ element }: { element: { current: HTMLDivElement | null } }) {
+function PanelHandle({ frame, element }: { frame: PanelFrame; element: { current: HTMLDivElement | null } }) {
   const { panel } = useApp();
   const [dragging, setDragging] = useState(false);
   const endDrag = useRef<(() => void) | null>(null);
@@ -142,31 +221,34 @@ function PanelHandle({ element }: { element: { current: HTMLDivElement | null } 
     }
     event.preventDefault();
     const half = handle.offsetWidth / 2;
-    let dragged = false;
-    const move = (moved: PointerEvent) => {
-      dragged = true;
-      const stage = handle.parentElement!.getBoundingClientRect();
-      panel.setWidth(stage.right - moved.clientX - half, false);
-    };
-    const end = () => {
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", end);
-      document.removeEventListener("pointercancel", end);
+    const onLeft = panel.frames[frame].side.peek() === "left";
+    const resize = panel.beginResize(frame);
+    const finish = () => {
       endDrag.current = null;
       setDragging(false);
-      if (dragged) {
-        panel.setWidth(panel.width.peek(), true);
-      }
     };
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", end);
-    document.addEventListener("pointercancel", end);
-    endDrag.current = end;
-    setDragging(true);
+    const tracking = trackDrag(event, {
+      immediate: true,
+      capture: handle,
+      onStart: () => setDragging(true),
+      onMove(pointer) {
+        const stage = handle.parentElement!.getBoundingClientRect();
+        resize.to(onLeft ? pointer.x - stage.left - half : stage.right - pointer.x - half);
+      },
+      onDrop() {
+        finish();
+        resize.end();
+      },
+      onCancel() {
+        finish();
+        resize.cancel();
+      }
+    });
+    endDrag.current = tracking.end;
   }
 
   return (
-    <div id="panel-handle" class={dragging ? "panel-handle is-dragging" : "panel-handle"} hidden ref={element} onPointerDown={onPointerDown}>
+    <div class={dragging ? "panel-handle is-dragging" : "panel-handle"} hidden ref={element} onPointerDown={onPointerDown}>
       <span class="handle-grip"></span>
     </div>
   );

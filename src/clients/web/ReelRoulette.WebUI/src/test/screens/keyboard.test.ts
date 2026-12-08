@@ -3,29 +3,31 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   click,
-  contextMenuShown,
   FakeServer,
+  flagAnswer,
   json,
+  keepPanelLayout,
   keepSetting,
+  type MountedPage,
   mountPage,
+  panelElement,
   popupsShown,
   presetSelect,
   randomAnswer,
-  flagAnswer,
   ratingAnswer,
   ratingRequests,
   resetPage,
-  rightClick,
   settle,
+  setViewport,
   STAR_WIDTH,
   STARS_LEFT,
   starsShown,
   status,
   stubFullscreenApi,
   stubStarLayout,
-  stubVideoFrames,
-  type MountedPage
+  stubVideoFrames
 } from "./pageHarness";
+import { readLayout } from "../../panel/panelLayout";
 import { testItemResponse } from "../contractFixtures";
 
 const VIDEO_ITEM = {
@@ -161,7 +163,7 @@ function seekIndicator(): { back: string | null; forward: string | null } {
 }
 
 function panel(): HTMLElement {
-  return document.getElementById("panel") as HTMLElement;
+  return panelElement();
 }
 
 /** The tab the panel shows, or null while it is closed. */
@@ -173,10 +175,6 @@ function shownTab(): string | null {
 
 function shortcutsSection(): HTMLDetailsElement {
   return document.getElementById("settings-shortcuts") as HTMLDetailsElement;
-}
-
-function isPseudoFullscreen(): boolean {
-  return document.getElementById("fullscreen-stage")!.classList.contains("fullscreen-pseudo");
 }
 
 function stretchFrom(): number {
@@ -248,7 +246,7 @@ describe("keyboard shortcuts", () => {
     await mount(server);
     await press("k");
     await loadVideo(65);
-    await press("6");
+    await press("s");
     const loopStops = within(panel()).getByRole("checkbox", { name: "Loop stops autoplay", hidden: true }) as HTMLInputElement;
     const steps = within(panel()).getByRole("radiogroup", { name: "Seek step", hidden: true });
     const seekStep = within(steps).getByRole("radio", { name: "10 seconds", hidden: true }) as HTMLInputElement;
@@ -300,7 +298,7 @@ describe("keyboard shortcuts", () => {
     await mount(server);
     await press("k");
     await loadVideo(65);
-    await press("1");
+    await click(document.getElementById("panel-tab-library")!);
     await waitFor(() => expect(Array.from(presetSelect().options, (option) => option.value)).toContain("preset-favorites"));
 
     presetSelect().focus();
@@ -373,10 +371,10 @@ describe("keyboard shortcuts", () => {
     expect(video().currentTime).toBe(25);
     expect(seekSlider().value).toBe("25");
 
-    await press("6");
+    await press("s");
     const steps = within(panel()).getByRole("radiogroup", { name: "Seek step", hidden: true });
     await click(within(steps).getByRole("radio", { name: "10 seconds", hidden: true }));
-    await press("6");
+    await press("s");
     await press("k");
     await press("l");
     expect(video().currentTime).toBe(35);
@@ -508,14 +506,22 @@ describe("keyboard shortcuts", () => {
     expect([volumeSlider().value, volumeIndicator()]).toEqual(["95", { shown: true, text: "95%" }]);
   });
 
-  it("1 to 6 open the panel on Library, Tags, Info, Filter, Randomization, and Settings, the open tab's key closes it, T and S open Tags and Settings, and P shows or hides it", async () => {
+  it("T and S show Tags and Settings in their own panel, leaving the other, and close that panel while their tab shows, and P closes every open panel, or opens every panel with tabs", async () => {
+    setViewport({ width: 1400, height: 900 });
+    // Settings on the left, the other tabs on the right, both closed.
+    keepPanelLayout(readLayout({ left: { tabs: ["settings"] } }));
     await mount(serverPicking(VIDEO_ITEM));
-    const shown: (string | null)[] = [];
-    for (const key of ["1", "1", "2", "3", "4", "5", "6", "t", "s", "s", "p", "p"]) {
+    const shownTabs = () =>
+      Array.from(document.querySelectorAll<HTMLElement>(".panel-page"))
+        .filter((page) => !page.hidden && !page.closest<HTMLElement>(".panel")!.hidden)
+        .map((page) => page.id.replace("panel-page-", ""))
+        .sort();
+    const shown: string[][] = [];
+    for (const key of ["t", "s", "t", "p", "p", "s"]) {
       await press(key);
-      shown.push(shownTab());
+      shown.push(shownTabs());
     }
-    expect(shown).toEqual(["library", null, "tags", "info", "filter", "randomization", "settings", "tags", "settings", null, "settings", null]);
+    expect(shown).toEqual([["tags"], ["settings", "tags"], ["settings"], [], ["settings", "tags"], ["tags"]]);
   });
 
   it("Shift+F enters and leaves fullscreen", async () => {
@@ -535,16 +541,16 @@ describe("keyboard shortcuts", () => {
     expect(shortcutsSection().open).toBe(true);
 
     shortcutsSection().open = false;
-    await press("2");
+    await press("t");
     await press("h");
     expect([shownTab(), shortcutsSection().open]).toEqual(["settings", true]);
   });
 
-  it("leave focus on the page when a key closes the panel, Esc included, so Space plays or pauses afterwards", async () => {
+  it("leave focus on the page when a key closes the panel, so Space plays or pauses afterwards", async () => {
     await mount(serverPicking(VIDEO_ITEM));
     await press("k");
     await loadVideo(65);
-    for (const key of ["Escape", "s", "6", "p"]) {
+    for (const key of ["s", "p"]) {
       await press("h");
       shortcutsSection().querySelector("summary")!.focus();
       await press(key, {}, document.activeElement!);
@@ -565,22 +571,9 @@ describe("keyboard shortcuts", () => {
     expect(playIcon()).toBe("play_arrow");
   });
 
-  it("leave focus on the page when Esc closes the bell's list, so Space plays or pauses afterwards", async () => {
-    await mount(serverPicking(VIDEO_ITEM));
-    await press("k");
-    await loadVideo(65);
-    await click(document.getElementById("notify-btn")!);
-    (document.querySelector('#notify-list [data-act="close"]') as HTMLElement).focus();
-    await press("Escape", {}, document.activeElement!);
-    expect(document.getElementById("notify-list")!.hidden).toBe(true);
-    expect(document.activeElement).toBe(document.body);
-    expect(await press(" ", {}, document.activeElement!)).toBe(false);
-    expect(playIcon()).toBe("play_arrow");
-  });
-
   it("lists every binding in the reference, and H among them", async () => {
     await mount(serverPicking(VIDEO_ITEM));
-    await press("6");
+    await press("s");
     const list = shortcutsSection().querySelector(".shortcut-list")!;
     const rows = Array.from(list.querySelectorAll("dt")).map((term) => [term.textContent, term.nextElementSibling?.textContent]);
     expect(rows).toEqual([
@@ -599,13 +592,11 @@ describe("keyboard shortcuts", () => {
       ["I / O", "Set the loop's start or end marker where the video is, turning Loop on"],
       ["X", "Clear the loop markers"],
       ["[ / ]", "Volume down or up by the volume step"],
-      ["1 – 6", "Open Library, Tags, Info, Filter, Randomization, or Settings; the open tab's key closes the panel"],
       ["T", "Tags"],
       ["S", "Settings"],
-      ["P", "Show or hide the panel"],
+      ["P", "Show or hide the panels"],
       ["Shift+F", "Fullscreen"],
-      ["H", "These shortcuts"],
-      ["Esc", "Close the top dialog, a menu, the notifications list, the rating stars, or the panel, clear selection, or leave fullscreen"]
+      ["H", "These shortcuts"]
     ]);
     expect(within(shortcutsSection()).getByText("Shortcuts do nothing while you type in a text field.")).toBeTruthy();
   });
@@ -615,10 +606,10 @@ describe("keyboard shortcuts", () => {
     await mount(server);
     await press("k");
     await loadVideo(65);
-    await press("1");
+    await click(document.getElementById("panel-tab-library")!);
     const search = screen.getByRole("searchbox", { name: "Search library", hidden: true });
     search.focus();
-    for (const key of ["k", " ", "2", "h", "ArrowRight", "m"]) {
+    for (const key of ["k", " ", "t", "h", "ArrowRight", "m"]) {
       expect(await press(key, {}, search)).toBe(true);
     }
     expect([playIcon(), shownTab(), randomPicks(server), isLit("Mute")]).toEqual(["pause", "library", 1, false]);
@@ -630,7 +621,7 @@ describe("keyboard shortcuts", () => {
     await press("r");
     await waitFor(() => expect(document.querySelector("dialog[open]")).not.toBeNull());
     await press("m");
-    await press("3");
+    await press("t");
     expect([isLit("Mute"), shownTab()]).toEqual([false, "library"]);
     // The dialog takes every key, so Enter presses its focused OK, which closes it.
     expect(document.activeElement?.textContent).toBe("OK");
@@ -645,7 +636,7 @@ describe("keyboard shortcuts", () => {
     await loadVideo(65);
     await press("f", { repeat: true });
     await press("m", { repeat: true });
-    await press("2", { repeat: true });
+    await press("t", { repeat: true });
     expect([server.requests("POST", "/api/favorite").length, isLit("Mute"), shownTab()]).toEqual([0, false, null]);
     // A held key that acts once still keeps its repeats from the browser, so holding Space or an arrow doesn't scroll or
     // press a focused button.
@@ -870,7 +861,7 @@ describe("the Info tab's rating", () => {
     await press("k");
     await press("ArrowRight");
     expect(video().src).toContain("item-video-2");
-    await press("3");
+    await click(document.getElementById("panel-tab-info")!);
     await waitFor(() => expect(document.querySelector("#info-body .rating")).not.toBeNull());
     return document.querySelector<HTMLElement>("#info-body .rating")!;
   }
@@ -912,56 +903,3 @@ describe("the Info tab's rating", () => {
   );
 });
 
-describe("Escape", () => {
-  it("closes the bell's list, then the panel, then pseudo-fullscreen", async () => {
-    await mount(serverPicking(VIDEO_ITEM));
-    await click(button("Fullscreen"));
-    await press("p");
-    await click(document.getElementById("notify-btn")!);
-    const list = document.getElementById("notify-list")!;
-    expect([list.hidden, shownTab(), isPseudoFullscreen()]).toEqual([false, "library", true]);
-
-    await press("Escape");
-    expect([list.hidden, shownTab(), isPseudoFullscreen()]).toEqual([true, "library", true]);
-    await press("Escape");
-    expect([shownTab(), isPseudoFullscreen()]).toEqual([null, true]);
-    await press("Escape");
-    expect(isPseudoFullscreen()).toBe(false);
-  });
-
-  it("closes a profile picker row's menu, then the picker, before the panel", async () => {
-    const server = serverPicking(VIDEO_ITEM);
-    await mount(server);
-    await waitFor(() => expect(document.getElementById("profile-btn")).not.toBeNull());
-    await press("p");
-    await click(document.getElementById("profile-btn")!);
-    const picker = document.getElementById("profile-picker")!;
-    const main = Array.from(picker.querySelectorAll<HTMLElement>(".profile-row")).find((row) => row.textContent?.includes("Main"))!;
-    expect(rightClick(main)).toBe(false);
-    await settle();
-    expect([contextMenuShown() !== null, picker.hidden, shownTab()]).toEqual([true, false, "library"]);
-
-    await press("Escape");
-    expect([contextMenuShown(), picker.hidden, shownTab()]).toEqual([null, false, "library"]);
-    await press("Escape");
-    expect([picker.hidden, shownTab()]).toEqual([true, "library"]);
-    await press("Escape");
-    expect(shownTab()).toBeNull();
-  });
-
-  it("never leaves the profile picker and the bell's list open together, so one Escape closes only one of them", async () => {
-    await mount(serverPicking(VIDEO_ITEM));
-    await waitFor(() => expect(document.getElementById("profile-btn")).not.toBeNull());
-    const picker = document.getElementById("profile-picker")!;
-    const list = document.getElementById("notify-list")!;
-    const bell = document.getElementById("notify-btn")!;
-    await click(document.getElementById("profile-btn")!);
-    // A press on the bell is a press outside the picker.
-    fireEvent.pointerDown(bell, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
-    await click(bell);
-    expect([picker.hidden, list.hidden]).toEqual([true, false]);
-    fireEvent.pointerDown(document.getElementById("profile-btn")!, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
-    await click(document.getElementById("profile-btn")!);
-    expect([picker.hidden, list.hidden]).toEqual([false, true]);
-  });
-});

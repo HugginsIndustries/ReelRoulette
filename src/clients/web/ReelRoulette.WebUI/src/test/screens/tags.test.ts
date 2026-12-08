@@ -7,6 +7,7 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { NOTHING_HIDDEN } from "../profileFixtures";
 import { noTagNamed } from "../serverReasons";
 import {
+  backGesture,
   chooseProfile,
   click,
   closeNotices,
@@ -16,37 +17,38 @@ import {
   FakeServer,
   fingerPress,
   json,
+  KIDS_PROFILE,
+  MAIN_PROFILE,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
   openNotices,
   pageReady,
+  panelCloseButton,
+  panelElement,
   pickPreset,
   pointerDown,
   pointerMove,
   pointerUp,
   popupsShown,
+  profileList,
   randomAnswer,
   removeClipboard,
   resetPage,
   rightClick,
   selectedPresetLabel,
   settle,
-  tapPage,
-  unauthorizedLogLine,
   status,
   stubClipboard,
   stubExecCommand,
-  stubLayoutSize,
   stubRowLayout,
   stubScroller,
-  KIDS_PROFILE,
-  MAIN_PROFILE,
-  profileList,
+  tapPage,
   TRAVEL_PROFILE,
+  unauthorizedLogLine,
   useStylesheet,
-  VERSION_ANSWER,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
 
 /** The fake server's catalog and each item's tags, which its tag model counts across the items a load names. */
@@ -301,7 +303,7 @@ function editor(): HTMLElement {
 }
 
 function panel(): HTMLElement {
-  return byId("panel");
+  return panelElement();
 }
 
 /** Whether the panel is open on the Tags tab. */
@@ -318,7 +320,7 @@ function panelTab(name: "Library" | "Filter" | "Tags"): HTMLButtonElement {
 /** Opens the panel with the panel button, unless it is open, and chooses the Tags tab. */
 async function openEditor(): Promise<void> {
   if (panel().hidden) {
-    await click(byId("panel-btn"));
+    await click(byId("right-panel-btn"));
   }
   await click(panelTab("Tags"));
   expect(isOpen()).toBe(true);
@@ -326,7 +328,7 @@ async function openEditor(): Promise<void> {
 
 /** The panel's Close, which leaves the Tags tab as the tag editor's Close closed the editor. */
 function closeButton(): HTMLButtonElement {
-  return byId<HTMLButtonElement>("panel-close-btn");
+  return panelCloseButton();
 }
 
 function headerButton(name: "Auto Tag"): HTMLButtonElement {
@@ -556,11 +558,6 @@ function selectedTags(): string[] {
     }
   }
   return selected.map((element) => element.querySelector(".tag-chip-label")!.textContent!);
-}
-
-async function pressEscape(): Promise<void> {
-  fireEvent.keyDown(document.body, { key: "Escape" });
-  await settle();
 }
 
 type NameDialogTitle = "Edit Tag" | "Edit Category" | "New Category";
@@ -1414,6 +1411,17 @@ describe("Edit Tags", () => {
       ]);
     });
 
+    it("leaves the order as it was for a cancelled pointer, as a system gesture cancels one", async () => {
+      await mountLaidOut();
+      pointerDown(handle("Places"), 20);
+      await pointerMove(30);
+      await pointerMove(110);
+      fireEvent.pointerCancel(document, { pointerId: 1 });
+      await settle();
+      expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+      expect([transforms(), savePending()]).toEqual([["", "", "", ""], false]);
+    });
+
     it("stays above Uncategorized, and inside the list, however far down it is dragged", async () => {
       await mountLaidOut();
       pointerDown(handle("Places"), 20);
@@ -1955,7 +1963,8 @@ describe("selecting tags", () => {
     // Mood, between them, is collapsed.
     expect(selectedTags()).toEqual(["Beach", "Alice", "Bob"]);
 
-    await pressEscape();
+    await openTagMenu("Bob");
+    await pick("Clear selection");
     await selectTags("Bob");
     await click(categoryToggle("People"));
     await clickTag("alps", { shiftKey: true });
@@ -1979,23 +1988,18 @@ describe("selecting tags", () => {
     expect(selectedTags()).toEqual(["Alice", "Bob", "Loose"]);
   });
 
-  it("ends with Escape while the tab shows, before the panel closes, and stays through another tab, the panel closing, and Save", async () => {
+  it("stays through another tab, the panel closing, and Save", async () => {
     await mountTags();
     await openEditor();
     await click(chipButton("Alice", "Add"));
     await selectTags("Beach", "Bob");
     await click(panelTab("Filter"));
-    await pressEscape();
+    await click(byId("right-panel-btn"));
     expect(panel().hidden).toBe(true);
     await openEditor();
     await save();
     await expectSaved();
     expect(selectedTags()).toEqual(["Beach", "Bob"]);
-
-    await pressEscape();
-    expect([selectedTags(), isOpen()]).toEqual([[], true]);
-    await pressEscape();
-    expect(panel().hidden).toBe(true);
   });
 
   it("drops a tag another device renames or deletes", async () => {
@@ -2785,9 +2789,8 @@ describe("profiles", () => {
     await press(dialogButton(question(), label));
   }
 
-  async function escapeQuestion(): Promise<void> {
-    fireEvent.keyDown(question(), { key: "Escape" });
-    await settle();
+  async function cancelQuestion(): Promise<void> {
+    await backGesture(question());
   }
 
   /** A Show in checkbox in the dialog: a profile's, by its name, or "Profiles added later". */
@@ -2933,10 +2936,10 @@ describe("profiles", () => {
     ]);
   });
 
-  it("the creation question's Escape adds nothing and keeps the name in its field", async () => {
+  it("cancelling the creation question, as Android's back gesture does, adds nothing and keeps the name in its field", async () => {
     const { tags } = await mountIn(KIDS);
     await addTag("Sunset", "cat-people");
-    await escapeQuestion();
+    await cancelQuestion();
     expect(findQuestion()).toBeNull();
     expect(chipNames("People")).toEqual(["Alice"]);
     expect(newTagField().value).toBe("Sunset");
@@ -2945,7 +2948,7 @@ describe("profiles", () => {
     await newCategory();
     await typeInto(nameField("New Category"), "Food");
     await press(dialogButton(nameDialog("New Category"), "Save"));
-    await escapeQuestion();
+    await cancelQuestion();
     expect(appDialogs()).toEqual([]);
     expect(categoryTitles()).toEqual(["Places", "People"]);
     expect(savePending()).toBe(false);
@@ -3295,52 +3298,11 @@ describe("Auto Tag", () => {
     expect(findAutoTag()).toBeNull();
     expect(isOpen()).toBe(true);
 
-    // Escape closes Auto Tag, not the panel.
+    // Android's back gesture closes Auto Tag, not the panel.
     await openAutoTag();
-    fireEvent.keyDown(autoTag(), { key: "Escape" });
-    await settle();
+    await backGesture(autoTag());
     expect(findAutoTag()).toBeNull();
     expect(isOpen()).toBe(true);
-  });
-
-  it("keeps the Library tab's selection through Auto Tag's Escape, and Escape ends it once that tab shows, before the panel", async () => {
-    stubLayoutSize();
-    const tile = (id: string) => ({
-      id,
-      sourceId: "source-1",
-      fileName: `${id}.mp4`,
-      fullPath: `C:\\media\\${id}.mp4`,
-      relativePath: `${id}.mp4`,
-      mediaType: 0,
-      durationSeconds: 60,
-      playCount: 0,
-      isFavorite: false,
-      isBlacklisted: false,
-      tags: [],
-      hasThumbnail: false,
-      thumbnailWidth: 1920,
-      thumbnailHeight: 1080
-    });
-    await mountTags({
-      setup: (server) =>
-        server.on("POST", "/api/library/query", () => json({ items: [tile("item-a"), tile("item-b")], totalCount: 2, searchBaselineCount: 2 }))
-    });
-    await click(byId("panel-btn"));
-    await click(panelTab("Library"));
-    await click(within(document.querySelector<HTMLElement>('.library-grid-tile[data-item-id="item-a"]')!).getByTitle("Select"));
-    const selecting = () => document.getElementById("library-selection-bar") !== null;
-    expect(selecting()).toBe(true);
-    await openEditor();
-    await openAutoTag();
-
-    fireEvent.keyDown(autoTag(), { key: "Escape" });
-    await settle();
-    expect([findAutoTag(), isOpen(), selecting()]).toEqual([null, true, true]);
-
-    await click(panelTab("Library"));
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await settle();
-    expect([selecting(), panel().hidden]).toEqual([false, false]);
   });
 
   it("shows a placeholder before any scan, and another when a scan finds nothing", async () => {
@@ -3373,7 +3335,7 @@ describe("Auto Tag", () => {
     expect(localStorage.getItem("rr_device.tags.scanFullLibrary")).toBe("false");
   });
 
-  it("shows progress and turns off Scan Files, Apply, the X, Cancel, and Escape while it scans", async () => {
+  it("shows progress and turns off Scan Files, Apply, the X, Cancel, and Android's back gesture while it scans", async () => {
     const { tags } = await mountTags();
     await openEditor();
     await openAutoTag();
@@ -3390,9 +3352,6 @@ describe("Auto Tag", () => {
     expect(autoTagButton("Apply").disabled).toBe(true);
     expect(autoTagButton("Close").disabled).toBe(true);
     expect(autoTagButton("Cancel").disabled).toBe(true);
-    fireEvent.keyDown(autoTag(), { key: "Escape" });
-    await settle();
-    expect(findAutoTag()).not.toBeNull();
     // The browser cancelling or closing it, as Android's back gesture does, waits too: a close opens it again.
     const cancel = new Event("cancel", { cancelable: true });
     autoTag().dispatchEvent(cancel);
@@ -3862,20 +3821,6 @@ describe("Auto Tag's file rows", () => {
     expect(execCopy.fields).toEqual([{ value: "C:\\media\\beach a.mp4", selected: "C:\\media\\beach a.mp4", parentId: "autotag", focused: true }]);
   });
 
-  it("close their menu on Escape before Auto Tag, which the next Escape closes", async () => {
-    await showBeachFiles({ fileManager: false });
-    await openFileMenu("beach", "beach a.mp4");
-
-    fireEvent.keyDown(autoTag(), { key: "Escape" });
-    await settle();
-    expect(contextMenuShown()).toBeNull();
-    expect(findAutoTag()).not.toBeNull();
-
-    fireEvent.keyDown(autoTag(), { key: "Escape" });
-    await settle();
-    expect(findAutoTag()).toBeNull();
-  });
-
   it("open their menu on a long press, which leaves the file's box as it was", async () => {
     await showBeachFiles({ fileManager: false });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -3898,7 +3843,7 @@ describe("Auto Tag's file rows", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(popupsShown()).toEqual(["Path copied. | beach a.mp4"]);
 
-    fireEvent.keyDown(autoTag(), { key: "Escape" });
+    fireEvent.click(autoTagButton("Close"));
     await vi.advanceTimersByTimeAsync(0);
     expect(findAutoTag()).toBeNull();
     await vi.advanceTimersByTimeAsync(5_000);

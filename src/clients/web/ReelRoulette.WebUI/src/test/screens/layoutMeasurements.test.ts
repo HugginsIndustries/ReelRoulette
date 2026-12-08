@@ -74,7 +74,7 @@ describe("Show layout measurements", () => {
     const ownObserved = () =>
       observers
         .observed()
-        .map((element) => (element.classList.contains("dev-safe-probe") ? "safe-area probe" : element.id))
+        .map((element) => (element.classList.contains("dev-safe-probe") ? "safe-area probe" : element.classList.contains("panel") ? "panel" : element.id))
         .filter((name) => ["panel", "library-controls", "safe-area probe"].includes(name));
     expect(document.getElementById("layout-measurements")).toBeNull();
     expect(ownObserved()).toEqual([]);
@@ -85,7 +85,7 @@ describe("Show layout measurements", () => {
     await click(setting);
     await nextFrame();
     expect(placed("layout-window-width")?.text).toBe("1024 px");
-    expect(ownObserved().sort()).toEqual(["library-controls", "panel", "safe-area probe"]);
+    expect(ownObserved().sort()).toEqual(["library-controls", "panel", "panel", "safe-area probe"]);
     expect(visible.listenerCount()).toBe(2);
 
     await click(setting);
@@ -144,7 +144,7 @@ describe("Show layout measurements", () => {
     await nextFrame();
     expect(placed("layout-player-width")).toMatchObject({ text: "900 px", top: 70 });
 
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     await nextFrame();
     expect(placed("layout-player-width")).toBeNull();
   });
@@ -157,7 +157,7 @@ describe("Show layout measurements", () => {
 
     expect(details()).toEqual([
       "Pixel ratio: 1",
-      "Layout: beside the player",
+      "Layout: two panels beside the player",
       "Safe area: 0 top · 0 right · 34 bottom · 20 left",
       "Library controls: not showing",
       "Pointer: mouse",

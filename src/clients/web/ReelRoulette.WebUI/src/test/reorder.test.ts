@@ -1,19 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   autoScrollStep,
-  draggedRowTop,
+  draggedStart,
   dragStarts,
   dropIndex,
+  insertIndex,
+  insertShifts,
+  itemShifts,
   moveEntry,
-  rowShifts,
-  type RowBox
+  spanOf,
+  type Span
 } from "../reorder/reorder";
 
 /** Rows of these heights, stacked with `gap` between them, from the top. */
-function stack(heights: readonly number[], gap = 0): RowBox[] {
+function stack(heights: readonly number[], gap = 0): Span[] {
   let top = 0;
   return heights.map((height) => {
-    const box = { top, bottom: top + height };
+    const box = { start: top, end: top + height };
     top += height + gap;
     return box;
   });
@@ -57,34 +60,61 @@ describe("where the dragged row shows", () => {
   const rows = stack([40, 60, 40], 12);
 
   it("follows the pointer inside the list", () => {
-    expect(draggedRowTop(rows, 1, 30)).toBe(30);
-    expect(draggedRowTop(rows, 1, 0)).toBe(0);
-    expect(draggedRowTop(rows, 1, 104)).toBe(104);
+    expect(draggedStart(rows, 1, 30)).toBe(30);
+    expect(draggedStart(rows, 1, 0)).toBe(0);
+    expect(draggedStart(rows, 1, 104)).toBe(104);
   });
 
   it("stops at the list's top and bottom, so it never makes the list longer", () => {
-    expect(draggedRowTop(rows, 1, -50)).toBe(0);
-    expect(draggedRowTop(rows, 1, 105)).toBe(104);
-    expect(draggedRowTop(rows, 0, 900)).toBe(124);
-    expect(draggedRowTop(stack([40]), 0, 900)).toBe(0);
+    expect(draggedStart(rows, 1, -50)).toBe(0);
+    expect(draggedStart(rows, 1, 105)).toBe(104);
+    expect(draggedStart(rows, 0, 900)).toBe(124);
+    expect(draggedStart(stack([40]), 0, 900)).toBe(0);
   });
 });
 
 describe("how the other rows slide while a row is dragged", () => {
   it("moves the rows it has passed over by the room it takes, gap included, toward where it came from", () => {
     const rows = stack([40, 60, 40, 40], 12);
-    expect(rowShifts(rows, 1, 1)).toEqual([0, 0, 0, 0]);
-    expect(rowShifts(rows, 1, 3)).toEqual([0, 0, -72, -72]);
-    expect(rowShifts(rows, 1, 0)).toEqual([72, 0, 0, 0]);
+    expect(itemShifts(rows, 1, 1)).toEqual([0, 0, 0, 0]);
+    expect(itemShifts(rows, 1, 3)).toEqual([0, 0, -72, -72]);
+    expect(itemShifts(rows, 1, 0)).toEqual([72, 0, 0, 0]);
   });
 
   it("takes the last row's room from the row above it", () => {
     const rows = stack([40, 40, 30], 12);
-    expect(rowShifts(rows, 2, 0)).toEqual([42, 42, 0]);
+    expect(itemShifts(rows, 2, 0)).toEqual([42, 42, 0]);
   });
 
   it("moves nothing when there is only one row", () => {
-    expect(rowShifts(stack([40]), 0, 0)).toEqual([0]);
+    expect(itemShifts(stack([40]), 0, 0)).toEqual([0]);
+  });
+});
+
+describe("dragging along a row", () => {
+  /** A row of 44 px tabs 4 px apart, from x = 8, as the panels' tab rows lay them out. */
+  const tabs = [0, 1, 2, 3].map((index) => spanOf({ left: 8 + index * 48, right: 52 + index * 48, top: 0, bottom: 44 }, "x"));
+
+  it("reads a box's span across a row or down a list", () => {
+    const box = { left: 10, right: 54, top: 20, bottom: 50 };
+    expect([spanOf(box, "x"), spanOf(box, "y")]).toEqual([
+      { start: 10, end: 54 },
+      { start: 20, end: 50 }
+    ]);
+  });
+
+  it("places a dragged tab along its row as it places a row down a list", () => {
+    // The second tab's center, at 78, moved past the third's midpoint, at 126.
+    expect(dropIndex(tabs, 1, 127)).toBe(2);
+    expect(dropIndex(tabs, 1, 125)).toBe(1);
+    expect(itemShifts(tabs, 1, 3)).toEqual([0, 0, -48, -48]);
+    expect(draggedStart(tabs, 1, -40)).toBe(8);
+  });
+
+  it("lands a tab dragged in from another row before the first tab whose midpoint it hasn't passed, opening room there", () => {
+    expect([insertIndex(tabs, 0), insertIndex(tabs, 31), insertIndex(tabs, 79), insertIndex(tabs, 500)]).toEqual([0, 1, 2, 4]);
+    expect(insertIndex([], 100)).toBe(0);
+    expect(insertShifts(tabs, 2, 48)).toEqual([0, 0, 48, 48]);
   });
 });
 

@@ -24,7 +24,7 @@ export interface FullscreenDevice {
 /**
  * Fullscreen for the stage, which holds the player and the overlays so they show in fullscreen too. Where the
  * browser cannot show the stage in fullscreen, as on iPhone and iPad or when it refuses, the stage fills the page
- * instead ("pseudo-fullscreen"), which Escape or the button leaves.
+ * instead ("pseudo-fullscreen"), which the button leaves.
  */
 export interface StageFullscreen {
   /** The stage fills the page in place of fullscreen. */
@@ -34,8 +34,6 @@ export interface StageFullscreen {
   attach(stage: FullscreenStageElement): void;
   detach(): void;
   toggle(): void;
-  /** Leaves pseudo-fullscreen. Does nothing otherwise. */
-  exitPseudo(): void;
 }
 
 export interface StageFullscreenOptions {
@@ -123,9 +121,6 @@ export function createStageFullscreen(options: StageFullscreenOptions = {}): Sta
       } else {
         enter();
       }
-    },
-    exitPseudo() {
-      pseudo.value = false;
     }
   };
 }

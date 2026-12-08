@@ -1,6 +1,7 @@
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { autoScrollStep, draggedRowTop, dragStarts, dropIndex, rowShifts, type RowBox } from "../reorder/reorder";
+import { autoScrollStep, draggedStart, dropIndex, itemShifts, type Span } from "../reorder/reorder";
+import { trackDrag, type DragPointer, type DragTracking } from "./drag";
 
 // Reordering by drag handle. A row moves only by its handle, so a drag anywhere else on the row still scrolls on a
 // touch screen. The rows stay where they are in the page while one is dragged: the dragged row follows the pointer,
@@ -36,18 +37,15 @@ interface Drag {
   from: number;
   /** The rows that could move when the drag began; the drag ends without a move if they change. */
   keys: readonly string[];
-  pointerId: number;
-  startX: number;
-  startY: number;
+  tracking: DragTracking | null;
   /** How far below the row's top the pointer went down. */
   grab: number;
   y: number;
   started: boolean;
   /** The rows as laid out once the dragged row shows lifted, which hides a category's tags. */
-  boxes: RowBox[] | null;
+  boxes: Span[] | null;
   scroller: HTMLElement | null;
   to: number;
-  frame: number;
 }
 
 /** The closest container around `element` that scrolls, which scrolls under the pointer near its edges. */
@@ -95,14 +93,14 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
     const row = rows.get(current.key);
     const scroller = row ? scrollerOf(row) : null;
     const scrollTop = scroller?.scrollTop ?? 0;
-    const boxes: RowBox[] = [];
+    const boxes: Span[] = [];
     for (const key of current.keys) {
       const element = rows.get(key);
       if (!element) {
         return false;
       }
       const box = element.getBoundingClientRect();
-      boxes.push({ top: box.top + scrollTop, bottom: box.bottom + scrollTop });
+      boxes.push({ start: box.top + scrollTop, end: box.bottom + scrollTop });
     }
     current.boxes = boxes;
     current.scroller = scroller;
@@ -117,11 +115,11 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
     const boxes = current.boxes!;
     const own = boxes[current.from]!;
     const top = current.y - current.grab + (current.scroller?.scrollTop ?? 0);
-    current.to = dropIndex(boxes, current.from, top + (own.bottom - own.top) / 2);
-    const shifts = rowShifts(boxes, current.from, current.to);
-    const shown = draggedRowTop(boxes, current.from, top);
+    current.to = dropIndex(boxes, current.from, top + (own.end - own.start) / 2);
+    const shifts = itemShifts(boxes, current.from, current.to);
+    const shown = draggedStart(boxes, current.from, top);
     current.keys.forEach((key, index) => {
-      const offset = index === current.from ? shown - own.top : shifts[index]!;
+      const offset = index === current.from ? shown - own.start : shifts[index]!;
       const element = rows.get(key);
       if (element) {
         element.style.transform = offset ? `translateY(${offset}px)` : "";
@@ -129,9 +127,10 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
     });
   }
 
-  function scrollFrame(): void {
+  /** Each frame of a drag, once its rows are measured: scrolls the list under a pointer near its edges. */
+  function onFrame(): void {
     const current = drag;
-    if (!current?.scroller) {
+    if (!current?.scroller || !current.boxes) {
       return;
     }
     const box = current.scroller.getBoundingClientRect();
@@ -140,7 +139,6 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
       current.scroller.scrollTop += step;
       place(current);
     }
-    current.frame = requestAnimationFrame(scrollFrame);
   }
 
   /** Keeps the dragged row under the pointer, and where it lands, while the list scrolls by a wheel or a touchpad. */
@@ -150,30 +148,23 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
     }
   }
 
-  function onPointerMove(event: PointerEvent): void {
+  /** The row shows lifted on the next render, and is measured and placed after it. */
+  function onStart(): void {
     const current = drag;
-    if (!current || event.pointerId !== current.pointerId) {
-      return;
-    }
-    current.y = event.clientY;
-    if (!current.started) {
-      if (!dragStarts(event.clientX - current.startX, event.clientY - current.startY)) {
-        return;
-      }
-      // The row shows lifted on the next render, and is measured and placed after it.
+    if (current) {
       current.started = true;
       document.body.classList.add("sorting");
       setDragging(current.key);
-      return;
-    }
-    if (current.boxes) {
-      place(current);
     }
   }
 
-  function onPointerEnd(event: PointerEvent): void {
-    if (drag && event.pointerId === drag.pointerId) {
-      finish(true);
+  function onMove(pointer: DragPointer): void {
+    const current = drag;
+    if (current) {
+      current.y = pointer.y;
+      if (current.boxes) {
+        place(current);
+      }
     }
   }
 
@@ -184,11 +175,8 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
       return;
     }
     drag = null;
-    document.removeEventListener("pointermove", onPointerMove);
-    document.removeEventListener("pointerup", onPointerEnd);
-    document.removeEventListener("pointercancel", onPointerEnd);
+    current.tracking?.end();
     current.scroller?.removeEventListener("scroll", onScroll);
-    cancelAnimationFrame(current.frame);
     const scrollTop = current.scroller?.scrollTop ?? 0;
     for (const key of current.keys) {
       const element = rows.get(key);
@@ -229,20 +217,24 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
         key,
         from,
         keys: latest.current.keys.slice(),
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
+        tracking: null,
         grab: event.clientY - row.getBoundingClientRect().top,
         y: event.clientY,
         started: false,
         boxes: null,
         scroller: null,
-        to: from,
-        frame: 0
+        to: from
       };
-      document.addEventListener("pointermove", onPointerMove);
-      document.addEventListener("pointerup", onPointerEnd);
-      document.addEventListener("pointercancel", onPointerEnd);
+      // A cancelled pointer, as a system gesture cancels one, leaves the order as it was.
+      drag.tracking = trackDrag(event, {
+        capture: event.currentTarget as Element | null,
+        onStart,
+        onMove,
+        onFrame,
+        onDrop: () => finish(true),
+        onCancel: () => finish(false),
+        onAbandon: () => finish(false)
+      });
     },
 
     afterRender(dragging: string | null): void {
@@ -252,10 +244,7 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (key: str
       } else if (current?.started && !current.boxes && dragging === current.key) {
         if (measure(current)) {
           place(current);
-          if (current.scroller) {
-            current.scroller.addEventListener("scroll", onScroll);
-            current.frame = requestAnimationFrame(scrollFrame);
-          }
+          current.scroller?.addEventListener("scroll", onScroll);
         } else {
           finish(false);
         }

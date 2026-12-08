@@ -10,19 +10,20 @@ import {
   FakeServer,
   IPHONE_USER_AGENT,
   json,
+  type MountedPage,
   mountPage,
   pageReady,
+  panelElement,
   resetPage,
-  setViewport,
   settle,
+  setViewport,
   status,
   stubCoarsePointer,
   stubFullscreenApi,
   stubLayoutSize,
   stubSafeAreaInsets,
   useStylesheet,
-  VERSION_ANSWER,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
 
 /** A phone upright, and on its side, which is a touch screen below 500 px of viewport height. */
@@ -54,11 +55,11 @@ function stage(): HTMLElement {
 }
 
 function panel(): HTMLElement {
-  return document.getElementById("panel")!;
+  return panelElement();
 }
 
 function panelButton(): HTMLButtonElement {
-  return document.getElementById("panel-btn") as HTMLButtonElement;
+  return document.getElementById("right-panel-btn") as HTMLButtonElement;
 }
 
 function controls(): HTMLElement {

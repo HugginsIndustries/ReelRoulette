@@ -132,7 +132,7 @@ export interface DuplicateReview {
   scan(): Promise<void>;
   /** Keeps `itemId` in the group at `index`, or every file with null. */
   keep(index: number, itemId: string | null): void;
-  /** Back to admin, as the back arrow, Cancel, and Escape go, deleting nothing. */
+  /** Back to admin, as the back arrow, Cancel, and Android's back gesture go, deleting nothing. */
   close(): void;
   /** Asks first, then deletes every file not kept in each group that keeps one, and goes back to admin. */
   apply(): Promise<void>;

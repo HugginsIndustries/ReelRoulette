@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
-import {
-  createPanelHost,
-  isShortScreen,
-  panelModeFor,
-  type PanelTab,
-  type PanelTabHooks
-} from "../panel/panelHost";
+import { createPanelHost, type PanelTabHooks } from "../panel/panelHost";
+import { firstLayout, PANEL_TABS, showTab, type PanelLayout, type PanelTab } from "../panel/panelLayout";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 
+const LAYOUT_KEY = "rr_device.panel.layout";
+
 /** A window whose size and pointer a test sets, telling the host as a resize or a pointer change would. */
-function fakeViewport(width = 1200, height = 800, coarse = false) {
+function fakeViewport(width = 1400, height = 900, coarse = false) {
   const listeners = new Set<() => void>();
   const viewport = {
     size: { width, height, coarse },
@@ -29,347 +26,354 @@ function fakeViewport(width = 1200, height = 800, coarse = false) {
   return viewport;
 }
 
-/** The panel's elements, with the stage as wide as the window unless a test sets it. */
-function fakeElements(viewport: ReturnType<typeof fakeViewport>) {
-  const stage = { width: null as number | null };
+/** A frame's panel and handle, the handle as wide as the stylesheet makes it while it shows, and 0 wide while hidden. */
+function fakeFrame() {
   return {
-    stage,
-    elements: {
-      stage: {
-        get clientWidth() {
-          return stage.width ?? viewport.width();
-        }
-      },
-      panel: { hidden: true, contains: () => false },
-      /** The handle, as wide as `width` while it shows, as the stylesheet makes it, and 0 wide while hidden. */
-      handle: {
-        hidden: true,
-        width: 12,
-        get offsetWidth() {
-          return this.hidden ? 0 : this.width;
-        },
-        contains: () => false
-      },
-      pages: { library: { hidden: true }, tags: { hidden: true }, info: { hidden: true }, filter: { hidden: true }, randomization: { hidden: true }, settings: { hidden: true } }
+    panel: { hidden: true, contains: () => false },
+    handle: {
+      hidden: true,
+      width: 12,
+      get offsetWidth() {
+        return this.hidden ? 0 : this.width;
+      }
     }
   };
 }
 
-/** Records each tab's enter and leave. A tab's leave answers `refuse[tab]`'s value, or true. */
+/** Records each tab's enter and leave. */
 function recordingTabs() {
   const calls: string[] = [];
-  const refuse: Partial<Record<PanelTab, boolean | Promise<boolean>>> = {};
   const hooks = {} as Record<PanelTab, PanelTabHooks>;
-  for (const tab of ["library", "tags", "info", "filter", "randomization", "settings"] as const) {
+  for (const tab of PANEL_TABS) {
     hooks[tab] = {
       enter: () => calls.push(`enter ${tab}`),
-      leave() {
-        calls.push(`leave ${tab}`);
-        return refuse[tab] === undefined ? true : (refuse[tab] as boolean | Promise<boolean>);
-      }
+      leave: () => calls.push(`leave ${tab}`)
     };
   }
-  return { calls, refuse, hooks };
+  return { calls, hooks };
 }
 
-function setup(options: { saved?: Record<string, string>; width?: number; height?: number; coarse?: boolean } = {}) {
-  const storage = memoryStorage(options.saved);
+/** The first layout with `left` moved to the left side, in that order, the rest staying on the right, both closed, changed as `change` says. */
+function twoSided(left: PanelTab[], change: (layout: PanelLayout) => PanelLayout = (layout) => layout): PanelLayout {
+  const first = firstLayout();
+  const right = PANEL_TABS.filter((tab) => !left.includes(tab));
+  return change({ ...first, left: { ...first.left, tabs: left, shown: left[0] ?? null }, right: { ...first.right, tabs: right, shown: right[0]! } });
+}
+
+function setup(options: { layout?: unknown; width?: number; height?: number; coarse?: boolean } = {}) {
+  const storage = memoryStorage(options.layout === undefined ? {} : { [LAYOUT_KEY]: JSON.stringify(options.layout) });
   const viewport = fakeViewport(options.width, options.height, options.coarse);
   const panel = createPanelHost({ device: createDeviceStore(storage), viewport });
   const tabs = recordingTabs();
   panel.connectTabs(tabs.hooks);
-  const { stage, elements } = fakeElements(viewport);
-  panel.attach(elements);
-  const shownPages = () => (Object.keys(elements.pages) as PanelTab[]).filter((tab) => !elements.pages[tab].hidden);
-  return { panel, storage, viewport, stage, elements, tabs, shownPages };
+  const stage = { width: null as number | null };
+  const frames = [fakeFrame(), fakeFrame()] as const;
+  const pages = Object.fromEntries(PANEL_TABS.map((tab) => [tab, { hidden: true }])) as Record<PanelTab, { hidden: boolean }>;
+  for (const tab of PANEL_TABS) {
+    panel.attachPage(tab, pages[tab]);
+  }
+  panel.attach({
+    stage: {
+      get clientWidth() {
+        return stage.width ?? viewport.width();
+      }
+    },
+    frames
+  });
+  const shownPages = () => PANEL_TABS.filter((tab) => !pages[tab].hidden);
+  const shownFrames = () => frames.map((frame, index) => (frame.panel.hidden ? null : panel.frames[index]!.side.peek())).filter(Boolean);
+  const kept = () => JSON.parse(storage.getItem(LAYOUT_KEY) ?? "null") as PanelLayout | null;
+  return { panel, storage, viewport, stage, frames, pages, tabs, shownPages, shownFrames, kept };
 }
 
 describe("panel host", () => {
-  describe("breakpoints", () => {
-    it("is the overlay below 800 px of viewport width, and beside the player from 800 px", () => {
-      expect(panelModeFor({ width: () => 799, height: () => 900, coarsePointer: () => false })).toBe("overlay");
-      expect(panelModeFor({ width: () => 800, height: () => 900, coarsePointer: () => false })).toBe("side");
-      expect(panelModeFor({ width: () => 390, height: () => 844, coarsePointer: () => true })).toBe("overlay");
+  describe("modes", () => {
+    it("shows two panels from 1,200 px, merges them below, and makes the merged panel the overlay below 800 px", () => {
+      const { panel, viewport, shownFrames, shownPages } = setup({ layout: twoSided(["library"], (layout) => showTab(showTab(layout, "tags"), "library")) });
+      expect([panel.mode.peek(), shownFrames(), shownPages()]).toEqual(["split", ["left", "right"], ["library", "tags"]]);
+
+      viewport.set({ width: 1199 });
+      expect([panel.mode.peek(), shownFrames(), shownPages()]).toEqual(["merged", ["right"], ["library"]]);
+
+      viewport.set({ width: 799 });
+      expect([panel.mode.peek(), panel.coversPlayer.peek(), shownPages()]).toEqual(["overlay", true, ["library"]]);
+
+      viewport.set({ width: 1400 });
+      expect([shownFrames(), shownPages()]).toEqual([["left", "right"], ["library", "tags"]]);
     });
 
-    it("is the overlay on a touch screen below 500 px of viewport height, and not with a mouse", () => {
-      expect(panelModeFor({ width: () => 900, height: () => 499, coarsePointer: () => true })).toBe("overlay");
-      expect(panelModeFor({ width: () => 900, height: () => 500, coarsePointer: () => true })).toBe("side");
-      expect(panelModeFor({ width: () => 900, height: () => 400, coarsePointer: () => false })).toBe("side");
-      expect(panelModeFor({ width: () => 1180, height: () => 820, coarsePointer: () => true })).toBe("side");
+    it("says a touch screen under 500 px tall is a short screen, following a pointer change", () => {
+      const { panel, viewport } = setup({ height: 400 });
+      expect([panel.shortScreen.peek(), panel.coarsePointer.peek(), panel.mode.peek()]).toEqual([false, false, "split"]);
+      viewport.set({ coarse: true });
+      expect([panel.shortScreen.peek(), panel.coarsePointer.peek(), panel.mode.peek()]).toEqual([true, true, "overlay"]);
     });
 
-    it("is a short screen on a touch screen below 500 px of viewport height, at any width, and not with a mouse", () => {
-      expect(isShortScreen({ height: () => 499, coarsePointer: () => true })).toBe(true);
-      expect(isShortScreen({ height: () => 500, coarsePointer: () => true })).toBe(false);
-      expect(isShortScreen({ height: () => 400, coarsePointer: () => false })).toBe(false);
+    it("puts the merged panel on its own side, whichever side's tab it shows", () => {
+      const layout = twoSided(["library"], (each) => ({ ...showTab(each, "library"), merged: { side: "right", width: 420 } }));
+      const { panel, frames } = setup({ layout, width: 1000 });
+      expect([frames[0].panel.hidden, panel.frames[0].side.peek(), panel.frames[0].holds.peek()]).toEqual([false, "right", "left"]);
+    });
+  });
 
-      const { panel, viewport } = setup({ width: 390, height: 844, coarse: true });
-      expect(panel.shortScreen.value).toBe(false);
-      viewport.set({ width: 844, height: 390 });
-      expect(panel.shortScreen.value).toBe(true);
-      viewport.set({ width: 667, height: 375 });
-      expect(panel.shortScreen.value).toBe(true);
-      viewport.set({ width: 1180, height: 820 });
-      expect(panel.shortScreen.value).toBe(false);
-      viewport.set({ width: 900, height: 400, coarse: false });
-      expect(panel.shortScreen.value).toBe(false);
+  describe("entering and leaving", () => {
+    it("enters each tab as it shows and leaves it as it hides, two at a time beside each other", () => {
+      const { panel, tabs } = setup({ layout: twoSided(["library"]) });
+      panel.startRememberedTabs();
+      panel.showTab("library");
+      panel.showTab("tags");
+      panel.showTab("filter");
+      panel.closePanel("left");
+      expect(tabs.calls).toEqual(["enter library", "enter tags", "leave tags", "enter filter", "leave library"]);
     });
 
-    it("says whether the pointer is a touch screen's, following a change", () => {
-      const { panel, viewport } = setup({ coarse: true });
-      expect(panel.coarsePointer.value).toBe(true);
-      viewport.set({ coarse: false });
-      expect(panel.coarsePointer.value).toBe(false);
-    });
-
-    it("moves an open panel between beside the player and the overlay as the window changes, keeping its tab", async () => {
-      const { panel, viewport, tabs, shownPages } = setup();
-      await panel.showTab("filter");
+    it("leaves and enters the tabs that a change of mode hides and shows", () => {
+      const { panel, viewport, tabs } = setup({ layout: twoSided(["library"], (layout) => showTab(showTab(layout, "library"), "tags")) });
+      panel.startRememberedTabs();
       tabs.calls.length = 0;
+      viewport.set({ width: 1000 });
+      viewport.set({ width: 1300 });
+      expect(tabs.calls).toEqual(["leave library", "enter library"]);
+    });
 
-      viewport.set({ width: 700 });
-      expect(panel.mode.value).toBe("overlay");
-      viewport.set({ width: 900, height: 420, coarse: true });
-      expect(panel.mode.value).toBe("overlay");
-      viewport.set({ width: 1200, height: 800, coarse: false });
-      expect(panel.mode.value).toBe("side");
+    it("starts the tabs remembered showing only when told, and a tab shown since then at once", () => {
+      const { panel, tabs } = setup({ layout: twoSided(["library"], (layout) => showTab(layout, "library")) });
+      expect(tabs.calls).toEqual([]);
+      panel.showTab("info");
+      expect(tabs.calls).toEqual(["enter info"]);
+      panel.startRememberedTabs();
+      panel.startRememberedTabs();
+      expect(tabs.calls).toEqual(["enter info", "enter library"]);
+    });
 
-      expect(panel.isOpen.value).toBe(true);
-      expect(panel.tab.value).toBe("filter");
-      expect(shownPages()).toEqual(["filter"]);
+    it("lets go of a remembered tab hidden before it started", () => {
+      const { panel, tabs } = setup({ layout: showTab(firstLayout(), "tags") });
+      panel.togglePanel("right");
+      panel.startRememberedTabs();
       expect(tabs.calls).toEqual([]);
     });
   });
 
-  describe("width", () => {
-    it("starts at 420 px, and stays between 360 px and its widest, the width that leaves the player 400 px", () => {
-      const { panel } = setup({ width: 1200 });
-      expect(panel.width.value).toBe(420);
-      expect(panel.maxWidth.value).toBe(788);
-
-      panel.setWidth(200, true);
-      expect(panel.width.value).toBe(360);
-      // The stage, less the 12 px handle and the player's 400 px.
-      panel.setWidth(2000, true);
-      expect(panel.width.value).toBe(788);
-      panel.setWidth(533.4, true);
-      expect(panel.width.value).toBe(533);
+  describe("buttons", () => {
+    it("gives each side with tabs its own button while split, each opening and closing its own panel", () => {
+      const { panel, shownFrames } = setup({ layout: twoSided(["library"]) });
+      expect(panel.buttonSides()).toEqual(["left", "right"]);
+      panel.togglePanel("left");
+      expect([shownFrames(), panel.buttonOpen("left"), panel.buttonOpen("right")]).toEqual([["left"], true, false]);
+      panel.togglePanel("right");
+      panel.togglePanel("left");
+      expect(shownFrames()).toEqual(["right"]);
+      expect([panel.buttonTabs("left"), panel.buttonTabs("right")]).toEqual([["library"], ["tags", "info", "filter", "randomization", "settings"]]);
     });
 
-    it("leaves room for the wider handle on a touch screen", () => {
-      const { panel } = setup({ width: 1200, coarse: true });
-      panel.setWidth(2000, true);
-      expect(panel.width.value).toBe(780);
+    it("gives the merged panel one button on its side, covering every tab", () => {
+      const { panel } = setup({ layout: twoSided(["library"]), width: 1000 });
+      expect(panel.buttonSides()).toEqual(["right"]);
+      expect(panel.buttonTabs("right")).toEqual(["library", "tags", "info", "filter", "randomization", "settings"]);
     });
 
-    it("leaves room for the handle as wide as it shows, and as the stylesheet sets it while hidden", async () => {
-      const { panel, elements, viewport } = setup({ width: 1200 });
-      elements.handle.width = 16;
-      panel.setWidth(2000, true);
-      expect(panel.width.value).toBe(788);
-      await panel.toggle();
-      expect(panel.width.value).toBe(784);
-      viewport.set({ width: 1000 });
-      expect(panel.width.value).toBe(584);
+    it("P closes every open panel, and with none open opens every panel with tabs", () => {
+      const { panel, shownFrames } = setup({ layout: twoSided(["library"]) });
+      panel.toggleAll();
+      expect(shownFrames()).toEqual(["left", "right"]);
+      panel.togglePanel("left");
+      panel.toggleAll();
+      expect(shownFrames()).toEqual([]);
     });
 
-    it("goes by the stage's width once it renders, and is never narrower than 360 px", () => {
-      const { panel, stage, viewport } = setup({ width: 1200 });
-      panel.setWidth(2000, true);
-      stage.width = 1176;
+    it("closes only as the overlay for a tile or Apply", () => {
+      const { panel, viewport } = setup();
+      panel.showTab("filter");
+      panel.closeIfOverlay();
+      expect(panel.anyOpen.peek()).toBe(true);
+      viewport.set({ width: 600 });
+      panel.closeIfOverlay();
+      expect(panel.anyOpen.peek()).toBe(false);
+    });
+  });
+
+  describe("swapping sides", () => {
+    it("swaps the panels' sides, each frame keeping its tabs on its new side, and tells no tab", () => {
+      const { panel, tabs, kept, shownPages } = setup({ layout: twoSided(["library"], (layout) => showTab(showTab(layout, "library"), "tags")) });
+      panel.startRememberedTabs();
+      tabs.calls.length = 0;
+      panel.movePanel();
+      expect([panel.frames[0].side.peek(), panel.frames[0].holds.peek(), panel.frames[1].side.peek()]).toEqual(["right", "right", "left"]);
+      expect([panel.layout.peek().right.tabs, kept()?.right.tabs, shownPages(), tabs.calls]).toEqual([["library"], ["library"], ["library", "tags"], []]);
+    });
+  });
+
+  describe("dragging", () => {
+    it("keeps a merged panel the user moved where it is, at its width, as a drag splits or empties a group", () => {
+      const { panel, kept, frames } = setup({ layout: firstLayout(), width: 1000 });
+      panel.showTab("library");
+      // Moved to the left: the sides swap, every tab now on the left.
+      panel.movePanel();
+      expect([kept()?.merged.side, kept()?.left.tabs.length]).toEqual(["left", 6]);
+      // Tags dragged across the divider into the empty right group: the panel stays on the left.
+      panel.moveTab("tags", 0);
+      expect([kept()?.merged, kept()?.right.tabs]).toEqual([{ side: "left", width: 420 }, ["tags"]]);
+      // Dragged back, the right group empties, and the left still holds every tab, where the panel is.
+      panel.moveTab("tags", 1);
+      expect([kept()?.merged.side, kept()?.left.tabs.length, kept()?.right.tabs]).toEqual(["left", 6, []]);
+      const shown = frames.findIndex((frame) => !frame.panel.hidden);
+      expect(panel.frames[shown as 0 | 1].side.peek()).toBe("left");
+    });
+
+    it("keeps a merged panel on its side when a drag empties the group on that side, the other group taking its place", () => {
+      const both = twoSided(["library"], (layout) => showTab({ ...layout, merged: { side: "left", width: 500 } }, "library"));
+      const { panel, kept } = setup({ layout: both, width: 1000 });
+      panel.moveTab("library", 0);
+      expect([kept()?.merged, kept()?.left.tabs.length, kept()?.right.tabs]).toEqual([{ side: "left", width: 500 }, 6, []]);
+    });
+  });
+
+  describe("widths", () => {
+    it("starts at 420 px, and one panel stays between 360 px and the width that leaves the player 400 px", () => {
+      const { panel, viewport, stage } = setup();
+      panel.showTab("library");
+      expect(panel.frames[1].width.peek()).toBe(420);
+      stage.width = 900;
       viewport.set({});
-      expect([panel.width.value, panel.maxWidth.value]).toEqual([764, 764]);
-      stage.width = 772;
+      expect([panel.frames[1].width.peek(), panel.frames[1].maxWidth.peek()]).toEqual([420, 488]);
+      stage.width = 700;
       viewport.set({});
-      expect([panel.width.value, panel.maxWidth.value]).toEqual([360, 360]);
+      expect(panel.frames[1].width.peek()).toBe(360);
     });
 
-    it("remembers the width only when asked, and keeps it while a narrower window holds the panel narrower", () => {
-      const { panel, storage, viewport } = setup({ width: 1400 });
-      panel.setWidth(600, false);
-      expect(storage.values.has("rr_device.panel.width")).toBe(false);
-      panel.setWidth(700, true);
-      expect(storage.values.get("rr_device.panel.width")).toBe("700");
+    it("leaves room for the wider handle on a touch screen while it can't be measured", () => {
+      const { panel, viewport } = setup({ width: 1300 });
+      viewport.set({ coarse: true });
+      expect(panel.frames[1].maxWidth.peek()).toBe(1300 - 20 - 400);
+    });
 
-      viewport.set({ width: 1000 });
-      expect(panel.width.value).toBe(588);
-      viewport.set({ width: 1400 });
-      expect(panel.width.value).toBe(700);
+    it("leaves room for the handle as wide as it shows", () => {
+      const { panel, frames } = setup({ width: 1300 });
+      frames[1].handle.width = 16;
+      panel.showTab("library");
+      expect(panel.frames[1].maxWidth.peek()).toBe(1300 - 16 - 400);
+    });
 
-      const again = setup({ saved: Object.fromEntries(storage.values), width: 1400 });
-      expect(again.panel.width.value).toBe(700);
+    it("shrinks two panels that don't fit by the same share above 360 px, keeping the remembered widths", () => {
+      const layout = twoSided(["library"], (each) => showTab(showTab({ ...each, left: { ...each.left, width: 480 }, right: { ...each.right, width: 600 } }, "library"), "tags"));
+      const { panel, viewport, stage, kept } = setup({ layout, width: 1600 });
+      // 1,600 px less two 12 px handles and the 400 px player leave 1,176 px.
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([480, 600]);
+      stage.width = 1200;
+      viewport.set({});
+      // 776 px: 56 px above the narrowest to share among the 120 and 240 px above it.
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([378, 397]);
+      expect([kept()?.left.width, kept()?.right.width]).toEqual([480, 600]);
+      stage.width = null;
+      viewport.set({});
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([480, 600]);
+    });
+
+    it("widens a panel by its handle until the player is at 400 px, then shrinks the other, remembering both when the drag ends", () => {
+      const { panel, kept } = setup({ layout: twoSided(["library"], (layout) => showTab(showTab(layout, "library"), "tags")) });
+      const resize = panel.beginResize(0);
+      resize.to(500);
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([500, 420]);
+      // 1,400 px less two 12 px handles and the 400 px player leave 976 px.
+      resize.to(600);
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([600, 376]);
+      resize.to(900);
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([616, 360]);
+      expect(kept()?.left.width).toBe(420);
+      resize.end();
+      expect([kept()?.left.width, kept()?.right.width]).toEqual([616, 360]);
+    });
+
+    it("shows a drag's own widths in a narrower window, and remembers the widths it shows as it ends", () => {
+      const wide = twoSided(["library"], (layout) => showTab(showTab(layout, "library"), "tags"));
+      const { panel, stage, viewport, kept } = setup({ layout: { ...wide, left: { ...wide.left, width: 600 }, right: { ...wide.right, width: 600 } } });
+      stage.width = 1300;
+      viewport.set({});
+      // 876 px: each 600 px panel shows at 438 px.
+      const shown = () => [panel.frames[0].width.peek(), panel.frames[1].width.peek()];
+      expect(shown()).toEqual([438, 438]);
+      const resize = panel.beginResize(1);
+      resize.to(430);
+      expect(shown()).toEqual([438, 430]);
+      resize.to(500);
+      expect(shown()).toEqual([376, 500]);
+      resize.to(430);
+      expect([...shown(), kept()?.left.width, kept()?.right.width]).toEqual([438, 430, 600, 600]);
+      resize.end();
+      expect([...shown(), kept()?.left.width, kept()?.right.width]).toEqual([438, 430, 438, 430]);
+    });
+
+    it("puts the widths that showed back for a cancelled drag", () => {
+      const { panel, kept } = setup({ layout: twoSided(["library"], (layout) => showTab(showTab(layout, "library"), "tags")) });
+      const resize = panel.beginResize(0);
+      resize.to(600);
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek()]).toEqual([600, 376]);
+      resize.cancel();
+      expect([panel.frames[0].width.peek(), panel.frames[1].width.peek(), kept()?.left.width]).toEqual([420, 420, 420]);
+    });
+
+    it("resizes the merged panel's own width, leaving the two panels'", () => {
+      const { panel, kept } = setup({ layout: twoSided(["library"], (layout) => showTab(layout, "library")), width: 1000 });
+      const resize = panel.beginResize(0);
+      resize.to(500);
+      resize.end();
+      expect([kept()?.merged.width, kept()?.left.width, kept()?.right.width]).toEqual([500, 420, 420]);
+    });
+
+    it("remembers nothing for a press on the handle that doesn't drag", () => {
+      const { panel, kept } = setup();
+      panel.showTab("library");
+      const before = kept();
+      panel.beginResize(1).end();
+      expect(kept()).toEqual(before);
     });
   });
 
   describe("player width", () => {
+    it("measures the player column again as a handle's drag moves and is cancelled", () => {
+      const { panel } = setup();
+      const column = { clientWidth: 900 };
+      panel.attachPlayer(column);
+      panel.showTab("library");
+      const resize = panel.beginResize(1);
+      column.clientWidth = 820;
+      resize.to(500);
+      expect(panel.playerWidth.peek()).toBe(820);
+      column.clientWidth = 900;
+      resize.cancel();
+      expect(panel.playerWidth.peek()).toBe(900);
+    });
+
     it("is narrow below 600 px of the player column's width, and not at 600 px or wider, or before the column is laid out", () => {
-      const { panel, viewport } = setup({ width: 1200 });
+      const { panel } = setup();
       const column = { clientWidth: 0 };
-      expect(panel.playerNarrow.value).toBe(false);
       panel.attachPlayer(column);
-      expect(panel.playerNarrow.value).toBe(false);
-
+      expect(panel.playerNarrow.peek()).toBe(false);
       column.clientWidth = 599;
-      viewport.set({});
-      expect(panel.playerNarrow.value).toBe(true);
+      panel.showTab("library");
+      expect([panel.playerWidth.peek(), panel.playerNarrow.peek()]).toEqual([599, true]);
       column.clientWidth = 600;
-      viewport.set({});
-      expect(panel.playerNarrow.value).toBe(false);
-      column.clientWidth = 320;
-      panel.attachPlayer(column);
-      expect(panel.playerNarrow.value).toBe(true);
-
-      panel.attachPlayer(null);
-      expect(panel.playerNarrow.value).toBe(false);
-    });
-
-    it("measures the column's width again as the panel beside it opens, closes, and changes width by its handle", async () => {
-      const { panel, elements } = setup({ width: 1000 });
-      // The column is what the stage leaves beside the panel and its 12 px handle.
-      panel.attachPlayer({
-        get clientWidth() {
-          return elements.panel.hidden ? 1000 : 1000 - panel.width.peek() - 12;
-        }
-      });
-      expect([panel.playerWidth.value, panel.playerNarrow.value]).toEqual([1000, false]);
-
-      await panel.toggle();
-      expect([panel.playerWidth.value, panel.playerNarrow.value]).toEqual([568, true]);
-      panel.setWidth(360, false);
-      expect([panel.playerWidth.value, panel.playerNarrow.value]).toEqual([628, false]);
-      panel.setWidth(420, true);
-      expect([panel.playerWidth.value, panel.playerNarrow.value]).toEqual([568, true]);
-      await panel.close();
-      expect([panel.playerWidth.value, panel.playerNarrow.value]).toEqual([1000, false]);
-    });
-  });
-
-  describe("opening, tabs, and closing", () => {
-    it("opens on Library the first time, then on its last tab, and shows one tab at a time", async () => {
-      const { panel, elements, tabs, shownPages } = setup();
-      expect(panel.isOpen.value).toBe(false);
-      expect(elements.panel.hidden).toBe(true);
-      expect(shownPages()).toEqual([]);
-
-      await panel.toggle();
-      expect(panel.isOpen.value).toBe(true);
-      expect(panel.tab.value).toBe("library");
-      expect(elements.panel.hidden).toBe(false);
-      expect(elements.handle.hidden).toBe(false);
-      expect(shownPages()).toEqual(["library"]);
-
-      await panel.showTab("tags");
-      expect(shownPages()).toEqual(["tags"]);
-      await panel.showTab("tags");
-      await panel.toggle();
-      expect(panel.isOpen.value).toBe(false);
-      expect(elements.panel.hidden).toBe(true);
-      expect(elements.handle.hidden).toBe(true);
-      expect(shownPages()).toEqual([]);
-
-      await panel.toggle();
-      expect(panel.tab.value).toBe("tags");
-      expect(shownPages()).toEqual(["tags"]);
-      expect(tabs.calls).toEqual(["enter library", "leave library", "enter tags", "leave tags", "enter tags"]);
-    });
-
-    it("opens closed on a chosen tab", async () => {
-      const { panel, tabs, shownPages } = setup();
-      await panel.showTab("filter");
-      expect(panel.isOpen.value).toBe(true);
-      expect(shownPages()).toEqual(["filter"]);
-      expect(tabs.calls).toEqual(["enter filter"]);
-    });
-
-    it("keeps a tab that refuses to be left, for another tab and for closing", async () => {
-      const { panel, tabs, shownPages } = setup();
-      await panel.showTab("tags");
-      tabs.refuse.tags = false;
-
-      await panel.showTab("library");
-      expect(shownPages()).toEqual(["tags"]);
-      await panel.close();
-      expect(panel.isOpen.value).toBe(true);
-      await panel.toggle();
-      expect(panel.isOpen.value).toBe(true);
-
-      tabs.refuse.tags = true;
-      await panel.showTab("library");
-      expect(shownPages()).toEqual(["library"]);
-    });
-
-    it("ignores other requests while a tab decides whether it can be left", async () => {
-      const { panel, tabs, shownPages } = setup();
-      await panel.showTab("tags");
-      let answer!: (leave: boolean) => void;
-      tabs.refuse.tags = new Promise<boolean>((resolve) => {
-        answer = resolve;
-      });
-      tabs.calls.length = 0;
-
-      const closing = panel.close();
-      await panel.showTab("filter");
-      await panel.toggle();
-      answer(true);
-      await closing;
-
-      expect(panel.isOpen.value).toBe(false);
-      expect(shownPages()).toEqual([]);
-      expect(tabs.calls).toEqual(["leave tags"]);
-    });
-
-    it("closes for a tile or Apply only as the overlay", async () => {
-      const { panel, viewport } = setup({ width: 1200 });
-      await panel.showTab("library");
-      await panel.closeIfOverlay();
-      expect(panel.isOpen.value).toBe(true);
-
-      viewport.set({ width: 600 });
-      await panel.closeIfOverlay();
-      expect(panel.isOpen.value).toBe(false);
+      panel.closePanel("right");
+      expect(panel.playerNarrow.peek()).toBe(false);
     });
   });
 
   describe("memory", () => {
-    it("remembers whether it is open and its tab, and starts a panel remembered open on its tab", async () => {
-      const first = setup();
-      await first.panel.showTab("filter");
-      expect(first.storage.values.get("rr_device.panel.open")).toBe("true");
-      expect(first.storage.values.get("rr_device.panel.tab")).toBe('"filter"');
-
-      const again = setup({ saved: Object.fromEntries(first.storage.values) });
-      expect(again.panel.isOpen.value).toBe(true);
-      expect(again.panel.tab.value).toBe("filter");
-      expect(again.shownPages()).toEqual(["filter"]);
-      expect(again.tabs.calls).toEqual([]);
-      again.panel.startRememberedTab();
-      again.panel.startRememberedTab();
-      expect(again.tabs.calls).toEqual(["enter filter"]);
-
-      await again.panel.close();
-      expect(again.storage.values.get("rr_device.panel.open")).toBe("false");
-      expect(setup({ saved: Object.fromEntries(again.storage.values) }).panel.isOpen.value).toBe(false);
+    it("keeps the layout on the device as it changes, and reads it back", () => {
+      const first = setup({ layout: twoSided(["library"]) });
+      first.panel.showTab("info");
+      const again = setup({ layout: first.kept() });
+      expect([again.panel.layout.peek().right.shown, again.panel.layout.peek().right.open, again.panel.layout.peek().left.tabs]).toEqual(["info", true, ["library"]]);
     });
 
-    it("starts a remembered tab only while the panel is still open on it, once", async () => {
-      const remembered = { "rr_device.panel.open": "true", "rr_device.panel.tab": '"filter"' };
-      const chosen = setup({ saved: remembered });
-      await chosen.panel.showTab("tags");
-      chosen.panel.startRememberedTab();
-      expect(chosen.tabs.calls).toEqual(["leave filter", "enter tags"]);
-
-      const closed = setup({ saved: remembered });
-      await closed.panel.close();
-      closed.panel.startRememberedTab();
-      expect(closed.tabs.calls).toEqual(["leave filter"]);
+    it("shows a tab a kept layout doesn't list at the end of the right panel", () => {
+      const { panel } = setup({ layout: { left: { tabs: ["library", "tags"], open: true, shown: "tags" }, right: { tabs: ["info", "filter", "randomization"] } } });
+      expect(panel.layout.peek().right.tabs).toEqual(["info", "filter", "randomization", "settings"]);
     });
 
-    it("starts closed on Library when what it remembers can't be read", () => {
-      const { panel } = setup({ saved: { "rr_device.panel.open": "yes", "rr_device.panel.tab": '"queue"', "rr_device.panel.width": '"wide"' } });
-      expect(panel.isOpen.value).toBe(false);
-      expect(panel.tab.value).toBe("library");
-      expect(panel.width.value).toBe(420);
+    it("starts with the first layout, closed, when nothing was kept", () => {
+      const { panel, shownFrames } = setup();
+      expect([panel.layout.peek(), shownFrames()]).toEqual([firstLayout(), []]);
     });
   });
 });

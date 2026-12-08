@@ -3,11 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { ScreenBoundary } from "../../ui/ScreenBoundary";
-import { FakeServer, json, mountPage, pageReady, pickPreset, randomAnswer, resetPage, status } from "./pageHarness";
+import { FakeServer, json, mountPage, pageReady, panelElement, pickPreset, randomAnswer, resetPage, status } from "./pageHarness";
 
 const failing = vi.hoisted(() => ({ player: false, header: false, library: false, filter: false, tags: false, panel: false }));
 
-// The panel's tab row throws when it reads the tab, when a test asks it to, as a render bug in the panel would.
+// The first panel's tab row throws when it reads what it lists, when a test asks it to, as a render bug in the panels would.
 vi.mock("../../panel/panelHost", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../panel/panelHost")>();
   return {
@@ -17,16 +17,16 @@ vi.mock("../../panel/panelHost", async (importOriginal) => {
       if (!failing.panel) {
         return host;
       }
-      const tab = host.tab;
-      return {
-        ...host,
-        tab: {
+      const frames = host.frames.map((frame, index) => ({
+        ...frame,
+        listsAll: index > 0 ? frame.listsAll : {
           get value(): never {
             throw new RangeError("Cannot show C:\\media\\holiday clip.mp4");
           },
-          peek: () => tab.peek()
-        } as unknown as typeof tab
-      };
+          peek: () => frame.listsAll.peek()
+        } as unknown as typeof frame.listsAll
+      })) as unknown as typeof host.frames;
+      return { ...host, frames };
     }
   };
 });
@@ -134,7 +134,7 @@ function header(): HTMLElement {
 type PanelTabName = "Library" | "Filter" | "Tags";
 
 function panel(): HTMLElement {
-  return document.getElementById("panel") as HTMLElement;
+  return panelElement();
 }
 
 /** Whether the panel is open on `tab`. */
@@ -261,8 +261,8 @@ describe("ScreenBoundary", () => {
     await waitFor(() => expect(server.logLines()).toContain("ui-error screen=panel error=RangeError"));
     expect(server.logLines().filter((line) => line.startsWith("ui-error"))).toEqual(["ui-error screen=panel error=RangeError"]);
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
-    expect(page.root.querySelector("#panel")).toBeNull();
-    expect(page.root.querySelector("#panel-handle")).toBeNull();
+    expect(page.root.querySelector(".panel")).toBeNull();
+    expect(page.root.querySelector(".panel-handle")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Open panel" }));
     fireEvent.click(screen.getByText(EMPTY_STATE_TEXT));

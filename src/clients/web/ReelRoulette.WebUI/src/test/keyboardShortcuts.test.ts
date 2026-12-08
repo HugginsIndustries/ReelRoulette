@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { signal } from "@preact/signals";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { listenForShortcuts, pageTakesKey, runShortcut, SHORTCUT_LINES, shortcutFor, takesKeys, type KeyPress, type ShortcutAction, type ShortcutServices } from "../keyboard/shortcuts";
-import { PANEL_TABS, type PanelTab } from "../panel/panelHost";
+import { PANEL_TABS } from "../panel/panelLayout";
 
 /** The symbols' keys on a US keyboard, with Shift and without, as `KeyboardEvent.code` names them. */
 const US_SYMBOL_CODES: Readonly<Record<string, string>> = {
@@ -87,12 +87,6 @@ const BOUND: readonly [KeyPress, ShortcutAction][] = [
   [press("x"), "clearLoop"],
   [press("["), "volumeDown"],
   [press("]"), "volumeUp"],
-  [press("1"), "library"],
-  [press("2"), "tags"],
-  [press("3"), "info"],
-  [press("4"), "filter"],
-  [press("5"), "randomization"],
-  [press("6"), "settings"],
   [press("t"), "tags"],
   [press("s"), "settings"],
   [press("p"), "panel"],
@@ -122,7 +116,7 @@ describe("shortcutFor", () => {
     );
     expect(acting.sort()).toEqual(
       [
-        " ", ",", ".", "-", "=", "1", "2", "3", "4", "5", "6", "ArrowLeft", "ArrowRight", "Shift+F", "Shift+f", "[", "]",
+        " ", ",", ".", "-", "=", "ArrowLeft", "ArrowRight", "Shift+F", "Shift+f", "[", "]",
         "Shift+0", "Shift+1", "Shift+2", "Shift+3", "Shift+4", "Shift+5", "Shift+)", "Shift+!", "Shift+@", "Shift+#", "Shift+$", "Shift+%",
         "a", "b", "f", "h", "i", "j", "k", "l", "m", "o", "p", "r", "s", "t", "x",
         "A", "B", "F", "H", "I", "J", "K", "L", "M", "O", "P", "R", "S", "T", "X"
@@ -169,8 +163,8 @@ describe("shortcutFor", () => {
       ["clearRating", "clearRating", "clearRating"]
     ]);
     expect(actions.flat().some((action) => (PANEL_TABS as readonly (string | null)[]).includes(action))).toBe(false);
-    // Without Shift, the digits still open the tabs, and Shift with the digits past 5 does nothing.
-    expect(["1", "6"].map((key) => shortcutFor(press(key)))).toEqual(["library", "settings"]);
+    // Without Shift, the digits do nothing, and Shift with the digits past 5 does nothing.
+    expect(["1", "6"].map((key) => shortcutFor(press(key)))).toEqual([null, null]);
     expect([press("^", { shiftKey: true }), press("6", { code: "Digit6", shiftKey: true }), press("(", { shiftKey: true })].map(shortcutFor)).toEqual([null, null, null]);
   });
 
@@ -235,13 +229,8 @@ describe("pageTakesKey", () => {
   });
 });
 
-/** Lets promises the shortcut started settle. */
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 /** Services that note what each shortcut asked of them. */
-function services(options: { open?: boolean; tab?: PanelTab; volumeShown?: boolean } = {}) {
+function services(options: { volumeShown?: boolean } = {}) {
   const calls: string[] = [];
   const note =
     (name: string) =>
@@ -249,8 +238,6 @@ function services(options: { open?: boolean; tab?: PanelTab; volumeShown?: boole
       calls.push(args.length ? `${name}(${args.map((arg) => (typeof arg === "object" ? JSON.stringify(arg) : String(arg))).join(", ")})` : name);
       return Promise.resolve();
     };
-  const isOpen = signal(options.open ?? false);
-  const tab = signal<PanelTab>(options.tab ?? "library");
   const shown: ShortcutServices = {
     player: {
       playOrPause: note("playOrPause"),
@@ -266,17 +253,7 @@ function services(options: { open?: boolean; tab?: PanelTab; volumeShown?: boole
       toggleAutoplay: note("toggleAutoplay")
     },
     audio: { toggleMute: note("toggleMute"), stepVolume: note("stepVolume"), volumeShown: signal(options.volumeShown ?? true) },
-    panel: {
-      isOpen,
-      tab,
-      showTab: vi.fn(async (next: PanelTab) => {
-        calls.push(`showTab(${next})`);
-        isOpen.value = true;
-        tab.value = next;
-      }),
-      close: note("close"),
-      toggle: note("toggle")
-    },
+    panel: { showTab: note("showTab"), toggleTab: note("toggleTab"), toggleAll: note("toggleAll") },
     fullscreen: { toggle: note("fullscreen") },
     settings: { seekStep: signal(10), revealShortcuts: note("revealShortcuts") },
     rating: { set: note("setRating"), step: note("stepRating") }
@@ -319,7 +296,7 @@ describe("runShortcut", () => {
       "clearLoopMarks",
       "stepVolume(-1)",
       "stepVolume(1)",
-      "toggle",
+      "toggleAll",
       "fullscreen"
     ]);
   });
@@ -331,29 +308,17 @@ describe("runShortcut", () => {
     expect(calls).toEqual([]);
   });
 
-  it("opens the panel on a tab, shows another tab in the open panel, and closes the panel on the open tab's key", () => {
-    const closed = services();
-    runShortcut("filter", closed.services);
-    expect(closed.calls).toEqual(["showTab(filter)"]);
-
-    const open = services({ open: true, tab: "filter" });
-    runShortcut("tags", open.services);
-    expect(open.calls).toEqual(["showTab(tags)"]);
-    runShortcut("tags", open.services);
-    expect(open.calls).toEqual(["showTab(tags)", "close"]);
+  it("shows Tags or Settings, or closes its panel while it shows, as the panel host's tab toggle does", () => {
+    const { services: shown, calls } = services();
+    runShortcut("tags", shown);
+    runShortcut("settings", shown);
+    expect(calls).toEqual(["toggleTab(tags)", "toggleTab(settings)"]);
   });
 
-  it("opens Settings, then asks it to show the shortcuts, but not when the tab it left kept the panel where it was", async () => {
+  it("shows Settings, then asks it to show the shortcuts", () => {
     const { services: shown, calls } = services();
     runShortcut("shortcuts", shown);
-    await settle();
     expect(calls).toEqual(["showTab(settings)", "revealShortcuts"]);
-
-    const kept = services({ open: true, tab: "filter" });
-    (kept.services.panel as { showTab: (tab: PanelTab) => Promise<void> }).showTab = async (tab) => void kept.calls.push(`showTab(${tab})`);
-    runShortcut("shortcuts", kept.services);
-    await settle();
-    expect(kept.calls).toEqual(["showTab(settings)"]);
   });
 });
 

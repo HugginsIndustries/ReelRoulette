@@ -8,20 +8,23 @@ import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import type { AppServices } from "../../state/appServices";
 import { RECONNECTING_DETAIL } from "../../state/lastingStates";
 import {
-  click,
-  FakeServer,
-  IPHONE_USER_AGENT,
   buttonIn,
+  click,
   contextMenuShown,
   currentStyle,
   dialogWith,
+  FakeServer,
   fingerPress,
+  flush,
+  IPHONE_USER_AGENT,
   json,
   keepSetting,
   menuItemIn,
   menuLabels,
+  mountWithServices,
   pageReady,
-  pressKey,
+  panelCloseButton,
+  panelElement,
   randomAnswer,
   resetPage,
   rightClick,
@@ -31,9 +34,7 @@ import {
   stubFullscreenApi,
   stubLayoutSize,
   stubSafeAreaInsets,
-  useStylesheet,
-  flush,
-  mountWithServices
+  useStylesheet
 } from "./pageHarness";
 
 const VIDEO_ITEM = {
@@ -368,12 +369,12 @@ describe("popups' placement", () => {
 
     setViewport({ width: 700, height: 800 });
     await flush();
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     expect(stage().dataset.panelMode).toBe("overlay");
     expect(stage().classList.contains("covers-player")).toBe(true);
     expect(currentStyle(host()).bottom).toBe("12px");
 
-    await click(document.getElementById("panel-close-btn")!);
+    await click(panelCloseButton());
     expect(stage().classList.contains("covers-player")).toBe(false);
     expect(currentStyle(host()).bottom).toBe("112px");
   });
@@ -434,9 +435,9 @@ describe("popups' placement", () => {
     useStylesheet();
     setViewport({ width: 700, height: 800 });
     await mountWithServices();
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
 
-    const panelLayer = Number(currentStyle(document.getElementById("panel")!).zIndex);
+    const panelLayer = Number(currentStyle(panelElement()).zIndex);
     expect(panelLayer).toBe(1000);
     expect(Number(currentStyle(host()).zIndex)).toBe(1200);
     expect(Number(currentStyle(host()).zIndex)).toBeGreaterThan(panelLayer);
@@ -768,7 +769,7 @@ describe("the list", () => {
     expect(emptyText().hidden).toBe(false);
   });
 
-  it("closes on its Close, the bell, and Escape, which it keeps from the browser, leaving focus on the page", async () => {
+  it("closes on its Close and the bell", async () => {
     await mountWithServices();
     expect(listTitle().textContent).toBe("Notifications");
     expect(list().hidden).toBe(true);
@@ -780,31 +781,6 @@ describe("the list", () => {
     await click(bell());
     await click(bell());
     expect(list().hidden).toBe(true);
-
-    await click(bell());
-    const allowed = await pressKey(listButton("Close"), "Escape");
-    expect(allowed).toBe(false);
-    expect(list().hidden).toBe(true);
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  it("takes Escape before the stage, so the panel stays open, but not while an in-app dialog is open", async () => {
-    const services = await mountWithServices();
-    await click(document.getElementById("panel-btn")!);
-    expect(services.panel.isOpen.value).toBe(true);
-
-    await click(bell());
-    expect(list().hidden).toBe(false);
-    await pressKey(listButton("Close"), "Escape");
-    expect(list().hidden).toBe(true);
-    expect(services.panel.isOpen.value).toBe(true);
-
-    void services.dialogs.notice("Saving presets failed.");
-    services.notifications.openList();
-    await flush();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await flush();
-    expect(list().hidden).toBe(false);
   });
 
   it("leaves focus on the page however it closes, rather than on a control it hides", async () => {
@@ -813,7 +789,6 @@ describe("the list", () => {
     const closes: [string, () => Promise<unknown>][] = [
       ["Close", () => click(listButton("Close"))],
       ["the bell", () => click(bell())],
-      ["Escape", () => pressKey(listButton("Close"), "Escape")],
       [
         "a press outside",
         async () => {
@@ -821,11 +796,11 @@ describe("the list", () => {
           await flush();
         }
       ],
-      ["the panel opening", () => click(document.getElementById("panel-btn")!)],
+      ["the panel opening", () => click(document.getElementById("right-panel-btn")!)],
       ["Notification settings", () => click(settingsButton())]
     ];
     for (const [name, close] of closes) {
-      await services.panel.close();
+      services.panel.closePanel("right");
       await click(bell());
       // A tap on a button, as on an iPad, leaves focus where it was.
       listButton("Close").focus();
@@ -850,7 +825,7 @@ describe("the list", () => {
     expect(document.activeElement).toBe(play);
 
     await click(bell());
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     expect(list().hidden).toBe(true);
     expect(bell().classList.contains("is-open")).toBe(false);
     expect(document.activeElement).toBe(play);
@@ -990,9 +965,8 @@ describe("the popup settings", () => {
     expect(toasts()).toEqual([]);
     expect(badge().textContent).toBe("1");
 
-    // Escape leaves pseudo-fullscreen, and popups show again.
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await flush();
+    // Leaving pseudo-fullscreen, popups show again.
+    await click(document.getElementById("fullscreen-btn")!);
     expect(stage().classList.contains("fullscreen-pseudo")).toBe(false);
     await notify(services, { kind: "actions", text: "Added to favorites" });
     expect(toastTexts()).toEqual(["Added to favorites"]);
@@ -1064,19 +1038,9 @@ describe("the list's menus", () => {
     expect(list().hidden).toBe(false);
   });
 
-  it("close on Escape before the list, which the next Escape closes, and with the list on a press outside both", async () => {
+  it("close with the list on a press outside both", async () => {
     const services = await mountWithServices();
     await notify(services, { kind: "actions", text: "Filters applied." });
-    await click(bell());
-
-    await openMenuOn(entryRow("Filters applied."));
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await flush();
-    expect([contextMenuShown(), list().hidden]).toEqual([null, false]);
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await flush();
-    expect(list().hidden).toBe(true);
-
     await click(bell());
     await openMenuOn(entryRow("Filters applied."));
     fireEvent.pointerDown(mediaArea(), { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
@@ -1117,7 +1081,7 @@ describe("a popup's menu", () => {
     await wait(20_000);
     expect(toastTexts()).toEqual(["Filters applied."]);
 
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.pointerDown(mediaArea(), { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
     await flush();
     expect(contextMenuShown()).toBeNull();
     await wait(3_999);
@@ -1156,7 +1120,7 @@ describe("a long press with a finger", () => {
     expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Copy text", "Dismiss"]));
     expect(toastTexts()).toEqual(["Filters applied."]);
     expect(toast!.style.transform).toBe("");
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.pointerDown(mediaArea(), { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
     await flush();
 
     services.store.differentBuild.value = true;

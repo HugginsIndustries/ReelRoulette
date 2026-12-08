@@ -22,10 +22,12 @@ import {
   MAIN_PROFILE,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
   mountWithServices,
   openNotices,
   pageReady,
+  panelElement,
   pointerDown,
   pointerMove,
   pointerUp,
@@ -34,12 +36,11 @@ import {
   randomAnswer,
   resetPage,
   rightClick,
-  setViewport,
   settle,
+  setViewport,
   stubRowLayout,
   tapPage,
-  VERSION_ANSWER,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
 
 const VIDEO = {
@@ -149,8 +150,8 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 async function openPanelTab(name: string): Promise<void> {
-  if (byId("panel").hidden) {
-    await click(byId("panel-btn"));
+  if (panelElement().hidden) {
+    await click(byId("right-panel-btn"));
   }
   await click(byId(`panel-tab-${name.toLowerCase()}`));
 }
@@ -294,18 +295,18 @@ describe.each(TABS)("the $name tab", (tab) => {
     await click(box(tab));
     expect(valuesSent(server)).toEqual([]);
     await apply(tab);
-    expect([popupsShown(), byId("panel").hidden, heading(tab), ...pending(tab)]).toEqual([[tab.applied], false, "Preset: Night", false, false]);
+    expect([popupsShown(), panelElement().hidden, heading(tab), ...pending(tab)]).toEqual([[tab.applied], false, "Preset: Night", false, false]);
 
     setViewport({ width: 600, height: 800 });
     await settle();
     await click(box(tab));
     server.on("POST", VALUES, () => json({ error: NOT_SAVED }, 500));
     await apply(tab);
-    expect([openNotices(), byId("panel").hidden, box(tab).checked, ...pending(tab)]).toEqual([[`${tab.failed}: ${NOT_SAVED}`], false, false, true, true]);
+    expect([openNotices(), panelElement().hidden, box(tab).checked, ...pending(tab)]).toEqual([[`${tab.failed}: ${NOT_SAVED}`], false, false, true, true]);
     await closeNotices();
     server.on("POST", VALUES, () => new Response(null, { status: 200 }));
     await apply(tab);
-    expect([openNotices(), byId("panel").hidden, ...pending(tab)]).toEqual([[], true, false, false]);
+    expect([openNotices(), panelElement().hidden, ...pending(tab)]).toEqual([[], true, false, false]);
   });
 
   it("asks Discard changes? on a profile switch while it holds changes, Cancel keeping them, and Discard shows the new profile's values", async () => {
@@ -437,7 +438,7 @@ describe.each(TABS)("the $name tab", (tab) => {
     server.on("POST", VALUES, () => new Response(null, { status: 200 }));
     await pickInMenu(tab, "Night", "Apply");
     expect(valuesSent(server).at(-1)).toEqual({ kind: tab.prefix, values: night.values, replacesAll: true, presetId: night.id });
-    expect([heading(tab), box(tab).checked, ...pending(tab), byId("panel").hidden, popupsShown()]).toEqual(["Preset: Night", true, false, false, false, []]);
+    expect([heading(tab), box(tab).checked, ...pending(tab), panelElement().hidden, popupsShown()]).toEqual(["Preset: Night", true, false, false, false, []]);
     expect(menuLabels(await openPresetMenu(tab, "Night"))).toEqual(new Set(["Edit…", "Copy name", "Delete…"]));
     expect(await copiedBy("Copy name")).toEqual(["Night"]);
 

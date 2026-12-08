@@ -2,7 +2,7 @@ import type { DeviceStorage } from "../state/deviceStore";
 
 /** Browser storage held in memory, for a test's device store, with what it keeps and the keys written to it. */
 export interface MemoryStorage extends DeviceStorage {
-  /** What it keeps, by its full key, such as "rr_device.panel.open", which a test may fill or read. */
+  /** What it keeps, by its full key, such as "rr_device.panel.layout", which a test may fill or read. */
   readonly values: Map<string, string>;
   /** Each key written, in order, repeats included. */
   readonly writtenKeys: string[];

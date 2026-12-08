@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  click,
   API_BASE_URL,
+  click,
   contextMenuShown,
   copiedBy,
   currentStyle,
   DESKTOP_USER_AGENT,
+  type FakeGain,
   FakeServer,
   fingerPress,
   flagAnswer,
@@ -20,14 +21,17 @@ import {
   keptSetting,
   keptState,
   menuLabels,
+  type MountedPage,
   mountPage,
   pageReady,
+  panelCloseButton,
+  panelElement,
   popupsShown,
   randomAnswer,
   resetPage,
   rightClick,
-  setViewport,
   settle,
+  setViewport,
   stubCanvas,
   stubColorScheme,
   stubElementProperty,
@@ -35,9 +39,7 @@ import {
   stubReducedMotion,
   tapPage,
   useStylesheet,
-  VERSION_ANSWER,
-  type FakeGain,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
 import { readPopupSettings } from "../../notifications/notifications";
 import { readAmbientTuning } from "../../playback/ambient";
@@ -91,7 +93,7 @@ async function mount(server = new FakeServer()): Promise<MountedPage> {
 
 /** A panel tab, whether or not it has unsaved changes. */
 function tab(name: string): HTMLElement {
-  const row = document.getElementById("panel")!.querySelector<HTMLElement>(".panel-tablist")!;
+  const row = panelElement().querySelector<HTMLElement>(".panel-tablist")!;
   return within(row).getByRole("tab", { name: new RegExp(`^${name}(, unsaved changes)?$`), hidden: true });
 }
 
@@ -205,7 +207,7 @@ function fakeTimers(): void {
 
 /** The tab row's Close, since the panel button is named Close panel too while the panel is open. */
 function closePanel(): void {
-  fireEvent.click(document.getElementById("panel-close-btn")!);
+  fireEvent.click(panelCloseButton());
 }
 
 /** Lets pending replies and renders finish under fake timers. */

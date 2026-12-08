@@ -220,8 +220,8 @@ export interface TagEditor {
   typeNewCategoryName(text: string): void;
   /**
    * Closes the dialog, then asks which profiles show the new category, once a second profile exists, and adds it last,
-   * before Uncategorized, holding the answer for Save. Does nothing while the name is empty or taken; the question's
-   * Escape adds nothing.
+   * before Uncategorized, holding the answer for Save. Does nothing while the name is empty or taken; cancelling the
+   * question adds nothing.
    */
   saveNewCategory(): Promise<void>;
   cancelNewCategory(): void;
@@ -252,7 +252,7 @@ export interface TagEditor {
   /**
    * Asks which profiles show the new tag, once a second profile exists, then creates it in the chosen category, until
    * Save, expanding the category so its chip shows. It doesn't put the tag on the playing item; the chip's add does.
-   * Does nothing while the name has a problem; the question's Escape keeps the name in its field.
+   * Does nothing while the name has a problem; cancelling the question keeps the name in its field.
    */
   addTag(): Promise<void>;
 

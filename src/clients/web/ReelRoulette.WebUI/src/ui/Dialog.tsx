@@ -9,15 +9,15 @@ import { HeldButton, ValidatedField } from "./FieldValidation";
 
 // The WebUI's dialog: a themed modal in the browser's top layer, so each one opens above any dialog already open, and
 // above the overlays and fullscreen. It is rendered inside the fullscreen stage, so it shows in iOS pseudo-fullscreen
-// too. Escape or a click outside closes only the top one. Auto Tag, which covers the whole page, is one too, with its
-// own class, no outside to click, and a scan to wait for.
+// too. Android's back gesture or a click outside closes only the top one, and the browser's Escape closes none. Auto
+// Tag, which covers the whole page, is one too, with its own class, no outside to click, and a scan to wait for.
 
 export interface DialogProps {
   /** The id of what names it: its heading, or a confirmation's or notice's message. Admin, which has no heading, has none. */
   labelledBy?: string;
   /** For a confirmation or a notice. */
   role?: "alertdialog";
-  /** Escape, a click outside, or the browser closing it, as Android's back gesture does. */
+  /** A click outside, or the browser closing it, as Android's back gesture does. */
   onCancel: () => void;
   /** Takes focus when it opens. */
   initialFocus: RefObject<HTMLElement | null>;
@@ -47,7 +47,7 @@ export function Dialog(props: DialogProps) {
   useLayoutEffect(() => {
     const dialog = ref.current!;
     let closing = false;
-    // The browser asks to close it on Escape or a back gesture; this page decides what closing means.
+    // The browser asks to close it on a back gesture; this page decides what closing means.
     const onBrowserCancel = (event: Event) => {
       event.preventDefault();
       cancel.current();
@@ -70,8 +70,17 @@ export function Dialog(props: DialogProps) {
         show();
       }
     };
+    // Escape is the browser's, so it closes no dialog. The browser fires keydown before its close request, and when the
+    // page cancels the keydown, nothing further happens: no cancel, and the dialog stays open
+    // (https://html.spec.whatwg.org/multipage/interaction.html#close-requests). A back gesture fires no keydown, so it
+    // still comes as a cancel. Heard from the page, not only the dialog, since focus is on the body after a press on a
+    // part of the dialog that takes no focus.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.preventDefault();
+    };
     dialog.addEventListener("cancel", onBrowserCancel);
     dialog.addEventListener("close", onBrowserClose);
+    document.addEventListener("keydown", onKeyDown);
     show();
     const target = initialFocus.current;
     target?.focus();
@@ -82,6 +91,7 @@ export function Dialog(props: DialogProps) {
       closing = true;
       dialog.removeEventListener("cancel", onBrowserCancel);
       dialog.removeEventListener("close", onBrowserClose);
+      document.removeEventListener("keydown", onKeyDown);
       if (dialog.open && typeof dialog.close === "function") {
         dialog.close();
       }
@@ -95,14 +105,6 @@ export function Dialog(props: DialogProps) {
       class={props.class ?? "app-dialog"}
       role={role}
       aria-labelledby={labelledBy}
-      onKeyDown={(event) => {
-        // Only the top dialog holds focus, so only it closes; the stage's own Escape handling doesn't run.
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          cancel.current();
-        }
-      }}
       onPointerDown={(event) => {
         pressOnBackdrop.current = event.target === event.currentTarget;
       }}
@@ -254,8 +256,8 @@ function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind:
 }
 
 /**
- * A question with two answers, one button each, the first focused. Escape or a press outside answers neither, which
- * cancels what asked it.
+ * A question with two answers, one button each, the first focused. Android's back gesture or a press outside answers
+ * neither, which cancels what asked it.
  */
 function ChoiceDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: "choice" }>; answer: (chosen: string | false) => void }) {
   const messageId = useId();

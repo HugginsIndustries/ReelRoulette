@@ -32,9 +32,14 @@ export type OpenDialog =
 export interface Dialogs {
   /** The confirmations and notices showing, oldest first, so each new one stacks above the last. */
   readonly open: ReadonlySignal<readonly OpenDialog[]>;
-  /** Asks before an action. True when the user confirms; false for Cancel, Escape, or a click outside. */
+  /**
+   * Asks before an action. True when the user confirms; false for Cancel, Android's back gesture, or a click outside.
+   */
   confirm(request: ConfirmRequest): Promise<boolean>;
-  /** Asks a question with two answers, one button each. The answer chosen, or null for Escape or a click outside. */
+  /**
+   * Asks a question with two answers, one button each. The answer chosen, or null for Android's back gesture or a
+   * click outside.
+   */
   choose(request: ChoiceRequest): Promise<string | null>;
   /**
    * Shows a message the user must see, with one OK, and relays it to `last.log` as a status message is relayed.
@@ -45,12 +50,12 @@ export interface Dialogs {
   notice(message: string, logText?: string): Promise<void>;
   /**
    * A notice that offers one action beside its OK, such as turning a setting off, shown, relayed, and kept as a notice
-   * is. True when the user chooses the action; false for OK, Escape, or a click outside.
+   * is. True when the user chooses the action; false for OK, Android's back gesture, or a click outside.
    */
   noticeWithAction(message: string, action: string): Promise<boolean>;
   /**
-   * Closes one: true for its confirming button or a notice's action, false for Cancel, OK, Escape, or a click outside.
-   * A choice takes the answer chosen, or false for Escape or a click outside.
+   * Closes one: true for its confirming button or a notice's action, false for Cancel, OK, Android's back gesture, or a
+   * click outside. A choice takes the answer chosen, or false for Android's back gesture or a click outside.
    */
   answer(id: number, confirmed: boolean | string): void;
 }

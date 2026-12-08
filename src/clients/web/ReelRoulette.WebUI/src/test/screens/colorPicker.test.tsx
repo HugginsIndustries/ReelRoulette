@@ -4,8 +4,7 @@ import { useRef, useState } from "preact/hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HEX_COLOR_PROBLEM, PROFILE_COLORS } from "../../profiles/profileColors";
 import { ColorPicker } from "../../ui/ColorPicker";
-import { Dialog } from "../../ui/Dialog";
-import { currentStyle, resetPage, settle, useStylesheet } from "./pageHarness";
+import { currentStyle, resetPage, useStylesheet } from "./pageHarness";
 
 beforeEach(() => {
   resetPage();
@@ -19,21 +18,18 @@ afterEach(() => {
 interface HarnessProps {
   initial?: string;
   pickRandom?: (current: string) => string;
-  /** Puts the color button and the picker in an app dialog, whose cancel this hears. */
-  onDialogCancel?: () => void;
 }
 
 /** What the picker's caller applied, in order. */
 let applied: string[] = [];
 
 /** A color button that opens and closes the picker, as Add Profile's and Edit Profile's does, showing the color applied. */
-function Harness({ initial = "#ef7f22", pickRandom = () => "#123456", onDialogCancel }: HarnessProps) {
+function Harness({ initial = "#ef7f22", pickRandom = () => "#123456" }: HarnessProps) {
   const [open, setOpen] = useState(true);
   const [color, setColor] = useState(initial);
   const anchor = useRef<HTMLButtonElement>(null);
-  const content = (
+  return (
     <div>
-      <h3 id="harness-title">Edit Profile</h3>
       <button ref={anchor} type="button" onClick={() => setOpen((shown) => !shown)}>
         Color {color}
       </button>
@@ -49,13 +45,6 @@ function Harness({ initial = "#ef7f22", pickRandom = () => "#123456", onDialogCa
         pickRandom={pickRandom}
       />
     </div>
-  );
-  return onDialogCancel ? (
-    <Dialog labelledBy="harness-title" onCancel={onDialogCancel} initialFocus={anchor}>
-      {content}
-    </Dialog>
-  ) : (
-    content
   );
 }
 
@@ -185,7 +174,9 @@ describe("the color picker", () => {
 
     type("#3e7bfz");
     expect(flagged()).toBe(true);
-    act(() => void fireEvent.keyDown(hexField(), { key: "Escape" }));
+    // Its button closes it too.
+    act(() => void fireEvent.click(colorButton()));
+    expect(popover()).toBeNull();
     reopen();
     expect(hexField().value).toBe("#3e7bfa");
     expect(applied).toEqual(["#3e7bfa"]);
@@ -227,23 +218,6 @@ describe("the color picker", () => {
     expect(popover()).not.toBeNull();
     act(() => void fireEvent.click(colorButton()));
     expect(popover()).toBeNull();
-  });
-
-  it("closes on Escape before the dialog it is in, which stays open, and leaves the next Escape to the dialog", async () => {
-    const onDialogCancel = vi.fn();
-    mount({ onDialogCancel });
-    const dialog = document.querySelector("dialog")!;
-    act(() => {
-      fireEvent.keyDown(hexField(), { key: "Escape" });
-      // The browser's close request that the same key press sends.
-      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-    });
-    expect(popover()).toBeNull();
-    expect(onDialogCancel).not.toHaveBeenCalled();
-
-    await settle();
-    act(() => void fireEvent.keyDown(colorButton(), { key: "Escape" }));
-    expect(onDialogCancel).toHaveBeenCalledTimes(1);
   });
 
   it("sits under its button, or above it without room below, kept inside the window, and follows a resize", () => {

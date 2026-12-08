@@ -1,5 +1,5 @@
 import type { HTMLAttributes, RefObject } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { HEX_COLOR_PROBLEM, hexToHsv, hsvFollowing, hsvToHex, PROFILE_COLORS, readColor, type Hsv } from "../profiles/profileColors";
 import { isFlagged } from "../validation/fieldValidation";
 import { ValidatedField } from "./FieldValidation";
@@ -13,7 +13,7 @@ export interface ColorPickerProps {
   color: string;
   /** Each valid change, at once. */
   onChange(color: string): void;
-  /** A press outside it and its button, or Escape. */
+  /** A press outside it and its button. */
   onClose(): void;
   /** The random button's color, from the color shown. */
   pickRandom(current: string): string;
@@ -62,9 +62,9 @@ function useDrag(move: (x: number, y: number) => void): HTMLAttributes<HTMLDivEl
  * under its button, or above it where the window has no room below: a square for saturation and brightness, the hue
  * slider beside it, the palette's colors as one-tap quick picks, and the hex field, under the field validation pattern,
  * which always shows the color's value, with the random button at its right. Each valid change applies at once. The
- * caller opens and closes it, with its button too; it asks to close on a press outside it and its button, and on
- * Escape, which it takes before the dialog it is in. However it closes, a hex field that is empty or not valid goes
- * back to the last valid color. It is fixed, so the dialog's scrolling page doesn't clip it.
+ * caller opens and closes it, with its button too; it asks to close on a press outside it and its button. However it
+ * closes, a hex field that is empty or not valid goes back to the last valid color. It is fixed, so the dialog's
+ * scrolling page doesn't clip it.
  */
 export function ColorPicker(props: ColorPickerProps) {
   const { open, anchor, color, onChange, pickRandom } = props;
@@ -74,8 +74,6 @@ export function ColorPicker(props: ColorPickerProps) {
   const popover = useRef<HTMLDivElement>(null);
   const onClose = useRef(props.onClose);
   onClose.current = props.onClose;
-  /** Escape closed it, so the dialog's close request that the same key sends goes no further. */
-  const swallowCancel = useRef(false);
   const shown = readColor(text) ?? color;
   const problem = readColor(text) ? null : { message: HEX_COLOR_PROBLEM };
   const onFlaggedChange = useRef(props.onFlaggedChange);
@@ -129,33 +127,9 @@ export function ColorPicker(props: ColorPickerProps) {
       if (target instanceof Node && (popover.current?.contains(target) || anchor.current?.contains(target))) return;
       onClose.current();
     };
-    // Heard from the window, before the dialog hears it, so only the popover closes.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      swallowCancel.current = true;
-      setTimeout(() => (swallowCancel.current = false), 0);
-      onClose.current();
-    };
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [open]);
-
-  // Heard while it is closed too, since Escape closes it before the dialog's close request comes.
-  useEffect(() => {
-    const onCancel = (event: Event) => {
-      if (!swallowCancel.current) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    document.addEventListener("cancel", onCancel, true);
-    return () => document.removeEventListener("cancel", onCancel, true);
-  }, []);
 
   /** Shows and applies `value`, moving the square and the slider to `next`, by default to `value`, a gray keeping the hue. */
   function take(value: string, next: Hsv = hsvFollowing(hsv, value)): void {

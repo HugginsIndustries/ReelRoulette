@@ -40,8 +40,8 @@ export function ProfileButton() {
  * The picker under the profile button, styled like the bell's list: the default profile first, then the others
  * alphabetically, each with its edit icon, the active one bold with an orange check, and Add Profile at its foot. A
  * choice switches to that profile, and each is disabled, saying why, while a tab's Apply is saving. It closes on its
- * Close, the button, a choice, Escape, a press outside it, the panel opening over the screen, and the header hiding. A
- * row's menu, and the dialogs it opens, keep it open while they are used, so its list shows their changes.
+ * Close, the button, a choice, a press outside it, the panel opening over the screen, and the header hiding. A row's
+ * menu, and the dialogs it opens, keep it open while they are used, so its list shows their changes.
  */
 export function ProfilePicker() {
   const { store, profiles } = useApp();
@@ -79,8 +79,7 @@ export function ProfilePicker() {
         !!profileButton()?.contains(target) ||
         inContextMenu(target) ||
         (target instanceof Element && !!target.closest("dialog"))),
-    onPressOutside: profiles.closePicker,
-    onEscape: profiles.closePicker
+    onPressOutside: profiles.closePicker
   });
 
   useLayoutEffect(() => {

@@ -392,7 +392,7 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
     if (before.presetsChanged) {
       void drafts.reload();
     }
-    void panel.closeIfOverlay();
+    panel.closeIfOverlay();
     notifications.notify({ kind: "actions", text: words.applied, key: kind.kind });
     onApplied();
   }

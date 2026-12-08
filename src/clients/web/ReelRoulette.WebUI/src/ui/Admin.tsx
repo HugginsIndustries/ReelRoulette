@@ -3,8 +3,9 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import type { AdminPage } from "../admin/admin";
 import { COLUMN_MIN_WIDTH, defaultColumns, dropInto, dropTarget, placeColumns, slotsFor, type DropTarget, type PlacedColumns, type Slots } from "../admin/adminColumns";
 import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } from "../admin/adminLayout";
-import { autoScrollStep, dragStarts, HOLD_TO_LIFT_MS } from "../reorder/reorder";
+import { autoScrollStep, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
+import { trackDrag, type DragPointer } from "./drag";
 import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, WebAccessCard, type CardRef } from "./AdminCards";
 import { BackupsCard, DuplicatesCard, RefreshCard, TransferCard } from "./AdminLibraryCards";
 import { DuplicateReview } from "./DuplicateReview";
@@ -12,7 +13,6 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { ImportDialog } from "./ImportDialog";
 import { LogViewer } from "./LogViewer";
-import { LONG_PRESS_MOVE_PX } from "./longPress";
 import { Popups } from "./Notifications";
 import { TextTabs } from "./TextTabs";
 
@@ -34,8 +34,8 @@ export function Admin() {
 
 /**
  * Its bar has the Admin and Activity tabs, the Admin tab's Edit Layout, and Close, which takes focus as it opens.
- * Escape and Android's back gesture close it as Close does, or go back from duplicate review, which takes the place of
- * the bar and both tabs while it shows. Both tabs stay rendered, so a tab switch or a review keeps what a card's fields
+ * Android's back gesture closes it as Close does, or goes back from duplicate review, which takes the place of the bar
+ * and both tabs while it shows. Both tabs stay rendered, so a tab switch or a review keeps what a card's fields
  * hold. The import dialog renders here rather than in its card, so it shows whichever tab or review is showing when an
  * upload finishes, and the card's own styles, such as its heading's, stay off it.
  */
@@ -137,47 +137,6 @@ function ActivityTab({ shown }: { shown: boolean }) {
       </div>
     </div>
   );
-}
-
-interface Pointer {
-  x: number;
-  y: number;
-}
-
-/**
- * Follows one pointer until it lifts or is cancelled: `onMove` for each move, `onFrame` with the last position each
- * frame while `framing()`, and `onEnd` at the end. The returned function ends it early.
- */
-function track(
-  start: PointerEvent,
-  handlers: { onMove(event: PointerEvent): void; framing(): boolean; onFrame(pointer: Pointer): void; onEnd(): void }
-): () => void {
-  let pointer: Pointer = { x: start.clientX, y: start.clientY };
-  let frame = 0;
-  let ended = false;
-  const tick = () => {
-    if (handlers.framing()) handlers.onFrame(pointer);
-    frame = requestAnimationFrame(tick);
-  };
-  const move = (event: PointerEvent) => {
-    if (event.pointerId !== start.pointerId) return;
-    pointer = { x: event.clientX, y: event.clientY };
-    handlers.onMove(event);
-  };
-  const end = (event?: PointerEvent) => {
-    if (ended || (event && event.pointerId !== start.pointerId)) return;
-    ended = true;
-    cancelAnimationFrame(frame);
-    document.removeEventListener("pointermove", move);
-    document.removeEventListener("pointerup", end);
-    document.removeEventListener("pointercancel", end);
-    handlers.onEnd();
-  };
-  frame = requestAnimationFrame(tick);
-  document.addEventListener("pointermove", move);
-  document.addEventListener("pointerup", end);
-  document.addEventListener("pointercancel", end);
-  return () => end();
 }
 
 function sameTarget(a: DropTarget | null, b: DropTarget | null): boolean {
@@ -292,7 +251,7 @@ function useCardLayout(
       if (box) Object.assign(spot.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
     }
 
-    function autoScroll(pointer: Pointer): void {
+    function autoScroll(pointer: DragPointer): void {
       const box = scroller.getBoundingClientRect();
       scroller.scrollTop += autoScrollStep(pointer.y, box.top, box.bottom);
     }
@@ -303,24 +262,24 @@ function useCardLayout(
       const touch = start.pointerType === "touch";
       if (!touch) start.preventDefault();
       let before: string[][] = [];
-      const begin = () => {
-        before = (shown?.columns ?? []).map((keys) => [...keys]);
-        working = before.map((keys) => keys.filter((other) => other !== key));
-        drag = { key, target: null };
-        card.classList.add("is-dragging");
+      const finish = (next: string[][]) => {
+        card.classList.remove("is-dragging");
+        drag = null;
+        working = null;
+        if (JSON.stringify(next) !== JSON.stringify(before)) layout.save(next, layout.heights.peek());
         place();
       };
-      const hold = touch ? setTimeout(begin, HOLD_TO_LIFT_MS) : undefined;
-      const end = track(start, {
-        onMove(event) {
-          if (drag) return;
-          const dx = event.clientX - start.clientX;
-          const dy = event.clientY - start.clientY;
-          // A finger that moves before the card lifts is a swipe, which scrolls.
-          if (touch && Math.hypot(dx, dy) >= LONG_PRESS_MOVE_PX) end();
-          else if (!touch && dragStarts(dx, dy)) begin();
+      // A finger lifts the card once it holds still a moment, so a swipe across it still scrolls.
+      trackDrag(start, {
+        hold: touch ? HOLD_TO_LIFT_MS : undefined,
+        capture: card,
+        onStart() {
+          before = (shown?.columns ?? []).map((keys) => [...keys]);
+          working = before.map((keys) => keys.filter((other) => other !== key));
+          drag = { key, target: null };
+          card.classList.add("is-dragging");
+          place();
         },
-        framing: () => drag !== null,
         onFrame(pointer) {
           autoScroll(pointer);
           const at = area.getBoundingClientRect();
@@ -332,17 +291,11 @@ function useCardLayout(
             place();
           }
         },
-        onEnd() {
-          clearTimeout(hold);
-          if (!drag) return;
-          const target = drag.target;
-          const next = target && working ? dropInto(working, key, target) : before;
-          card.classList.remove("is-dragging");
-          drag = null;
-          working = null;
-          if (JSON.stringify(next) !== JSON.stringify(before)) layout.save(next, layout.heights.peek());
-          place();
-        }
+        onDrop() {
+          const target = drag?.target;
+          finish(target && working ? dropInto(working, key, target) : before);
+        },
+        onCancel: () => finish(before)
       });
     }
 
@@ -353,31 +306,33 @@ function useCardLayout(
       const from = workingHeights[key];
       const base = Math.round(heightOf(key) / HEIGHT_STEP);
       const scrolledFrom = scroller.scrollTop;
-      let started = false;
-      const apply = (pointer: Pointer) => {
-        started ||= dragStarts(pointer.x - start.clientX, pointer.y - start.clientY);
-        if (!started || !workingHeights) return;
+      const apply = (pointer: DragPointer) => {
+        if (!workingHeights) return;
         const steps = Math.max(Math.round(base + (pointer.y - start.clientY + scroller.scrollTop - scrolledFrom) / HEIGHT_STEP), least.get(key) ?? 1);
         if (steps === workingHeights[key]) return;
         workingHeights[key] = steps;
         place();
       };
-      track(start, {
-        onMove: (event) => apply({ x: event.clientX, y: event.clientY }),
-        framing: () => started,
+      const finish = (keep: boolean) => {
+        const changed = keep && workingHeights?.[key] !== from;
+        const keptColumns = working ?? [];
+        const keptHeights = workingHeights ?? {};
+        working = null;
+        workingHeights = null;
+        if (changed) layout.save(keptColumns, keptHeights);
+        place();
+      };
+      trackDrag(start, {
+        capture: start.target as Element | null,
+        onStart: apply,
+        onMove: apply,
         onFrame(pointer) {
           autoScroll(pointer);
           apply(pointer);
         },
-        onEnd() {
-          const changed = started && workingHeights?.[key] !== from;
-          const keptColumns = working ?? [];
-          const keptHeights = workingHeights ?? {};
-          working = null;
-          workingHeights = null;
-          if (changed) layout.save(keptColumns, keptHeights);
-          place();
-        }
+        onDrop: () => finish(true),
+        onCancel: () => finish(false),
+        onAbandon: () => finish(false)
       });
     }
 

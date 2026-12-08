@@ -15,9 +15,8 @@ export function AutoTag() {
 }
 
 /**
- * Auto Tag's in-app dialog. Escape, or the browser closing it, does what the X does, which waits while a scan runs. It
- * has no outside to click. Focus starts on the X. A file row's menu and the popups show inside it, and Escape closes a
- * menu first.
+ * Auto Tag's in-app dialog. Android's back gesture, or the browser closing it, does what the X does, which waits while
+ * a scan runs. It has no outside to click. Focus starts on the X. A file row's menu and the popups show inside it.
  */
 function AutoTagDialog() {
   const { autoTag, tagMenus, contextMenu } = useApp();

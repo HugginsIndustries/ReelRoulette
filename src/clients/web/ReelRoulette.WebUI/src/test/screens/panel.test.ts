@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
+import { firstLayout, PANEL_TABS, showTab, toggleAll, type PanelLayout, type PanelTab } from "../../panel/panelLayout";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
   click,
@@ -9,21 +10,28 @@ import {
   FakeServer,
   IPHONE_USER_AGENT,
   json,
+  keepPanelLayout,
   keepSetting,
+  keptPanelLayout,
+  type MountedPage,
   mountPage,
+  mountWithServices,
   nextFrame,
   openNotices,
+  panelCloseButton,
+  panelElement,
+  panelHandle,
   randomAnswer,
   resetPage,
-  setViewport,
   settle,
+  setViewport,
   stubCoarsePointer,
   stubElementProperty,
   stubFullscreenApi,
   stubLayoutSize,
+  stubReducedMotion,
   useStylesheet,
-  VERSION_ANSWER,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
 
 const VIDEO_ITEM = {
@@ -96,11 +104,11 @@ async function emitTabEvents(page: MountedPage): Promise<void> {
 }
 
 function panelButton(): HTMLButtonElement {
-  return document.getElementById("panel-btn") as HTMLButtonElement;
+  return document.getElementById("right-panel-btn") as HTMLButtonElement;
 }
 
 function panel(): HTMLElement {
-  return document.getElementById("panel")!;
+  return panelElement();
 }
 
 function stage(): HTMLElement {
@@ -108,7 +116,7 @@ function stage(): HTMLElement {
 }
 
 function handle(): HTMLElement {
-  return document.getElementById("panel-handle")!;
+  return panelHandle();
 }
 
 function isOpen(): boolean {
@@ -265,7 +273,7 @@ describe("tabs", () => {
       expect(shownPages()).toEqual([name]);
       expect(selectedTab()).toBe(name);
     }
-    expect(document.querySelectorAll("aside.panel")).toHaveLength(1);
+    expect(document.querySelectorAll("aside.panel:not([hidden])")).toHaveLength(1);
   });
 
   it("close the panel with the Close at the end of the row", async () => {
@@ -277,18 +285,11 @@ describe("tabs", () => {
     expect(isOpen()).toBe(false);
   });
 
-  it("leaves focus on the page however it closes, by its button, its Close, or Escape, so keys don't go to a text field it hides", async () => {
+  it("leaves focus on the page however it closes, by its button or its Close, so keys don't go to a text field it hides", async () => {
     await mount();
     const closes: [string, () => Promise<void>][] = [
       ["panel button", () => click(panelButton())],
-      ["Close", () => click(within(panel()).getByRole("button", { name: "Close panel" }))],
-      [
-        "Escape",
-        async () => {
-          fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-          await settle();
-        }
-      ]
+      ["Close", () => click(within(panel()).getByRole("button", { name: "Close panel" }))]
     ];
     for (const [name, close] of closes) {
       await click(panelButton());
@@ -297,22 +298,6 @@ describe("tabs", () => {
       await close();
       expect([isOpen(), document.activeElement], name).toEqual([false, document.body]);
     }
-  });
-
-  it("close with Escape, and Escape then leaves pseudo-fullscreen", async () => {
-    stubFullscreenApi({ refuse: true });
-    await mount();
-    await click(screen.getByRole("button", { name: "Fullscreen" }));
-    await click(panelButton());
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    await settle();
-    expect(isOpen()).toBe(false);
-    expect(stage().classList.contains("fullscreen-pseudo")).toBe(true);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    await settle();
-    expect(stage().classList.contains("fullscreen-pseudo")).toBe(false);
   });
 });
 
@@ -325,7 +310,7 @@ describe("breakpoints", () => {
     setViewport({ width: 800, height: 700 });
     await mount();
     await click(panelButton());
-    expect(stage().dataset.panelMode).toBe("side");
+    expect(stage().dataset.panelMode).toBe("merged");
     expect(coversPage()).toBe(false);
 
     setViewport({ width: 799, height: 700 });
@@ -403,7 +388,7 @@ async function mountWideStage(): Promise<MountedPage> {
 
 /** The panel's width as the stage lays it out, in px. */
 function shownWidth(): number {
-  return parseFloat(stage().style.getPropertyValue("--panel-width"));
+  return parseFloat(panel().style.getPropertyValue("--panel-width"));
 }
 
 /** Presses the handle at `fromX` and drags it to `toX`, without letting go. */
@@ -426,14 +411,14 @@ describe("width", () => {
 
     await drag(780, 700);
     expect(shownWidth()).toBe(500);
-    expect(localStorage.getItem("rr_device.panel.width")).toBeNull();
+    expect(keptPanelLayout()?.right.width).toBe(420);
     await drag(700, 100);
     expect(shownWidth()).toBe(788);
     await drag(100, 1100);
     expect(shownWidth()).toBe(360);
     await release();
 
-    expect(localStorage.getItem("rr_device.panel.width")).toBe("360");
+    expect(keptPanelLayout()?.right.width).toBe(360);
   });
 
   it("shows its width and the range the handle allows below its tab row with Show layout measurements, and as the overlay its width alone", async () => {
@@ -446,7 +431,7 @@ describe("width", () => {
     );
     stubElementProperty(panel().querySelector(".panel-tabs")!, "getBoundingClientRect", () => new DOMRect(panel().getBoundingClientRect().left, 0, shownWidth(), 44));
     const figure = () => {
-      const element = document.getElementById("layout-panel-width");
+      const element = document.getElementById("layout-panel-width-right");
       return element && [element.textContent, element.style.top];
     };
     await nextFrame();
@@ -466,7 +451,7 @@ describe("width", () => {
   });
 
   it("keeps a wider remembered width after a click on the handle that doesn't drag", async () => {
-    localStorage.setItem("rr_device.panel.width", "700");
+    keepPanelLayout({ ...firstLayout(), right: { ...firstLayout().right, width: 700 } });
     stubLayoutSize(1000, 700);
     await mount();
     await click(panelButton());
@@ -474,7 +459,465 @@ describe("width", () => {
 
     fireEvent.pointerDown(handle(), { pointerId: 1, button: 0, clientX: 400, clientY: 300 });
     await release();
-    expect(localStorage.getItem("rr_device.panel.width")).toBe("700");
+    expect(keptPanelLayout()?.right.width).toBe(700);
+  });
+});
+
+describe("two panels", () => {
+  /** The first layout with `left` moved to the left side, in that order, the rest staying on the right, changed as `change` says. */
+  function twoSided(left: PanelTab[], change: (layout: PanelLayout) => PanelLayout = (layout) => layout): PanelLayout {
+    const right = PANEL_TABS.filter((tab) => !left.includes(tab));
+    const first = firstLayout();
+    return change({ ...first, left: { ...first.left, tabs: left, shown: left[0]! }, right: { ...first.right, tabs: right, shown: right[0]! } });
+  }
+
+  /** The panels that show, each by its side and the tab page it shows. */
+  function shownPanels(): string[][] {
+    return Array.from(document.querySelectorAll<HTMLElement>("aside.panel"))
+      .filter((frame) => !frame.hidden)
+      .map((frame) => {
+        const page = Array.from(frame.querySelectorAll<HTMLElement>(".panel-page")).find((each) => !each.hidden);
+        return [frame.dataset.side ?? "", page?.id.replace("panel-page-", "") ?? ""];
+      })
+      .sort();
+  }
+
+  /** A shown panel's tab row, each tab by its name, and the merged row's divider as "|". */
+  function rowOf(frame: HTMLElement): string[] {
+    return Array.from(frame.querySelector(".panel-tablist")!.children as HTMLCollectionOf<HTMLElement>)
+      .filter((item) => !item.hidden)
+      .map((item) => (item.classList.contains("panel-tab-divider") ? "|" : item.getAttribute("aria-label")!));
+  }
+
+  function shownFrame(side: "left" | "right"): HTMLElement {
+    return Array.from(document.querySelectorAll<HTMLElement>("aside.panel")).find((frame) => !frame.hidden && frame.dataset.side === side)!;
+  }
+
+  function sideButton(side: "left" | "right"): HTMLButtonElement {
+    return document.getElementById(`${side}-panel-btn`) as HTMLButtonElement;
+  }
+
+  function widthOf(side: "left" | "right"): number {
+    return parseFloat(shownFrame(side).style.getPropertyValue("--panel-width"));
+  }
+
+  beforeEach(() => {
+    setViewport({ width: 1400, height: 900 });
+  });
+
+  it("show from 1,200 px, one on each side of the player, merge below into one listing the left side's tabs, a divider, and the right side's, and come back as they were", async () => {
+    keepPanelLayout(twoSided(["library", "info"], (layout) => showTab(showTab(layout, "tags"), "library")));
+    await mount();
+    expect([stage().dataset.panelMode, shownPanels()]).toEqual(["split", [["left", "library"], ["right", "tags"]]]);
+    expect([rowOf(shownFrame("left")), rowOf(shownFrame("right"))]).toEqual([["Library", "Info"], ["Tags", "Filter", "Randomization", "Settings"]]);
+
+    setViewport({ width: 1199, height: 900 });
+    await settle();
+    // The merged panel shows the tab shown last, on its own side, the right.
+    expect([stage().dataset.panelMode, shownPanels()]).toEqual(["merged", [["right", "library"]]]);
+    expect(rowOf(shownFrame("right"))).toEqual(["Library", "Info", "|", "Tags", "Filter", "Randomization", "Settings"]);
+
+    setViewport({ width: 1400, height: 900 });
+    await settle();
+    expect(shownPanels()).toEqual([["left", "library"], ["right", "tags"]]);
+  });
+
+  it("list no divider in the merged row while one side holds every tab", async () => {
+    setViewport({ width: 1000, height: 900 });
+    await mount();
+    await click(panelButton());
+    expect(rowOf(shownFrame("right"))).toEqual(["Library", "Tags", "Info", "Filter", "Randomization", "Settings"]);
+  });
+
+  it("keep each tab's page element through merging, splitting, and swapping sides, so no page renders again", async () => {
+    keepPanelLayout(twoSided(["library", "info"], (layout) => showTab(showTab(layout, "tags"), "library")));
+    const services = await mountWithServices(panelServer(), { connect: true });
+    const pages = () => PANEL_TABS.map((name) => document.getElementById(`panel-page-${name}`));
+    const before = pages();
+
+    setViewport({ width: 1000, height: 900 });
+    await settle();
+    setViewport({ width: 1400, height: 900 });
+    await settle();
+    services.panel.movePanel();
+    await settle();
+
+    expect(pages()).toEqual(before);
+    expect(pages().every((page, index) => page === before[index])).toBe(true);
+    expect(shownPanels()).toEqual([["left", "tags"], ["right", "library"]]);
+  });
+
+  it("have one button, named for no side, while every tab sits on one side", async () => {
+    await mount();
+    expect([sideButton("left").hidden, sideButton("right").hidden, sideButton("right").getAttribute("aria-label")]).toEqual([true, false, "Open panel"]);
+  });
+
+  it("each button opens and closes only its own panel, with its side's icon, and names its side while two show", async () => {
+    keepPanelLayout(twoSided(["info"]));
+    await mount();
+    expect([sideButton("left").hidden, sideButton("right").hidden]).toEqual([false, false]);
+    expect([sideButton("left").getAttribute("aria-label"), icon(sideButton("left")), icon(sideButton("right"))]).toEqual(["Open left panel", "left_panel_open", "right_panel_open"]);
+
+    await click(sideButton("left"));
+    expect(shownPanels()).toEqual([["left", "info"]]);
+    expect([sideButton("left").getAttribute("aria-label"), icon(sideButton("left")), sideButton("left").classList.contains("active")]).toEqual(["Close left panel", "left_panel_close", true]);
+    await click(sideButton("right"));
+    await click(sideButton("left"));
+    expect(shownPanels()).toEqual([["right", "library"]]);
+  });
+
+  it("each button's dot covers only its own panel's tabs, and the merged panel's one button covers every tab", async () => {
+    keepPanelLayout(twoSided(["info"]));
+    await mount(panelServer());
+    await click(document.getElementById("panel-tab-filter")!);
+    await click(neverPlayed());
+    const dot = (side: "left" | "right") => !sideButton(side).querySelector<HTMLElement>(".unsaved-dot")!.hidden;
+    expect([dot("left"), dot("right"), sideButton("right").getAttribute("aria-label")]).toEqual([false, true, "Close right panel, unsaved changes"]);
+
+    setViewport({ width: 1000, height: 900 });
+    await settle();
+    expect([sideButton("left").hidden, dot("right"), sideButton("right").getAttribute("aria-label")]).toEqual([true, true, "Close panel, unsaved changes"]);
+  });
+
+  it("show a tab from a link in the panel that holds it, opening it, and leave the other panel as it is", async () => {
+    keepPanelLayout(twoSided(["randomization"]));
+    await mount();
+    await click(document.getElementById("panel-tab-library")!);
+    await waitFor(() => expect(document.getElementById("library-random-line")).not.toBeNull());
+    await click(document.getElementById("library-random-line")!);
+    expect(shownPanels()).toEqual([["left", "randomization"], ["right", "library"]]);
+  });
+
+  it("resize by their handles, a handle shrinking the other panel once the player is at 400 px, and both widths are remembered as the drag ends", async () => {
+    keepPanelLayout(twoSided(["library"], (layout) => showTab(showTab(layout, "tags"), "library")));
+    await mount();
+    Object.defineProperty(stage(), "getBoundingClientRect", { configurable: true, value: () => new DOMRect(0, 0, 1400, 700) });
+    expect([widthOf("left"), widthOf("right")]).toEqual([420, 420]);
+
+    // 1,400 px less the two 12 px handles and the 400 px player leave 976 px for the two panels.
+    const leftHandle = panelHandle(shownFrame("left"));
+    fireEvent.pointerDown(leftHandle, { pointerId: 1, button: 0, clientX: 420, clientY: 300 });
+    fireEvent.pointerMove(document, { pointerId: 1, clientX: 500, clientY: 300 });
+    await settle();
+    expect([widthOf("left"), widthOf("right")]).toEqual([500, 420]);
+    fireEvent.pointerMove(document, { pointerId: 1, clientX: 600, clientY: 300 });
+    await settle();
+    expect([widthOf("left"), widthOf("right")]).toEqual([600, 376]);
+    fireEvent.pointerMove(document, { pointerId: 1, clientX: 900, clientY: 300 });
+    await settle();
+    expect([widthOf("left"), widthOf("right")]).toEqual([616, 360]);
+    expect([keptPanelLayout()?.left.width, keptPanelLayout()?.right.width]).toEqual([420, 420]);
+    await release();
+    expect([keptPanelLayout()?.left.width, keptPanelLayout()?.right.width]).toEqual([616, 360]);
+
+    // The right handle measures from the stage's right edge.
+    const rightHandle = panelHandle(shownFrame("right"));
+    fireEvent.pointerDown(rightHandle, { pointerId: 1, button: 0, clientX: 1040, clientY: 300 });
+    fireEvent.pointerMove(document, { pointerId: 1, clientX: 1000, clientY: 300 });
+    await settle();
+    expect([widthOf("left"), widthOf("right")]).toEqual([576, 400]);
+    await release();
+  });
+
+  it("shrink together as the window narrows, by the same share of their width above 360 px, and come back as it widens", async () => {
+    const wide = twoSided(["library"], (layout) => showTab(showTab(layout, "tags"), "library"));
+    keepPanelLayout({ ...wide, left: { ...wide.left, width: 600 }, right: { ...wide.right, width: 376 } });
+    await mount();
+    expect([widthOf("left"), widthOf("right")]).toEqual([600, 376]);
+
+    // 876 px: 156 px above the narrowest to share among the 240 and 16 px above it.
+    setViewport({ width: 1300, height: 900 });
+    await settle();
+    expect([widthOf("left"), widthOf("right")]).toEqual([506, 369]);
+    expect([keptPanelLayout()?.left.width, keptPanelLayout()?.right.width]).toEqual([600, 376]);
+
+    setViewport({ width: 1400, height: 900 });
+    await settle();
+    expect([widthOf("left"), widthOf("right")]).toEqual([600, 376]);
+  });
+
+  it("show each panel's width and the range its handle allows with Show layout measurements", async () => {
+    keepSetting("developer.layoutMeasurements", true);
+    keepPanelLayout(twoSided(["library"], (layout) => showTab(showTab(layout, "tags"), "library")));
+    await mount();
+    for (const side of ["left", "right"] as const) {
+      const frame = shownFrame(side);
+      stubElementProperty(frame, "getBoundingClientRect", () => new DOMRect(side === "left" ? 0 : 1400 - widthOf(side), 0, widthOf(side), 700));
+      stubElementProperty(frame.querySelector(".panel-tabs")!, "getBoundingClientRect", () => new DOMRect(0, 0, widthOf(side), 44));
+    }
+    const figure = (side: string) => document.getElementById(`layout-panel-width-${side}`)?.textContent;
+    // A wider window measures again: 1,500 px less two 12 px handles, the 400 px player, and the other panel's 360 px.
+    setViewport({ width: 1500, height: 900 });
+    await nextFrame();
+    expect([figure("left"), figure("right")]).toEqual(["420 px (360–716)", "420 px (360–716)"]);
+  });
+});
+
+describe("dragging", () => {
+  /** The first layout with `left` moved to the left side, in that order, the rest staying on the right, changed as `change` says. */
+  function twoSided(left: PanelTab[], change: (layout: PanelLayout) => PanelLayout = (layout) => layout): PanelLayout {
+    const right = PANEL_TABS.filter((tab) => !left.includes(tab));
+    const first = firstLayout();
+    return change({ ...first, left: { ...first.left, tabs: left, shown: left[0]! }, right: { ...first.right, tabs: right, shown: right[0]! } });
+  }
+
+  /**
+   * Lays the stage out 1,400 px wide, as happy-dom doesn't: each panel at its side's edge, as wide as the page sets it,
+   * the player between them, from 432 to 968 px, and each panel's tab row 16 px from its top, its 44 px tabs and the
+   * merged row's 1 px divider 4 px apart from 8 px in.
+   */
+  function layOut(): void {
+    const original = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const element = this as HTMLElement;
+      if (element.id === "fullscreen-stage") return new DOMRect(0, 0, 1400, 700);
+      if (element.classList.contains("player-col")) return new DOMRect(432, 0, 536, 700);
+      const aside = element.closest<HTMLElement>("aside.panel");
+      if (aside && !aside.hidden) {
+        const width = parseFloat(aside.style.getPropertyValue("--panel-width")) || 420;
+        const left = aside.dataset.side === "left" ? 0 : 1400 - width;
+        if (element === aside) return new DOMRect(left, 0, width, 700);
+        if (element.classList.contains("panel-tablist")) return new DOMRect(left + 8, 16, 404, 44);
+        const row = element.parentElement;
+        if (row?.classList.contains("panel-tablist")) {
+          let x = left + 8;
+          for (const item of Array.from(row.children as HTMLCollectionOf<HTMLElement>)) {
+            const width = item.classList.contains("panel-tab-divider") ? 1 : 44;
+            if (item === element) return new DOMRect(x, 16, width, 44);
+            if (!item.hidden) x += width + 4;
+          }
+        }
+      }
+      return original.call(this);
+    });
+  }
+
+  function tabButton(name: PanelTab): HTMLElement {
+    return document.getElementById(`panel-tab-${name}`)!;
+  }
+
+  function centerOf(element: Element): { x: number; y: number } {
+    const box = element.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  }
+
+  /** Presses `element` and moves the pointer to `to`, past the start distance, without letting go. */
+  function press(element: Element, to: { x: number; y: number }, pointerType = "mouse"): void {
+    const from = centerOf(element);
+    fireEvent.pointerDown(element, { pointerId: 1, pointerType, isPrimary: true, button: 0, clientX: from.x, clientY: from.y });
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType, clientX: from.x + 10, clientY: from.y });
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType, clientX: to.x, clientY: to.y });
+  }
+
+  /** Lets go where the pointer is, with the click a browser sends on the element pressed. */
+  async function drop(element: Element, at: { x: number; y: number }, pointerType = "mouse"): Promise<void> {
+    fireEvent.pointerUp(document, { pointerId: 1, pointerType, button: 0, clientX: at.x, clientY: at.y });
+    fireEvent.click(element);
+    await settle();
+  }
+
+  async function drag(element: Element, to: { x: number; y: number }, pointerType = "mouse"): Promise<void> {
+    press(element, to, pointerType);
+    await drop(element, to, pointerType);
+  }
+
+  /** The panels that show, each by its side and its tabs in order, the shown one starred. */
+  function panels(): string[][] {
+    return Array.from(document.querySelectorAll<HTMLElement>("aside.panel"))
+      .filter((frame) => !frame.hidden)
+      .map((frame) => [
+        frame.dataset.side!,
+        ...Array.from(frame.querySelectorAll<HTMLElement>(".panel-tablist > *"))
+          .filter((item) => !item.hidden)
+          .map((item) => (item.classList.contains("panel-tab-divider") ? "|" : `${item.id.replace("panel-tab-", "")}${item.getAttribute("aria-selected") === "true" ? "*" : ""}`))
+      ])
+      .sort();
+  }
+
+  beforeEach(() => {
+    setViewport({ width: 1400, height: 900 });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  for (const pointerType of ["mouse", "touch"]) {
+    it(`reorders a row by a tab icon dragged along it by ${pointerType}, which doesn't click the tab it drops`, async () => {
+      keepPanelLayout(showTab(firstLayout(), "tags"));
+      await mount();
+      layOut();
+      // Info's center, at 1,106 px, passes Filter's midpoint, at 1,154 px.
+      await drag(tabButton("info"), { x: 1160, y: 38 }, pointerType);
+      expect(panels()).toEqual([["right", "library", "tags*", "filter", "info", "randomization", "settings"]]);
+      expect(keptPanelLayout()?.right.tabs).toEqual(["library", "tags", "filter", "info", "randomization", "settings"]);
+    });
+
+    it(`moves a tab dragged by ${pointerType} onto the other panel's row there, where it shows`, async () => {
+      keepPanelLayout(twoSided(["library", "info"], toggleAll));
+      await mount();
+      layOut();
+      // Between Library, centered at 30 px, and Info, at 78 px.
+      await drag(tabButton("tags"), { x: 60, y: 38 }, pointerType);
+      expect(panels()).toEqual([
+        ["left", "library", "tags*", "info"],
+        ["right", "filter*", "randomization", "settings"]
+      ]);
+      // Its page shows in the left panel, the only one it has.
+      const pages = document.querySelectorAll<HTMLElement>("#panel-page-tags");
+      expect([pages.length, pages[0]!.hidden, pages[0]!.closest<HTMLElement>("aside.panel")!.dataset.side]).toEqual([1, false, "left"]);
+    });
+  }
+
+  it("follows the pointer with a copy of the icon, along its row while over it and lifted once it leaves, the passed icons sliding aside", async () => {
+    keepPanelLayout(showTab(firstLayout(), "tags"));
+    await mount();
+    layOut();
+    press(tabButton("library"), { x: 1120, y: 38 });
+    const ghost = () => document.querySelector<HTMLElement>(".panel-tab-ghost");
+    expect([ghost()?.classList.contains("is-lifted"), tabButton("library").classList.contains("is-drag-source")]).toEqual([false, true]);
+    expect([tabButton("tags").style.transform, tabButton("info").style.transform, tabButton("filter").style.transform]).toEqual(["translateX(-48px)", "translateX(-48px)", ""]);
+    expect(tabButton("library").closest(".panel-tablist")!.classList.contains("slides")).toBe(true);
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 1120, clientY: 300 });
+    expect(ghost()?.classList.contains("is-lifted")).toBe(true);
+    await drop(tabButton("library"), { x: 1120, y: 300 });
+    expect([ghost(), tabButton("library").classList.contains("is-drag-source"), tabButton("tags").style.transform]).toEqual([null, false, ""]);
+    expect(panels()).toEqual([["right", "library", "tags*", "info", "filter", "randomization", "settings"]]);
+  });
+
+  it("slides nothing with reduced motion", async () => {
+    stubReducedMotion();
+    keepPanelLayout(showTab(firstLayout(), "tags"));
+    await mount();
+    layOut();
+    press(tabButton("library"), { x: 1120, y: 38 });
+    expect(tabButton("library").closest(".panel-tablist")!.classList.contains("slides")).toBe(false);
+    await drop(tabButton("library"), { x: 1120, y: 38 });
+  });
+
+  it("puts a tab back for a cancelled pointer, as a system gesture cancels one", async () => {
+    keepPanelLayout(showTab(firstLayout(), "tags"));
+    await mount();
+    layOut();
+    press(tabButton("library"), { x: 1160, y: 38 }, "touch");
+    fireEvent.pointerCancel(document, { pointerId: 1, pointerType: "touch" });
+    await settle();
+    expect(panels()).toEqual([["right", "library", "tags*", "info", "filter", "randomization", "settings"]]);
+    expect([document.querySelector(".panel-tab-ghost"), tabButton("info").style.transform]).toEqual([null, ""]);
+  });
+
+  it("still switches tabs on a tap", async () => {
+    keepPanelLayout(showTab(firstLayout(), "tags"));
+    await mount();
+    layOut();
+    const at = centerOf(tabButton("filter"));
+    fireEvent.pointerDown(tabButton("filter"), { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: at.x, clientY: at.y });
+    await drop(tabButton("filter"), at, "touch");
+    expect(panels()).toEqual([["right", "library", "tags", "info", "filter*", "randomization", "settings"]]);
+  });
+
+  it("opens a panel on the other side with a tab dropped over the place that panel will take, outlined there, and hides a panel whose last tab is dragged out", async () => {
+    keepPanelLayout(showTab(firstLayout(), "tags"));
+    await mount();
+    layOut();
+    const outline = () => document.querySelector<HTMLElement>(".fullscreen-stage > .drop-spot");
+    // Short of the place the left panel will take, at the stage's left edge, 420 px wide, nothing is outlined.
+    press(tabButton("settings"), { x: 460, y: 300 });
+    expect(outline()?.hidden).toBe(true);
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 300, clientY: 300 });
+    expect([outline()?.hidden, outline()?.style.left, outline()?.style.width]).toEqual([false, "0px", "420px"]);
+    await drop(tabButton("settings"), { x: 300, y: 300 });
+    expect(panels()).toEqual([
+      ["left", "settings*"],
+      ["right", "library", "tags*", "info", "filter", "randomization"]
+    ]);
+    expect(outline()).toBeNull();
+
+    await drag(tabButton("settings"), { x: 1360, y: 38 });
+    expect(panels()).toEqual([["right", "library", "tags", "info", "filter", "randomization", "settings*"]]);
+  });
+
+  it("outlines a panel a tab opens at the width it will open at beside the panel it leaves, only while a drop there opens it", async () => {
+    // Both sides remembered at 800 px: the right panel shows alone at 800 px, from 600 px, and a left panel would open
+    // beside it at 488 px, both fitted in the 976 px two panels share.
+    const first = firstLayout();
+    keepPanelLayout(showTab({ ...first, left: { ...first.left, width: 800 }, right: { ...first.right, width: 800 } }, "tags"));
+    await mount();
+    layOut();
+    const outline = () => document.querySelector<HTMLElement>(".fullscreen-stage > .drop-spot")!;
+    // Over its own tab row, which reorders it, nothing is outlined.
+    press(tabButton("settings"), { x: 700, y: 38 });
+    expect(outline().hidden).toBe(true);
+    // Past where the left panel will reach, nothing is outlined, and a drop there opens nothing.
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 550, clientY: 300 });
+    expect(outline().hidden).toBe(true);
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 300, clientY: 300 });
+    expect([outline().hidden, outline().style.width]).toEqual([false, "488px"]);
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 550, clientY: 300 });
+    await drop(tabButton("settings"), { x: 550, y: 300 });
+    expect(keptPanelLayout()?.left.tabs).toEqual([]);
+
+    await drag(tabButton("settings"), { x: 300, y: 300 });
+    expect(panels()[0]).toEqual(["left", "settings*"]);
+    expect(document.querySelector<HTMLElement>('aside.panel[data-side="left"]:not([hidden])')!.style.getPropertyValue("--panel-width")).toBe("488px");
+  });
+
+  it("merged, moves a tab dragged across the divider to the other side's group, even with that side empty", async () => {
+    setViewport({ width: 1000, height: 900 });
+    keepPanelLayout(showTab(firstLayout(), "tags"));
+    await mount();
+    layOut();
+    // The divider shows while the tab drags, at the row's start, and Library dropped before it goes to the left side.
+    press(tabButton("library"), { x: 980, y: 38 });
+    expect(document.querySelector<HTMLElement>(".panel-tab-divider")!.hidden).toBe(false);
+    await drop(tabButton("library"), { x: 980, y: 38 });
+    expect(keptPanelLayout()?.left.tabs).toEqual(["library"]);
+    expect(panels()).toEqual([["right", "library*", "|", "tags", "info", "filter", "randomization", "settings"]]);
+
+    // Tags, centered at 1,063 px after the divider, dropped on Library's right half goes after it on the left.
+    await drag(tabButton("tags"), { x: 1015, y: 38 });
+    expect([keptPanelLayout()?.left.tabs, keptPanelLayout()?.right.tabs]).toEqual([["library", "tags"], ["info", "filter", "randomization", "settings"]]);
+  });
+
+  it("swaps a panel dragged by its grip past the player's middle with the panel there, outlined in its place, and leaves it short of the middle", async () => {
+    keepPanelLayout(twoSided(["library", "info"], toggleAll));
+    await mount();
+    layOut();
+    const grip = (side: "left" | "right") => document.querySelector<HTMLElement>(`aside.panel[data-side="${side}"]:not([hidden]) .panel-grip`)!;
+    const outline = () => document.querySelector<HTMLElement>(".fullscreen-stage > .drop-spot");
+    press(grip("left"), { x: 650, y: 300 });
+    expect(outline()!.hidden).toBe(true);
+    await drop(grip("left"), { x: 650, y: 300 });
+    expect(panels()[0]).toEqual(["left", "library*", "info"]);
+
+    // Past the middle, it outlines the right panel's place, at the stage's right edge, beside the player.
+    press(grip("left"), { x: 900, y: 300 });
+    expect([outline()!.hidden, outline()!.style.left, outline()!.style.width]).toEqual([false, "980px", "420px"]);
+    await drop(grip("left"), { x: 900, y: 300 });
+    expect(panels()).toEqual([
+      ["left", "tags*", "filter", "randomization", "settings"],
+      ["right", "library*", "info"]
+    ]);
+    expect(outline()).toBeNull();
+  });
+
+  it("merged, moves the merged panel by its grip, or while one side holds every tab, that side's panel", async () => {
+    setViewport({ width: 1000, height: 900 });
+    keepPanelLayout(twoSided(["library"], (layout) => showTab(layout, "tags")));
+    await mount();
+    layOut();
+    const grip = () => document.querySelector<HTMLElement>("aside.panel:not([hidden]) .panel-grip")!;
+    await drag(grip(), { x: 500, y: 300 });
+    expect([keptPanelLayout()?.merged.side, keptPanelLayout()?.left.tabs]).toEqual(["left", ["library"]]);
+    expect(panels()[0]![0]).toBe("left");
+
+    // Library dragged across the divider to the row's end leaves every tab in one group, which the panel keeps on its
+    // side, the left, rather than moving.
+    await drag(tabButton("library"), { x: 400, y: 38 });
+    expect([keptPanelLayout()?.left.tabs.length, keptPanelLayout()?.right.tabs, panels()[0]![0]]).toEqual([6, [], "left"]);
+    // With every tab on one side, the sides swap, so the panel is on the right beside the player too.
+    await drag(grip(), { x: 900, y: 300 });
+    expect([keptPanelLayout()?.left.tabs, keptPanelLayout()?.right.tabs.length, panels()[0]![0]]).toEqual([[], 6, "right"]);
   });
 });
 
@@ -638,8 +1081,7 @@ describe("Tags tab", () => {
     await click(tab("Tags"));
     expect(addAlice()!.classList.contains("is-selected")).toBe(true);
 
-    fireEvent.keyDown(document, { key: "Escape" });
-    await settle();
+    await click(panelButton());
     expect(topDialog()).toBeNull();
     expect(isOpen()).toBe(false);
     await click(panelButton());
@@ -649,7 +1091,7 @@ describe("Tags tab", () => {
 
   it("Save leaves the panel open beside the player", async () => {
     const page = await openTagsWithChange();
-    expect(stage().dataset.panelMode).toBe("side");
+    expect(stage().dataset.panelMode).toBe("merged");
 
     await click(document.getElementById("tag-editor-apply-btn")!);
 
@@ -690,7 +1132,7 @@ describe("unsaved changes", () => {
     expect(marked(tab("Tags"))).toEqual({ dot: false, name: "Tags", title: "Tags" });
     expect(marked(tab("Library")).dot).toBe(false);
     expect(marked(panelButton())).toEqual({ dot: true, name: "Close panel, unsaved changes", title: "Close panel, unsaved changes" });
-    await click(document.getElementById("panel-close-btn")!);
+    await click(panelCloseButton());
     expect(marked(panelButton())).toEqual({ dot: true, name: "Open panel, unsaved changes", title: "Open panel, unsaved changes" });
 
     await click(panelButton());
@@ -747,7 +1189,7 @@ describe("unsaved changes", () => {
     expect(marked(panelButton()).dot).toBe(true);
     await click(tab("Library"));
     expect(topDialog()).toBeNull();
-    await click(document.getElementById("panel-close-btn")!);
+    await click(panelCloseButton());
     expect(marked(panelButton())).toEqual({ dot: true, name: "Open panel, unsaved changes", title: "Open panel, unsaved changes" });
     await click(panelButton());
     await click(tab(name));
@@ -848,8 +1290,7 @@ describe("running without a library", () => {
   });
 
   it("says why on a Library tab remembered open", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"library"');
+    keepPanelLayout(showTab(firstLayout(), "library"));
     const server = panelServer();
     server.on("GET", "/api/version", () => json(NO_LIBRARY));
     await mount(server);
@@ -860,8 +1301,7 @@ describe("running without a library", () => {
   });
 
   it("loads nothing into a Filter tab remembered open, nor on a server event or Apply", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"filter"');
+    keepPanelLayout(showTab(firstLayout(), "filter"));
     const server = panelServer();
     server.on("GET", "/api/version", () => json(NO_LIBRARY));
     const page = await mount(server);
@@ -877,8 +1317,7 @@ describe("running without a library", () => {
   });
 
   it("loads nothing into a Tags tab remembered open, nor on a server event", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"tags"');
+    keepPanelLayout(showTab(firstLayout(), "tags"));
     const server = panelServer();
     server.on("GET", "/api/version", () => json(NO_LIBRARY));
     const page = await mount(server);
@@ -890,8 +1329,7 @@ describe("running without a library", () => {
   });
 
   it("loads a Filter tab remembered open once the server has its library", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"filter"');
+    keepPanelLayout(showTab(firstLayout(), "filter"));
     const server = panelServer();
     let version: object = NO_LIBRARY;
     server.on("GET", "/api/version", () => json(version));
@@ -908,8 +1346,7 @@ describe("running without a library", () => {
   });
 
   it("loads a Tags tab remembered open once the server has its library", async () => {
-    localStorage.setItem("rr_device.panel.open", "true");
-    localStorage.setItem("rr_device.panel.tab", '"tags"');
+    keepPanelLayout(showTab(firstLayout(), "tags"));
     const server = panelServer();
     let version: object = NO_LIBRARY;
     server.on("GET", "/api/version", () => json(version));

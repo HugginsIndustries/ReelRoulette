@@ -10,27 +10,32 @@ import {
   closeNotices,
   dialogWith,
   FakeServer,
+  type FetchCall,
   json,
   keepFilter,
+  keepPanelLayout,
   keepRandomOptions,
   keepSetting,
+  keptPanelLayout,
   keptSetting,
   keptState,
   KIDS_PROFILE,
   MAIN_PROFILE,
+  type MountedPage,
   mountPage,
   openNotices,
   pageReady,
+  panelCloseButton,
+  panelElement,
   profileList,
   randomAnswer,
   resetPage,
   selectedPresetLabel,
   settle,
   status,
-  VERSION_ANSWER,
-  type FetchCall,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
+import { firstLayout, showTab } from "../../panel/panelLayout";
 
 const VIDEO = {
   id: "/media/videos/holiday clip.mp4",
@@ -73,10 +78,10 @@ function panelPage(name: Tab): HTMLElement {
 }
 
 async function openTab(name: Tab): Promise<void> {
-  if (document.getElementById("panel")!.hidden) {
-    await click(document.getElementById("panel-btn")!);
+  if (panelElement().hidden) {
+    await click(document.getElementById("right-panel-btn")!);
   }
-  const tablist = document.getElementById("panel")!.querySelector(".panel-tablist") as HTMLElement;
+  const tablist = panelElement().querySelector(".panel-tablist") as HTMLElement;
   await click(within(tablist).getByRole("tab", { name: new RegExp(`^${name}(, unsaved changes)?$`), hidden: true }));
   await settle();
 }
@@ -149,7 +154,7 @@ describe("the first play", () => {
 
   it("plays though the values it waited for set Auto-Pause to Always, with the panel open beside the player, which Auto-Pause follows from then on", async () => {
     keepSetting("panel.autoPause", "always");
-    localStorage.setItem("rr_device.panel.open", "true");
+    keepPanelLayout(showTab(firstLayout(), "library"));
     const server = serverWith();
     const release = server.hold("GET", STATE);
     await mount(server);
@@ -159,11 +164,11 @@ describe("the first play", () => {
     const video = () => document.getElementById("video") as HTMLVideoElement;
     await waitFor(() => expect(video().src).toContain("item-video"));
     await settle();
-    expect([document.getElementById("panel")!.hidden, video().paused]).toEqual([false, false]);
+    expect([panelElement().hidden, video().paused]).toEqual([false, false]);
 
-    await click(document.getElementById("panel-close-btn")!);
+    await click(panelCloseButton());
     expect(video().paused).toBe(false);
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     await waitFor(() => expect(video().paused).toBe(true));
   });
 
@@ -391,7 +396,7 @@ describe("switching profile", () => {
     keepSetting("playback.advanceAfter", 42, KIDS_PROFILE.id);
     keepRandomOptions({ shuffle: false }, KIDS_PROFILE.id);
     keepFilter(UNRATED, KIDS_PROFILE.id);
-    localStorage.setItem("rr_device.panel.width", "512");
+    keepPanelLayout({ ...firstLayout(), right: { ...firstLayout().right, width: 512 } });
     localStorage.setItem("rr_device.library.rowHeight", "240");
     const server = serverWith();
     await mount(server);
@@ -400,7 +405,7 @@ describe("switching profile", () => {
     }
     fireEvent.input(volume(), { target: { value: "40" } });
     await click(playerButton("Mute"));
-    const device = () => Object.entries({ ...localStorage }).filter(([key]) => !/^rr_device\.(profiles\.active|startup\.theme|panel\.(open|tab))$/.test(key));
+    const device = () => Object.entries({ ...localStorage }).filter(([key]) => !/^rr_device\.(profiles\.active|startup\.theme|panel\.layout)$/.test(key));
     const before = device();
     await openTab("Settings");
 
@@ -415,7 +420,9 @@ describe("switching profile", () => {
       expect([name, playerButton(name).classList.contains("active")]).toEqual([name, true]);
     }
     expect(device()).toEqual(before);
-    expect(Object.fromEntries(before)).toMatchObject({ "rr_device.panel.width": "512", "rr_device.library.rowHeight": "240", "rr_device.player.volume": "40", "rr_device.player.muted": "true" });
+    // The panel's layout changes as the tabs show, and keeps its width.
+    expect(keptPanelLayout()?.right.width).toBe(512);
+    expect(Object.fromEntries(before)).toMatchObject({ "rr_device.library.rowHeight": "240", "rr_device.player.volume": "40", "rr_device.player.muted": "true" });
     expect(saves(server)).toEqual([]);
 
     await chooseProfile("Main");

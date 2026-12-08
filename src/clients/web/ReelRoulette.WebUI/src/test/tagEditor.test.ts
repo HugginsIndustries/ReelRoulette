@@ -204,7 +204,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     remembered.setItem("rr_device.tags.scanFullLibrary", JSON.stringify(options.scanFullLibrary));
   }
   const confirm = vi.fn(async (_request: ConfirmRequest) => true);
-  /** The creation question's answer, or null for its Escape. It asks only once a second profile exists. */
+  /** The creation question's answer, or null when it is cancelled. It asks only once a second profile exists. */
   const choose = vi.fn(async (_request: ChoiceRequest): Promise<string | null> => "All profiles");
   const selection = createLibrarySelection();
   /** The messages shown in the in-app notice, in order, and the line each sent to the log. */
@@ -1207,7 +1207,7 @@ describe("profiles", () => {
   const chipsIn = (context: ReturnType<typeof setup>, id: string) =>
     context.view().categories?.find((category) => category.id === id)?.chips.map((chip) => chip.name);
 
-  it("asks which profiles show a new tag only once a second profile exists, and the question's Escape keeps the name", async () => {
+  it("asks which profiles show a new tag only once a second profile exists, and cancelling the question keeps the name", async () => {
     const context = setup();
     const { editor, store, choose } = context;
     await openOn(context);
@@ -1246,7 +1246,7 @@ describe("profiles", () => {
     expect(context.view().newTagName).toBe("Sunset");
   });
 
-  it("asks which profiles show a new category once its dialog has closed, and the question's Escape adds nothing", async () => {
+  it("asks which profiles show a new category once its dialog has closed, and cancelling the question adds nothing", async () => {
     const context = setup();
     const { editor, store, choose } = context;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
@@ -1744,7 +1744,7 @@ describe("Auto Tag", () => {
 
   it("scans with Scan full library, keeps the box on this device, and applies the selected files with its own Apply, not Save", async () => {
     const context = setup();
-    const { editor, autoTag, server, remembered, notified } = context;
+    const { autoTag, server, remembered, notified } = context;
     context.server.scan = SCAN;
     await openOn(context);
     autoTag.open();

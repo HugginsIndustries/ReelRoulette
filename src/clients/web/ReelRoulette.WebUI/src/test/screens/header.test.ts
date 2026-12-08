@@ -6,22 +6,23 @@ import type { Window as HappyDomWindow } from "happy-dom";
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  FakeServer,
   contextMenuShown,
+  FakeServer,
+  flush,
   json,
   keepSetting,
   menuItemIn,
   menuLabels,
   mountPage,
   pageReady,
+  panelElement,
   popupsShown,
   randomAnswer,
   resetPage,
-  stubClipboard,
   rightClick,
-  flush,
   settle,
   status,
+  stubClipboard,
   VERSION_ANSWER
 } from "./pageHarness";
 
@@ -175,7 +176,7 @@ describe("the now-playing name's menu", () => {
   }
 
   function infoTabShown(): boolean {
-    return !(document.getElementById("panel") as HTMLElement).hidden && !(document.getElementById("panel-page-info") as HTMLElement).hidden;
+    return !(panelElement()).hidden && !(document.getElementById("panel-page-info") as HTMLElement).hidden;
   }
 
   async function pick(label: string): Promise<void> {
@@ -195,7 +196,7 @@ describe("the now-playing name's menu", () => {
     expect(name().classList.contains("is-menu-target")).toBe(true);
     expect(infoTabShown()).toBe(false);
 
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.pointerDown(document.body);
     await settle();
     expect([contextMenuShown(), name().classList.contains("is-menu-target")]).toEqual([null, false]);
   });

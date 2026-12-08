@@ -8,6 +8,7 @@ import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { MIXED } from "../../info/infoModel";
 import { NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
 import { METADATA_FIELDS, NO_METADATA } from "../../library/itemMetadata";
+import { readLayout } from "../../panel/panelLayout";
 import { countText } from "../../text/countText";
 import { SELECTED_FILES_HEADING } from "../../ui/InfoTab";
 import { CLEARED, KEEP_CURRENT } from "../../ui/MetadataFields";
@@ -18,49 +19,51 @@ import type { RefreshKeptSource } from "../../types/serverContracts";
 import { refreshStatus } from "../refreshStatus";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
-  chooseProfile,
-  click,
   API_BASE_URL,
   buttonIn,
+  chooseProfile,
+  click,
+  closeNotices,
+  contextMenuPlace,
+  contextMenuShown,
+  continueButton,
   CONTROL_TOKEN,
+  currentStyle,
   dialogWith,
   FakeServer,
   findDialog,
-  closeNotices,
-  continueButton,
-  contextMenuPlace,
-  contextMenuShown,
-  currentStyle,
   fingerPress,
+  flush,
   json,
   keepFilter,
+  keepPanelLayout,
   keepRandomOptions,
   keepSetting,
   keptFilter,
+  KIDS_PROFILE,
+  MAIN_PROFILE,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
   openNotices,
   pageReady,
+  panelElement,
   pickPreset,
   popupsShown,
   presetSelect,
-  randomAnswer,
-  KIDS_PROFILE,
-  MAIN_PROFILE,
   profileList,
-  TRAVEL_PROFILE,
+  randomAnswer,
   resetPage,
   rightClick,
   selectable,
   selectedPresetLabel,
   serveControlFromAnotherMachine,
-  setViewport,
-  flush,
   settle,
+  setViewport,
   shownDialogs,
-  status,
   starsShown,
+  status,
   stubClipboard,
   stubContextMenuSize,
   stubElementProperty,
@@ -70,13 +73,13 @@ import {
   tapStars,
   tokenField,
   tokenPrompt,
+  TRAVEL_PROFILE,
   typeToken,
   unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER,
   WRONG_TOKEN_REASON,
-  xFor,
-  type MountedPage
+  xFor
 } from "./pageHarness";
 
 const ALL_FAVORITES_PRESET = {
@@ -243,7 +246,7 @@ function overlay(): HTMLElement {
 }
 
 function panel(): HTMLElement {
-  return document.getElementById("panel") as HTMLElement;
+  return panelElement();
 }
 
 /** The library shows: the panel is open on its Library tab. */
@@ -377,7 +380,7 @@ beforeEach(() => {
 });
 
 describe("overlay", () => {
-  it("opens from the panel button on the Library tab, and the panel's Close and Escape close it", async () => {
+  it("opens from the panel button on the Library tab, and the panel's Close closes it", async () => {
     await mountLibrary(libraryItems(3));
     expect(isOpen()).toBe(false);
 
@@ -385,11 +388,6 @@ describe("overlay", () => {
     expect(isOpen()).toBe(true);
     expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4", "clip 3.mp4"]);
     await closeLibrary();
-    expect(isOpen()).toBe(false);
-
-    await openLibrary();
-    fireEvent.keyDown(document, { key: "Escape" });
-    await flush();
     expect(isOpen()).toBe(false);
   });
 });
@@ -1506,7 +1504,7 @@ describe("tiles", () => {
     await click(tile("item-1")!);
 
     // The first profile list keeps the default profile as the device's active one.
-    expect(storageKeys(localStorage)).toEqual(["rr_clientId", "rr_device.library.sort", "rr_device.panel.open", "rr_device.panel.tab", "rr_device.profiles.active"]);
+    expect(storageKeys(localStorage)).toEqual(["rr_clientId", "rr_device.library.sort", "rr_device.panel.layout", "rr_device.profiles.active"]);
     expect(storageKeys(sessionStorage)).toEqual(["rr_sessionId"]);
   });
 });
@@ -1959,7 +1957,7 @@ describe("rows", () => {
       setViewport(viewport);
       await mountLibrary(items, () => stubLayoutSize(width, 600));
       await openLibrary();
-      expect(document.getElementById("fullscreen-stage")!.dataset.panelMode).toBe(where === "as the overlay" ? "overlay" : "side");
+      expect(document.getElementById("fullscreen-stage")!.dataset.panelMode).toBe(where === "as the overlay" ? "overlay" : "merged");
 
       const rows = rowLayout();
       expect(rows.length).toBeGreaterThan(3);
@@ -2054,8 +2052,9 @@ function selecting(): boolean {
   return overlay().classList.contains("is-selecting") && selectionBar() !== null;
 }
 
-async function pressEscape(): Promise<void> {
-  fireEvent.keyDown(document.body, { key: "Escape" });
+/** A press outside what is open, which closes a menu. */
+async function pressOutside(): Promise<void> {
+  fireEvent.pointerDown(document.body, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
   await flush();
 }
 
@@ -2304,54 +2303,6 @@ describe("selection", () => {
     fireEvent.pointerDown(tile("item-2")!);
     await flush();
     expect(selectionMenu().hidden).toBe(true);
-  });
-});
-
-describe("selection and Escape", () => {
-  it("closes the Selection actions menu, then ends selection, then closes the panel", async () => {
-    await mountLibrary(libraryItems(3));
-    await openLibrary();
-    await click(check("item-1"));
-    await click(barButton("Selection actions"));
-
-    await pressEscape();
-    expect([selectionMenu().hidden, selecting(), isOpen()]).toEqual([true, true, true]);
-    await pressEscape();
-    expect([selecting(), isOpen()]).toEqual([false, true]);
-    await pressEscape();
-    expect(isOpen()).toBe(false);
-  });
-
-  it("leaves a selection the Library tab doesn't show, which shows again with the tab", async () => {
-    await mountLibrary(libraryItems(3), (server) => {
-      server.on("GET", "/api/sources", () => json([]));
-      server.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
-    });
-    await openLibrary();
-    await click(check("item-1"));
-    await click(panelTab("Filter"));
-
-    await pressEscape();
-    expect(panel().hidden).toBe(true);
-    await pressEscape();
-    await openLibrary();
-    expect([selecting(), selectedTiles()]).toEqual([true, ["item-1"]]);
-  });
-
-  it("goes to an open dialog first, leaving the selection", async () => {
-    await mountLibrary(libraryItems(3), (server) => {
-      server.on("POST", "/api/library/query-ids", () => json({ error: "The library is busy." }, 503));
-    });
-    await openLibrary();
-    await click(check("item-1"));
-    await click(barButton("Select all"));
-    expect(openNotices()).toEqual(["Select all failed: The library is busy."]);
-
-    await pressEscape();
-    expect(selecting()).toBe(true);
-    await closeNotices();
-    await pressEscape();
-    expect([selecting(), isOpen()]).toEqual([false, true]);
   });
 });
 
@@ -2644,6 +2595,27 @@ describe("bulk actions", () => {
     expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(3, "item"));
     expect(summaries.at(-1)).toEqual({ itemIds: ["item-1", "item-2", "item-3"], details: true });
     expect(server.requests("POST", "/api/library/item-summary").length).toBe(summaries.length);
+  });
+
+  it("Selected files beside the Library sums the selection up again as it changes, with no tab switched", async () => {
+    setViewport({ width: 1400, height: 900 });
+    keepPanelLayout(readLayout({ left: { tabs: ["info"] } }));
+    const { server } = await mountLibrary(libraryItems(3), (server) => {
+      server.on("POST", "/api/library/item-summary", (call) => {
+        const body = call.body as SummaryRequest;
+        return summaryAnswer(body, { playCount: 7 * body.itemIds.length }, { playedCount: body.itemIds.length });
+      });
+    });
+    await click(document.getElementById("panel-tab-library")!);
+    await click(check("item-1"));
+    await click(tile("item-2")!);
+    await pickAction("Show info");
+    await waitFor(() => expect(selectedFilesRows().Plays).toBe("14"));
+    expect([panelElement("info").hidden, panelElement("library").hidden]).toEqual([false, false]);
+
+    await click(tile("item-3")!);
+    await waitFor(() => expect(selectedFilesRows().Plays).toBe("21"));
+    expect(server.requests("POST", "/api/library/item-summary").at(-1)!.body).toEqual({ itemIds: ["item-1", "item-2", "item-3"], details: true });
   });
 
   it("Show info on the selection, from Selection actions or a selected tile's menu, shows it in Selected files without opening the editor", async () => {
@@ -3526,8 +3498,8 @@ describe("a tile's menu", () => {
     await flush();
     expect(menuLabels(contextMenuShown()!).has("Delete files…")).toBe(true);
     expect(ringed("item-2")).toBe(false);
-    // Escape closes the menu and leaves the selection.
-    await pressEscape();
+    // A press outside closes the menu and leaves the selection.
+    await pressOutside();
     expect([contextMenuShown(), selecting()]).toEqual([null, true]);
 
     rightClick(tile("item-3")!);
@@ -3635,7 +3607,7 @@ describe("a tile's menu", () => {
     await fingerPress(tile("item-1")!, 500);
     expect(menuLabels(contextMenuShown()!).has("Select")).toBe(false);
     expect([ringed("item-1"), selectedTiles()]).toEqual([false, ["item-1"]]);
-    await pressEscape();
+    await pressOutside();
 
     await fingerPress(tile("item-2")!, 500);
     expect(ringed("item-2")).toBe(true);
@@ -3693,12 +3665,12 @@ describe("a menu on one item's file", () => {
     await openLibrary();
     await click(check("item-2"));
     expect(fileItems(await selectionActions())).toEqual(["Copy path", "Show in File Manager", "Delete file…"]);
-    await pressEscape();
+    await pressOutside();
 
     await click(tile("item-3")!);
     expect(selectedTiles()).toEqual(["item-2", "item-3"]);
     expect(fileItems(await selectionActions())).toEqual(["Delete files…"]);
-    await pressEscape();
+    await pressOutside();
     rightClick(tile("item-2")!);
     await flush();
     expect(fileItems(menuLabels(contextMenuShown()!))).toEqual(["Delete files…"]);

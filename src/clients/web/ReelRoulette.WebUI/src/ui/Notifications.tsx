@@ -217,9 +217,8 @@ function entryClass(entry: NotificationEntry): string {
  * active lasting state with its full text, the update notice's row taking a tap that reloads the page, and Recent the
  * messages kept, newest first, with their times. Each row has a menu, with Copy text, and Dismiss on a message. It
  * lines up with the bell's left edge, or its right edge when the bell is in the right half of the window. It closes on
- * its Close, the bell, Escape, a press outside it, or the panel opening; a menu opened from it keeps it open while it
- * is used. Escape comes to it before anything else but that menu, except while an in-app dialog is open. Its
- * Notification settings opens the Settings tab at Show popups with Popup settings open.
+ * its Close, the bell, a press outside it, or the panel opening; a menu opened from it keeps it open while it is used.
+ * Its Notification settings opens the Settings tab at Show popups with Popup settings open.
  */
 export function NotificationList() {
   const { notifications, notificationMenus, store, panel, settings, reloadForUpdate } = useApp();
@@ -252,8 +251,7 @@ export function NotificationList() {
   useLightDismiss({
     open: notifications.listOpen,
     keepsOpen: (target) => !!target && (!!list.current?.contains(target) || !!bell()?.contains(target) || inContextMenu(target)),
-    onPressOutside: notifications.closeList,
-    onEscape: notifications.closeList
+    onPressOutside: notifications.closeList
   });
 
   useLayoutEffect(() => {
@@ -264,9 +262,9 @@ export function NotificationList() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  async function openSettings(): Promise<void> {
+  function openSettings(): void {
     notifications.closeList();
-    await panel.showTab("settings");
+    panel.showTab("settings");
     settings.revealPopupSettings();
   }
 
@@ -331,7 +329,7 @@ export function NotificationList() {
         </div>
       </div>
       <div class="notify-foot">
-        <button type="button" class="btn btn-small" data-act="settings" onClick={() => void openSettings()}>
+        <button type="button" class="btn btn-small" data-act="settings" onClick={() => openSettings()}>
           <span class="material-symbol-icon" aria-hidden="true">settings</span>
           Notification settings
         </button>

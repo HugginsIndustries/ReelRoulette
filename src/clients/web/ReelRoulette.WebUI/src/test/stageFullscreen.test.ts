@@ -106,18 +106,6 @@ describe("createStageFullscreen", () => {
     }
   });
 
-  it("exitPseudo leaves only the page-filling fullscreen", () => {
-    const pseudo = setup({ device: IPHONE });
-    pseudo.fullscreen.toggle();
-    pseudo.fullscreen.exitPseudo();
-    expect(pseudo.fullscreen.pseudo.value).toBe(false);
-
-    const real = setup();
-    real.fullscreen.toggle();
-    real.fullscreen.exitPseudo();
-    expect(real.exit).not.toHaveBeenCalled();
-  });
-
   it("tells whether the stage is in the browser's fullscreen, following its fullscreen change events", () => {
     for (const api of ["standard", "webkit"] as const) {
       const { fullscreen, doc } = setup({ api });
@@ -143,7 +131,7 @@ describe("createStageFullscreen", () => {
     const pseudo = setup({ device: IPHONE });
     pseudo.fullscreen.toggle();
     expect(pseudo.fullscreen.active.value).toBe(true);
-    pseudo.fullscreen.exitPseudo();
+    pseudo.fullscreen.toggle();
     expect(pseudo.fullscreen.active.value).toBe(false);
   });
 

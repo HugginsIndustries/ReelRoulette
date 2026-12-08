@@ -90,7 +90,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     playerControls.hold("menu", true);
   }
 
-  const showInfo: MenuItem = { ...SHOW_INFO, onPick: () => void panel.showTab("info") };
+  const showInfo: MenuItem = { ...SHOW_INFO, onPick: () => panel.showTab("info") };
 
   function fileItems(item: PlayingItem): MenuItem[] {
     return fileLocation.menuItems({ itemId: item.itemId, path: item.id, name: playingFileName(item) });

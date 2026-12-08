@@ -317,10 +317,10 @@ ReelRoulette is a thin-client, API-first system:
   - After each check the server answers, a 401 included, the page fetches `/index.html` uncached and compares the `/assets/` addresses of its module script and stylesheets with those its own page loaded when it started: different addresses mean the server serves a different build, which the store keeps as `differentBuild` until the page reloads, with one `last.log` line naming both script files and no fetch after it.
     - A different build shows as the update notice on the player's indicator and in the bell's Now.
     - A fetch that fails or isn't answered 200, an `index.html` that loads no module script from `/assets/`, and a page without one of its own, as on Vite's dev server, change nothing.
-  - Presets, the library, and a panel remembered open load when a check first finds the server with a library, and not again while later checks find it still so.
+  - Presets, the library, and panels remembered open load when a check first finds the server with a library, and not again while later checks find it still so.
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
 - The page is a Preact root with `@preact/signals` shared state.
-  - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panel with its Library, Tags, Info, Filter, Randomization, and Settings tabs (the library, the tag editor, the file and library info, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
+  - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panels with their Library, Tags, Info, Filter, Randomization, and Settings tabs (the library, the tag editor, the file and library info, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
   - A screen that fails to render stops showing, relays `ui-error screen=<name> error=<type>` to `last.log`, and leaves the others working.
   - A startup error shows its message as text.
     - It ends with what to try: reload the page, or check that the ReelRoulette server is running.
@@ -438,8 +438,7 @@ ReelRoulette is a thin-client, API-first system:
   - Messages that didn't pop up show marked, except an automatic refresh with no library changes, and in-app notices show unmarked with the `error` icon and aren't counted.
   - Clear empties Recent, and a message's menu dismisses only it.
   - While the list is open nothing pops up, and a popup showing with a new message's key closes.
-  - The list closes on its Close, the bell, Escape, which comes to it before the stage except while an in-app dialog is open, a press outside it, which a press in a menu opened from it isn't, and the panel opening.
-  - A menu opened from it takes Escape first.
+  - The list closes on its Close, the bell, a press outside it, which a press in a menu opened from it isn't, and a panel opening.
   - However it closes, focus inside it goes to the page.
   - Notification settings, at its foot, closes it and opens the Settings tab's own section at Show popups, with Popup settings open.
 
@@ -462,7 +461,7 @@ ReelRoulette is a thin-client, API-first system:
   - A load that fails relays `profiles=load-failed` with the error and changes nothing.
 - Its picker, styled like the bell's list under the button, lined up with its right edge, reads "Profiles" with a Close, lists the default profile first and the others alphabetically, ignoring case, each with an edit icon, the active one bold with an orange check, and has Add Profile at its foot.
   - A choice switches to that profile and closes it.
-  - It closes on its Close, the button, Escape, a press outside it, the panel opening as the overlay, fullscreen, and a phone turning on its side, where the header hides.
+  - It closes on its Close, the button, a press outside it, the overlay panel opening, fullscreen, and a phone turning on its side, where the header hides.
   - A row's menu, from a right-click or a long press on the name, and the dialogs it opens keep it open, so its list shows their changes.
   - A row's menu holds Edit…, which opens Edit Profile, Copy name, and Delete…, which asks `Delete profile "{name}"?`, disabled on the default profile with "The default profile can't be deleted".
 - Add Profile and Edit Profile are one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`); Tags and Presets are as Profile visibility below describes.
@@ -476,7 +475,7 @@ ReelRoulette is a thin-client, API-first system:
   - A delete pops up `Profile "{name}" deleted.`, and deleting the active profile moves this device to the default profile.
 - The color picker, in a fixed popover under the color button, or above it where the window has no room below, has a 200 px saturation and brightness square and a 32 px hue slider, each set by a press or a drag, which never scrolls, the 7 quick picks, the hex field, and a random button (`casino`).
   - The hex field always shows the color's value, takes `#rgb` or `#rrggbb`, with or without the `#`, and is flagged with "Use a hex color, such as #ef7f22." while empty or not a color, which goes back to the last valid color as the picker closes.
-  - Each change applies at once, and the popover closes on its button, a press outside it, and Escape, before the dialog.
+  - Each change applies at once, and the popover closes on its button and a press outside it.
   - Add Profile opens on, and the random button picks, a random color at least 0.12 apart in OKLab from every other profile's color and from the color shown, or the most distinct of 20 tries (`src/profiles/profileColors.ts`).
 - Each device keeps its active profile, with its name, as `profiles.active`, the default profile until it has chosen one.
 - The active profile keeps the page's settings, randomization options, and current filter with its preset, its values, which the page reads all together (`src/profiles/profileLoader.ts`, `src/state/profileValues.ts`):
@@ -499,7 +498,7 @@ ReelRoulette is a thin-client, API-first system:
   - Until they come, the page stays on its profile, with Loading… once that takes half a second. Choosing another profile, or the active one, drops the switch.
   - While the Filter, Settings, or Randomization tab's Apply is saving, the picker's profiles are disabled with "Saving changes…". While a switch is loading, those tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
   - When they can't be read, it stays, and the notice says "Switching profile failed: {why}".
-  - What each device keeps, such as the volume, Mute, and the panel's width, stays as it is.
+  - What each device keeps, such as the volume, Mute, and the panels' layout, stays as it is.
   - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, clears the Info tab's selected file, and ends the Library and Tags tabs' selections, leaving the playing item and the history as they are.
   - It does all of this for a profile chosen before any values have been read too.
   - It pops up nothing and relays `profile=switched`.
@@ -521,7 +520,7 @@ ReelRoulette is a thin-client, API-first system:
   - Save sends what the profile hides only for the tags and presets that have loaded, so a list that couldn't load keeps what the profile hides.
 - The creation question: once a second profile exists, Add tag, a category's New tag in this category, New Category, once its dialog closes, and Add Preset ask `Which profiles show the new {tag|category|preset} "{name}"?` with "Only this profile" and "All profiles".
   - "Only this profile" creates it with the active profile's `onlyProfileId`, the default profile's included, which keeps it out of the others, and "All profiles" shows it in every profile, those added later included.
-  - Escape or a press outside cancels the creation.
+  - Android's back gesture or a press outside cancels the creation.
 - Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset}.`
   - It starts from the profile list, or for one not saved yet from its creation answer.
   - A change is held with the dialog's other changes until the Tags tab's Save or the preset's tab's Apply, which send it as `POST /api/profiles/visibility` after the creates, and Discard changes drops it.
@@ -546,31 +545,59 @@ ReelRoulette is a thin-client, API-first system:
 - The applied preset's change on another device always reaches the applied filter, so its conditions on what the profile hides stay the preset's own, but only a change the profile sees starts the library over and pops up.
 - A change to the tags or categories the active profile hides, here or on another device, starts the library over, loads the Info tab and the cycle again, and clears Auto Tag's scan, as a change to its sources does, and the tabs redraw, keeping their unsaved changes.
 
-#### Side panel
+#### Side panels
 
-- One panel button on the player opens the panel on its last tab, Library the first time, and closes it.
-  - Its icon shows whether the panel is open (`right_panel_close` or `right_panel_open`), and it is orange while open.
-  - It sits at the player's top right, left of the rating's star.
-- The panel has one row of icon-only tabs, Library (`browse`), Tags (`tag`), Info (`info`), Filter (`filter_alt`), Randomization (`casino`), and Settings (`settings`), each with a tooltip and an accessible name, and a Close at the row's end.
-  - It shows one tab at a time.
-- Below 800 px of viewport width, or on a touch screen (`pointer: coarse`) below 500 px of viewport height, the panel is a full-screen overlay.
-  - Otherwise it sits beside the player, on its right.
-  - The breakpoints go by the viewport and pointer, never the user agent, and an open panel moves between the two as the window changes, keeping its tab and its changes.
-  - 800 px is about the least that fits the panel and the player at their narrowest, the handle, and the page's padding side by side.
-- Beside the player, a handle between the player and the panel sets its width by dragging, from 360 px to whatever leaves the player 400 px, starting at 420 px.
-  - A remembered width the window can't fit shows narrower and comes back in a wider window, and a click on the handle that doesn't drag leaves it.
-- Choosing a tile, and the Filter, Settings, and Randomization tabs' Apply, leave the panel open beside the player and close it as the overlay. An Apply that fails leaves it open.
-- Discard changes, a preset row's Apply, and the Tags tab's Save leave it open at every width.
-- The Filter, Tags, Info, Settings, and Randomization tabs keep their unsaved changes while hidden, through another tab and the panel closing, the Info tab's being its metadata editors'.
-  - While one holds them an orange dot marks its tab icon, and the panel button while any does, and their accessible names and tooltips add "unsaved changes".
-- Escape closes the top in-app dialog when one is open, otherwise ends the Library or Tags tab's selection while that tab shows, otherwise closes the panel, and otherwise leaves pseudo-fullscreen.
-- However the panel closes, focus inside it goes to the page, so keys don't go to a text field it hides.
-- The panel, its handle, and its tab pages are shown and hidden by their `hidden` before a tab starts, so the library grid measures itself shown.
-- A per-device store (`localStorage` entries `rr_device.<key>` as JSON, read with a fallback) remembers whether the panel is open, its tab, and width across a page refresh.
-  - A panel remembered open opens on its tab when the page loads, and that tab starts as if just opened once the server is ready, or turns out to have no library.
+- The tabs sit in up to two side panels, one on each side of the player, each showing one of its tabs at a time: Library (`browse`), Tags (`tag`), Info (`info`), Filter (`filter_alt`), Randomization (`casino`), and Settings (`settings`).
+  - Each tab sits on one side, in an order of its side, and a side without tabs has no panel.
+  - A device starts with every tab on the right, in that order, and the panel closed, and the layout is whatever the user drags from then on.
+- Each panel has a row of icon-only tabs, each with a tooltip and an accessible name, and a Close at the row's end.
+- From 1,200 px of viewport width, each side's panel sits beside the player on its own side.
+  - 1,200 px is about the least that fits two panels and the player at their narrowest, their handles, and the page's padding side by side.
+- From 800 to 1,199 px, the panels merge into one beside the player, whose tab row lists the left side's tabs, a thin divider, and the right side's tabs, each in its order.
+  - The divider shows while both sides hold tabs.
+  - The merged panel is open while either side is, and shows the tab of the side shown last, or the other side's while that one is closed.
+  - Its Close and its button close both sides, and its button opens the side shown last.
+  - While both sides hold tabs, its side and width are its own, so the two panels come back as they were when the window widens: it starts on the right, and its grip moves it.
+  - While one side holds every tab, it is that side's panel, on its side at its width.
+  - A tab dragged across the divider leaves the merged panel where it is, at its width: one that leaves one group every tab puts that group on the panel's side.
+  - 800 px is about the least that fits one panel and the player at their narrowest, the handle, and the page's padding side by side.
+- Below 800 px of viewport width, or on a touch screen (`pointer: coarse`) below 500 px of viewport height, the merged panel is a full-screen overlay.
+  - The breakpoints go by the viewport and pointer, never the user agent, and open panels move between the layouts as the window changes, keeping their tabs and their changes.
+- Each panel's button on the player opens its panel on its last tab and closes it, and shows while its side has tabs, or while merged, on the merged panel's side.
+  - The right one sits at the player's top right, left of the rating's star, and the left one at the top left, right of the bell.
+  - Its icon shows its side and whether its panel is open (`right_panel_open`, `right_panel_close`, `left_panel_open`, or `left_panel_close`), and it is orange while open.
+  - A lone button is named "Open panel" or "Close panel", and while two show, each names its side, such as "Open left panel".
+- Showing a tab, from a menu, a link, or a shortcut, shows it in the panel that holds it, opening that panel, and leaves the other panel as it is.
+- Tab icons drag, by mouse and by touch, starting once the pointer moves 5 px, with no hold (`src/ui/panelDrag.ts`):
+  - A copy of the icon follows the pointer, along its row while over it and lifted with a shadow once it leaves, above every panel, while its own place stays empty, and the icons it passes slide aside, with no slide under reduced motion.
+  - Dropped in its own row, it reorders the row; on the other panel's row, it moves there at that spot and shows there; and while the other side's panel doesn't show, over the place that panel would take at the stage's edge, outlined in dashed orange while the tab is over it, it moves to the end of that side and opens its panel.
+  - Merged, dropped across the divider it moves to the other side's group, and the divider shows while a tab drags, so it can be dropped across with one side empty.
+  - A drop anywhere else, or a cancelled pointer, puts it back, and a drag never also clicks the tab it drops, while a tap still switches tabs.
+  - A panel left without tabs hides.
+- A 12 px grip along each panel's top edge drags the panel to the other side of the player: past the player's middle, a dashed orange outline shows where it will sit, at the stage's other edge, in the place of any panel there, and dropped there it swaps sides with that panel.
+  - Merged, it moves the merged panel to the other side, or while one side holds every tab, the sides swap.
+  - The grip hides on the overlay.
+- The tab rows and the grips take no touch gestures but drags (`touch-action: none`), and show no callout on a long press.
+- Beside the player, each panel's handle, on its player-facing edge, sets its width by dragging, from 360 px to whatever leaves the player 400 px, starting at 420 px.
+  - With two panels, once the player is at 400 px, widening one shrinks the other, down to 360 px.
+  - While a drag lasts, the panels show its widths, and as it ends, they remember the widths they show, so a drag in a narrower window leaves them as it showed them.
+  - A cancelled pointer puts the widths back as they were when the drag started.
+  - Remembered widths the window can't fit show narrower, two panels shrinking by the same share of their width above 360 px, and come back in a wider window, and a click on a handle that doesn't drag leaves them.
+- Choosing a tile, and the Filter, Settings, and Randomization tabs' Apply, leave the panels open beside the player and close the overlay. An Apply that fails leaves it open.
+- Discard changes, a preset row's Apply, and the Tags tab's Save leave the panels open at every width.
+- The Filter, Tags, Info, Settings, and Randomization tabs keep their unsaved changes while hidden, through another tab and a panel closing, the Info tab's being its metadata editors'.
+  - While one holds them an orange dot marks its tab icon, and the button of the panel that holds it, and their accessible names and tooltips add "unsaved changes".
+- However a panel closes, focus inside it goes to the page, so keys don't go to a text field it hides.
+- The panels, their handles, and their tab pages are shown and hidden by their `hidden` before a tab starts, so the library grid measures itself shown.
+  - Each tab starts as it shows and stops as it hides, two at a time while two panels show.
+  - Merging, splitting, and swapping the panels' sides move no tab page, so no page renders again.
+- A per-device store (`localStorage` entries `rr_device.<key>` as JSON, read with a fallback) keeps the panels' layout across a page refresh, as one entry, `panel.layout`, read field by field.
+  - It holds each side's tabs in order, whether it is open, its shown tab and its width, the merged panel's side and width, and the side shown last.
+  - A tab it doesn't list joins the end of the right side.
+  - Panels remembered open open on their tabs when the page loads, and those tabs start as if just shown once the server is ready, or turns out to have no library.
   - A Filter or Tags tab that shows when a check finds the server ready loads then, keeping its changes, so one that started while the server had no library loads once it has one.
 - While the last check found the server running without a library:
-  - The panel still opens.
+  - The panels still open.
   - The Library tab shows "Running without a library. {the server's message}" as an error in place of the grid.
   - The Filter and Tags tabs load nothing.
   - Play, a tap, or Next at the end of history shows the in-app notice "Cannot play: the server is running without a library.".
@@ -595,7 +622,7 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Player overlay
 
-- The panel button top-right (left of the rating's star).
+- The right panel's button top-right (left of the rating's star), and the left panel's top-left (right of the bell), each while its panel has one.
 - The rating's star left of favorite.
 - Mute and the volume slider at the end of the seek row, after the time, Mute (Material `volume_up`/`volume_off`) keeping its 44 px target without making the row taller and the slider 84 px wide, from 0 to 100%, starting at 100%.
   - Both stay enabled before anything plays and on a photo too, where they apply to the next video.
@@ -629,7 +656,7 @@ ReelRoulette is a thin-client, API-first system:
 - The slider hides only while Enhanced audio is off where a probe finds a media element's volume read-only, as Apple documents for iOS, though the iPad's, in iPadOS 26.6, can be set.
 - Mute, the volume, Loop, and Autoplay are each remembered per device (`player.muted`, `player.volume`, `player.loop`, `player.autoplay`) and have no Settings tab entry that turns them on or off.
 - Corner/transport controls use drop-shadow chrome only (media area not dimmed).
-- **Fullscreen** uses a DOM **stage** that includes the media region, the side panel, and the in-app dialogs (so they work in fullscreen on desktop), and its button shows `fullscreen_exit` while the stage is in fullscreen or pseudo-fullscreen.
+- **Fullscreen** uses a DOM **stage** that includes the media region, the side panels, and the in-app dialogs (so they work in fullscreen on desktop), and its button shows `fullscreen_exit` while the stage is in fullscreen or pseudo-fullscreen.
 - **iOS WebKit** uses in-page pseudo-fullscreen to avoid native video controls replacing the custom UI.
 - The scrub bar and its time stay in their place before anything plays and on a photo, so the seek row never hides, and the time always shows, as 0:00 / 0:00 whenever no video or photo timer is active, so the controls keep their look: before anything plays the bar is disabled and the time 0:00 / 0:00.
   - On a photo the bar's accessible name is "Photo timer".
@@ -668,8 +695,8 @@ ReelRoulette is a thin-client, API-first system:
   - The stars work as the Info tab's do, built anew each time the popover opens.
   - A click, tap, or drag that sets a rating closes the popover, and a touch on the stars sends no click to the video under it.
   - The rating shortcuts change the rating without closing it.
-  - Escape closes it, a press on the star closes it, and a press elsewhere closes it and still does what it does.
-  - It also closes when another item plays, when the volume indicator shows, for the scroll wheel, a two-finger drag, [ and ], or M, and when the panel opens.
+  - A press on the star closes it, and a press elsewhere closes it and still does what it does.
+  - It also closes when another item plays, when the volume indicator shows, for the scroll wheel, a two-finger drag, [ and ], or M, and when a panel opens.
   - Opening it hides the volume indicator, so the two never show at once.
   - Swipes and taps on it are the controls', and the controls stay shown while it is open.
 
@@ -700,8 +727,8 @@ ReelRoulette is a thin-client, API-first system:
   - Comma and period step a paused video one frame back and forward, and do nothing while it plays or on a photo, nor forward from its last frame.
   - I and O set the loop's start and end markers where a video is, turning Loop on, and X clears them, none of them doing anything on a photo or a video that can't play.
   - [ and ] step the volume by the volume step as the scroll wheel does, on a photo too, and not where the slider hides.
-  - 1 to 6 open the panel on Library, Tags, Info, Filter, Randomization, and Settings, T and S on Tags and Settings, and the open tab's key closes it.
-  - P shows or hides the panel as its button does.
+  - T and S show Tags and Settings in the panel that holds them, and while one shows, its key closes its panel.
+  - P closes every open panel, and with none open, opens every panel that has tabs.
   - Shift+F enters and leaves fullscreen.
   - H opens Settings with Keyboard shortcuts expanded and scrolled to.
 - `?` is no shortcut, since Firefox takes it for its quick find.
@@ -717,7 +744,7 @@ ReelRoulette is a thin-client, API-first system:
   - Over the library grid it zooms the grid's rows.
 - A shortcut takes focus off the focused control before it runs, so Space's release can't press a button.
 - A dropdown gives up focus right after a pick, so → after a preset pick plays the next item.
-- Escape is the profile picker's, the bell's list's, the rating's popover's, the Selection actions menu's, a tile's menu's, and the stage's, not a shortcut: an open dialog takes it, then a context menu, then it closes the profile picker, the bell's list, the rating's popover, the Selection actions menu, or a tile's menu, then ends the Library or Tags tab's selection while that tab shows, then closes the panel, then leaves pseudo-fullscreen.
+- Escape is the browser's, never a shortcut: it closes no dialog, menu, popover, or panel, ends no selection, and leaves no pseudo-fullscreen, and an open in-app dialog cancels its key press, its text fields' included, so the browser doesn't close the dialog either.
 
 #### Enhanced audio
 
@@ -810,19 +837,19 @@ ReelRoulette is a thin-client, API-first system:
 #### Auto-Pause
 
 - Auto-Pause pauses playback in the mode the Settings tab's Auto-Pause sets in the profile (`panel.autoPause`).
-  - Responsive, the default, pauses while the panel, Auto Tag, or admin covers the player:
-    - The panel beside the player pauses nothing on any tab.
+  - Responsive, the default, pauses while the overlay panel, Auto Tag, or admin covers the player:
+    - Panels beside the player pause nothing on any tab.
     - The full-screen overlay pauses on every tab.
     - Auto Tag and admin pause at every width.
     - An open panel that crosses a breakpoint pauses or resumes as it comes to cover the player or moves beside it.
-  - Always pauses whenever the panel opens, and for Auto Tag and admin too.
+  - Always pauses while any panel is open, and for Auto Tag and admin too.
   - Never pauses for any of them.
-  - A mode change acts at once while the panel is open.
+  - A mode change acts at once while a panel is open.
   - It follows the mode from when the profile's values are first read, starting from what shows then without pausing anything, so it never pauses the play that was waiting for them.
 - It pauses the video, or holds a photo's timer, Autoplay's or Loop's, keeping the time it had left, and resumes only what it paused, a photo's timer with that time, without loading the photo again or recording its play again.
 - It holds playback until it resumes, so an item that starts meanwhile, as a random pick or a history step answers after it paused or a file is skipped, starts paused, or with its photo's timer held, for the resume to play.
 - Playback the user paused stays paused.
-- A play or pause made while the panel is open, or an item the user starts then, stands and ends the hold.
+- A play or pause made while a panel is open, or an item the user starts then, stands and ends the hold.
 - Each pause and resume that acts, and each item that starts paused, relays a `playback=auto-pause` or `playback=auto-resume` line to `last.log`.
 
 #### Admin section (`src/admin/`, `src/ui/Admin.tsx`, `src/ui/AdminCards.tsx`)
@@ -831,9 +858,9 @@ ReelRoulette is a thin-client, API-first system:
   - Like Auto Tag, it has a background just see-through enough that the player shows faintly behind it, through the overlay style the two share (`.page-overlay`).
   - It asks `GET /control/access` first: on the server machine or with a control session it opens at once, and from another machine it shows nothing until the control-token prompt accepts the token.
   - A control route's 401 while it shows, as after the token changed on another machine, asks for the token again, and Cancel goes back to the player.
-  - It covers the player and the panel, so the player's shortcuts and the stage's Escape are off, and the in-app dialogs, the context menus, and the popups show over it.
+  - It covers the player and the panels, so the player's shortcuts are off, and the in-app dialogs, the context menus, and the popups show over it.
   - It has no bell, as Auto Tag has none: what pops up in it is in the player's bell's list once it closes.
-  - Close, Escape, and Android's back gesture close it.
+  - Close and Android's back gesture close it.
   - It asks no profile, so it covers the whole library.
 - Its bar has the text tabs Admin and Activity, then the Admin tab's Edit Layout, and at its right end an X with the tooltip "Close", as Auto Tag's has.
 - It reads `/control/status` every 3 seconds and `/control/update/status` every 15 seconds while it shows, and the web, control, startup, refresh, and backup settings as it opens; each save takes the server's answer to it.
@@ -845,10 +872,10 @@ ReelRoulette is a thin-client, API-first system:
   - Until the user arranges them, the cards go in their default order, each into the shortest column, the leftmost of equals.
   - Once arranged, the user's columns are kept: in a window too narrow for them, whole columns wrap to a new row under the tallest column above, and a card the saved layout doesn't have takes its default place, right after the card before it in the default order.
 - Edit Layout (`src/admin/adminLayout.ts`), the Admin tab's icon button before Close, `edit` with "Edit layout" and `check` with "Done" while editing, shows a strip under admin's bar that says how to move and resize, with Reset Layout, and ends on Activity and on closing admin.
-  - While editing, a card moves by dragging it, its contents dimmed and out of reach: with a mouse once it moves 5 px, and with a finger once it has held still for 300 ms, so a swipe still scrolls.
+  - While editing, a card moves by dragging it, its contents dimmed and out of reach: with a mouse once it moves 5 px, and with a finger once it has held still for 300 ms, so a swipe still scrolls. A cancelled pointer puts it back.
   - It lands in the column under the pointer, above the first card whose middle is below it, or in a new column within 48 px of a column's side or past the last; a phone's single column has no sides.
   - Only the columns it involves change while it moves: its own closes up, and the one it would land in opens a space with a dashed orange outline; a new column shows as an orange bar, or an outline in an empty slot, and appears, as an emptied column goes, only on the drop.
-  - A list card resizes by its bottom edge in 20 px steps, no shorter than its least height, and nothing changes width.
+  - A list card resizes by its bottom edge in 20 px steps, no shorter than its least height, and nothing changes width. A cancelled pointer puts its height back.
   - Any move or resize keeps the columns as shown, with the list cards' heights, on the device as `admin.layout`.
   - Reset Layout asks "Reset the layout? Your arrangement on this device will be replaced by the default." with a red Reset, and is disabled with "The layout is already the default." until something is arranged.
 - Server shows Version (`runningVersion`), Running for (from `startedUtc` to the server's time, in its two largest units, such as "3 days, 4 hours"), and Library, the library's items in its enabled sources from `/api/library/stats`, or "None ({reason})" while the server runs without one, with the server's message as its tooltip.
@@ -882,7 +909,7 @@ ReelRoulette is a thin-client, API-first system:
   - The server checks a typed path 300 ms after typing stops, with `forImport`, the field flagging its sentence; Import, beside the fields, has no icon and is disabled while a field is flagged or still being checked.
   - Import asks "Replace the library with {file}? The current library is kept aside until the new one opens." with a red Replace, whose Cancel goes back to the dialog; with no source folders it asks at once.
   - Replace sends `POST /api/library/import` with the filled fields as `remap` and pops up "Imported {file}. Connected clients reload the library."; a failure shows "Importing {file} failed: {reason}" in the notice.
-  - Cancel, Escape, or closing admin cancels the import, sending `POST /api/library/import/cancel`.
+  - Cancel, Android's back gesture, or closing admin cancels the import, sending `POST /api/library/import/cancel`.
 - Backups, a list card, holds Back up the library and server settings, Time between backups (1–10080 minutes), Backups kept (1–100), and Days of daily backups kept (0–365, 0 turning daily retention off), and Save sends `POST /api/backup/settings` with only the fields that changed, popping up "Backup settings saved.", its fields holding only the user's edits as Library refresh's do.
   - Under Restore it lists the backups from `GET /api/library/backups`, as admin opens, after an import or a restore, and on a resync, each named by when it was made, "HH:MM" today and "MM-DD HH:MM" for another day, followed by "(before import)", "(before restore)", or "(daily)" where one applies, with Restore….
   - Restore…, on the row or in its menu by right-click or a long press, asks "Restore the backup from {label}? The current library is kept aside until the backup opens." with a red Restore, sends `POST /api/library/import` with the backup's name, and pops up "Restored the backup from {label}."; a failure shows "Restoring the backup from {label} failed: {reason}" in the notice.
@@ -910,7 +937,7 @@ ReelRoulette is a thin-client, API-first system:
   - A file card's menu holds Keep this one, Copy path, and Show in File Manager while the version check lists it.
   - The footer says "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
   - Delete asks "This permanently deletes the duplicate files you didn't keep from disk." with the groups to process and the files to delete, with a red Delete {n} Files, sends `POST /api/duplicates/apply` with the groups that keep a file, goes back to admin, and pops up "Deleted {n} duplicate files."; files it didn't delete show in the notice by name with the server's reasons.
-  - The back arrow, Cancel, and Escape go back to admin, deleting nothing, and closing admin ends review.
+  - The back arrow, Cancel, and Android's back gesture go back to admin, deleting nothing, and closing admin ends review.
 - Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day, each with seconds while Show seconds is on), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
   - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event, each box with a menu whose Copy copies all of it.
@@ -921,7 +948,7 @@ ReelRoulette is a thin-client, API-first system:
   - Filters (`tune`) opens its filters over the Log Viewer, under its toolbar, so it keeps its size: Level, a checkbox per level; Category and Source, each a dropdown of checkboxes; Component, one component's whole name; Search, text anywhere in the entry, such as an id or an operation; and Time, Last hour, Last 24 hours (the default), Last 7 days, or All.
   - Level offers trace, debug, info, warn, error, and fatal, Category action, access, job, lifecycle, connection, and general, and Source server and webui, all checked at first; the filters last until the page reloads.
   - With every value of one of them checked, the request leaves that filter out; with none checked, it shows no entries and asks nothing.
-  - The filters close on Filters, a press outside them, or Escape, which comes to them before admin.
+  - The filters close on Filters or a press outside them.
   - The toolbar always shows the same six chips: Levels, Category, and Source, each "All", "None", or the values checked, "Component: any" or the component, "Search: any" or the text, and the time window's name.
   - It is Live, with a green dot, while the list shows its newest entries: every 3 seconds it asks for the matching entries written since its last read and adds them on top, or, when more than 200 came, shows their newest 200 in place of the rows it held.
   - Each of those polls drops the rows from before the time window's start, so a long watch shows none older than the window.
@@ -1100,7 +1127,7 @@ ReelRoulette is a thin-client, API-first system:
 - Notifications has Show popups, with its hint, and Popup settings, a group that opens and closes from its summary with a chevron, starts closed on each page load, and is disabled while Show popups is off.
   - It holds Show popups for, the five kinds each with its hint, Position, Show in fullscreen, and Show for, 3, 5, or 10 seconds.
 - Panel has Auto-Pause, Responsive, Always, or Never, each choice named by its title, with its line under it.
-- Keyboard shortcuts, a section that opens and closes from its heading with a chevron and starts closed on each page load, lists each shortcut's keys and what they do, from the table the shortcuts are bound by, Esc's as "Close the top dialog, a menu, the notifications list, the rating stars, or the panel, clear selection, or leave fullscreen", with the hint "Shortcuts do nothing while you type in a text field."
+- Keyboard shortcuts, a section that opens and closes from its heading with a chevron and starts closed on each page load, lists each shortcut's keys and what they do, from the table the shortcuts are bound by, with the hint "Shortcuts do nothing while you type in a text field."
 - Diagnostics shows:
   - The client id, the session id, the client type, and the device name in full.
   - The server's version, such as "0.15.0", from the last version check the server answered, or "Unknown" before one answers.
@@ -1121,10 +1148,10 @@ ReelRoulette is a thin-client, API-first system:
     - `last.log` gets a line each time it changes, as it does when a page loads with it on or a switch changes it.
   - Show layout measurements, off by default and kept as `developer.layoutMeasurements`, with the hint "Shows the layout's sizes and details over the page, as they change.", shows figures in the developer style over the page, inside the fullscreen stage so they show in fullscreen too, above the overlay panel, the field tooltips in it included, and the popups but under menus, dialogs, and other field tooltips, letting taps through, and following the layout once a frame as it changes:
     - The window's width on a ruler along its top edge and its height reading up a ruler along its left edge, inside the safe areas.
-    - The panel's width just below its tab row, with the range its handle allows beside the player, such as "420 px (360–788)", or its width alone as the overlay.
+    - Each panel's width just below its tab row, with the range its handle allows beside the player, such as "420 px (360–616)", or its width alone as the overlay.
     - The player's width centered below the indicator, 52 px from the player's top, or 100 px on a narrow player, lower on a short screen as the corner buttons are, and hidden while the overlay panel covers the player.
     - While a zoom over the Library grid lasts and for 3 seconds after it settles, the row height it aims for and the gap the rows draw there, on whole device pixels, such as "Rows 176 px · gap 2 px", 8 px below the grid's top.
-    - A box at the bottom left of what shows on screen, 8 px inside the safe areas and keeping its size through a pinch, with the pixel ratio, the layout (overlay or beside the player, and short screen), the safe-area insets, the Library controls' width against their 520 px breakpoint, the pointer (mouse or touch), whether it runs as the installed app or in a browser tab, and the visible area while a pinch or the on-screen keyboard shrinks it.
+    - A box at the bottom left of what shows on screen, 8 px inside the safe areas and keeping its size through a pinch, with the pixel ratio, the layout (two panels beside the player, merged beside the player, or overlay, and short screen), the safe-area insets, the Library controls' width against their 520 px breakpoint, the pointer (mouse or touch), whether it runs as the installed app or in a browser tab, and the visible area while a pinch or the on-screen keyboard shrinks it.
     - While it is off nothing renders and nothing is observed.
 - Its own section ends "Changes show on this page right away. Apply saves them in this profile."
 
@@ -1180,7 +1207,7 @@ ReelRoulette is a thin-client, API-first system:
   - While selecting:
     - Select in a tag's menu adds it.
     - Shift+click adds every tag from the last one chosen to the one clicked, leaving out collapsed categories, or only that one when the last doesn't show.
-  - It ends when the last tag is deselected, on Clear selection in a selected tag's menu, on Escape while the tab shows, on a profile switch, and when a selected tag's menu filters by the tags, or its edit is saved or its delete confirmed. Canceling either keeps it.
+  - It ends when the last tag is deselected, on Clear selection in a selected tag's menu, on a profile switch, and when a selected tag's menu filters by the tags, or its edit is saved or its delete confirmed. Canceling either keeps it.
   - It stays through another tab, the panel closing, a category collapsing, and Save, while a tag deleted, renamed, or hidden, here or on another device, leaves it.
 - The tab reads its items' tags as counts from `POST /api/tag-editor/model`, one item's too:
   - A chip is green when every item has its tag and orange when only some do.
@@ -1198,14 +1225,14 @@ ReelRoulette is a thin-client, API-first system:
 - **Auto Tag** opens from the Tags tab over the whole page, covering the player, as a modal in the top layer inside the fullscreen stage.
   - It sends `scanFullLibrary` (`false` scans enabled sources on the server), then `POST /api/autotag/scan` and `POST /api/autotag/apply` only (no client-side matching).
   - Its own **Apply**, at the right of its footer, posts the selected files in the background and shows them as having their tag, putting the rows back if the server refuses.
-  - **Cancel**, to its left, clears the scan and closes it, and the X or Escape closes it and keeps the scan, all three waiting while a scan runs.
+  - **Cancel**, to its left, clears the scan and closes it, and the X or Android's back gesture closes it and keeps the scan, all three waiting while a scan runs.
   - A tag renamed or deleted, by a save or by another client, clears a kept scan, so its Apply can't create the old tag again: another client's rename or delete of a tag no file has comes only as `tagCatalogChanged`, which clears a kept scan naming a tag the catalog no longer has.
     - A save that only moves a tag to another category keeps the scan.
 - A rename or delete from this page, or another client's of a tag some file has, also moves the editor's held adds, removes, and tag edits to the new name or drops them, so Save doesn't send the old name back, and while the tab shows the tags load again.
   - Held changes on a tag no file has, such as an add, don't follow another client's rename or delete.
 - With View all matches, files that already have the tag show checked and disabled and are never sent.
   - Each scan starts with nothing checked, and Select all checks every file without its tag.
-- A file row's menu, with Copy path and Show in File Manager, shows inside Auto Tag, and Escape closes it before Auto Tag.
+- A file row's menu, with Copy path and Show in File Manager, shows inside Auto Tag.
 - A scan that fails shows "Scan failed: {why}", or "Scan failed." when the server refused it without a reason, in Auto Tag's status, and relays it with its status, with its results as before any scan.
   - A scan's summary always replaces "Scanning…".
 - Its results show "Scan to find files whose names contain a tag's name." before any scan and "No file names contain any tag's name." after one that finds nothing, and the count columns line up under their headers.
@@ -1341,7 +1368,7 @@ ReelRoulette is a thin-client, API-first system:
 - Tag categories and presets reorder by the drag handle at the start of each row.
   - The handle is the only place a drag starts, so a drag elsewhere on a row scrolls on a touch screen.
   - A drag starts once the pointer has moved a few pixels, the dragged row follows it within the list, the rows it passes slide out of its way, the list scrolls near its edges, and a dragged category hides its tags until it is dropped.
-  - A drop leaves the list where it was scrolled to.
+  - A drop leaves the list where it was scrolled to, and a cancelled pointer leaves the order as it was.
   - Uncategorized stays last, and a new order stays pending until Save or Apply.
   - In a profile, only the dragged one moves, and the ones it hides keep their order, as Profile visibility describes.
 
@@ -1362,7 +1389,6 @@ ReelRoulette is a thin-client, API-first system:
   - The right-click Chrome on Android sends for a long press opens nothing more.
 - The menu closes on a scroll outside it, a resize, and the browser tab hiding, and tints the element it acts on while open, unless the surface marks it its own way, as a tile's ring does.
   - It renders in the fullscreen stage, or inside the open dialog the element it acts on is in, as Auto Tag's file rows are, since the page outside a modal dialog takes no presses.
-  - It hears Escape from the window before anything else, so the first Escape closes only the menu and leaves the bell's list it opened over or the dialogs under it open, while a dialog that opened over it takes Escape.
   - The tint's rule comes last in the stylesheet, so it shows over an element's own shadow, such as a green or orange tag's ring.
 - The menus on the playing item (`src/playback/playingItemMenus.ts`) close when another item plays.
   - The player's opens on its picture, not on its controls, its seek row, or the rating's stars, and with nothing playing none opens.
@@ -1374,7 +1400,7 @@ ReelRoulette is a thin-client, API-first system:
   - The picture isn't tinted.
   - The scrub bar's opens on a video that can play, at the time under the pointer: Set loop start at {time} (`start`) and Set loop end at {time} (`keyboard_tab`), then Clear loop markers (`close`), disabled with "No loop markers to clear" while none is set, and holds the controls as the player's does.
   - The touch that opened it with a long press is neither a tap nor a swipe.
-  - The controls' Hide after countdown holds while it is open and starts again as it closes, showing them only when the user closed it with a pick, Escape, or a press outside, though opening it, or its closing on its own, as when another item plays, doesn't show hidden controls.
+  - The controls' Hide after countdown holds while it is open and starts again as it closes, showing them only when the user closed it with a pick or a press outside, though opening it, or its closing on its own, as when another item plays, doesn't show hidden controls.
   - The header's now-playing name's menu holds Show info, then the file items.
   - The Info tab's file name's and path's, in Current file and Selected file, hold the file items.
 - The menus on tags (`src/tags/tagMenus.ts`) don't close when another item plays:
@@ -1421,10 +1447,10 @@ ReelRoulette is a thin-client, API-first system:
 
 - Confirmations, choices, edit and name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
 - Each opens above any already open.
-- Escape or a click outside closes only the top one.
+- Android's back gesture or a click outside closes only the top one, and Escape closes none.
 - Enter in a dialog's name field saves it.
 - A confirmation opens with Cancel focused, and its confirming button names the action, such as a red Delete or Discard.
-- A choice asks a question with two answers, one button each, the first focused, such as the creation question's "Only this profile" and "All profiles", and Escape or a click outside answers neither.
+- A choice asks a question with two answers, one button each, the first focused, such as the creation question's "Only this profile" and "All profiles", and Android's back gesture or a click outside answers neither.
 - A notice shows a message with one OK, and may offer one action after it, such as **Turn off Enhanced audio**, with OK focused.
   - Its text is relayed to `last.log` as a popup's is, and the list behind the bell keeps it.
 - A failed pairing shows in a notice.
@@ -1539,7 +1565,6 @@ ReelRoulette is a thin-client, API-first system:
 - A click on a tile outside selection calls `POST /api/play/{itemId}` (persisted item **id**), closes the panel as the overlay on success, and starts returned media in the WebUI player without duplicate client `record-playback`.
   - A refused play shows in the in-app notice, in its own words when it's about the file (404, 409, 415, or an unreadable file's 503).
   - A play the server doesn't answer within 10 seconds is cancelled with "Playback failed: The server didn't answer in time.", and a tile clicked while one waits does nothing.
-- Escape ends selection while the tab shows, and otherwise closes the panel.
 - Tile active state signed off in light/dark themes.
 - Selection: every tile has a check icon at its top left, a filled `check_circle` with the tooltip "Select" or "Deselect", beside the thumbnail rather than on it.
   - It works as in Google Photos.
@@ -1557,7 +1582,7 @@ ReelRoulette is a thin-client, API-first system:
   - Select all (`select_all`).
   - Clear selection (`deselect`).
   - "{n} / {matching} selected" with both numbers grouped as the count line groups them, or "{n} selected" while the match count isn't known.
-  - At its far right, Selection actions (`more_vert`), whose menu opens above the bar and closes on a press outside it, Escape, a pick, or the tab hiding.
+  - At its far right, Selection actions (`more_vert`), whose menu opens above the bar and closes on a press outside it, a pick, or the tab hiding.
 - The menu (`src/ui/Menu.tsx`, the app's menu list, whose items each have an icon at their left and can be red or disabled with their reason as their tooltip, in groups with a rule between them) holds:
   - Add to favorites (`heart_plus`), Remove from favorites (`heart_minus`), Add to blacklist (`thumb_down`), and Remove from blacklist (`thumb_up`), each shown only while it would change some of the items the menu acts on, and each one `POST /api/bulk/item-state` for every selected id with the device's `clientId`.
   - Rate… (`star`), a dialog titled "Rate {n} items" whose stars only choose, starting at the item's rating when it rates one and empty for several, with Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen, each one `POST /api/bulk/rating`.
@@ -1576,7 +1601,7 @@ ReelRoulette is a thin-client, API-first system:
   - It acts on the selection when the tile is selected, and otherwise on that tile alone, which shows a 2 px orange ring inside its edge while the menu is open, leaving any selection as it is, so Delete file… on it doesn't end the selection.
   - On a tile alone the menu starts with Select, which starts selection with the tile or adds it to the selection, and on a touch screen, where a tile's check shows only while selecting, is how selection starts.
   - One menu shows at a time, so a tile's menu and Selection actions close each other.
-  - A tile's menu closes on a press outside it, Escape, a pick, before the action's dialog opens, a scroll, a resize, the browser tab hiding, the Library tab hiding, its tile leaving the loaded window or a message replacing the grid, and a selection it acts on ending.
+  - A tile's menu closes on a press outside it, a pick, before the action's dialog opens, a scroll, a resize, the browser tab hiding, the Library tab hiding, its tile leaving the loaded window or a message replacing the grid, and a selection it acts on ending.
 - Both menus read what applies from the loaded tiles, or, for one item not loaded, from `POST /api/library/item`, and for several that reach items not loaded, from `POST /api/library/item-summary`, as they open, showing once it answers.
   - A newer open, a close, or a change to the selection drops the answer.
   - A failed read only logs and shows every add and remove.

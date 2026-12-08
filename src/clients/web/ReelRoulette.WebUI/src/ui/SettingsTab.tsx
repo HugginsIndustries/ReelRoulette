@@ -234,7 +234,7 @@ function SettingField({ within = true, resets = 0, ...field }: SettingFieldProps
     <SettingTextField
       {...field}
       class="number-field"
-      shown={panel.isOpen.value && panel.tab.value === "settings" && tab.section.value === "values" && within}
+      shown={panel.shows("settings") && tab.section.value === "values" && within}
       revision={resets + values.revision.value}
       fields={tab.fields}
       onReveal={() => revealInValues("settings", field.id)}

@@ -131,38 +131,28 @@ describe("the context menu", () => {
     list.remove();
   });
 
-  it("is the user's close on Escape, a press outside it, and a pick", () => {
+  it("is the user's close on a press outside it and a pick", () => {
     const { contextMenu, open, onClose } = openOn();
-    act(() => void fireEvent.keyDown(document, { key: "Escape" }));
-    expect(contextMenu.isOpen.peek()).toBe(false);
-
-    open();
     act(() => void fireEvent.pointerDown(document.body, { pointerType: "mouse", button: 0 }));
     expect(contextMenu.isOpen.peek()).toBe(false);
 
     open();
     act(() => void fireEvent.click(item(document.querySelector<HTMLElement>("#context-menu .menu")!, "Rate…")));
     expect(contextMenu.isOpen.peek()).toBe(false);
-    expect(onClose.mock.calls).toEqual([[true], [true], [true]]);
+    expect(onClose.mock.calls).toEqual([[true], [true]]);
   });
 
-  it("shows inside the open dialog its element is in, taking Escape before it, and leaves Escape to a dialog it isn't in", () => {
+  it("shows inside the open dialog its element is in, and outside a dialog it isn't in", () => {
     const dialog = document.body.appendChild(document.createElement("dialog"));
     dialog.setAttribute("open", "");
     const row = dialog.appendChild(document.createElement("div"));
-    const dialogKeys = vi.fn();
-    dialog.addEventListener("keydown", dialogKeys);
     const { contextMenu } = openOn(row);
     expect(dialog.contains(document.getElementById("context-menu"))).toBe(true);
-    act(() => void fireEvent.keyDown(dialog, { key: "Escape" }));
-    expect(contextMenu.isOpen.peek()).toBe(false);
-    expect(dialogKeys).not.toHaveBeenCalled();
+    act(() => contextMenu.close());
 
     act(() => contextMenu.open({ point: { x: 10, y: 10 }, groups: [[{ label: "Rate…", icon: "star", onPick: () => {} }]] }));
+    expect(document.getElementById("context-menu")).not.toBeNull();
     expect(dialog.contains(document.getElementById("context-menu"))).toBe(false);
-    act(() => void fireEvent.keyDown(dialog, { key: "Escape" }));
-    expect(contextMenu.isOpen.peek()).toBe(true);
-    expect(dialogKeys).toHaveBeenCalledTimes(1);
     dialog.remove();
   });
 

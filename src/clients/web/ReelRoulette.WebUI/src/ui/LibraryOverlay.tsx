@@ -102,8 +102,8 @@ export function LibraryOverlay() {
 
 /**
  * While selecting: Select all, Clear selection, how many are selected, and, at the far end, Selection actions, whose
- * menu opens above the bar, with the actions that apply to the selected items, and closes on a press outside it,
- * Escape, or a pick.
+ * menu opens above the bar, with the actions that apply to the selected items, and closes on a press outside it or a
+ * pick.
  */
 function SelectionBar() {
   const { library } = useApp();
@@ -112,8 +112,7 @@ function SelectionBar() {
   useLightDismiss({
     open: selection.menuOpen,
     keepsOpen: (target) => !!target && !!actions.current?.contains(target),
-    onPressOutside: selection.closeMenu,
-    onEscape: selection.closeMenu
+    onPressOutside: selection.closeMenu
   });
   if (!selection.active.value) {
     return null;
@@ -229,7 +228,7 @@ function FilterSummary({ collapsed }: { collapsed: boolean }) {
       type="button"
       title="Open the Filter tab"
       hidden={parts.length === 0 || !store.profileReady.value}
-      onClick={() => void library.openFilterTab()}
+      onClick={() => library.openFilterTab()}
     >
       <LineParts label={FILTER_SUMMARY_LABEL} text={parts.join(FILTER_SUMMARY_SEPARATOR)} />
     </button>
@@ -251,7 +250,7 @@ function RandomLine({ collapsed }: { collapsed: boolean }) {
       class={collapsed ? "library-line is-collapsed" : "library-line"}
       type="button"
       title="Open the Randomization tab"
-      onClick={() => void library.openRandomizationTab()}
+      onClick={() => library.openRandomizationTab()}
     >
       <LineParts label={RANDOM_LINE_LABEL} text={library.randomLine.value} />
     </button>

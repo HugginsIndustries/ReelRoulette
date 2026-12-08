@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPanelHost } from "../panel/panelHost";
+import { firstLayout, type PanelLayout } from "../panel/panelLayout";
 import { createAudioStage } from "../playback/audioStage";
 import { COMPRESSION_PRESETS } from "../playback/compression";
 import { autoPauseWants, createAutoPause, type AutoPauseMode } from "../playback/autoPause";
@@ -8,6 +9,7 @@ import { createPlayer, type PlayerElements } from "../playback/player";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
+import { memoryStorage } from "./memoryStorage";
 import type { ServerConnection } from "../state/serverConnection";
 import { enterProfile, LOADED_PROFILE, profileValues } from "./profileFixtures";
 import { randomAnswer } from "./randomAnswer";
@@ -88,7 +90,7 @@ function fakeVideo() {
 }
 
 /** Auto-Pause in `mode`, wired to the panel host at `size` and to the player, which plays `item`. */
-function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
+function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layout?: PanelLayout) {
   const requests: string[] = [];
   /** Answers for a path that the test gives, in place of the default answer. */
   const replies = new Map<string, () => Promise<Response>>();
@@ -147,13 +149,9 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
   } satisfies PlayerElements);
 
   const viewport = fakeViewport(size);
-  const panel = createPanelHost({ device: createDeviceStore(null), viewport });
-  panel.attach({
-    stage: { get clientWidth() { return viewport.width(); } },
-    panel: { hidden: true, contains: () => false },
-    handle: { hidden: true, offsetWidth: 12, contains: () => false },
-    pages: { library: { hidden: true }, tags: { hidden: true }, info: { hidden: true }, filter: { hidden: true }, randomization: { hidden: true }, settings: { hidden: true } }
-  });
+  const panel = createPanelHost({ device: createDeviceStore(memoryStorage(layout ? { "rr_device.panel.layout": JSON.stringify(layout) } : {})), viewport });
+  const frame = () => ({ panel: { hidden: true, contains: () => false }, handle: { hidden: true, offsetWidth: 12 } });
+  panel.attach({ stage: { get clientWidth() { return viewport.width(); } }, frames: [frame(), frame()] });
   const autoTagOpen = signal(false);
   createAutoPause({ mode: signal(mode), ready: signal(true), panel, overPage: autoTagOpen, player });
 
@@ -184,10 +182,10 @@ afterEach(() => {
 });
 
 describe("autoPauseWants", () => {
-  const closed = { panelOpen: false, panelMode: "side", overPage: false } as const;
-  const beside = { panelOpen: true, panelMode: "side", overPage: false } as const;
-  const overlay = { panelOpen: true, panelMode: "overlay", overPage: false } as const;
-  const overPage = { panelOpen: false, panelMode: "side", overPage: true } as const;
+  const closed = { anyPanelOpen: false, coversPlayer: false, overPage: false };
+  const beside = { anyPanelOpen: true, coversPlayer: false, overPage: false };
+  const overlay = { anyPanelOpen: true, coversPlayer: true, overPage: false };
+  const overPage = { anyPanelOpen: false, coversPlayer: false, overPage: true };
 
   it("never pauses on Never", () => {
     expect([closed, beside, overlay, overPage].map((cover) => autoPauseWants("never", cover))).toEqual([false, false, false, false]);
@@ -207,10 +205,10 @@ describe("Auto-Pause with the panel and the player", () => {
     for (const [size, pauses] of [[DESKTOP, false], [PHONE, true], [PHONE_ON_ITS_SIDE, true]] as const) {
       const page = setup("responsive", size);
       for (const tab of ["library", "filter", "tags"] as const) {
-        await page.panel.showTab(tab);
+        page.panel.showTab(tab);
         expect([size.width, tab, page.playing()]).toEqual([size.width, tab, !pauses]);
       }
-      await page.panel.close();
+      page.panel.closePanel("right");
       expect(page.playing()).toBe(true);
     }
   });
@@ -218,17 +216,36 @@ describe("Auto-Pause with the panel and the player", () => {
   it("on Always, pauses whenever the panel opens, at desktop and phone widths, and resumes on close", async () => {
     for (const size of [DESKTOP, PHONE]) {
       const page = setup("always", size);
-      await page.panel.showTab("library");
+      page.panel.showTab("library");
       expect([size.width, page.playing()]).toEqual([size.width, false]);
-      await page.panel.close();
+      page.panel.closePanel("right");
       expect(page.playing()).toBe(true);
     }
+  });
+
+  it("on Always, pauses while either of two panels is open, and resumes once both close", () => {
+    const first = firstLayout();
+    const layout: PanelLayout = { ...first, left: { ...first.left, tabs: ["library"], shown: "library" }, right: { ...first.right, tabs: first.right.tabs.slice(1), shown: "tags" } };
+    // Wide enough for two panels.
+    const page = setup("always", { width: 1400, height: 900, coarse: false }, VIDEO, layout);
+    const playing: boolean[] = [];
+    page.panel.showTab("library");
+    playing.push(page.playing());
+    page.panel.closePanel("left");
+    playing.push(page.playing());
+    page.panel.showTab("tags");
+    page.panel.showTab("library");
+    page.panel.closePanel("right");
+    playing.push(page.playing());
+    page.panel.closePanel("left");
+    playing.push(page.playing());
+    expect(playing).toEqual([false, true, false, true]);
   });
 
   it("on Never, never pauses, at desktop and phone widths, nor for Auto Tag", async () => {
     for (const size of [DESKTOP, PHONE]) {
       const page = setup("never", size);
-      await page.panel.showTab("tags");
+      page.panel.showTab("tags");
       page.autoTagOpen.value = true;
       expect([size.width, page.playing()]).toEqual([size.width, true]);
     }
@@ -236,7 +253,7 @@ describe("Auto-Pause with the panel and the player", () => {
 
   it("on Responsive, pauses an open panel as it comes to cover the player, and resumes as it moves beside it", async () => {
     const page = setup("responsive", DESKTOP);
-    await page.panel.showTab("tags");
+    page.panel.showTab("tags");
     page.viewport.set({ ...DESKTOP, width: 700 });
     expect(page.playing()).toBe(false);
     page.viewport.set(DESKTOP);
@@ -258,7 +275,7 @@ describe("Auto-Pause with the panel and the player", () => {
     }
 
     const page = setup("responsive", DESKTOP);
-    await page.panel.showTab("tags");
+    page.panel.showTab("tags");
     page.autoTagOpen.value = true;
     expect(page.playing()).toBe(false);
     page.autoTagOpen.value = false;
@@ -268,21 +285,21 @@ describe("Auto-Pause with the panel and the player", () => {
   it("resumes only what it paused, and leaves a play or pause made while the panel is open", async () => {
     const page = setup("responsive", PHONE);
     page.player.playOrPause();
-    await page.panel.showTab("library");
-    await page.panel.close();
+    page.panel.showTab("library");
+    page.panel.closePanel("right");
     expect(page.playing()).toBe(false);
 
     page.player.playOrPause();
-    await page.panel.showTab("library");
+    page.panel.showTab("library");
     page.player.playOrPause();
     expect(page.playing()).toBe(true);
-    await page.panel.close();
+    page.panel.closePanel("right");
     expect(page.playing()).toBe(true);
 
-    await page.panel.showTab("library");
+    page.panel.showTab("library");
     page.player.playOrPause();
     page.player.playOrPause();
-    await page.panel.close();
+    page.panel.closePanel("right");
     expect(page.playing()).toBe(false);
   });
 
@@ -294,13 +311,13 @@ describe("Auto-Pause with the panel and the player", () => {
     expect(page.store.playAttemptId.value).toBe(1);
     await vi.advanceTimersByTimeAsync(10_000);
 
-    await page.panel.showTab("library");
+    page.panel.showTab("library");
     expect(page.playing()).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(page.player.timeText.value).toBe("0:10 / 0:15");
 
     page.photo.src = "still loaded";
-    await page.panel.close();
+    page.panel.closePanel("right");
     expect(page.playing()).toBe(true);
     expect(page.photo.src).toBe("still loaded");
     expect(page.store.playAttemptId.value).toBe(1);
@@ -315,13 +332,13 @@ describe("Auto-Pause with the panel and the player", () => {
     const page = setup("responsive", PHONE);
     const answer = page.holdReply("/api/random");
     page.player.next();
-    await page.panel.showTab("library");
+    page.panel.showTab("library");
 
     answer(randomAnswer({ ...VIDEO, id: "/media/other.mp4", itemId: "item-other", mediaUrl: "/api/media/item-other?token=t" }));
     await vi.waitFor(() => expect(page.video.src).toBe("http://server/api/media/item-other?token=t"));
     expect(page.playing()).toBe(false);
 
-    await page.panel.close();
+    page.panel.closePanel("right");
     expect(page.playing()).toBe(true);
   });
 
@@ -331,7 +348,7 @@ describe("Auto-Pause with the panel and the player", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(page.store.loading.shown.value).toBe(true);
 
-    await page.panel.showTab("library");
+    page.panel.showTab("library");
     expect(page.playing()).toBe(false);
     expect(page.store.loading.shown.value).toBe(false);
   });

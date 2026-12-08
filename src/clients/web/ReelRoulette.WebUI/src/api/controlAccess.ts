@@ -38,7 +38,7 @@ export interface ControlAccess {
    * open with the server's reason in the field until the token changes. Any other failure closes it and shows.
    */
   submit(): Promise<void>;
-  /** Cancel, Escape, or a click outside closes the prompt. */
+  /** Cancel, Android's back gesture, or a click outside closes the prompt. */
   cancel(): void;
 }
 

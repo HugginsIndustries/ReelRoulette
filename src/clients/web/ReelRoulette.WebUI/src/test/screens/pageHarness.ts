@@ -7,6 +7,7 @@ import { h, render } from "preact";
 import { vi, type Mock } from "vitest";
 import { unauthorizedLogText } from "../../api/serverRequest";
 import { statusLogLine, type RelayLogCurrentItem } from "../../logging/relayLogLines";
+import type { PanelLayout, PanelTab } from "../../panel/panelLayout";
 import { renderApp } from "../../shell";
 import type { ProfileState } from "../../profiles/profileModel";
 import { createAppServices, type AppServices } from "../../state/appServices";
@@ -1002,6 +1003,12 @@ export function findDialog(text: string): HTMLDialogElement | null {
   return shownDialogs().find((dialog) => dialog.querySelector("h3, .dialog-message")?.textContent === text) ?? null;
 }
 
+/** Android's back gesture on `dialog`, an open one: the browser's cancel, with no key press before it. */
+export async function backGesture(dialog: HTMLDialogElement): Promise<void> {
+  dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+  await settle();
+}
+
 export function dialogWith(text: string): HTMLDialogElement {
   const found = findDialog(text);
   if (!found) {
@@ -1340,15 +1347,6 @@ export async function pointerUp(beforeRender?: () => void): Promise<void> {
   await settle();
 }
 
-/** Presses a key on `element`, focused first, and says whether the page left the key to the browser. */
-export async function pressKey(element: HTMLElement, key: string): Promise<boolean> {
-  element.focus();
-  const allowed = fireEvent.keyDown(element, { key });
-  fireEvent.keyUp(element, { key });
-  await settle();
-  return allowed;
-}
-
 export interface MountedPage {
   root: HTMLElement;
   server: FakeServer;
@@ -1570,12 +1568,40 @@ export function selectedPresetLabel(): string {
   return select.options[select.selectedIndex]?.textContent ?? "";
 }
 
+/** Keeps `layout` as this device's panel layout, as dragging tabs and panels would, for the page to start with. */
+export function keepPanelLayout(layout: PanelLayout): void {
+  localStorage.setItem("rr_device.panel.layout", JSON.stringify(layout));
+}
+
+/** The panel layout this device keeps, or null before the page has kept one. */
+export function keptPanelLayout(): PanelLayout | null {
+  return JSON.parse(localStorage.getItem("rr_device.panel.layout") ?? "null") as PanelLayout | null;
+}
+
+/**
+ * The panel whose tab row holds `tab`'s tab. With every tab on one side, as a device starts, and in the merged
+ * panel, that is the one panel, whichever tab is named.
+ */
+export function panelElement(tab: PanelTab = "library"): HTMLElement {
+  return document.getElementById(`panel-tab-${tab}`)!.closest<HTMLElement>(".panel")!;
+}
+
+/** The Close at the end of a panel's tab row, by default the one panel's. */
+export function panelCloseButton(panel: HTMLElement = panelElement()): HTMLButtonElement {
+  return panel.querySelector<HTMLButtonElement>(".panel-close-btn")!;
+}
+
+/** The handle on a panel's player-facing edge, by default the one panel's, which renders just before it. */
+export function panelHandle(panel: HTMLElement = panelElement()): HTMLElement {
+  return panel.previousElementSibling as HTMLElement;
+}
+
 /**
  * Picks `value` in the Library tab's preset dropdown as the user does: shows the Library tab, opening the panel on it
  * when it is closed, picks once the dropdown lists the value, and leaves the panel as it was, closed or on its tab.
  */
 export async function pickPreset(value: string): Promise<void> {
-  const panel = document.getElementById("panel")!;
+  const panel = panelElement();
   const wasClosed = panel.hidden;
   const previous = panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   fireEvent.click(document.getElementById("panel-tab-library")!);
@@ -1588,7 +1614,7 @@ export async function pickPreset(value: string): Promise<void> {
   fireEvent.change(presetSelect(), { target: { value } });
   await settle();
   if (wasClosed) {
-    fireEvent.click(document.getElementById("panel-close-btn")!);
+    fireEvent.click(panelCloseButton(panel));
   } else if (previous && previous.id !== "panel-tab-library") {
     fireEvent.click(previous);
   }

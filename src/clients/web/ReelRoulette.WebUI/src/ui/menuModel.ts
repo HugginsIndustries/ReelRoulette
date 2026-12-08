@@ -28,7 +28,7 @@ export interface ContextMenuView {
   target?: Element;
   /**
    * Runs when the menu closes, however it closes, so whoever opened it can let go of what it marked. `byUser` is true
-   * for a close the user made: a pick, Escape, or a press outside it.
+   * for a close the user made: a pick or a press outside it.
    */
   onClose?: (byUser: boolean) => void;
 }
@@ -63,7 +63,7 @@ export interface ContextMenu {
   open(view: ContextMenuView): void;
   /** Closes the menu on its own, as when what it acts on goes. */
   close(): void;
-  /** Closes the menu as the user did: a pick, Escape, or a press outside it. */
+  /** Closes the menu as the user did: a pick or a press outside it. */
   dismiss(): void;
   /** Gives `surface` a menu until the returned function takes it away. */
   addSurface<T>(surface: MenuSurface<T>): () => void;

@@ -10,10 +10,12 @@ import {
   keepRandomOptions,
   keptState,
   MAIN_PROFILE,
+  type MountedPage,
   mountPage,
   mountWithServices,
   openNotices,
   pageReady,
+  panelElement,
   popupsShown,
   profileList,
   randomAnswer,
@@ -21,8 +23,7 @@ import {
   settle,
   status,
   TRAVEL_PROFILE,
-  VERSION_ANSWER,
-  type MountedPage
+  VERSION_ANSWER
 } from "./pageHarness";
 
 const VIDEO = {
@@ -80,8 +81,8 @@ async function mount(server: FakeServer): Promise<MountedPage> {
 
 /** Opens the panel on the Randomization tab from the tab row. */
 async function openTab(): Promise<void> {
-  if (document.getElementById("panel")!.hidden) {
-    await click(document.getElementById("panel-btn")!);
+  if (panelElement().hidden) {
+    await click(document.getElementById("right-panel-btn")!);
   }
   await click(document.getElementById("panel-tab-randomization")!);
 }
@@ -257,7 +258,7 @@ describe("Randomization tab", () => {
     await openTab();
     await pickRandom(server);
     expect(picks(server)[0]!.body.options).toEqual(DEFAULT_REQUEST_OPTIONS);
-    expect(deviceKeys()).toEqual([...before, "rr_device.panel.open", "rr_device.panel.tab"].sort());
+    expect(deviceKeys()).toEqual([...before, "rr_device.panel.layout"].sort());
 
     expect(keptState().randomization.values).toEqual({});
 
@@ -265,7 +266,7 @@ describe("Randomization tab", () => {
     expect(keptState().randomization.values).toEqual({});
     await apply();
     expect(keptState().randomization.values).toEqual({ favorNewlyAdded: true });
-    expect(deviceKeys()).toEqual([...before, "rr_device.notifications.recent", "rr_device.panel.open", "rr_device.panel.tab"].sort());
+    expect(deviceKeys()).toEqual([...before, "rr_device.notifications.recent", "rr_device.panel.layout"].sort());
   });
 });
 

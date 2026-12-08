@@ -273,7 +273,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Header.tsx`
   - the logo, now playing, which fills the space after it, and whose name, the title or else the file name, whole for the stylesheet's ellipsis to cut, opens the panel on the Info tab with a click, with the full name, then "Show info", as its tooltip, and its menu, through the playing item's menus, with a right-click or a long press, then the pairing prompt, labeled "Pairing token", whose Pair is disabled while the token is empty, and at the right the profile button with its picker and the Admin button, which opens admin; admin covers the header while it shows; the header's `is-pairing` class while the server asks for pairing keeps it showing on a phone on its side.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfilePicker.tsx`
-  - the profile button, the active profile's circle, shown once the profile list has loaded and ringed while the picker is open, and the picker under it, styled like the bell's list, whose rows, default profile first and the others alphabetically, switch profiles, disabled with the profiles service's reason while a tab's Apply is saving, each with its edit icon and its menu from the profiles service, with Add Profile at its foot; it takes Escape and a press outside it through `useLightDismiss`, which a press in the context menu or a dialog isn't, and leaves focus on the page as it closes.
+  - the profile button, the active profile's circle, shown once the profile list has loaded and ringed while the picker is open, and the picker under it, styled like the bell's list, whose rows, default profile first and the others alphabetically, switch profiles, disabled with the profiles service's reason while a tab's Apply is saving, each with its edit icon and its menu from the profiles service, with Add Profile at its foot; it closes on a press outside it through `useLightDismiss`, which a press in the context menu or a dialog isn't, and leaves focus on the page as it closes.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfileCircle.tsx`
   - a profile's circle, its color with its first letter in the letter color `profileColors.ts` gives.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfileDialog.tsx`
@@ -282,46 +282,55 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile but the default one, with its circle, one for profiles added later, and the hint that the default profile shows every one.
   - It shows one choice or several, one for each tag edited, with a dash where they differ, and a press changes only that box, in every choice.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ColorPicker.tsx`
-  - the color picker in a fixed popover under its button, or above it: the saturation and brightness square and the hue slider, set by a press or a drag with pointer capture, the quick picks, the hex field under the field validation pattern, flagged while empty or not a color and put back to the last valid color as it closes, and the random button; it closes on a press outside it and its button and takes Escape from the window before the dialog it is in, swallowing the dialog's own close request.
+  - the color picker in a fixed popover under its button, or above it: the saturation and brightness square and the hue slider, set by a press or a drag with pointer capture, the quick picks, the hex field under the field validation pattern, flagged while empty or not a color and put back to the last valid color as it closes, and the random button; it closes on a press outside it and its button.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/TextTabs.tsx`
   - a row of text tabs, the shared tab rule the preset tabs' sections and the profile dialog's pages follow, each with the red badge and its tooltip while a field it holds is flagged.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Notifications.tsx`
   - the player's bell, with its badge and its accessible name counting what didn't pop up, orange while it has unread messages or its list is open, which opens the list under it or closes it.
   - the popups, at the edge and side the popup settings say, each a card with its icon, message, second line, and Dismiss, paused while a mouse or pen points at it or its menu is open, and closed by a swipe past 64 px on a touch screen; while Auto Tag or admin is open, the host inside it renders them and the one beside the player renders nothing.
-  - the list, lined up with the bell, showing Now from `src/state/lastingStates.ts`, whose update notice's row takes a tap that asks the services to reload for the update, and Recent with their times, worked out against the day each time it renders and with seconds while Show seconds is on, with Clear and Close, which takes Escape before the stage except while an in-app dialog is open, and closes on a press outside it, which a press in the context menu isn't, and Notification settings at its foot, which closes it, opens the Settings tab, whose own section then shows, and asks the settings service to show the popup settings.
+  - the list, lined up with the bell, showing Now from `src/state/lastingStates.ts`, whose update notice's row takes a tap that asks the services to reload for the update, and Recent with their times, worked out against the day each time it renders and with seconds while Show seconds is on, with Clear and Close, and closes on a press outside it, which a press in the context menu isn't, and Notification settings at its foot, which closes it, opens the Settings tab, whose own section then shows, and asks the settings service to show the popup settings.
   - However the list closes, focus inside it goes to the page.
   - Each list row and popup has a menu from `src/notifications/notificationMenus.ts`.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Stage.tsx`
-  - the fullscreen stage, holding the player with its popups, the side panel, the list behind the bell, the context menu, Auto Tag, admin, Add Profile and Edit Profile, the in-app dialogs' host, and Show layout measurements' figures, each in its error boundary, which stay inside the stage so they show in fullscreen.
-  - Where the panel goes (`data-panel-mode`), its width (`--panel-width`), `covers-player` while the overlay panel is open, and the pseudo-fullscreen class are set on the stage, and `is-narrow` on the player column while the player is narrower than 600 px, as they change, without rendering the stage again.
-  - Escape ends the Library or Tags tab's selection while that tab shows, then closes the panel when it is open, leaving focus on the page, and otherwise leaves pseudo-fullscreen, except while a dialog, Auto Tag, or admin is open, when Escape is theirs.
+  - the fullscreen stage, holding the player with its popups, the side panels, the list behind the bell, the context menu, Auto Tag, admin, Add Profile and Edit Profile, the in-app dialogs' host, and Show layout measurements' figures, each in its error boundary, which stay inside the stage so they show in fullscreen.
+  - Where the panels go (`data-panel-mode`: `split`, `merged`, or `overlay`), `covers-player` while the overlay panel is open, and the pseudo-fullscreen class are set on the stage, and `is-narrow` on the player column while the player is narrower than 600 px, as they change, without rendering the stage again.
+  - It handles no Escape, which stays the browser's.
   - It runs the keyboard shortcuts from `src/keyboard/shortcuts.ts` on the page's key presses, has a dropdown give up focus after a pick, and keeps Ctrl+scroll from zooming the page.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LayoutMeasurements.tsx`
   - Show layout measurements' figures, in the developer style over the page, letting taps through, rendered and observing only while the setting is on:
     - the window's width and height on rulers along its top and left edges inside the safe areas.
-    - the panel's width below its tab row with the handle's range beside the player.
+    - each panel's width below its tab row with its handle's range beside the player.
     - the player's width below the indicator.
     - the Library grid's zoom figures from the library.
     - a box at the bottom left of what shows with the pixel ratio, the layout, the safe-area insets, the Library controls' width against 520 px, the pointer, installed app or browser tab, and the visible area while it is smaller than the window.
-  - It follows the panel host's, fullscreen's, and the library's signals, the window's resize, `visualViewport`'s resize and scroll, the installed-app media query, and resize observers on the panel, the Library controls, and a hidden probe whose padding holds the safe areas, once a frame.
+  - It follows the panel host's, fullscreen's, and the library's signals, the window's resize, `visualViewport`'s resize and scroll, the installed-app media query, and resize observers on the panels, the Library controls, and a hidden probe whose padding holds the safe areas, once a frame.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Panel.tsx`
-  - the side panel:
-    - its tab row of icon-only Library, Tags, Info, Filter, Randomization, and Settings tabs, all but Library with an orange dot and "unsaved changes" in their names while they hold unsaved changes, the Info tab's being its metadata editors', and its Close.
-    - the six tab pages, each in its error boundary, holding the library, tag editor, info, filter, randomization, and settings components.
-    - the handle between the player and the panel, which drags its width.
-    - a click that doesn't drag leaves the remembered width.
-  - The panel host shows and hides the panel, the handle, and the pages, so the component renders their `hidden` once; the tab row and the handle render apart from the pages.
+  - the side panels, two frames rendered once, each with:
+    - the grip along its top edge, which drags the panel to the other side, hidden on the overlay.
+    - the handle on its player-facing edge, which drags its panel's width on the shared drag controller from the moment it's pressed, through the panel host's resize from the stage's edge on its side, a click that doesn't drag leaving the remembered widths and a cancelled pointer putting them back.
+    - its tab row of icon-only tabs, its own side's in order, or, in the one frame that lists them while merged, the left side's tabs, a thin divider while both sides hold tabs, and the right side's; all but Library with an orange dot and "unsaved changes" in their names while they hold unsaved changes, the Info tab's being its metadata editors'; and its Close.
+    - the tab pages of the tabs its side holds, each in its error boundary, holding the library, tag editor, info, filter, randomization, and settings components, rendered in the tabs' first order and again only as a tab joins or leaves the side.
+  - Each frame's side, width, and name are set as they change, and the panel host shows and hides the frames, the handles, and the pages, so the component renders their `hidden` once; the tab rows and the handles render apart from the pages.
+- `src/clients/web/ReelRoulette.WebUI/src/panel/panelLayout.ts`
+  - the panels' layout as pure functions over one record: each side's tabs in order, open or closed, its shown tab and width, the merged panel's side and width, and the side shown last.
+    - the mode for the window: two panels from 1,200 px of viewport width, merged from 800 px, and the overlay below 800 px or on a short screen, a touch screen below 500 px of height, from the window's size and pointer and never the user agent.
+    - the first layout, every tab on the right, closed, and reading a kept one field by field, a tab it doesn't list joining the end of the right side.
+    - showing a tab in its own side's panel, a panel's button and Close, a tab's shortcut, P, closing the overlay, and the merged panel's rules: open while either side is, showing the side shown last, closing both sides, and opening the side shown last, on its own side at its own width, which while one side holds every tab are that side's, every change keeping them so.
+    - reordering a side's tabs, moving a tab to the other side, which shows there, hiding a side left without tabs, swapping the sides, and moving the merged panel.
+    - a merged move across the divider keeping the merged panel where it is, at its width, a move that leaves one side every tab swapping the sides so that side is where the panel sits.
+    - the widths: remembered widths within the room beside the 400 px player, two that don't fit shrinking by the same share above 360 px, and a handle's drag widening its panel, then shrinking the other down to 360 px.
 - `src/clients/web/ReelRoulette.WebUI/src/panel/panelHost.ts`
-  - the side panel's state and actions:
-    - open or closed, its tab, and width, all remembered in the per-device store.
-    - where it goes, the overlay below 800 px of viewport width or on a short screen, a touch screen below 500 px of height, and otherwise beside the player, from the window's size and pointer and never the user agent, whether the window is a short screen, and whether the pointer is a touch screen's.
-    - the width within 360 px and its widest, what leaves the player 400 px, with the handle measured while it shows.
-    - the player column's width, and whether it is narrower than 600 px, measured with the panel and when the column itself resizes.
-    - each tab's start, and its leave, which a tab could refuse, though each now agrees and keeps its changes.
-  - Choosing a tab and closing wait for the tab being left, and other requests are ignored while it decides.
-  - Closing takes focus off a control inside the panel.
-  - A tile and Apply close the panel only as the overlay.
-  - A panel remembered open shows its tab when the page loads and starts it when told the server has been checked.
+  - the side panels' state and actions:
+    - the layout, kept in the per-device store as one record and written as it changes, a handle's drag only once it ends.
+    - the mode, from the window's size and pointer, whether the window is a short screen, and whether the pointer is a touch screen's.
+    - which side's tabs each frame holds, flipped by a swap of the sides, so no page moves, and each frame's side, width, and widest width, with the handles measured while they show.
+    - the player column's width, and whether it is narrower than 600 px, measured with the panels and when the column itself resizes.
+    - each tab's start as it shows and its stop as it hides, two at a time while two panels show.
+    - the drags' changes: reordering a side's tabs, moving a tab to the other side, whose page renders in the other frame, a merged move's swap of the sides applied by swapping which side each frame holds, and moving a panel across, swapping the sides or moving the merged panel.
+    - a handle's drag showing its own widths while it lasts, and the panels remembering the widths that show as it ends.
+  - A panel that hides takes focus off a control inside it.
+  - A tile and Apply close the panels only as the overlay.
+  - Panels remembered open show their tabs when the page loads, and start them when told the server has been checked.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Player.tsx`
   - the media area:
     - ambient mode's glow layer with its canvas, which comes first so it sits behind the picture.
@@ -331,8 +340,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the volume indicator and the seek indicator's back and forward sides, outside the controls.
     - the controls over them, shown as the player's controls say, with:
       - the bell.
-      - the panel button that opens the panel on its last tab or closes it, which the stylesheet puts left of the rating's star, marked with the orange dot and "unsaved changes" in its name while any tab holds unsaved changes.
-      - the rating's star, orange with the rating in its badge while the playing item is rated, which opens the rating's popover, the star control at the player's center, built anew each time it opens, closing it on a pointer's rating, Escape, which it takes before the stage except while an in-app dialog is open, or a press outside it, and cancelling a touch's `touchend` on it.
+      - each panel's button, which opens its panel on its last tab or closes it, while its side has tabs, or while merged on the merged panel's side, which the stylesheet puts left of the rating's star on the right and right of the bell on the left, named for its side while two show, and marked with the orange dot and "unsaved changes" in its name while one of its panel's tabs holds unsaved changes.
+      - the rating's star, orange with the rating in its badge while the playing item is rated, which opens the rating's popover, the star control at the player's center, built anew each time it opens, closing it on a pointer's rating or a press outside it, and cancelling a touch's `touchend` on it.
     - swipe listeners (passive, added through a ref), which leave a tap to its click and a touch on the controls or the update notice to them, and the two-finger drag's `touchmove`, the wheel, and Safari's `gesturestart`, which cancel the browser's own scroll and zoom.
     - the volume slider's press and the page's next `pointerup` or `pointercancel`, which bound its drag as one volume change and, with the scrub bar's press, a drag that keeps the controls shown.
     - a pointer other than a touch moving over the player, a mouse or pen pointer over a control, the page's key presses, and a press on the controls, which is activity, for the player's controls.
@@ -359,7 +368,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a body that is either the grid's host, an element with no children that the grid controller fills and that stays while tiles show, or a loading, error, or empty message, or the no-library message.
   - A click on a tile plays it, or selects it on its check icon, with Shift, Ctrl, or Cmd held, or while selecting, and the body is the tiles' menu surface, so a right-click or a long press on a tile opens its menu.
   - While selecting, the selection bar below the body:
-    - Select all, disabled with its reason while everything that matches is selected, Clear selection, "{n} / {matching} selected", and Selection actions, whose menu, the app's menu list with the bulk actions that apply to the selected items in three groups, each with its icon, Delete files… in red, closes on a press outside it, Escape, or a pick.
+    - Select all, disabled with its reason while everything that matches is selected, Clear selection, "{n} / {matching} selected", and Selection actions, whose menu, the app's menu list with the bulk actions that apply to the selected items in three groups, each with its icon, Delete files… in red, closes on a press outside it or a pick.
     - the Rate dialog, "Rate {n} items", with the Info tab's stars, which only choose, the rating chosen in words or "Choose a rating", and Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen.
   - Its `show-tile-names` class, while the Settings tab's Show names on tiles is on, has the stylesheet show each tile's name bar, its title or else its file name, and its `is-selecting` class every tile's check icon.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/PresetTab.tsx`
@@ -467,7 +476,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/info/infoTab.ts`
   - the Info tab's service:
     - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server runs without a library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was waiting.
-    - loads again on a new playing item, a new selected file, and the server's events, `itemMetadataChanged` among them, through `coalescedRefresh.ts`.
+    - loads again on a new playing item, a new selected file, a change to the selection Selected files follows, and the server's events, `itemMetadataChanged` among them, through `coalescedRefresh.ts`.
     - names each file by its title, or else its file name, the playing file by `playingTitle.ts`'s title until its read loads, and gives the file items the file name.
     - Selected file shows one file, or the items Show info or Edit metadata… on the selection chose, followed while the selection lasts and read together with `POST /api/library/item-summary` and `details`, whose rows `infoModel.ts` words; Edit and the menus' Edit metadata… open the sections' editors, asking before an editor's changes are dropped.
     - keeps what it showed when a later load fails.
@@ -525,7 +534,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - its tags' grid, hidden while it is collapsed.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AutoTag.tsx`
   - Auto Tag, over the whole page: the in-app dialog with the overlay style it shares with admin and no outside to click, rendered in the stage, with its X, Scan full library and View all matches, Select all, Deselect all, Scan Files, progress, status, results, Cancel, and Apply.
-  - Escape or the browser's cancel or close does what the X does, which waits while a scan runs, and focus starts on the X.
+  - Android's back gesture, the browser's cancel, or a close the browser makes does what the X does, which waits while a scan runs, and focus starts on the X.
   - The results show a placeholder before any scan and another after one that found nothing, and the header and every row share one column template; with View all matches, a file that already has the tag shows checked and disabled.
   - The results are one menu surface for every file row, which finds the row under the press, and the popups show inside it while it is open.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/FieldValidation.tsx`
@@ -541,17 +550,17 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - When a held action asks to move to a field, the field's component, within the press, has its place shown, such as its tab's section and the group around it, and focuses it as a tap does, with no scroll first.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Dialog.tsx`
   - the in-app dialog:
-    - a modal in the browser's top layer that opens when it renders, focuses its first control, closes only itself on Escape, a click outside, or the browser's cancel, with a class in place of its own, clicks on itself left alone for one that covers the page, and a close the browser makes anyway undone while the screen keeps it open.
+    - a modal in the browser's top layer that opens when it renders, focuses its first control, closes only itself on a click outside or the browser's cancel, as Android's back gesture sends, keeps Escape's key press from the browser so it closes on no Escape, with a class in place of its own, clicks on itself left alone for one that covers the page, and a close the browser makes anyway undone while the screen keeps it open.
     - the edit dialog with its title, its fields, Delete, Cancel, and Save or another label, which opens with Cancel focused unless it's given a field.
     - the name dialog, an edit dialog with a text or password field before any others, its Save disabled while the name has a problem, and Enter saving, which its caller closes or keeps open with the server's refusal as the problem.
     - the confirmation, with Cancel focused and its confirming button named, red for a delete or discard.
     - the notice, with one OK, focused, and after it the notice's action when it offers one.
     - the confirmation's, choice's, and notice's message, with a menu whose Copy text copies it.
-    - the choice, a question with two answers, one button each, the first focused, which Escape or a click outside answers with neither, as the creation question uses.
+    - the choice, a question with two answers, one button each, the first focused, which Android's back gesture or a click outside answers with neither, as the creation question uses.
     - the host that shows the control-token prompt, a name dialog with a password field and Continue, and the service's confirmations, choices, and notices.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Menu.tsx`
   - the app's menu list: items with an icon at their left and a label, red for a destructive action, or disabled with their reason as their tooltip, in groups with a rule between them, a pick closing the menu before its action runs; its container places it.
-  - the context menu's host, in the fullscreen stage, or in the open dialog the element it acts on is in: the menu showing, at its point, below and to the right of it or on its other side where it would cross the window's edge, kept 8 px inside the window, closed on a press outside it, Escape, heard from the window before anything else unless a dialog opened over it, a pick, a scroll outside it, a resize, or the browser tab hiding, and the element it acts on tinted while it is open.
+  - the context menu's host, in the fullscreen stage, or in the open dialog the element it acts on is in: the menu showing, at its point, below and to the right of it or on its other side where it would cross the window's edge, kept 8 px inside the window, closed on a press outside it, a pick, a scroll outside it, a resize, or the browser tab hiding, and the element it acts on tinted while it is open.
   - `inContextMenu`: whether a press landed in the context menu, so a popover it opened over, such as the bell's list, stays open.
   - `useMenuSurface`: gives a component's element a menu from the groups it gives at the press, tinting the element, with none while it gives null, the buttons a long press still opens it on, and an open in place of the context menu's own, which the menus on the playing item use to close it when another item plays.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/CopyMenu.tsx`
@@ -591,8 +600,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a finger's place on the screen, for the player's touch gestures and the library grid's pinch.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Admin.tsx`
   - admin, over the whole page, the header included: the in-app dialog with the overlay style it shares with Auto Tag and no outside to click, rendered in the stage; its bar with the Admin and Activity text tabs, the Admin tab's Edit Layout, and Close; and its popups.
-  - Escape or the browser's cancel or close closes it, as Close does.
-  - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag, which starts after a few pixels with a mouse and after a hold with a finger, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
+  - Android's back gesture, the browser's cancel, or a close the browser makes closes it, as Close does.
+  - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag on the shared drag controller, which starts after a few pixels with a mouse and after a hold with a finger, and a cancelled pointer puts back, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
   - the Activity tab's Log Viewer beside Connected clients above API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
   - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason.
@@ -614,13 +623,18 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/reducedMotion.ts`
   - whether the system asks for reduced motion, for the field validation pattern's fades and the library grid's tile moves.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/LightDismiss.ts`
-  - closing a popover, the profile picker, the bell's list, the rating's popover, the Selection actions menu, or the Log Viewer's filters, on a press outside it, which still does what it does, and on Escape, which it takes before the stage except while an in-app dialog it isn't inside is open, both heard from the page in the capture phase.
+  - closing a popover, the profile picker, the bell's list, the rating's popover, the Selection actions menu, or the Log Viewer's filters, on a press outside it, which still does what it does, heard from the page in the capture phase.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/drag.ts`
+  - the drag controller the panels' tabs, grips, and handles, admin's Edit Layout, and reordering by drag handle share: following one pointer, a drag starting once it moves past the start distance, after a hold, a move first ending it as a swipe, or at once, the pointer captured once it starts, a drop on its lift, a cancelled pointer or an early end putting the dragged thing back, and the click that ends a drag used up before anything hears it.
+- `src/clients/web/ReelRoulette.WebUI/src/ui/panelDrag.ts`
+  - dragging a tab icon: a copy of the icon in the stage following the pointer, along its row and lifted once it leaves it, the icons it passes slid aside by transforms, while motion isn't reduced, the merged row's divider shown during the drag, and the drop reordering its row, moving it to the other panel's row or the merged row's other group, or, over the place a panel on the other side would take while that side's panel doesn't show, outlined there, to that side.
+  - dragging a panel by its grip: the outline where it will sit, at the stage's other edge, shown while the pointer is past the player's middle, and the drop swapping the sides or moving the merged panel through the host.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Reorder.tsx`
-  - reordering by drag handle, which the tag editor's categories and the Filter, Settings, and Randomization tabs' presets use: a drag starts on the handle only, once the pointer has moved a few pixels, and the dragged row shows lifted, follows the pointer within the list, and is measured after it shows lifted, so a dragged category's tags are already hidden.
+  - reordering by drag handle, on the shared drag controller, which the tag editor's categories and the Filter, Settings, and Randomization tabs' presets use: a drag starts on the handle only, once the pointer has moved a few pixels, a cancelled pointer leaving the order, and the dragged row shows lifted, follows the pointer within the list, and is measured after it shows lifted, so a dragged category's tags are already hidden.
   - The rows it passes slide out of its way by transforms, the rows stay where they are in the page until the drop, whatever scrolls the list scrolls near its edges, the dragged row is placed again whenever the list scrolls, and the move is set on the drop.
   - After a drop, the list keeps where it was scrolled to once the rows render in their new order.
 - `src/clients/web/ReelRoulette.WebUI/src/reorder/reorder.ts`
-  - the reordering rules: when a drag starts, where a dragged row lands (past each row whose midpoint its center has crossed), where it shows (no higher than the first row and no lower than the last), how far the rows it passes slide, and how fast the list scrolls near its edges, and how long a finger holds still before something dragged by its whole body, such as an admin card in Edit Layout, lifts (`HOLD_TO_LIFT_MS`).
+  - the reordering rules, on items' spans along either axis, down a list or across a row: when a drag starts, where a dragged item lands (past each item whose midpoint its center has crossed), where it shows (no further back than the first item and no further on than the last), how far the items it passes slide, where an item dragged in from another row lands and the room it opens, and how fast the list scrolls near its edges, and how long a finger holds still before something dragged by its whole body, such as an admin card in Edit Layout, lifts (`HOLD_TO_LIFT_MS`).
 - `src/clients/web/ReelRoulette.WebUI/src/validation/fieldValidation.ts`
   - the field validation pattern's rules:
     - a field's problem, when it is flagged (never while a field that may sit empty, such as a name typed for an action, is empty; a field that must always hold a value, such as Advance after, is flagged when emptied), whether an action is disabled, by such an empty field or a problem in a field right next to it, or held by the first field elsewhere with a problem, and moving to a field, which runs at once the move its component attached.
@@ -706,10 +720,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - connects:
     - the panel's tabs to the library, tag editor, info tab, filter dialog, randomization tab, the last two of which open as their tab shows and close as it hides, and Settings tab.
     - Auto-Pause to the panel, Auto Tag, admin, and the player, in the mode the Settings tab sets.
-  - the panel opening closing the bell's list and the rating's popover.
+  - a panel opening closing the bell's list and the rating's popover.
   - starting a tab remembered open once the server is ready or turns out to have no library.
   - the Settings and Randomization tabs' `valuesTab.ts` services, By category as a field of the latter, starting the gain stage in the press when Discard changes or Load turns Enhanced audio on, reading the cycle after the Randomization tab's Apply, and showing the Settings tab's own section for H and the bell's Notification settings.
-  - whether each of the Filter, Tags, Info, Randomization, and Settings tabs holds unsaved changes, the Info tab's from its metadata editors, which the tabs' dots, the panel button's dot, and a switch and the update notice's reload read.
+  - whether each of the Filter, Tags, Info, Randomization, and Settings tabs holds unsaved changes, the Info tab's from its metadata editors, which the tabs' dots, each panel button's dot for its own panel's tabs, and a switch and the update notice's reload read.
   - whether any of the Filter, Settings, and Randomization tabs' Apply is saving, for the profiles service.
   - the update notice's reload, which asks "Discard changes?" first while any tab holds unsaved changes.
   - the library after the player, so the player handles an item-state event first.
@@ -823,7 +837,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/playback/photoTimer.ts`
   - the timer behind a photo's and a video's Advance after: starts its full length, holds and resumes with the time it had left, moves to a position, and changes its length, keeping the time it has run and whether it runs, ending at the next tick once the time run reaches the length, measuring the time by a steady clock.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/autoPause.ts`
-  - Auto-Pause: its Never, Always, and Responsive modes, whether a mode wants playback paused for the panel's state and what shows over the whole page, and pausing and resuming the player only when that changes, starting from what shows once the page first holds the profile's values.
+  - Auto-Pause: its Never, Always, and Responsive modes, whether a mode wants playback paused for any panel being open, the overlay covering the player, and what shows over the whole page, and pausing and resuming the player only when that changes, starting from what shows once the page first holds the profile's values.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/stageFullscreen.ts`
   - fullscreen for the stage through the Fullscreen API, and pseudo-fullscreen on iPhone and iPad or when the browser has no API or refuses, and whether the stage is in either, following the browser's `fullscreenchange`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/mediaGestures.ts`
@@ -843,9 +857,9 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the keyboard shortcuts:
     - one table of the reference's lines and the keys each binds, by the character a key gives or, for Shift and a digit, by its position.
     - which elements take every key pressed in them (text fields, dropdowns, and editable text).
-    - which key presses the page takes (every other one but a key the focused element handled, one with Ctrl, Alt, or Meta, F1 to F12, and Escape).
+    - which key presses the page takes (every other one but a key the focused element handled, one with Ctrl, Alt, or Meta, F1 to F12, and Escape, which stays the browser's).
     - which of those are shortcuts (none for a held key other than J, L, comma, period, [, ], -, and =).
-    - what each does through the player, the player's rating, the audio stage, the panel, fullscreen, and the settings, I, O, and X setting and clearing the loop markers.
+    - what each does through the player, the player's rating, the audio stage, the panels, T and S showing their tab or closing its panel and P closing every open panel or opening every panel with tabs, fullscreen, and the settings, I, O, and X setting and clearing the loop markers.
     - the page's listener, which an open dialog stops, which keeps every key the page takes from the browser, so a key no shortcut binds does nothing, and which takes focus off the focused control before a shortcut runs.
     - the page's listener that has a dropdown give up focus after a pick.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/nowPlaying.ts`

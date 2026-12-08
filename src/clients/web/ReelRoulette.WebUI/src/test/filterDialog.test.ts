@@ -869,7 +869,7 @@ describe("Presets tab", () => {
   });
 
   it("updates the chosen preset with the working filter", async () => {
-    const { dialog, view, messages, notified, notices } = setup([FAVORITES, RECENT]);
+    const { dialog, view, notified } = setup([FAVORITES, RECENT]);
     await dialog.open();
     dialog.changeGeneral({ maxText: "10:00" });
 

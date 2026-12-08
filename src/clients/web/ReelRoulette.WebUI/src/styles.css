@@ -564,7 +564,7 @@ body {
 #app > header.top-bar {
   flex-shrink: 0;
 }
-/* The stage: the player, the handle, and the panel side by side, the panel on the right. */
+/* The stage: the player and the panels side by side, each panel with its handle on its player-facing edge. */
 .fullscreen-stage {
   flex: 1;
   min-height: 0;
@@ -873,10 +873,13 @@ html.theme-light .ambient canvas {
   filter: drop-shadow(var(--control-drop-shadow));
 }
 /* The bell sits at the top left, so it can be reached in fullscreen and on a phone on its side, and it hides with the
-   other controls. The panel button sits on the panel's side, at the top right, left of the rating's star. */
+   other controls. Each panel's button sits on its panel's side: the right one at the top right, left of the rating's
+   star, and the left one at the top left, right of the bell. */
 #notify-btn.overlay-corner-btn { left: 12px; }
 #notify-btn .notify-badge, #rating-btn .rating-badge { box-shadow: 0 0 0 2px #000; }
-#panel-btn.overlay-corner-btn { right: 168px; }
+#left-panel-btn.overlay-corner-btn { left: 64px; }
+#right-panel-btn.overlay-corner-btn { right: 168px; }
+.overlay-corner-btn[hidden] { display: none; }
 #rating-btn.overlay-corner-btn { right: 116px; }
 #favorite-btn.overlay-corner-btn { right: 64px; }
 #blacklist-btn.overlay-corner-btn { right: 12px; }
@@ -2245,8 +2248,11 @@ body.sorting * {
   }
 }
 
-/* The side panel: beside the player at its width, or the full-screen overlay as the stage's panel mode says. */
+/* A side panel: beside the player at its width, or the full-screen overlay as the stage's panel mode says. A panel
+   and its handle sit after the player, or before it on the left, by their order, so a panel changes side without
+   moving in the page. */
 .panel {
+  order: 2;
   flex: 0 0 var(--panel-width, 420px);
   width: var(--panel-width, 420px);
   min-width: 0;
@@ -2263,6 +2269,9 @@ body.sorting * {
 html.theme-light .panel {
   color-scheme: light;
 }
+.panel[data-side="left"] {
+  order: -2;
+}
 .panel[hidden],
 .panel-page[hidden],
 .panel-handle[hidden] {
@@ -2277,8 +2286,28 @@ html.theme-light .panel {
   border-radius: 0;
   padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);
 }
-.fullscreen-stage[data-panel-mode="overlay"] .panel-handle {
+.fullscreen-stage[data-panel-mode="overlay"] .panel-handle,
+.fullscreen-stage[data-panel-mode="overlay"] .panel-grip {
   display: none;
+}
+/* A panel's grip, along its top edge, drags the panel to the other side of the player. */
+.panel-grip {
+  flex: 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.panel-grip.is-dragging {
+  cursor: grabbing;
+}
+/* Where a dragged panel, or the panel a dragged tab opens, will sit, at the stage's edge. */
+.fullscreen-stage > .drop-spot {
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
 }
 /* Tabs share one look: the panel's icon tabs, the Filter tab's text tabs, and later ones. A tab row has no separator
    line, only the active tab's orange underline. Text tabs use the heading's size and weight, in the normal text color
@@ -2320,19 +2349,22 @@ html.theme-light .panel {
   font-weight: 700;
   color: var(--page-fg);
 }
+/* The tab row never scrolls, so a drag on it takes nothing from a finger, and a long press shows no callout. */
 .panel-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 4px 6px 4px 8px;
   flex: 0 0 auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 .panel-tablist {
   display: flex;
   align-items: center;
   gap: 4px;
 }
-/* A dot marks the Filter, Tags, and Info tabs, the player's panel button, the Filter tab's Apply, the Tags tab's Save,
+/* A dot marks the Filter, Tags, and Info tabs, the player's panel buttons, the Filter tab's Apply, the Tags tab's Save,
    and the Info tab's metadata editor's Save while they hold unsaved changes. */
 .unsaved-dot {
   position: absolute;
@@ -2346,9 +2378,44 @@ html.theme-light .panel {
   pointer-events: none;
 }
 .unsaved-dot[hidden] { display: none; }
-#panel-btn .unsaved-dot { top: 6px; right: 5px; box-shadow: 0 0 0 2px #000; }
+#left-panel-btn .unsaved-dot,
+#right-panel-btn .unsaved-dot { top: 6px; right: 5px; box-shadow: 0 0 0 2px #000; }
 .panel-tabs-spacer {
   flex: 1;
+}
+/* The merged panel's row: a thin rule between the left side's tabs and the right side's, which the row's gaps space. */
+.panel-tab-divider {
+  flex: 0 0 1px;
+  height: 28px;
+  background: var(--panel-border);
+}
+.panel-tab-divider[hidden] {
+  display: none;
+}
+/* A dragged tab: its place in the row stays empty while a copy of its icon follows the pointer, above every panel,
+   lifted once it leaves its row, and the icons it passes slide aside, unless the system asks for reduced motion. */
+.panel-tab.is-drag-source {
+  visibility: hidden;
+}
+.panel-tablist.slides > * {
+  transition: transform 0.15s ease;
+}
+.panel-tab-ghost {
+  position: fixed;
+  z-index: 1300;
+  margin: 0;
+  pointer-events: none;
+  background: var(--surface);
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.panel-tab-ghost.is-lifted {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform: scale(1.08);
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-tab-ghost {
+    transition: none;
+  }
 }
 .panel-page {
   flex: 1;
@@ -2356,8 +2423,9 @@ html.theme-light .panel {
   display: flex;
   flex-direction: column;
 }
-/* The handle between the player and the panel, which drags the panel's width. */
+/* The handle between the player and a panel, which drags the panel's width with its grip. */
 .panel-handle {
+  order: 1;
   flex: 0 0 12px;
   position: relative;
   cursor: col-resize;
@@ -2366,17 +2434,33 @@ html.theme-light .panel {
   align-items: center;
   justify-content: center;
 }
+/* A grip: a short bar showing where something drags, standing, as on a panel's handle, or lying across, as along a
+   panel's top edge. It lengthens and turns orange while pointed at or dragged. */
 .handle-grip {
   width: 4px;
   height: 44px;
   border-radius: 2px;
   background: var(--panel-border);
-  transition: background 0.15s, height 0.15s;
+  transition: background 0.15s, height 0.15s, width 0.15s;
 }
-.panel-handle:hover .handle-grip,
-.panel-handle.is-dragging .handle-grip {
+.handle-grip.is-across {
+  width: 44px;
+  height: 4px;
+}
+:hover > .handle-grip,
+.is-dragging > .handle-grip {
   background: var(--huggins-orange);
+}
+:hover > .handle-grip:not(.is-across),
+.is-dragging > .handle-grip:not(.is-across) {
   height: 88px;
+}
+:hover > .handle-grip.is-across,
+.is-dragging > .handle-grip.is-across {
+  width: 88px;
+}
+.panel-handle[data-side="left"] {
+  order: -1;
 }
 @media (pointer: coarse) {
   .panel-handle {
@@ -2385,6 +2469,10 @@ html.theme-light .panel {
   .handle-grip {
     width: 6px;
     height: 56px;
+  }
+  .handle-grip.is-across {
+    width: 56px;
+    height: 6px;
   }
 }
 
@@ -2470,7 +2558,10 @@ html.theme-light .panel {
 .admin-grid.is-editing > .card:not(.is-dragging) { transition: left 0.18s ease, top 0.18s ease; }
 .admin-grid > .card.is-dragging { z-index: 5; cursor: grabbing; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); border-color: var(--huggins-orange); }
 /* Where a dragged card lands: an outline in its column, or a bar between columns for a new column. */
-.drop-spot { position: absolute; border: 2px dashed var(--huggins-orange); border-radius: 8px; pointer-events: none; }
+/* Where something dragged lands: Edit Layout's card, or a panel. Each place positions it. */
+.drop-spot { border: 2px dashed var(--huggins-orange); border-radius: 8px; pointer-events: none; }
+.drop-spot[hidden] { display: none; }
+.admin-grid > .drop-spot { position: absolute; }
 .drop-spot.is-bar { border: 0; background: var(--huggins-orange); border-radius: 2px; }
 .resize-handle { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 16px; cursor: ns-resize; touch-action: none; }
 .resize-handle::after { content: ""; position: absolute; bottom: 4px; left: calc(50% - 16px); width: 32px; height: 4px; border-radius: 2px; background: var(--huggins-orange); }

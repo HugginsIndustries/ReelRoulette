@@ -7,65 +7,67 @@ import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import { SEEK_INDICATOR_MS } from "../../playback/seekIndicator";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "../serverReasons";
 import {
-  click,
   API_BASE_URL,
-  CLEAR_EDGE_X,
-  FakeServer,
-  IPHONE_USER_AGENT,
   buttonIn,
+  CLEAR_EDGE_X,
+  click,
   closeNotices,
-  CONTROL_TOKEN,
   contextMenuPlace,
   contextMenuShown,
+  continueButton,
+  CONTROL_TOKEN,
+  currentStyle,
   dialogWith,
+  type FakeGain,
+  FakeServer,
+  FakeWebAudio,
   findDialog,
+  flagAnswer,
+  flush,
+  IPHONE_USER_AGENT,
   json,
   keepSetting,
   keptSetting,
   menuIcons,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
+  mountWithServices,
   movePointer,
-  rightClick,
-  serveControlFromAnotherMachine,
-  stubClipboard,
-  stubContextMenuSize,
   openNotices,
   pageReady,
+  panelCloseButton,
+  panelElement,
   popupsShown,
   pressStars,
   randomAnswer,
-  flagAnswer,
   ratingAnswer,
   ratingRequests,
   releasePointer,
   resetPage,
-  setViewport,
+  rightClick,
+  serveControlFromAnotherMachine,
   settle,
+  setViewport,
   starsShown,
   status,
-  stubStarLayout,
-  tapStars,
-  xFor,
-  currentStyle,
-  unauthorizedLogLine,
   stubCanvas,
+  stubClipboard,
+  stubContextMenuSize,
   stubElementProperty,
   stubFullscreenApi,
   stubLayoutSize,
-  stubTabHidden,
   stubReadOnlyVolume,
+  stubStarLayout,
+  stubTabHidden,
   tapPage,
+  tapStars,
+  typeToken,
+  unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER,
-  FakeWebAudio,
-  type FakeGain,
-  type MountedPage,
-  flush,
-  mountWithServices,
-  continueButton,
-  typeToken
+  xFor
 } from "./pageHarness";
 import { testItemResponse } from "../contractFixtures";
 
@@ -198,7 +200,7 @@ const PANEL_PAGES: Record<PanelTabName, string> = {
 };
 
 function panel(): HTMLElement {
-  return document.getElementById("panel") as HTMLElement;
+  return panelElement();
 }
 
 /** Whether the panel is open on `tab`. */
@@ -219,7 +221,7 @@ async function openPanel(tab: PanelTabName): Promise<void> {
 
 /** Closes the panel with its own Close, at the end of its tab row. */
 async function closePanel(): Promise<void> {
-  await click(document.getElementById("panel-close-btn") as HTMLElement);
+  await click(panelCloseButton());
 }
 
 function button(name: string): HTMLButtonElement {
@@ -3166,17 +3168,12 @@ describe("fullscreen", () => {
     expect(fullscreen.requests).toHaveLength(2);
   });
 
-  it("fills the page in its place when the browser has no Fullscreen API, and Escape or a second press leaves it", async () => {
+  it("fills the page in its place when the browser has no Fullscreen API, and a second press leaves it", async () => {
     await mount(serverPicking(VIDEO_ITEM));
 
     await click(button("Fullscreen"));
     expect(isPseudoFullscreen()).toBe(true);
     await click(button("Fullscreen"));
-    expect(isPseudoFullscreen()).toBe(false);
-
-    await click(button("Fullscreen"));
-    fireEvent.keyDown(document, { key: "Escape" });
-    await flush();
     expect(isPseudoFullscreen()).toBe(false);
   });
 
@@ -3199,25 +3196,6 @@ describe("fullscreen", () => {
     expect(fullscreen.requests).toHaveLength(0);
   });
 
-  it("Escape closes an open panel before it leaves the page-filling fullscreen", async () => {
-    const page = mountPage({ server: serverPicking(VIDEO_ITEM) });
-    await pageReady(page.server);
-    await click(button("Fullscreen"));
-    await openPanel("Library");
-    expect(isShowing("Library")).toBe(true);
-    expect(isPseudoFullscreen()).toBe(true);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    await flush();
-    expect(panel().hidden).toBe(true);
-    expect(isPseudoFullscreen()).toBe(true);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    await flush();
-    expect(isPseudoFullscreen()).toBe(false);
-    expect(page.root.contains(overlay("library-overlay"))).toBe(true);
-  });
-
   it("shows the exit icon while the stage is in fullscreen or pseudo-fullscreen", async () => {
     stubFullscreenApi();
     await mount(serverPicking(VIDEO_ITEM));
@@ -3232,8 +3210,7 @@ describe("fullscreen", () => {
     await click(button("Fullscreen"));
     expect(isPseudoFullscreen()).toBe(true);
     expect(iconOf("Fullscreen")).toBe("fullscreen_exit");
-    fireEvent.keyDown(document, { key: "Escape" });
-    await flush();
+    await click(button("Fullscreen"));
     expect(iconOf("Fullscreen")).toBe("fullscreen");
   });
 
@@ -3897,7 +3874,7 @@ describe("the player's rating", () => {
 
   /** The gaps between the corner buttons at the player's right, by their right offsets: each 44 px button needs 44. */
   function rightCornerGaps(): number[] {
-    const offsets = ["panel-btn", "rating-btn", "favorite-btn", "blacklist-btn"]
+    const offsets = ["right-panel-btn", "rating-btn", "favorite-btn", "blacklist-btn"]
       .map((id) => currentStyle(document.getElementById(id)!).right)
       .filter((right) => right !== "auto")
       .map((right) => parseFloat(right))
@@ -4007,31 +3984,6 @@ describe("the player's rating", () => {
     expect(ratingPopover().hidden).toBe(true);
   });
 
-  it("closes on Escape before the stage does, so in pseudo-fullscreen the first Escape closes only it, but not while an in-app dialog is open", async () => {
-    await playRated(VIDEO_ITEM);
-    await click(button("Fullscreen"));
-    expect(isPseudoFullscreen()).toBe(true);
-
-    await pressStar();
-    expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
-    await flush();
-    expect(ratingPopover().hidden).toBe(true);
-    expect(isPseudoFullscreen()).toBe(true);
-
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await flush();
-    expect(isPseudoFullscreen()).toBe(false);
-
-    await pressStar();
-    const dialog = document.createElement("dialog");
-    dialog.setAttribute("open", "");
-    document.body.append(dialog);
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await flush();
-    expect(ratingPopover().hidden).toBe(false);
-    dialog.remove();
-  });
-
   it("closes on a press elsewhere, which still does what it does", async () => {
     const { server } = await playRated(VIDEO_ITEM);
 
@@ -4086,7 +4038,7 @@ describe("the player's rating", () => {
     expect(ratingPopover().hidden).toBe(true);
 
     await pressStar();
-    services.panel.toggle();
+    services.panel.togglePanel("right");
     await flush();
     expect(panel().hidden).toBe(false);
     expect(ratingPopover().hidden).toBe(true);

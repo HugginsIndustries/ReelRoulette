@@ -11,22 +11,25 @@ import { refreshStatus } from "../refreshStatus";
 import {
   buttonIn,
   chooseProfile,
-  click,
-  dialogWith,
-  findDialog,
   CLEAR_EDGE_X,
+  click,
   contextMenuShown,
   copiedBy,
   currentStyle,
+  dialogWith,
   FakeServer,
+  type FetchCall,
+  findDialog,
   json,
   MAIN_PROFILE,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
   movePointer,
   openNotices,
   pageReady,
+  panelElement,
   PAST_LEFT_X,
   PAST_RIGHT_X,
   popupsShown,
@@ -38,22 +41,20 @@ import {
   releasePointer,
   removeClipboard,
   resetPage,
-  stubClipboard,
-  stubExecCommand,
-  stubLayoutSize,
   rightClick,
   settle,
   STARS_LEFT,
   starsShown,
   status,
+  stubClipboard,
+  stubExecCommand,
+  stubLayoutSize,
   stubStarLayout,
   tapStars,
   TRAVEL_PROFILE,
   useStylesheet,
   VERSION_ANSWER,
-  xFor,
-  type FetchCall,
-  type MountedPage
+  xFor
 } from "./pageHarness";
 
 const MINUTE = 60_000;
@@ -203,7 +204,7 @@ async function playNext(played: typeof VIDEO, from = "Next"): Promise<void> {
 
 /** Opens the panel's Info tab from the panel button and the tab row. */
 async function openInfoTab(): Promise<void> {
-  fireEvent.click(document.getElementById("panel-btn")!);
+  fireEvent.click(document.getElementById("right-panel-btn")!);
   await settle();
   fireEvent.click(document.getElementById("panel-tab-info")!);
   await settle();
@@ -257,7 +258,7 @@ describe("Info tab", () => {
     fireEvent.click(document.getElementById("now-playing-name")!);
     await settle();
 
-    expect(document.getElementById("panel")!.hidden).toBe(false);
+    expect(panelElement().hidden).toBe(false);
     expect(document.getElementById("panel-tab-info")!.getAttribute("aria-selected")).toBe("true");
     expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
     await waitFor(() => expect(rows().Plays).toBe("1"));
@@ -1574,7 +1575,7 @@ describe("Info tab's metadata editor", () => {
 
   it("asks before Show info or Edit metadata… leaves Selected file's changes, which the question's Cancel keeps", async () => {
     await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO), itemRow(THIRD_VIDEO)] });
-    fireEvent.click(document.getElementById("panel-btn")!);
+    fireEvent.click(document.getElementById("right-panel-btn")!);
     await settle();
     const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`);
     const onTile = async (file: typeof VIDEO, label: string) => {
@@ -1605,7 +1606,7 @@ describe("Info tab's metadata editor", () => {
 
   it("Edit metadata… in a tile's menu opens Selected file on the tile's item, ready to edit", async () => {
     await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { title: "Beach day out" })] });
-    fireEvent.click(document.getElementById("panel-btn")!);
+    fireEvent.click(document.getElementById("right-panel-btn")!);
     await settle();
     fireEvent.click(document.getElementById("panel-tab-library")!);
     const tile = () => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);

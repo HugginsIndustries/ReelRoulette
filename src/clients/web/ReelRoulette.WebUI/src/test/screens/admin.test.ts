@@ -8,6 +8,7 @@ import { whenText } from "../../time/timeText";
 import { LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
 import { refreshStatus } from "../refreshStatus";
 import {
+  backGesture,
   buttonIn,
   click,
   closeNotices,
@@ -267,7 +268,7 @@ describe("admin section", () => {
     expect(within(view).getByRole("button", { name: "Edit layout" })).toBeTruthy();
     expect(within(view).getByRole("button", { name: "Close" }).title).toBe("Close");
     // No panel tab opened for it, and the header under it stays as it was.
-    expect(document.querySelector(".side-panel.is-open, #panel.is-open")).toBeNull();
+    expect(document.querySelector(".panel:not([hidden])")).toBeNull();
     expect(document.getElementById("profile-btn")).not.toBeNull();
     // It names no profile in its requests.
     expect(server.calls.filter((call) => call.path.startsWith("/control") || call.path === "/api/library/stats" || call.path === "/api/web-runtime/settings").every((call) => !call.url.includes("profileId"))).toBe(true);
@@ -1485,7 +1486,7 @@ describe("admin duplicate review", () => {
     ]);
   });
 
-  it("opens review within admin on the groups found, with each file's details and rating, and goes back on its arrow, Cancel, or Escape", async () => {
+  it("opens review within admin on the groups found, with each file's details and rating, and goes back on its arrow, Cancel, or Android's back gesture", async () => {
     await mountAdmin(serveDuplicates(new FakeServer()));
     await openAdmin();
     expect(byId("admin-dup-line").textContent).toBe("No scan yet.");
@@ -1508,7 +1509,7 @@ describe("admin duplicate review", () => {
     await click(byId("admin-review-cancel"));
     expect(review()).toBeNull();
     await scan();
-    fireEvent.keyDown(byId("admin-review-back"), { key: "Escape" });
+    await backGesture(adminView()!);
     await flush();
     expect([review(), adminView() !== null]).toEqual([null, true]);
   });
@@ -1611,19 +1612,6 @@ describe("admin duplicate review", () => {
     await click(menuItemIn(contextMenuShown()!, "Show in File Manager"));
     expect(local.requests("POST", "/api/show-in-file-manager/a1")).toHaveLength(1);
     await waitFor(() => expect(popupsShown()).toContain("Opened in the file manager. | Beach Sunset 2019.mp4"));
-  });
-
-  it("closes only a file card's open menu on Escape, leaving review open", async () => {
-    await mountAdmin(serveDuplicates(new FakeServer()));
-    await openAdmin();
-    await scan();
-
-    rightClick(fileCard("a1"));
-    await flush();
-    expect(contextMenuShown()).not.toBeNull();
-    fireEvent.keyDown(contextMenuShown()!, { key: "Escape" });
-    await flush();
-    expect([contextMenuShown(), review() !== null]).toEqual([null, true]);
   });
 
   it("keeps a card's unsaved edit through a scan's review and back, since admin's cards stay rendered under it", async () => {
@@ -2106,7 +2094,7 @@ describe("admin Log Viewer", () => {
     expect(logQueries(server).length).toBe(asked + 5);
   });
 
-  it("opens its filters over itself and closes them on Filters again, a press outside them, or Escape, which leaves admin open", async () => {
+  it("opens its filters over itself and closes them on Filters again or a press outside them, which leaves admin open", async () => {
     const server = serveLog(serveAdmin(new FakeServer()), () => LOG);
     await openActivity(server);
     expect(filtersShown()).toBe(false);
@@ -2122,15 +2110,7 @@ describe("admin Log Viewer", () => {
     fireEvent.pointerDown(byId("admin-log-rows"));
     await flush();
     expect(filtersShown()).toBe(false);
-
-    await click(byId("admin-log-filters-toggle"));
-    fireEvent.keyDown(byId("admin-log-text"), { key: "Escape" });
-    await flush();
-    expect(filtersShown()).toBe(false);
     expect(adminView()).not.toBeNull();
-    fireEvent.keyDown(byId("admin-close"), { key: "Escape" });
-    await flush();
-    expect(adminView()).toBeNull();
   });
 
   it("asks for the next older page as the list nears its end, until none is left", async () => {
@@ -2489,15 +2469,14 @@ describe("admin Log Viewer", () => {
 });
 
 describe("admin notifications and menus", () => {
-  it("closes on Escape, and what popped up in it is in the player's bell's list", async () => {
+  it("closes, and what popped up in it is in the player's bell's list", async () => {
     stubClipboard();
     await mountAdmin();
     await openAdmin();
 
     await click(byId("admin-control-copy"));
     await waitFor(() => expect(popupsShown()).toContain("Control token copied."));
-    fireEvent.keyDown(byId("admin-close"), { key: "Escape" });
-    await flush();
+    await click(byId("admin-close"));
     expect(adminView()).toBeNull();
 
     await click(byId("notify-btn"));
@@ -2755,6 +2734,26 @@ describe("admin Edit Layout", () => {
     await release(100, 51);
     expect((saved() as { columns: string[][] }).columns).toEqual([["web", "server"], ...DEFAULT_COLUMNS.slice(2)]);
     expect(spotOf("web")).toEqual([LEFTS[0], 0]);
+  });
+
+  it("puts a card back, moved or resized, for a cancelled pointer, as a system gesture cancels one", async () => {
+    await mountAdmin();
+    await openForLayout();
+    await edit();
+
+    await press(card("server"), 100, 100);
+    await moveTo(500, 400);
+    await moveTo(500, 401);
+    fireEvent.pointerCancel(document, { pointerId: 1 });
+    await flush();
+    expect(saved()).toBeNull();
+    expect(spotOf("server")).toEqual([LEFTS[0], 0]);
+
+    await press(card("sources").querySelector(".resize-handle")!, 2400, 495);
+    await moveTo(2400, 602);
+    fireEvent.pointerCancel(document, { pointerId: 1 });
+    await flush();
+    expect(saved()).toBeNull();
   });
 
   it("moves and resizes nothing outside Edit Layout", async () => {

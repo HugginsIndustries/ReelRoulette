@@ -6,7 +6,6 @@ import { createFileLocation } from "../library/fileLocation";
 import { createLibrary, GRID_ZOOM_FIGURES_STAY_MS } from "../library/library";
 import { LIBRARY_LOAD_TIMEOUT_MESSAGE } from "../library/libraryOverlayModel";
 import type { LibraryGridController, LibraryGridCoverage, LibraryGridOptions } from "../library/libraryGridController";
-import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import type { NotifyRequest } from "../notifications/notifications";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
 import { createAppApi } from "../state/appApi";
@@ -343,7 +342,7 @@ describe("library window", () => {
     await settle();
 
     t.showTab();
-    expect(t.library.isOpen()).toBe(true);
+    expect(t.library.session.snapshot().overlayVisible).toBe(true);
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
     expect(t.library.summary.peek()).toBe("3 / 3 shown");
     const grid = t.mountGrid();
@@ -351,7 +350,7 @@ describe("library window", () => {
     expect(t.queries()).toHaveLength(1);
 
     t.hideTab();
-    expect(t.library.isOpen()).toBe(false);
+    expect(t.library.session.snapshot().overlayVisible).toBe(false);
   });
 
   it("shows loading, error, and empty messages in place of the grid while open", async () => {
@@ -989,7 +988,7 @@ describe("play", () => {
     expect(t.notified).toEqual([]);
 
     expect(t.panel.closeIfOverlay).not.toHaveBeenCalled();
-    expect(t.library.isOpen()).toBe(true);
+    expect(t.library.session.snapshot().overlayVisible).toBe(true);
     expect(t.player.playCurrent).not.toHaveBeenCalled();
   });
 
@@ -1051,7 +1050,7 @@ describe("without a library", () => {
     t.store.pickHeaderPreset("fav");
     await settle();
 
-    expect(t.library.isOpen()).toBe(true);
+    expect(t.library.session.snapshot().overlayVisible).toBe(true);
     expect(t.library.body.peek()).toEqual({ kind: "message", message: { text: noLibraryText(MESSAGE), error: true } });
     expect(t.library.summary.peek()).toBeNull();
     expect(t.panel.closeIfOverlay).not.toHaveBeenCalled();
@@ -1192,9 +1191,9 @@ describe("events", () => {
     t.library.open();
     t.library.detach();
 
-    expect(t.library.isOpen()).toBe(false);
+    expect(t.library.session.snapshot().overlayVisible).toBe(false);
     t.library.open();
-    expect(t.library.isOpen()).toBe(false);
+    expect(t.library.session.snapshot().overlayVisible).toBe(false);
   });
 });
 

@@ -342,8 +342,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     editor.cancel("selected");
     request();
   });
-  // While Selected file shows the selection, it follows its changes, which its summary takes at the tab's next load, and
-  // once selection ends it keeps its items.
+  // While Selected file shows the selection, it follows its changes, loading its summary again while the tab shows, as
+  // it can beside the Library, and once selection ends it keeps its items.
   selection.version.subscribe(() => {
     const target = selected.peek();
     if (target?.kind !== "several" || !target.live) {
@@ -353,6 +353,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       const itemIds = selection.ids();
       selected.value = { ...target, itemIds };
       editor.follow(itemIds);
+      request();
     } else {
       selected.value = { ...target, live: false };
     }

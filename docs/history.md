@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14b - Two Side Panels
+
+- The tabs sit in up to two side panels, one on each side of the player, arranged by dragging tab icons between rows or to the far side of the player and by a grip that swaps the panels' sides, with each device keeping its own layout and no setting (the developer's: "this brings back the ability to have the panel on the left if desired, but in a smooth way that needs no setting").
+- Below 1,200 px the panels merge into one, which follows the two panels' side and width, and below 800 px it becomes the overlay as before; P hides or shows every panel.
+- A drop's outline sits beside the player where the panel will go (the developer's: "the drop zone would probably be better if it was instead beside the player where the panel will actually go").
+- The app gives Escape no job and the number-key tab shortcuts are gone (the developer's: "remove all escape"), while Android's back gesture still closes a dialog.
+- One drag controller now serves tab icons, panel grips, the resize handles, admin's Edit Layout, and row reordering, so a cancelled pointer puts any drag back.
+- The developer's test of the branch on a copy passed ("otherwise it works exactly how i wanted"), and so did their look at the outlines ("the outlines look right").
+
 ### Docs: Say where Title and Release Date's tag search fix waits
 
 - Title and Release Date's Tag search slice says the Filter by this tag fix it ports is uncommitted in the dropped Genre and Creator Values worktree, which stays until the slice is ported.

@@ -60,10 +60,8 @@ export function LogViewer({ shown }: { shown: boolean }) {
 
   useLightDismiss({
     open: log.filtersOpen,
-    element: () => panel.current,
     keepsOpen: (target) => !!target && (!!panel.current?.contains(target) || !!toggle.current?.contains(target)),
-    onPressOutside: () => log.showFilters(false),
-    onEscape: () => log.showFilters(false)
+    onPressOutside: () => log.showFilters(false)
   });
 
   /** Asks for the next older page while less than a screen of rows is left below. */

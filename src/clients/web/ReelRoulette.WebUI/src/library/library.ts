@@ -156,7 +156,6 @@ export interface Library {
   detach(): void;
   /** Creates the grid in `host`, the body element while the grid shows. Returns a function that destroys it. */
   attachGrid(host: HTMLElement): () => void;
-  isOpen(): boolean;
   /**
    * The tab shows, its page already shown, and loads the first page when there is none. While the server runs
    * without a library, the body shows why, in place of the grid, and before the server is ready the first page waits
@@ -178,9 +177,9 @@ export interface Library {
   /** Collapses or expands the controls and the Filters line. */
   toggleControls(): void;
   /** Shows the Filter tab, as the Filters line does. */
-  openFilterTab(): Promise<void>;
+  openFilterTab(): void;
   /** Shows the Randomization tab, as the Random line does. */
-  openRandomizationTab(): Promise<void>;
+  openRandomizationTab(): void;
   /**
    * A click on a tile: on its check icon, with Shift, Ctrl, or Cmd held, or during selection, it picks the tile or takes
    * it out, Shift+click picking the range from the last tile chosen. Otherwise it plays the tile's item through the
@@ -304,15 +303,15 @@ export function createLibrary(options: LibraryOptions): Library {
     player,
     async editTags(target) {
       if (await options.editTags(target)) {
-        await panel.showTab("tags");
+        panel.showTab("tags");
       }
     },
     async showInfo(target) {
-      await panel.showTab("info");
+      panel.showTab("info");
       options.showInfo(target);
     },
     async editMetadata(target) {
-      await panel.showTab("info");
+      panel.showTab("info");
       await options.editMetadata(target);
     }
   });
@@ -667,7 +666,7 @@ export function createLibrary(options: LibraryOptions): Library {
       } else {
         store.appendHistory(data);
       }
-      void panel.closeIfOverlay();
+      panel.closeIfOverlay();
       trace("info", "library-play-success");
       // The server recorded the play if plays count, and a file that can't play shows its message rather than being
       // skipped.
@@ -1091,10 +1090,6 @@ export function createLibrary(options: LibraryOptions): Library {
       };
     },
 
-    isOpen() {
-      return open;
-    },
-
     // The panel shows the tab before this runs, so a grid layout deferred while it was hidden measures it shown.
     open() {
       if (!attached) {
@@ -1164,11 +1159,11 @@ export function createLibrary(options: LibraryOptions): Library {
     },
 
     openFilterTab() {
-      return panel.showTab("filter");
+      panel.showTab("filter");
     },
 
     openRandomizationTab() {
-      return panel.showTab("randomization");
+      panel.showTab("randomization");
     },
 
     clickTile,

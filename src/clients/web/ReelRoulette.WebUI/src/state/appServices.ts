@@ -61,7 +61,7 @@ export interface UnsavedTabs {
   settings: boolean;
 }
 
-/** Whether any tab holds unsaved changes, which the panel button marks with a dot, and "Discard changes?" asks about. */
+/** Whether any tab holds unsaved changes, which "Discard changes?" asks about. */
 export function anyUnsaved(unsaved: UnsavedTabs): boolean {
   return Object.values(unsaved).some(Boolean);
 }
@@ -114,7 +114,7 @@ export interface AppServices {
   profiles: Profiles;
   /** The Settings and Randomization tabs' values and presets, whose changes wait for their Apply. */
   valuesTabs: { settings: ValuesTab; randomization: ValuesTab };
-  /** Whether each tab holds unsaved changes, which the tabs' dots and the panel button's dot both show. */
+  /** Whether each tab holds unsaved changes, which the tabs' dots show, and each panel button's dot for its own panel's tabs. */
   unsaved: ReadonlySignal<UnsavedTabs>;
   /** The lasting state the player's indicator shows, or null. */
   indicator: ReadonlySignal<LastingState | null>;
@@ -230,12 +230,14 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const metadataEditor = createMetadataEditor({ store, api, dialogs, notifications });
   const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingTitle });
   const playerRating = createPlayerRating({ store, ratings, audio });
-  // The panel opening closes the list behind the bell and the rating's popover.
-  panel.isOpen.subscribe((open) => {
-    if (open) {
+  // A panel opening closes the list behind the bell and the rating's popover.
+  let opened = { left: false, right: false };
+  panel.layout.subscribe(({ left, right }) => {
+    if ((left.open && !opened.left) || (right.open && !opened.right)) {
       notifications.closeList();
       playerRating.closePopover();
     }
+    opened = { left: left.open, right: right.open };
   });
   const playerControls = createPlayerControls({
     values,
@@ -368,7 +370,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     fileLocation,
     contextMenu,
     async editMetadata(read) {
-      await panel.showTab("info");
+      panel.showTab("info");
       await infoTab.editPlaying(read);
     }
   });
@@ -398,34 +400,22 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
         profileLoader.retry();
         library.open();
       },
-      leave() {
-        library.close();
-        return true;
-      }
+      leave: () => library.close()
     },
     tags: {
       enter: () => tagEditor.open(),
-      leave() {
-        tagEditor.close();
-        return true;
-      }
+      leave: () => tagEditor.close()
     },
     info: {
       enter: () => infoTab.open(),
-      leave() {
-        infoTab.close();
-        return true;
-      }
+      leave: () => infoTab.close()
     },
     filter: {
       enter() {
         profileLoader.retry();
         void filterDialog.open();
       },
-      leave() {
-        filterDialog.close();
-        return true;
-      }
+      leave: () => filterDialog.close()
     },
     randomization: {
       enter() {
@@ -436,7 +426,6 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
       leave() {
         valuesTabs.randomization.close();
         randomization.close();
-        return true;
       }
     },
     settings: {
@@ -444,18 +433,15 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
         profileLoader.retry();
         valuesTabs.settings.open();
       },
-      leave() {
-        valuesTabs.settings.close();
-        return true;
-      }
+      leave: () => valuesTabs.settings.close()
     }
   });
-  // A panel remembered open starts its tab once the server is ready, or turns out to have no library, so the Library
+  // Panels remembered open start their tabs once the server is ready, or turns out to have no library, so the Library
   // tab can say why.
-  connection.on("serverReady", () => panel.startRememberedTab());
+  connection.on("serverReady", () => panel.startRememberedTabs());
   store.noLibrary.subscribe((noLibrary) => {
     if (noLibrary) {
-      panel.startRememberedTab();
+      panel.startRememberedTabs();
     }
   });
   return {

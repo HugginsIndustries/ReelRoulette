@@ -58,10 +58,9 @@ export function inContextMenu(target: Node | null): boolean {
 
 /**
  * The context menu that shows, at its point, below and to the right of it, or on its other side where it would cross
- * the window's edge, kept inside the window. It closes on a press outside it, which still does what it does, on
- * Escape, on a pick, before the item's action, and on a scroll outside it, a resize, and the browser tab hiding, so it
- * never stays where its element no longer is. Escape comes to it before anything else, such as the bell's list or the
- * dialog it opened over, except a dialog that opened over it. The element it acts on is tinted while it is open. It
+ * the window's edge, kept inside the window. It closes on a press outside it, which still does what it does, on a
+ * pick, before the item's action, and on a scroll outside it, a resize, and the browser tab hiding, so it never stays
+ * where its element no longer is. The element it acts on is tinted while it is open. It
  * renders in the fullscreen stage, so it shows in fullscreen and nothing it opens over clips it, or in the open dialog
  * its element is in, such as Auto Tag, since the page outside a modal dialog takes no presses.
  */
@@ -80,16 +79,6 @@ export function ContextMenuHost() {
     const onPointerDown = (event: PointerEvent) => {
       if (outside(event.target)) dismiss();
     };
-    // Heard from the window, before the page hears it, so a popover the menu opened over, such as the bell's list,
-    // stays open, and so does the dialog it shows in. A dialog that opened over it, the last in the page, takes Escape.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      const top = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
-      if (top && !top.contains(host.current)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss();
-    };
     const onScroll = (event: Event) => {
       if (outside(event.target)) close();
     };
@@ -97,13 +86,11 @@ export function ContextMenuHost() {
       if (document.hidden) close();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", close);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
       document.removeEventListener("visibilitychange", onVisibilityChange);

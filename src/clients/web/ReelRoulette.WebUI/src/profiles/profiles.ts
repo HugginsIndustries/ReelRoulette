@@ -93,7 +93,7 @@ export interface Profiles {
  * The creation question, once a second profile exists: which profiles show the new tag, category, or preset `name`.
  * "Only this profile" names the active profile, the default one included, which then keeps it out of the others, and
  * "All profiles" shows it in every profile. With one profile it answers "All profiles" without asking. Null when
- * Escape or a press outside cancels the creation.
+ * Android's back gesture or a press outside cancels the creation.
  */
 export async function askWhichProfiles(
   store: Pick<AppStore, "profiles" | "activeProfile">,
@@ -118,7 +118,7 @@ export interface ProfilesOptions {
   loader: Pick<ProfileLoader, "switchTo" | "stay" | "takeList">;
   dialogs: Pick<Dialogs, "confirm" | "notice">;
   notifications: Pick<Notifications, "notify">;
-  panel: Pick<PanelHost, "isOpen" | "mode" | "shortScreen">;
+  panel: Pick<PanelHost, "coversPlayer" | "shortScreen">;
   fullscreen: Pick<StageFullscreen, "active">;
   /** Whether any tab holds unsaved changes, which a switch would discard. */
   unsaved: ReadonlySignal<boolean>;
@@ -154,7 +154,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
   // The picker hides with the header, in fullscreen and on a phone on its side, and closes as the panel opens over
   // the screen.
   effect(() => {
-    const coversScreen = panel.isOpen.value && panel.mode.value === "overlay";
+    const coversScreen = panel.coversPlayer.value;
     const headerHidden = fullscreen.active.value || (panel.shortScreen.value && !store.pairingRequired.value);
     if (coversScreen || headerHidden) {
       pickerOpen.value = false;

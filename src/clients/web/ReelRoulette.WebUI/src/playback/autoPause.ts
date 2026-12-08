@@ -1,10 +1,11 @@
 import { effect, untracked, type ReadonlySignal } from "@preact/signals";
-import type { PanelHost, PanelMode } from "../panel/panelHost";
+import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "./player";
 
 /**
- * When opening the panel pauses playback: never; always, at any width; or responsive, only while the panel covers
- * the player as the full-screen overlay. What shows over the whole page pauses it under always and responsive.
+ * When opening a panel pauses playback: never; always, while any panel is open, at any width; or responsive, only
+ * while the merged panel covers the player as the full-screen overlay. What shows over the whole page pauses it under
+ * always and responsive.
  */
 export type AutoPauseMode = "never" | "always" | "responsive";
 
@@ -18,8 +19,10 @@ export function isAutoPauseMode(value: unknown): value is AutoPauseMode {
 }
 
 export interface AutoPauseCover {
-  panelOpen: boolean;
-  panelMode: PanelMode;
+  /** Any panel is open. */
+  anyPanelOpen: boolean;
+  /** The overlay panel covers the player. */
+  coversPlayer: boolean;
   /** Something shows over the whole page, covering the player, as Auto Tag does. */
   overPage: boolean;
 }
@@ -32,22 +35,22 @@ export function autoPauseWants(mode: AutoPauseMode, cover: AutoPauseCover): bool
   if (cover.overPage) {
     return true;
   }
-  return cover.panelOpen && (mode === "always" || cover.panelMode === "overlay");
+  return mode === "always" ? cover.anyPanelOpen : cover.coversPlayer;
 }
 
 export interface AutoPauseOptions {
   mode: ReadonlySignal<AutoPauseMode>;
   /** The page holds its profile's values, which the mode is one of. */
   ready: ReadonlySignal<boolean>;
-  panel: Pick<PanelHost, "isOpen" | "mode">;
+  panel: Pick<PanelHost, "anyOpen" | "coversPlayer">;
   /** Something shows over the whole page, covering the player, as Auto Tag does. */
   overPage: ReadonlySignal<boolean>;
   player: Pick<Player, "autoPause" | "autoResume">;
 }
 
 /**
- * Pauses playback as the panel opens, or as something comes over the whole page, as the mode says, and resumes it as
- * they close or the panel moves beside the player. It acts only when what it wants changes, so a play or pause the
+ * Pauses playback as a panel opens, or as something comes over the whole page, as the mode says, and resumes it as
+ * they close or the overlay panel moves beside the player. It acts only when what it wants changes, so a play or pause the
  * user makes in between stands, and it resumes only what it paused. It starts from what shows once the page first has
  * the mode, so the mode's arrival never pauses the play that was waiting for it. Returns a function that stops it.
  */
@@ -59,8 +62,8 @@ export function createAutoPause(options: AutoPauseOptions): () => void {
       return;
     }
     const wants = autoPauseWants(mode.value, {
-      panelOpen: panel.isOpen.value,
-      panelMode: panel.mode.value,
+      anyPanelOpen: panel.anyOpen.value,
+      coversPlayer: panel.coversPlayer.value,
       overPage: overPage.value
     });
     const before = wanted;

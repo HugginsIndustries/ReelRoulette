@@ -12,6 +12,7 @@ import { DialogHost, NameDialog } from "../../ui/Dialog";
 import { createContextMenu } from "../../ui/menuModel";
 import { EMPTY_FIELD, isFlagged, type FieldProblem } from "../../validation/fieldValidation";
 import {
+  backGesture,
   contextMenuShown,
   copiedBy,
   FakeServer,
@@ -68,9 +69,11 @@ async function press(button: HTMLElement): Promise<void> {
   await settle();
 }
 
-async function escape(): Promise<void> {
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  await settle();
+/** Presses Escape on `target` as the browser sends it. True when the page cancelled it, so the browser stops there. */
+function escapeCancelled(target: EventTarget): boolean {
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 async function type(field: HTMLElement, text: string): Promise<void> {
@@ -184,20 +187,39 @@ describe("the dialog component", () => {
     expect(openDialogs()).toEqual([]);
   });
 
-  it("Escape closes only the top dialog", async () => {
+  it("Escape closes no dialog, cancelling the key from inside a dialog or from the page so the browser doesn't close one", async () => {
+    renderWithDialogs();
+    const edit = await openEditTag();
+    const name = edit.querySelector("input") as HTMLInputElement;
+    expect(escapeCancelled(name)).toBe(true);
+    await settle();
+    expect(openDialogs()).toEqual([edit]);
+
+    await press(buttonIn(edit, "Delete"));
+    const confirm = top();
+    expect([escapeCancelled(buttonIn(confirm, "Cancel")), escapeCancelled(document.body)]).toEqual([true, true]);
+    await settle();
+    expect(openDialogs()).toEqual([edit, confirm]);
+
+    // Once no dialog is open, Escape is the browser's again.
+    await press(buttonIn(confirm, "Cancel"));
+    await press(buttonIn(edit, "Cancel"));
+    expect(openDialogs()).toEqual([]);
+    expect(escapeCancelled(document.body)).toBe(false);
+  });
+
+  it("Android's back gesture closes only the top dialog", async () => {
     renderWithDialogs();
     const edit = await openEditTag();
     const name = edit.querySelector("input") as HTMLInputElement;
     await type(name, "Shore");
     await press(buttonIn(edit, "Delete"));
 
-    await escape();
+    await backGesture(top());
     expect(openDialogs()).toEqual([edit]);
     expect(name.value).toBe("Shore");
 
-    // Nothing gives focus back as the confirmation closes, so the next Escape goes to the field a click puts focus in.
-    name.focus();
-    await escape();
+    await backGesture(top());
     expect(openDialogs()).toEqual([]);
   });
 
@@ -269,7 +291,7 @@ describe("the dialog component", () => {
     await waitFor(() => expect(icon()).toBeNull());
   });
 
-  it("a notice shows its message with one OK, which takes focus, and OK or Escape closes it", async () => {
+  it("a notice shows its message with one OK, which takes focus, and OK or Android's back gesture closes it", async () => {
     const { dialogs } = renderWithDialogs();
     const first = dialogs.notice("Saving presets failed.");
     await settle();
@@ -283,12 +305,12 @@ describe("the dialog component", () => {
 
     const second = dialogs.notice("Tag apply failed");
     await settle();
-    await escape();
+    await backGesture(top());
     await expect(second).resolves.toBeUndefined();
     expect(openDialogs()).toEqual([]);
   });
 
-  it("a choice offers its two answers, each answering with itself, and Escape answers neither", async () => {
+  it("a choice offers its two answers, each answering with itself, and Android's back gesture answers neither", async () => {
     const { dialogs } = renderWithDialogs();
     const question = { message: 'Which profiles show the new tag "Beach"?', choices: ["Only this profile", "All profiles"] as const };
     const first = dialogs.choose(question);
@@ -301,7 +323,7 @@ describe("the dialog component", () => {
 
     const second = dialogs.choose(question);
     await settle();
-    await escape();
+    await backGesture(top());
     await expect(second).resolves.toBeNull();
     expect(openDialogs()).toEqual([]);
   });
@@ -416,7 +438,7 @@ describe("the dialog in the page", () => {
     await expect(answer).resolves.toBe(true);
   });
 
-  it("shows inside the stage in pseudo-fullscreen, where Escape closes the dialog and stays in pseudo-fullscreen", async () => {
+  it("shows inside the stage in pseudo-fullscreen, where Android's back gesture closes the dialog and stays in pseudo-fullscreen", async () => {
     const services = await mountWithServices(new FakeServer(), { connect: true });
     await press(screen.getByRole("button", { name: "Fullscreen" }));
     expect(stage().classList.contains("fullscreen-pseudo")).toBe(true);
@@ -424,19 +446,13 @@ describe("the dialog in the page", () => {
     const answer = services.dialogs.confirm({ message: "Discard changes?", confirmLabel: "Discard", danger: true });
     await settle();
     expect(stage().contains(top())).toBe(true);
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await settle();
-    expect(stage().classList.contains("fullscreen-pseudo")).toBe(true);
-    expect(openDialogs()).toHaveLength(1);
-
-    await escape();
+    await backGesture(top());
     await expect(answer).resolves.toBe(false);
+    expect(openDialogs()).toEqual([]);
     expect(stage().classList.contains("fullscreen-pseudo")).toBe(true);
-    await escape();
-    expect(stage().classList.contains("fullscreen-pseudo")).toBe(false);
   });
 
-  it("gives a confirmation's, a choice's, and a notice's message a menu in its dialog, stacked or not, whose Copy text copies it, and which takes Escape before the dialogs", async () => {
+  it("gives a confirmation's, a choice's, and a notice's message a menu in its dialog, stacked or not, whose Copy text copies it, and which a press outside it closes, leaving the dialog open", async () => {
     const { dialogs } = await mountWithServices(new FakeServer(), { connect: true });
     for (const show of [
       () => dialogs.confirm({ message: "Discard changes?", confirmLabel: "Discard" }),
@@ -450,7 +466,7 @@ describe("the dialog in the page", () => {
       await settle();
       expect(top().contains(contextMenuShown())).toBe(true);
       expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Copy text"]));
-      fireEvent.keyDown(contextMenuShown()!, { key: "Escape" });
+      fireEvent.pointerDown(message);
       await settle();
       expect([contextMenuShown(), message.isConnected]).toEqual([null, true]);
       rightClick(message);

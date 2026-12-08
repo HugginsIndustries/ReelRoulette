@@ -10,53 +10,56 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "../fakePresetServer";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
+  backGesture,
   chooseProfile,
-  click,
   CLEAR_EDGE_X,
+  click,
   closeNotices,
   contextMenuShown,
   copiedBy,
+  currentStyle,
   DEFAULT_VIEWPORT,
   dialogWith,
   FakeServer,
   findDialog,
   fingerPress,
   json,
+  KIDS_PROFILE,
+  MAIN_PROFILE,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
   openNotices,
   pageReady,
+  panelCloseButton,
+  panelElement,
   pickPreset,
   pointerDown,
   pointerMove,
   pointerUp,
-  KIDS_PROFILE,
-  MAIN_PROFILE,
   popupsShown,
+  presetSelect,
   profileList,
   randomAnswer,
   ratingRequests,
   resetPage,
   rightClick,
-  currentStyle,
-  presetSelect,
   selectedPresetLabel,
-  setViewport,
   settle,
+  setViewport,
   starsShown,
   status,
-  stubStarLayout,
-  stubRowLayout,
   stubReducedMotion,
+  stubRowLayout,
   stubScroller,
+  stubStarLayout,
   tapStars,
   TRAVEL_PROFILE,
   unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER,
-  xFor,
-  type MountedPage
+  xFor
 } from "./pageHarness";
 
 const SOURCES = [
@@ -165,7 +168,7 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 function panel(): HTMLElement {
-  return byId("panel");
+  return panelElement();
 }
 
 /** Whether the panel is open on the Filter tab. */
@@ -182,7 +185,7 @@ function panelTab(name: "Library" | "Filter" | "Tags"): HTMLButtonElement {
 /** Opens the panel with the panel button, unless it is open, and chooses the Filter tab. */
 async function chooseFilterTab(): Promise<void> {
   if (panel().hidden) {
-    await click(byId("panel-btn"));
+    await click(byId("right-panel-btn"));
   }
   await click(panelTab("Filter"));
 }
@@ -194,7 +197,7 @@ async function openDialog(): Promise<void> {
 
 /** Closes the panel with its Close. */
 async function closePanel(): Promise<void> {
-  await click(byId("panel-close-btn"));
+  await click(panelCloseButton());
   expect(panel().hidden).toBe(true);
 }
 
@@ -2612,8 +2615,12 @@ describe("Presets tab", () => {
     expect(applyShowsChanges()).toBe(false);
     edit = await editPreset("Beach days");
     fireEvent.input(byId("filter-preset-edit-name"), { target: { value: "Other" } });
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    await settle();
+    // Pressed as a mouse does, whose pointerup starts the audio gain stage now, so its log line comes before the edit
+    // whose log is read below.
+    const cancel = buttonIn(edit, "Cancel");
+    fireEvent.pointerDown(cancel, { pointerType: "mouse", button: 0 });
+    fireEvent.pointerUp(cancel, { pointerType: "mouse", button: 0 });
+    await press(cancel);
     expect(appDialogs()).toEqual([]);
     expect(presetRows()).toEqual(["Favorites", "Beach days"]);
 
@@ -3020,7 +3027,7 @@ describe("unsaved state", () => {
 
   /** Whether the panel button shows its unsaved-changes dot, which follows the Filter tab's while the Tags tab has none. */
   function panelDotted(): boolean {
-    return byId("panel-btn").getAttribute("aria-label")!.endsWith(", unsaved changes");
+    return byId("right-panel-btn").getAttribute("aria-label")!.endsWith(", unsaved changes");
   }
 
   /** The heading, whether Apply shows changes to apply, and the Filter tab's and the panel button's dots. */
@@ -3819,8 +3826,9 @@ describe("in a profile", () => {
       // Recent's filter, while Beach days holds one on Beach, which only the server merges.
       const favorites = menuItemIn(await openPresetMenu("Favorites"), "Update from filter");
       expect([favorites.disabled, favorites.title]).toEqual([true, HIDDEN_REASON]);
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      fireEvent.pointerDown(byId("filter-new-preset-name"));
       await settle();
+      expect(contextMenuShown()).toBeNull();
       expect(menuItemIn(await openPresetMenu("Beach days"), "Update from filter").disabled).toBe(false);
     });
   });
@@ -3838,7 +3846,7 @@ describe("in a profile", () => {
     expect(presets.writes[0]!.body).not.toHaveProperty("onlyProfileId");
   });
 
-  it("Add Preset asks which profiles show it once a second profile exists, each answer creating it as it says, and Escape cancels, keeping the name", async () => {
+  it("Add Preset asks which profiles show it once a second profile exists, each answer creating it as it says, and Android's back gesture cancels, keeping the name", async () => {
     const { presets } = await mountInProfile(KIDS, []);
     await openDialog();
     await click(box("Only never played"));
@@ -3848,8 +3856,7 @@ describe("in a profile", () => {
     await addPreset("Mine");
     const question = creationQuestion("Mine");
     expect(new Set(Array.from(question.querySelectorAll("button")).map((button) => button.textContent))).toEqual(new Set(["Only this profile", "All profiles"]));
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    await settle();
+    await backGesture(question);
     expect(findDialog('Which profiles show the new preset "Mine"?')).toBeNull();
     expect(presetRows()).toEqual([]);
     expect(name.value).toBe("Mine");

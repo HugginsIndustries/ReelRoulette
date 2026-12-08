@@ -65,7 +65,7 @@ function NowPlaying() {
   void playingTitle.changes.value;
   const view = nowPlayingView(store.current.value);
   const name = useRef<HTMLSpanElement>(null);
-  const showInfo = () => void panel.showTab("info");
+  const showInfo = () => panel.showTab("info");
   useMenuSurface(name, playingMenus.nameGroups, { open: playingMenus.show });
   return (
     <div id="now-playing" class="now-playing" style={{ display: view ? "block" : "none" }}>

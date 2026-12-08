@@ -12,6 +12,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Metadata:** each file can have a title, year, genre, creator or artist, album or series, and comment, which the Info tab shows and edits, for the playing file, the selected one, or a selection of files at once, where each field you change or clear changes on every file. **Edit metadata…** in the Library's and the player's menus opens it there. ReelRoulette keeps metadata in its library and never changes the files.
 - **Selected files:** several files chosen with Show info or Edit metadata… show together in the Info tab: each detail they share, Mixed where they differ, and their plays and durations added up, worked out quickly even for the whole library.
 - **Titles:** a file with a title shows it in place of its file name in the Library, the header, the Info tab, the Tags tab, and popups, and Search finds files by their titles. Copying a file's name still copies its file name.
+- **Two side panels:** on a window 1,200 px wide or more, the tabs can sit in two panels, one on each side of the player, each with its own button. Drag a tab's icon to reorder a panel's tabs or to move a tab to the other side, and drag a panel by the bar along its top to move it to the other side. On a narrower window the two merge into one panel, and widening the window brings both back. Each device keeps its own layout, starting with every tab in one panel on the right, as before.
 
 ### Changed
 
@@ -21,6 +22,9 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 ### Deprecated
 
 ### Removed
+
+- **Escape:** Escape no longer closes dialogs, menus, popovers, or the panel, or ends a selection: each closes by its own buttons, a press outside it, or, for a dialog, Android's back gesture. The browser's own Escape still leaves fullscreen.
+- **Number keys:** 1 to 6 no longer open the tabs. T and S still show Tags and Settings, and P the panels.
 
 ### Fixed
 

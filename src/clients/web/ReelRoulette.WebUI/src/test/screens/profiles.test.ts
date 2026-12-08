@@ -6,14 +6,15 @@ import type { Profile } from "../../profiles/profileModel";
 import type { NewProfiles } from "../../profiles/profileVisibility";
 import { NOTHING_HIDDEN } from "../profileFixtures";
 import {
+  buttonIn,
   chooseProfile,
   click,
-  buttonIn,
   closeNotices,
   contextMenuShown,
   copiedBy,
   dialogWith,
   FakeServer,
+  type FetchCall,
   findDialog,
   fingerPress,
   json,
@@ -21,22 +22,23 @@ import {
   MAIN_PROFILE,
   menuItemIn,
   menuLabels,
+  type MountedPage,
   mountPage,
   openNotices,
   pageReady,
+  panelCloseButton,
+  panelElement,
   popupsShown,
   profileList,
   randomAnswer,
   resetPage,
   rightClick,
   selectedPresetLabel,
-  setViewport,
   settle,
+  setViewport,
   status,
   stubCoarsePointer,
-  TRAVEL_PROFILE,
-  type FetchCall,
-  type MountedPage
+  TRAVEL_PROFILE
 } from "./pageHarness";
 
 /** The sources the fake server lists: Kids shows only Videos, and Archive is turned off on the server. */
@@ -166,11 +168,6 @@ async function pressOutside(): Promise<void> {
   await settle();
 }
 
-async function press(key: string): Promise<void> {
-  fireEvent.keyDown(document.activeElement ?? document.body, { key });
-  await settle();
-}
-
 function profileButton(): HTMLButtonElement | null {
   return document.getElementById("profile-btn") as HTMLButtonElement | null;
 }
@@ -270,13 +267,13 @@ function profileIds(calls: FetchCall[]): (string | null)[] {
 }
 
 function panelTab(name: "Library" | "Tags" | "Filter" | "Info" | "Randomization"): HTMLButtonElement {
-  const tablist = document.getElementById("panel")!.querySelector(".panel-tablist") as HTMLElement;
+  const tablist = panelElement().querySelector(".panel-tablist") as HTMLElement;
   return within(tablist).getByRole("tab", { name: new RegExp(`^${name}(, unsaved changes)?$`), hidden: true }) as HTMLButtonElement;
 }
 
 async function openPanelTab(name: "Library" | "Tags" | "Filter" | "Info" | "Randomization"): Promise<void> {
-  if (document.getElementById("panel")!.hidden) {
-    await click(document.getElementById("panel-btn")!);
+  if (panelElement().hidden) {
+    await click(document.getElementById("right-panel-btn")!);
   }
   await click(panelTab(name));
 }
@@ -320,7 +317,7 @@ describe("the profile button and its picker", () => {
     expect(within(picker()).getByRole("heading", { name: "Profiles" })).toBeTruthy();
   });
 
-  it("closes on its Close, the button, a choice, Escape, and a press outside it, but stays open while a row's menu is used", async () => {
+  it("closes on its Close, the button, a choice, and a press outside it, but stays open while a row's menu is used", async () => {
     await mountProfiles();
     await openPicker();
     await click(within(picker()).getByRole("button", { name: "Close" }));
@@ -334,32 +331,40 @@ describe("the profile button and its picker", () => {
     expect(pickerOpen()).toBe(false);
 
     await openPicker();
-    await press("Escape");
-    expect(pickerOpen()).toBe(false);
-
-    await openPicker();
     expect(rightClick(profileRow("Kids"))).toBe(false);
     await settle();
     fireEvent.pointerDown(menuItemIn(contextMenuShown()!, "Edit…"), { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
     await settle();
     expect(pickerOpen()).toBe(true);
-    await press("Escape");
-    expect(pickerOpen()).toBe(true);
     await pressOutside();
     expect(pickerOpen()).toBe(false);
+  });
+
+  it("never shows together with the bell's list", async () => {
+    await mountProfiles();
+    const list = document.getElementById("notify-list")!;
+    const bell = document.getElementById("notify-btn")!;
+    await openPicker();
+    // A press on the bell is a press outside the picker.
+    fireEvent.pointerDown(bell, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
+    await click(bell);
+    expect([pickerOpen(), list.hidden]).toEqual([false, false]);
+    fireEvent.pointerDown(profileButton()!, { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0 });
+    await click(profileButton()!);
+    expect([pickerOpen(), list.hidden]).toEqual([true, true]);
   });
 
   it("closes as the panel opens over the screen, but not as it opens beside the player", async () => {
     await mountProfiles();
     await openPicker();
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     expect(pickerOpen()).toBe(true);
-    await click(document.getElementById("panel-close-btn")!);
+    await click(panelCloseButton());
 
     setViewport({ width: 600, height: 800 });
     await settle();
     await openPicker();
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     expect(pickerOpen()).toBe(false);
   });
 

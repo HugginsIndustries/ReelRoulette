@@ -22,7 +22,7 @@ describe("resetPage", () => {
     const page = mountPage({ server });
     await pageReady(server);
     await settle();
-    await click(document.getElementById("panel-btn")!);
+    await click(document.getElementById("right-panel-btn")!);
     for (const tab of tabs) {
       await click(document.getElementById(`panel-tab-${tab}`)!);
     }

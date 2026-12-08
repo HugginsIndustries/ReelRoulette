@@ -51,6 +51,7 @@ An agent verifies these from the repo, its docs, or the release workflow's runs 
 These need a person, real devices, or the Windows VM.
 
 - [ ] On the phone and the iPad, edit one item's metadata and a selection's in the Info tab, and see the titles in the Library and the header.
+- [ ] On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
 
 ## Release Flow
 

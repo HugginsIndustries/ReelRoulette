@@ -71,12 +71,18 @@ flowchart LR
   - The worker intercepts document navigations only.
   - Build-time sync copies the logo and icons from `assets/logo/` at their sizes (see `scripts/sync-shared-icon.mjs`), and the build output check confirms the manifest's declared sizes match the PNGs.
 - Playback filtering and preset catalogs are edited through the WebUI's API-backed UI (no client-authoritative filter catalogs).
-- Each profile keeps its settings, randomization options, and current filter with its preset in the catalog, and the WebUI reads them as a page loads and as it switches profile. It saves the current filter as it changes, and the settings and options when their tab's Apply is pressed. Each device keeps only what belongs to it, such as the volume, the panel's width, and the active profile.
+- Each profile keeps its settings, randomization options, and current filter with its preset in the catalog, and the WebUI reads them as a page loads and as it switches profile. It saves the current filter as it changes, and the settings and options when their tab's Apply is pressed. Each device keeps only what belongs to it, such as the volume, the panels' layout, and the active profile.
   - No play goes out, and none is counted, until the page holds its active profile's values.
   - A page doesn't follow another page's change to them until it reloads or switches profile.
   - A preset's update, and a tag's rename or delete, reaches the current filters that use it in the catalog, so the next page load has it.
   - While the page is open, a preset event or a resync reloads the presets, and when another device changes the filter of the preset the page has applied unchanged, the page applies the new filter.
 - Clients issue command/query calls through APIs and project state from API plus SSE.
+- WebUI side panels: the tabs sit in up to two panels, one on each side of the player, merged into one below 1,200 px of viewport width and the full-screen overlay below 800 px.
+  - The layout's rules are pure functions over one record (`src/panel/panelLayout.ts`): each side's tabs in order, whether it is open, its shown tab and width, the merged panel's side and width, and the side shown last, which the merged panel shows; while one side holds every tab, the merged panel's side and width are that side's, kept so by every change. The device keeps the record as `panel.layout`, read field by field, so one field that can't be read leaves the rest.
+  - The panel host (`src/panel/panelHost.ts`) applies the layout to two panel frames, each holding one side's tab pages. A frame's side is its CSS order on the stage, so merging, splitting, and swapping sides show and hide frames and pages without moving a page, and a tab's page renders in the other frame only when the tab moves to the other side.
+  - The host shows a page before its tab's `enter` and hides it with its `leave`, so a tab measures itself shown, and two tabs run at once while two panels show; no tab can refuse to hide, so showing and closing are synchronous.
+  - Dragging tab icons and panel grips (`src/ui/panelDrag.ts`) measures the rows once as a drag starts, slides icons by transforms, and changes the layout only on the drop, through the host.
+- WebUI drags share one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, and the reordered rows. It starts a drag past 5 px, after a hold, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends. The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
 - WebUI Auto Tag's matching runs only on the server: a tag matches a file whose name, or path inside its source, contains the tag's name.
   - The web client sends `scanFullLibrary` and applies selected suggestions via API without client-local tag-matching authority.
 - Auto-tag scan and duplicate scan read catalog rows. A full-library auto-tag scan reads every item in the profile's sources, and any other only those in enabled ones. A duplicate scan reads one source, every enabled source, or every item.
@@ -85,7 +91,7 @@ flowchart LR
   - Browse is `POST /api/library/query`, in 200-item pages, and a reload of the loaded window is one request for up to 10,000 tiles.
   - Tile JPEGs load from `GET /api/thumbnail/{itemId}` using that page's thumbnail fields, with the page's thumbnail version in the URL so the browser caches each JPEG until it is written again.
   - A finished refresh run reloads the loaded window once. The first page loads after connect and stays loaded across hide and show. Header counts stay the current query totals after a change that finishes while the tab is hidden.
-  - Tile activation is server-authoritative via `POST /api/play/{itemId}` (the side panel closes on success only as the full-screen overlay; no duplicate client `record-playback`).
+  - Tile activation is server-authoritative via `POST /api/play/{itemId}` (the side panels close on success only as the full-screen overlay; no duplicate client `record-playback`).
   - Favorite, blacklist, playback, tag, rating, and metadata events patch or reload the loaded window whether the tab is shown or hidden, and the WebUI matches them to tiles and the playing item by item id. `resyncRequired` reloads that window and does not fetch the full catalog.
   - The WebUI names an item by its title, or else its file name, wherever it names one, and keeps the file name for the file items and messages about the file; the playing item's title comes with its play answer and `itemMetadataChanged`, kept in place as its favorite and rating are.
   - Selecting tiles is the WebUI's own state; Select all asks `POST /api/library/query-ids` for every id the window's search and filter match, so a selection reaches items no tile shows.
@@ -94,9 +100,9 @@ flowchart LR
   - On one item the menus also have Copy path and Show in File Manager, and a delete that removes the playing item moves the player on, as Next does.
   - Edit tags… points the Tags tab's tag editor at the selection or the one tile's item, and the editor reads its items' tags as counts (`POST /api/tag-editor/model`), for one item too, and saves the adds and removes for every item in one `POST /api/tag-editor/apply-item-tags`.
   - The menus show only the add and remove actions that apply, from the loaded tiles, or, as they open, for one item not loaded from `POST /api/library/item`, and for several that reach items not loaded from `POST /api/library/item-summary`.
-  - The app has one context menu at a time (`src/ui/menuModel.ts`), drawn in the fullscreen stage so the panel never clips it.
+  - The app has one context menu at a time (`src/ui/menuModel.ts`), drawn in the fullscreen stage so a panel never clips it.
 - WebUI Info tab reads library stats from `GET /api/library/stats`, the playing item and the selected file, the one Show info or Edit metadata… on one tile chose, from `POST /api/library/item`, and the time before this play from the `playbackRecorded` event's `previousLastPlayedUtc`.
-  - It loads only while it shows, coalescing a burst of events into one load.
+  - It loads only while it shows, coalescing a burst of events into one load, and loads again as the selection Selected files follows changes, as it can beside the Library.
   - Each file's name and path have menus whose Show in File Manager sends `POST /api/show-in-file-manager/{itemId}` while the server lists `api.showInFileManager`, and whose Copy name and Copy path copy on the device everywhere.
   - Each file's stars set its rating with `POST /api/rating`, a key's change to the playing file's once the keys pause or another file is rated, and show another device's change from `itemRatingChanged`, which also loads the tab again.
   - The player's star, the stars it opens, and the rating keys set the playing file's rating the same way, sharing the Info tab's one change waiting to be sent.
