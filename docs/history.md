@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Name directors, not creators, in the tags design entry
+
+- The design entry **Genres, creators, series, and editions are tags** becomes **Genres, directors, series, and editions are tags**, since Creator was dropped for a Director tag category, and Movie Metadata from TMDB's Goal names the Series tag rather than TMDB's collection, so the milestone reads one way throughout (the developer's: "m14d has inconsistency within it. one line says "genres, directors, collection, and edition as tags" then the next still says "Genres, creators, series, and editions are tags"").
+
 ### Docs: Say live data copies go to the main checkout
 
 - `CLAUDE.md`'s line on `copy-live-data.sh` says the copy lands in the main checkout's scratch folder, even when run from a worktree, as the script now does (the developer's: "Push both").

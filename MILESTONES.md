@@ -9,8 +9,8 @@ Give each item a title and release date, fill movies' metadata and posters from 
 ### M14d - Movie Metadata from TMDB
 
 - **Status**: ⏳ Planned
-- **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, collection, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
-- **Design**: **Genres, creators, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
+- **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, series, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
+- **Design**: **Genres, directors, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
 
 #### Decisions
 

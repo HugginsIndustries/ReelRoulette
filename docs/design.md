@@ -17,7 +17,7 @@ The product's lasting design decisions: what it does and why. How the code does 
 - **A bulk edit changes only the fields chosen.** Editing several items starts every field at Keep current. A field typed in is set on every item, its X clears it on every item, and its undo goes back to Keep current, so no item loses a value the edit didn't mean to change.
 - **A release date is a whole day.** It's written and shown as YYYY-MM-DD, such as 1977-05-25, and typed as text, so a half-typed date is flagged rather than lost.
 - **Release dates filter like the other dates, and sort.** The Filter tab's Released is a date filter like Added and Created, with its own presets, This year, Last year, Last 5 years, and Last 10 years, and a custom range of days. An item without a release date is outside every range, as a file without a date is outside every date range. The release date sort puts items without one first from oldest and last from newest, as the other sorts treat a missing value.
-- **Genres, creators, series, and editions are tags.** Metadata has no field for an item's genres, its directors or other creators, its series, its edition, or the people in it: tags hold them, in categories such as Genre, Director, Series, and Edition, so they're filtered, edited, and hidden in profiles as every tag is, with no second system beside tags.
+- **Genres, directors, series, and editions are tags.** Metadata has no field for an item's genres, its directors or other creators, its series, its edition, or the people in it: tags hold them, in categories such as Genre, Director, Series, and Edition, so they're filtered, edited, and hidden in profiles as every tag is, with no second system beside tags.
 
 ## Movies
 
