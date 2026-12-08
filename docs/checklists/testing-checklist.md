@@ -22,7 +22,7 @@ An agent runs these and ticks them.
 - [x] `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
 - [x] `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
 - [x] `pwsh ./tools/scripts/tests/test-scripts.ps1` passes.
-- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef {previous release tag} -Release` passes.
+- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.15.1 -Release` passes.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
@@ -45,8 +45,6 @@ A quick pass over the basics no automated test covers end to end.
 ### Agent checks
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
-
-- [x] The first dev release run after the release workflow's cleanup builds and publishes the Windows and Linux servers to their dev feeds, as the run before it did.
 
 ### Manual checks
 

@@ -2,6 +2,13 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-07
+
+### Chore: Start v0.16.0 at v0.16.0-dev.1
+
+- v0.16.0, Extended metadata, starts at v0.16.0-dev.1, after v0.15.1 was published on 2026-12-02.
+- The testing checklist's v0.15.1 agent check is cleared, and its milestone checker line compares with the v0.15.1 tag.
+
 ## 2026-12-06
 
 ### Docs: Check the docs' line limit, and split domain-inventory's three longest bullets
