@@ -87,8 +87,7 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
     confirm: async (request: { message: string }) => {
       questions.push(request.message);
       return true;
-    },
-    choose: async () => null
+    }
   };
   const saves = createProfileSaves({ api, dialogs, values, store });
   const connection = {
@@ -169,16 +168,9 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
     },
     add(name: string) {
       tab.typeNewPresetName(name);
-      return tab.addPreset();
+      tab.addPreset();
     }
   };
-}
-
-/** A page in one profile, so the question of which profiles show a new preset isn't asked. */
-async function setupAlone(...options: Parameters<typeof setup>) {
-  const page = await setup(...options);
-  page.store.takeProfiles([MAIN_PROFILE]);
-  return page;
 }
 
 describe("the heading", () => {
@@ -233,7 +225,7 @@ describe("the heading", () => {
   });
 
   it.each(["here", "on another device"])("names a preset added from the same values once its own is deleted %s, and Apply puts the profile on it", async (where) => {
-    const page = await setupAlone({ values: { dark: true, step: 5 }, presetId: "night", unchanged: true });
+    const page = await setup({ values: { dark: true, step: 5 }, presetId: "night", unchanged: true });
     if (where === "here") {
       await page.tab.deletePreset("night");
     } else {
@@ -241,7 +233,7 @@ describe("the heading", () => {
       page.store.presets.value = page.fake.list as ApiPreset[];
     }
     expect(page.view().heading).toBe("Preset: Default*");
-    await page.add("Night 2");
+    page.add("Night 2");
     expect(page.view().heading).toBe("Preset: Night 2");
     await page.tab.apply();
     const { id } = page.fake.list.find(({ name }) => name === "Night 2")!;
@@ -259,14 +251,14 @@ describe("the heading", () => {
   });
 
   it.each(["Old Night", "Day"])("names the preset given the values the page still shows once another device updates its own, %s here, and Apply puts the profile on it", async (name) => {
-    const page = await setupAlone({ values: { dark: true, step: 5 }, presetId: "night", unchanged: true });
+    const page = await setup({ values: { dark: true, step: 5 }, presetId: "night", unchanged: true });
     page.updateElsewhere("night", { dark: true, step: 20 });
     if (name === "Day") {
       page.tab.showSection("presets");
       page.tab.choosePreset("day");
       page.tab.updatePreset();
     } else {
-      await page.add(name);
+      page.add(name);
     }
     expect(page.view().heading).toBe(`Preset: ${name}`);
     await page.tab.apply();
@@ -350,9 +342,9 @@ describe("Apply", () => {
   });
 
   it("puts the profile on a preset it adds, with exactly what the preset holds, under the id the server gave it", async () => {
-    const page = await setupAlone();
+    const page = await setup();
     page.step.set(20);
-    await page.add("Late");
+    page.add("Late");
     expect([page.view().heading, page.view().unsaved]).toEqual(["Preset: Late", true]);
     await page.tab.apply();
     const id = page.fake.list.at(-1)!.id;
@@ -438,12 +430,12 @@ describe("Apply", () => {
 
 describe("an Apply that fails", () => {
   it("stops at a refused preset write, saying why, keeping what was saved, and saving no values", async () => {
-    const page = await setupAlone({ values: { step: 20 } });
+    const page = await setup({ values: { step: 20 } });
     page.tab.editPreset("night");
     page.tab.typePresetName("Late");
     page.tab.savePresetEdit();
     page.dark.set(true);
-    await page.add("Mine");
+    page.add("Mine");
     page.refused.add("/add");
     await page.tab.apply();
     await page.settle();
@@ -465,8 +457,8 @@ describe("an Apply that fails", () => {
   });
 
   it("keeps saved preset changes when the values fail, and the next Apply saves the values alone, even ones that equal the saved", async () => {
-    const page = await setupAlone({ values: { dark: true, step: 20 }, presetId: "night", unchanged: false });
-    await page.add("Late");
+    const page = await setup({ values: { dark: true, step: 20 }, presetId: "night", unchanged: false });
+    page.add("Late");
     page.refused.add("/values");
     await page.tab.apply();
     expect([page.notices, page.view().heading, page.view().unsaved, page.values.kinds.settings.preset.peek().id]).toEqual([
@@ -599,9 +591,9 @@ describe("while Apply is running", () => {
   });
 
   it("keeps one of each preset when the list comes with a new one before its answer does", async () => {
-    const page = await setupAlone();
+    const page = await setup();
     page.step.set(20);
-    await page.add("Late");
+    page.add("Late");
     page.held.add("/add").add("/values");
     const applied = page.tab.apply();
     await page.settle();
@@ -703,13 +695,13 @@ describe("while Apply is running", () => {
 
 describe("Discard changes", () => {
   it("puts back the saved values and presets without asking, within the press", async () => {
-    const page = await setupAlone({ values: { dark: true, step: 20 }, presetId: "night", unchanged: false });
+    const page = await setup({ values: { dark: true, step: 20 }, presetId: "night", unchanged: false });
     page.tab.showSection("presets");
     page.tab.choosePreset("day");
     page.tab.loadPreset();
-    await page.add("Copy of Day");
+    page.add("Copy of Day");
     page.step.set(5);
-    await page.add("Mine");
+    page.add("Mine");
     page.steps.length = 0;
     const revision = page.values.revision.peek();
     page.tab.discardChanges();
@@ -740,7 +732,7 @@ describe("Discard changes", () => {
 
 describe("the presets' actions", () => {
   it("are disabled for values Default, another preset, or a hidden one has, saying so, and Update on Default always is", async () => {
-    const page = await setupAlone();
+    const page = await setup();
     page.tab.typeNewPresetName("Mine");
     const reasons = () => [page.view().actions.addPreset.reason, page.view().actions.updatePreset.reason];
     expect(reasons()).toEqual(["Change the settings to save them as a preset.", DEFAULT_FIXED_REASON]);
@@ -780,7 +772,7 @@ describe("the presets' actions", () => {
   });
 
   it("are held by the first of the tab's fields with a problem, which they move to, once what is typed in each is taken", async () => {
-    const page = await setupAlone();
+    const page = await setup();
     const problem = signal<FieldProblem | null>(null);
     const committed: string[] = [];
     const remove = page.tab.fields.add("step", { problem: signal(null), heldReason: () => "", commit: () => void committed.push("step") });

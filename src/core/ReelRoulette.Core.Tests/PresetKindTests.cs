@@ -105,7 +105,8 @@ public sealed class PresetKindTests : IDisposable
         var kids = AddProfile("Kids");
         var travel = AddProfile("Travel");
         var everywhere = Create(kind, "Everywhere", "{}");
-        var kidsOnly = Create(kind, "Kids only", "{}", kids);
+        var kidsOnly = Create(kind, "Kids only", "{}");
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Preset, kidsOnly, false, [kids])], null).Status);
         Assert.Empty(Hidden(kids));
         Assert.Equal([kidsOnly], Hidden(travel));
 
@@ -148,9 +149,9 @@ public sealed class PresetKindTests : IDisposable
         }
     }
 
-    private string Create(LibraryPresetKind kind, string name, string content, string? onlyProfileId = null)
+    private string Create(LibraryPresetKind kind, string name, string content)
     {
-        var created = _presets.CreatePreset(kind, name, Json(content), "client", onlyProfileId);
+        var created = _presets.CreatePreset(kind, name, Json(content), "client");
         Assert.Equal((PresetWriteStatus.Done, kind), (created.Status, created.Preset!.Kind));
         return created.PresetId!;
     }

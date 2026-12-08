@@ -7,7 +7,7 @@ import type { PlayerRating } from "../rating/playerRating";
 import type { AppStore, PlayingItem } from "../state/appStore";
 import type { ContextMenu, ContextMenuView, MenuGroups, MenuItem } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
-import { playingFileName } from "./nowPlaying";
+import { playingFileName, playingName } from "./nowPlaying";
 import type { Player } from "./player";
 import type { PlayerControls } from "./playerControls";
 
@@ -20,9 +20,9 @@ export interface PlayingItemMenus {
   /**
    * The player's picture's menu, at `point`, once the playing item's playback stats are known: Add to or Remove from
    * favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
-   * shows the Tags tab on the item, Edit metadata…, which shows Current file in the Info tab ready to edit, once the item's
-   * read worked, Show info, and Clear playback stats…, disabled with its reason while the item has
-   * none to clear; Copy name, Copy path, and Show in File Manager; and Delete file…, held over the player as
+   * shows the Tags tab on the item, Edit metadata…, which shows Current file in the Info tab ready to edit, once the
+   * item's read worked, Show info, and Clear playback stats…, disabled with its reason while the item has none to clear;
+   * Copy title, Copy name, Copy path, and Show in File Manager; and Delete file…, held over the player as
    * `showOverPlayer` holds it. With nothing playing, nothing opens.
    */
   openPlayerMenu(point: WindowPoint): Promise<void>;
@@ -33,8 +33,8 @@ export interface PlayingItemMenus {
    */
   showOverPlayer(point: WindowPoint, groups: MenuGroups): void;
   /**
-   * The header's now-playing name's menu: Show info, then Copy name, Copy path, and Show in File Manager, or null
-   * while nothing plays.
+   * The header's now-playing name's menu: Show info, then Copy title, Copy name, Copy path, and Show in File Manager,
+   * or null while nothing plays.
    */
   nameGroups(): MenuGroups | null;
   /**
@@ -93,7 +93,12 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
   const showInfo: MenuItem = { ...SHOW_INFO, onPick: () => panel.showTab("info") };
 
   function fileItems(item: PlayingItem): MenuItem[] {
-    return fileLocation.menuItems({ itemId: item.itemId, path: item.id, name: playingFileName(item) });
+    return fileLocation.menuItems({
+      itemId: item.itemId,
+      path: item.id,
+      name: playingFileName(item),
+      shownName: playingName(item)
+    });
   }
 
   /** The favorite or blacklist item the player's button would act as: the remove while `on`, the add otherwise. */

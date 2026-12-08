@@ -11,7 +11,10 @@ export interface NowPlayingItem {
 }
 
 export interface NowPlayingView {
-  /** The item's title, or else its file name, whole, which the header's ellipsis cuts where it doesn't fit, and its tooltip shows. */
+  /**
+   * The item's title, or else its file name without the extension, whole, which the header's ellipsis cuts where it
+   * doesn't fit, and its tooltip shows.
+   */
   name: string;
   /** The duration as m:ss, or h:mm:ss from an hour, or empty when it is not known. */
   duration: string;
@@ -62,12 +65,15 @@ export function playingFileName(item: Pick<NowPlayingItem, "id" | "fileName">): 
   return basenameFromPath(item.fileName || item.id);
 }
 
-/** The name the app shows for the playing item: its title, or else its file name. */
+/** The name the app shows for the playing item: its title, or else its file name without the extension. */
 export function playingName(item: Pick<NowPlayingItem, "id" | "fileName" | "title">): string {
   return shownName(item.title, playingFileName(item));
 }
 
-/** The name the app shows for an item a favorite, blacklist, or rating event names: its title, or else its file name. */
+/**
+ * The name the app shows for an item a favorite, blacklist, or rating event names: its title, or else its file name
+ * without the extension.
+ */
 export function changedItemName(item: { title?: string | null; path: string }): string {
   return shownName(item.title, basenameFromPath(item.path));
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Window as HappyDomWindow } from "happy-dom";
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileNameStem } from "../../library/itemMetadata";
 import {
   contextMenuShown,
   FakeServer,
@@ -116,7 +117,7 @@ describe("the now-playing name with a title", () => {
     return document.getElementById("now-playing-name") as HTMLElement;
   }
 
-  it("shows the title, which Copy name leaves for the file's name, and follows another device's change to it", async () => {
+  it("shows the title, which Copy title copies while Copy name copies the file's name, and follows another device's change to it", async () => {
     const writeText = stubClipboard();
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(ITEM));
@@ -130,14 +131,18 @@ describe("the now-playing name with a title", () => {
     await settle();
     fireEvent.click(menuItemIn(contextMenuShown()!, "Copy name"));
     await flush();
-    expect(writeText.mock.calls).toEqual([["IMG_4021.MOV"]]);
+    rightClick(name());
+    await settle();
+    fireEvent.click(menuItemIn(contextMenuShown()!, "Copy title"));
+    await flush();
+    expect(writeText.mock.calls).toEqual([["IMG_4021.MOV"], ["Rooftop at sunset"]]);
 
     const changed = (title: string | null) => ({
-      items: [{ itemId: "item-video", sourceId: "source-1", metadata: { title, year: null, genre: null, creator: null, album: null, comment: null } }],
+      items: [{ itemId: "item-video", sourceId: "source-1", metadata: { title, releaseDate: null } }],
       clientId: "another-client"
     });
     page.stream().emit("itemMetadataChanged", 2, changed(null));
-    await waitFor(() => expect(name().textContent).toBe("IMG_4021.MOV"));
+    await waitFor(() => expect(name().textContent).toBe("IMG_4021"));
     page.stream().emit("itemMetadataChanged", 3, changed("Encore"));
     await waitFor(() => expect(name().textContent).toBe("Encore"));
   });
@@ -184,15 +189,15 @@ describe("the now-playing name's menu", () => {
     await flush();
   }
 
-  it("opens at a right-click on the name with Show info, Copy name, and Copy path, tinting the name while it's open", async () => {
+  it("opens at a right-click on the name with Show info, Copy title, Copy name, and Copy path, tinting the name while it's open", async () => {
     await mountPlaying();
-    // The name shows whole, past 45 characters too, for the stylesheet's ellipsis to cut where it doesn't fit.
-    expect(name().textContent).toBe(LONG_NAME);
-    expect(name().title).toBe(`${LONG_NAME}\nShow info`);
+    // The name shows whole, without its extension, past 45 characters too, for the stylesheet's ellipsis to cut where it doesn't fit.
+    expect(name().textContent).toBe(fileNameStem(LONG_NAME));
+    expect(name().title).toBe(`${fileNameStem(LONG_NAME)}\nShow info`);
 
     expect(rightClick(name())).toBe(false);
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy name", "Copy path"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy title", "Copy name", "Copy path"]));
     expect(name().classList.contains("is-menu-target")).toBe(true);
     expect(infoTabShown()).toBe(false);
 
@@ -211,7 +216,7 @@ describe("the now-playing name's menu", () => {
     server.on("POST", "/api/random", () => randomAnswer(second));
     // A click alone, with no press before it to close the menu.
     fireEvent.click(screen.getByRole("button", { name: "Next", hidden: true }));
-    await waitFor(() => expect(name().textContent).toBe("second.mp4"));
+    await waitFor(() => expect(name().textContent).toBe("second"));
     expect(contextMenuShown()).toBeNull();
   });
 
@@ -221,7 +226,7 @@ describe("the now-playing name's menu", () => {
 
     rightClick(name());
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy name", "Copy path", "Show in File Manager"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy title", "Copy name", "Copy path", "Show in File Manager"]));
     await pick("Show in File Manager");
     expect(server.requests("POST", "/api/show-in-file-manager/item-video")).toHaveLength(1);
     await waitFor(() => expect(popupsShown()).toEqual([`Opened in the file manager. | ${LONG_NAME}`]));
@@ -233,7 +238,7 @@ describe("the now-playing name's menu", () => {
 
     fireEvent.pointerDown(name(), { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, clientX: 40, clientY: 20 });
     await vi.advanceTimersByTimeAsync(500);
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy name", "Copy path"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy title", "Copy name", "Copy path"]));
     expect(name().classList.contains("is-menu-target")).toBe(true);
     fireEvent.pointerUp(name(), { pointerType: "touch", pointerId: 1, button: 0, clientX: 40, clientY: 20 });
     fireEvent.click(name());
@@ -244,14 +249,22 @@ describe("the now-playing name's menu", () => {
     expect([contextMenuShown(), infoTabShown()]).toEqual([null, true]);
   });
 
-  it("Copy name copies the full name, and Copy path the path, each saying so with the name on its second line", async () => {
+  it("Copy title copies the name shown, the file's name without the extension, Copy name the full name, and Copy path the path, each saying so with the name on its second line", async () => {
     const writeText = stubClipboard();
     await mountPlaying();
 
     rightClick(name());
     await settle();
+    await pick("Copy title");
+    const shown = "a holiday clip whose name runs well past what the header shows";
+    expect(writeText.mock.calls).toEqual([[shown]]);
+    await waitFor(() => expect(popupsShown()).toHaveLength(1));
+    expect(popupsShown()[0]!.endsWith(` | ${shown}`)).toBe(true);
+
+    rightClick(name());
+    await settle();
     await pick("Copy name");
-    expect(writeText.mock.calls).toEqual([[LONG_NAME]]);
+    expect(writeText.mock.calls.at(-1)).toEqual([LONG_NAME]);
     await waitFor(() => expect(popupsShown()).toEqual([`Name copied. | ${LONG_NAME}`]));
 
     rightClick(name());

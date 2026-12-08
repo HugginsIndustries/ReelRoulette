@@ -16,7 +16,7 @@ public enum LibraryListSort
     /// <summary>The file's modified time, which the app calls its date created.</summary>
     DateCreated,
     Rating,
-    Year
+    ReleaseDate
 }
 
 public sealed class LibraryListRequest
@@ -96,7 +96,7 @@ internal static class LibraryCatalogListSql
             LibraryListSort.DateAdded => $"COALESCE(items.date_added_utc, 0) {direction}",
             LibraryListSort.DateCreated => $"COALESCE(items.last_write_time_utc, 0) {direction}",
             LibraryListSort.Rating => $"COALESCE(items.rating, 0) {direction}",
-            LibraryListSort.Year => $"COALESCE(items.year, 0) {direction}",
+            LibraryListSort.ReleaseDate => $"COALESCE(items.release_date, '') {direction}",
             _ => $"{name} {direction}"
         };
 
@@ -197,7 +197,7 @@ internal static class LibraryCatalogListSql
 
         AppendDateRange(where, "items.date_added_utc", filter.AddedRange, clock, args);
         AppendDateRange(where, "items.last_write_time_utc", filter.CreatedRange, clock, args);
-        AppendYearRange(where, filter.YearRange, args);
+        AppendReleasedRange(where, filter.ReleasedRange, clock, args);
         AppendSelectedTags(where, filter, catalogTags, args);
         AppendExcludedTags(where, filter, args);
 
@@ -281,23 +281,21 @@ internal static class LibraryCatalogListSql
     }
 
     /// <summary>
-    /// Keeps the items whose year falls in the range. The condition is written on the year sort's index expression, so it
-    /// reads an index, and it always has a first year, so a missing year, which reads as 0, is outside every range.
+    /// Keeps the items whose release date falls in the range's days, which the clock's time zone gives as it does for
+    /// the other date filters. The condition compares the YYYY-MM-DD text on the release date sort's index expression,
+    /// so it reads an index, and a missing release date reads as '', which is before every day.
     /// </summary>
-    private static void AppendYearRange(StringBuilder where, FilterYearRange? range, SqlArgs args)
+    private static void AppendReleasedRange(StringBuilder where, FilterDateRange? range, FilterClock clock, SqlArgs args)
     {
         if (range is null)
         {
             return;
         }
 
-        var from = args.Add(Math.Max(range.From ?? ItemMetadata.MinYear, ItemMetadata.MinYear));
-        where.Append(CultureInfo.InvariantCulture, $" AND COALESCE(items.year, 0) >= {from}");
-        if (range.To is int to)
-        {
-            var last = args.Add(to);
-            where.Append(CultureInfo.InvariantCulture, $" AND COALESCE(items.year, 0) <= {last}");
-        }
+        var (first, last) = range.Days(clock);
+        var from = args.Add(FilterDateRange.DayText(first));
+        var to = args.Add(FilterDateRange.DayText(last));
+        where.Append(CultureInfo.InvariantCulture, $" AND COALESCE(items.release_date, '') >= {from} AND COALESCE(items.release_date, '') <= {to}");
     }
 
     /// <summary>

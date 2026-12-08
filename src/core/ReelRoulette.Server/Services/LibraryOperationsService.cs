@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
+using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Fingerprints;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Core.Storage;
@@ -248,12 +249,8 @@ public sealed class LibraryOperationsService
         DateCreatedUtc = Shared(details.DateCreatedUtc, ticks => new DateTime(ticks, DateTimeKind.Utc)),
         Rating = Shared(details.RatingHalfStars, halfStars => ItemRating.ToStars((int)halfStars)),
         HasAudio = Shared(details.HasAudio, hasAudio => hasAudio != 0),
-        Year = Shared(details.Year, year => (int)year),
+        ReleaseDate = Shared(details.ReleaseDate, FilterDateRange.ParseDay),
         Title = Shared(details.Title),
-        Genre = Shared(details.Genre),
-        Creator = Shared(details.Creator),
-        Album = Shared(details.Album),
-        Comment = Shared(details.Comment),
         Tags = [.. details.SharedTags]
     };
 
@@ -262,6 +259,10 @@ public sealed class LibraryOperationsService
         where T : struct => new() { Mixed = shared.Mixed, Value = shared.Value is { } value ? convert(value) : null };
 
     private static SharedTextValue Shared(CatalogSharedText shared) => new() { Mixed = shared.Mixed, Value = shared.Value };
+
+    /// <summary>A shared text field as the contract carries it, its text converted when there is one.</summary>
+    private static SharedValue<T> Shared<T>(CatalogSharedText shared, Func<string, T> convert)
+        where T : struct => new() { Mixed = shared.Mixed, Value = shared.Value is { } value ? convert(value) : null };
 
     /// <summary>
     /// The library's stats: totals over the enabled sources of the profile (<paramref name="profile"/>, null for every
@@ -507,10 +508,7 @@ public sealed class LibraryOperationsService
         return committed;
     }
 
-    /// <summary>
-    /// Creates or renames a category. A new one shows in every profile, or with the request's
-    /// <see cref="UpsertCategoryRequest.OnlyProfileId"/> only in that profile and the default one.
-    /// </summary>
+    /// <summary>Creates or renames a category. A new one shows in every profile.</summary>
     public bool UpsertCategory(UpsertCategoryRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -520,14 +518,11 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.UpsertCategory(request.Id, request.Name, request.SortOrder, OptionalId(request.OnlyProfileId));
+            return _catalog.Session.UpsertCategory(request.Id, request.Name, request.SortOrder);
         }
     }
 
-    /// <summary>
-    /// Creates a tag, or moves one to another category. A new one shows in every profile, or with the request's
-    /// <see cref="UpsertTagRequest.OnlyProfileId"/> only in that profile and the default one.
-    /// </summary>
+    /// <summary>Creates a tag, or moves one to another category. A new one shows in every profile.</summary>
     public bool UpsertTag(UpsertTagRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -537,12 +532,9 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.UpsertTag(request.Name.Trim(), request.CategoryId, OptionalId(request.OnlyProfileId));
+            return _catalog.Session.UpsertTag(request.Name.Trim(), request.CategoryId);
         }
     }
-
-    /// <summary>A request's optional id, trimmed, or null when it names none.</summary>
-    private static string? OptionalId(string? id) => string.IsNullOrWhiteSpace(id) ? null : id.Trim();
 
     public bool RenameTag(RenameTagRequest request)
     {

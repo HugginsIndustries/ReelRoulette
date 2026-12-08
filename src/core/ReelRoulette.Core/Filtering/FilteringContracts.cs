@@ -58,8 +58,8 @@ public sealed class FilterStateModel
     /// <summary>The days a file's date created, its modified time, must fall in, or null for no limit.</summary>
     public FilterDateRange? CreatedRange { get; set; }
 
-    /// <summary>The years an item's year must fall in, or null for no limit.</summary>
-    public FilterYearRange? YearRange { get; set; }
+    /// <summary>The days an item's release date must fall in, or null for no limit.</summary>
+    public FilterDateRange? ReleasedRange { get; set; }
 
     public MediaTypeFilterValue MediaTypeFilter { get; set; } = MediaTypeFilterValue.All;
     public List<string> IncludedSourceIds { get; set; } = new();

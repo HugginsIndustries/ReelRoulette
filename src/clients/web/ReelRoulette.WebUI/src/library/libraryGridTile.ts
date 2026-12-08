@@ -22,7 +22,7 @@ export const TILE_CHECK_CLASS = "library-grid-tile-check";
 export interface GridTileView {
   tileWidth: number;
   tileHeight: number;
-  /** The item's title, or else its file's name, in its name bar and its tooltip. */
+  /** The item's title, or else its file's name without the extension, in its name bar and its tooltip. */
   name: string;
   /** Null for an item without a thumbnail. */
   thumbnailUrl: string | null;

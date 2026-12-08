@@ -23,11 +23,10 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`
   - the video containers a browser can play (`.mp4`, `.m4v`, `.webm`), which the library list filter's `onlyBrowserPlayable` keeps, with every photo.
 - `src/core/ReelRoulette.Core/Filtering/FilterDateRange.cs`
-  - the library list filter's `addedRange` and `createdRange`: a preset or a custom range of days, read and compared by the choice, and resolved each time it filters to whole days in the server's time zone.
-- `src/core/ReelRoulette.Core/Filtering/FilterYearRange.cs`
-  - the library list filter's `yearRange`: a first and a last year, either open, which an item without a year is always outside.
+  - the library list filter's `addedRange`, `createdRange`, and `releasedRange`: a preset or a custom range of days, read and compared by the choice, and resolved each time it filters to whole days in the server's time zone, as days for the release date and as times for the file's dates.
+  - the YYYY-MM-DD day text, written and read strictly, which release dates are read and written by too, and the released range compares them by.
 - `src/core/ReelRoulette.Core/Library/ItemMetadata.cs`
-  - an item's metadata, a title, year, genre, creator, album, and comment, each none until set, with text stored trimmed and blank stored as none, and `ItemMetadataUpdate`, which changes only the fields it names.
+  - an item's metadata, a title and a release date, each none until set, with the title stored trimmed and blank stored as none, the rule that reads typed release date text, locked to `shared/fixtures/release-date-text.json`, and `ItemMetadataUpdate`, which changes only the fields it names.
   - the name an item sorts by: its title, or else its file's name.
 - `src/core/ReelRoulette.Core/Library/SourceMediaTypes.cs`
   - the media types a source can take, by the names the catalog stores and the API uses, and the one rule for which files and items they take.
@@ -45,10 +44,10 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 11 brings `shows_in_new_profiles` on `tags`, `categories`, and `presets`, and the tables of the profiles that differ, `tag_differing_profiles`, `category_differing_profiles`, and `preset_differing_profiles`.
     - Version 12 brings each profile's settings, randomization options, and current filter as columns of `profiles`, its random picks in `profile_picks` and `profile_recent_picks`, and each preset's `kind`, with `filter_state` renamed `content`.
     - Version 13 brings `media_types` on `sources`, `all` for every one.
-    - Version 14 brings each item's `title` with its fold, `year`, `genre`, `creator`, `album`, and `comment`, with the year sort's indexes, and renames `file_name_sort_key` to `name_sort_key`, keeping every stored key.
+    - Version 14 brings each item's `title` with its fold and `release_date`, with the release date sort's indexes, and renames `file_name_sort_key` to `name_sort_key`, keeping every stored key.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
-  - Search matches the folded title, file name, and relative path with `instr`, and the `Year` sort and a filter's year range read the year's indexes.
+  - Search matches the folded title, file name, and relative path with `instr`, and the `ReleaseDate` sort and a filter's released range read the release date's indexes.
   - Presets, profiles with their chosen sources, the visibility of tags, categories, and presets, and thumbnail revision, width, and height are catalog columns.
   - Core settings stay in `core-settings.json`.
   - Startup opens it without reading the whole catalog and updates catalog rows in place.
@@ -168,7 +167,7 @@ Boundary:
   - A tag rename's or delete's `itemTagsChanged` is published whole, since other devices retarget their filters from it.
   - Item-tag writes go through one set of statements prepared per write that find an item's rows by its primary key (`ItemTagWriter` in `LibraryCatalogSession`).
   - the profile routes under `/api/profiles`, those of what a profile keeps for its devices included, which `LibraryProfileService` serves, and the `profileId` of the library query, the ids-only query, random picks, their cycle and its reset, Auto Tag's scan, and library stats, which each handler resolves to the profile's view for the service it calls, and the preset update's `profileId`.
-  - `POST /api/profiles/visibility`, and the `onlyProfileId` of the tag, category, and preset creates, whose handlers, like the tag rename and delete and the preset delete handlers, write through `LibraryProfileService.WriteTrackingVisibility`.
+  - `POST /api/profiles/visibility`, and the tag rename and delete, category delete, and preset delete handlers, which write through `LibraryProfileService.WriteTrackingVisibility`.
   - `randomCycleChanged`, published after each random pick and each reset, with the profile whose cycle changed.
   - the item events' `sourceId`, read with each item's values before the change.
   - `POST /api/show-in-file-manager/{itemId}`, accepted only from localhost, as `LocalRequest` decides, and the `api.showInFileManager` capability, which `/api/version` lists only for a caller that route would accept.
@@ -271,7 +270,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - starts the server connection right after the first render, puts the `short-screen` class on the body while the panel host says the window is a phone on its side, for the stylesheet's layout of it, and, while the page is mounted, follows the Settings tab's theme and opens the app's context menus in place of the browser's (`menuOpener.ts`).
   - Also the startup error page, which shows its message as text.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Header.tsx`
-  - the logo, now playing, which fills the space after it, and whose name, the title or else the file name, whole for the stylesheet's ellipsis to cut, opens the panel on the Info tab with a click, with the full name, then "Show info", as its tooltip, and its menu, through the playing item's menus, with a right-click or a long press, then the pairing prompt, labeled "Pairing token", whose Pair is disabled while the token is empty, and at the right the profile button with its picker and the Admin button, which opens admin; admin covers the header while it shows; the header's `is-pairing` class while the server asks for pairing keeps it showing on a phone on its side.
+  - the logo, now playing, which fills the space after it, and whose name, the title or else the file name without the extension, whole for the stylesheet's ellipsis to cut, opens the panel on the Info tab with a click, with the whole name, then "Show info", as its tooltip, and its menu, through the playing item's menus, with a right-click or a long press, then the pairing prompt, labeled "Pairing token", whose Pair is disabled while the token is empty, and at the right the profile button with its picker and the Admin button, which opens admin; admin covers the header while it shows; the header's `is-pairing` class while the server asks for pairing keeps it showing on a phone on its side.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfilePicker.tsx`
   - the profile button, the active profile's circle, shown once the profile list has loaded and ringed while the picker is open, and the picker under it, styled like the bell's list, whose rows, default profile first and the others alphabetically, switch profiles, disabled with the profiles service's reason while a tab's Apply is saving, each with its edit icon and its menu from the profiles service, with Add Profile at its foot; it closes on a press outside it through `useLightDismiss`, which a press in the context menu or a dialog isn't, and leaves focus on the page as it closes.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ProfileCircle.tsx`
@@ -370,7 +369,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - While selecting, the selection bar below the body:
     - Select all, disabled with its reason while everything that matches is selected, Clear selection, "{n} / {matching} selected", and Selection actions, whose menu, the app's menu list with the bulk actions that apply to the selected items in three groups, each with its icon, Delete files… in red, closes on a press outside it or a pick.
     - the Rate dialog, "Rate {n} items", with the Info tab's stars, which only choose, the rating chosen in words or "Choose a rating", and Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen.
-  - Its `show-tile-names` class, while the Settings tab's Show names on tiles is on, has the stylesheet show each tile's name bar, its title or else its file name, and its `is-selecting` class every tile's check icon.
+  - Its `show-tile-names` class, while the Settings tab's Show names on tiles is on, has the stylesheet show each tile's name bar, its title or else its file name without the extension, and its `is-selecting` class every tile's check icon.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/PresetTab.tsx`
   - what the Filter, Settings, and Randomization tabs share:
     - the tab, with its preset heading, its sections as text tabs from `TextTabs.tsx`, each marked while a field in it is flagged, its own footer buttons, and Discard changes and Apply, both disabled without changes, with Apply orange and showing the unsaved-changes dot while there are some. Both are disabled, saying why, while Apply is saving, and Apply while a profile switch is loading.
@@ -387,7 +386,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the Tags section's categories, each with the shared category header and its match mode select, named for its category.
     - Clear all filters in the footer, disabled while the filter is the default one, and while Apply is saving, saying why.
   - Basic Filters end with Only unrated, its icon after its label, and Min Rating, the label with the star control beside it, which wrap under the label on a narrow screen.
-  - The sources, the durations, the Custom range dates, the year range's years, the new preset name, the Favorites and Blacklisted pair, and the Only unrated and Min Rating pair, marked on the checkbox and not the stars, use the field validation pattern.
+  - The sources, the durations, the Custom range dates, the new preset name, the Favorites and Blacklisted pair, and the Only unrated and Min Rating pair, marked on the checkbox and not the stars, use the field validation pattern.
   - Choose Preset is followed by its Load and Update icon buttons, named "Load Default" and "Update Default" on Default.
   - Apply, Add Preset, and Update are held buttons, Add Preset and Update icon buttons with a red dot in place of the badge while held, and Add Preset is disabled while the new preset name is empty or taken.
   - Edit Preset renders after the dialog, not inside it, so the dialog's own styles apply, with Show in under its name.
@@ -436,7 +435,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the settings-style tabs' controls, which the Settings and Randomization tabs share: a section under its heading, a labeled list of radio buttons or checkboxes, or one named by its section's heading, each choice named by its title, with its line under it, radio buttons for one setting with a hint, and a checkbox with its hint and its own fields under it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/InfoTab.tsx`
   - the Info tab: Current file, with "Nothing is playing yet." or the playing file, then Selected file, with "Nothing is selected.", the file Show info or Edit metadata… on one tile chose, or "{n} items" for the selection Show info or Edit metadata… chose, then Library, with its cards or a message in their place.
-  - Both files show through one component: the file's title, or else its name, as its heading, and its full path, each with a menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, every other one shaded, as the Library section's cards are (`shaded-rows`), its comment under them, and its tag chips in a row of their own below them, each with its menu, none for a file without tags. Current file's name and path open their menus through the menus on the playing item.
+  - Both files show through one component: the file's title, or else its name without the extension, as its heading, and its full path, each with a menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, every other one shaded, as the Library section's cards are (`shaded-rows`), and its tag chips in a row of their own below them, each with its menu, none for a file without tags. Current file's name and path open their menus through the menus on the playing item.
   - Each of the two has Edit at its heading's right, disabled with why it can't open, and while its editor is open shows what it edits, a file's name and path or "{n} items", over the editor's fields (`MetadataFields.tsx`).
   - It renders from the info tab service, and scrolls to Selected file when it asks.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/sectionRequest.ts`
@@ -466,7 +465,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the playing item's favorite and blacklist, which the player creates and its buttons show and set:
     - they follow the playing item and whatever the server gives for it, matched by its id: an answer, an event, or the flags the player passes from a play answer or a read.
     - a toggle's answer, which shows only while the item it was for still plays and pops up as Your actions, or its failure in a notice.
-    - `itemStateChanged`, popping up another device's change with the item's title, or else its file name, but not this device's own, whose change already popped up as Your actions, nor one in a source the active profile hides.
+    - `itemStateChanged`, popping up another device's change with the item's title, or else its file name without the extension, but not this device's own, whose change already popped up as Your actions, nor one in a source the active profile hides.
     - `bulkItemStateChanged`, popping up another device's batch as one Other devices message, with no file name, under `sync-bulk`, counting the items it changed that the active profile shows, and none when it shows none of them.
 - `src/clients/web/ReelRoulette.WebUI/src/rating/playerRating.ts`
   - the playing item's rating as the player's star, its popover, and the rating keys show and set it:
@@ -477,13 +476,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Info tab's service:
     - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server runs without a library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was waiting.
     - loads again on a new playing item, a new selected file, a change to the selection Selected files follows, and the server's events, `itemMetadataChanged` among them, through `coalescedRefresh.ts`.
-    - names each file by its title, or else its file name, the playing file by `playingTitle.ts`'s title until its read loads, and gives the file items the file name.
+    - names each file by its title, or else its file name without the extension, the playing file by `playingTitle.ts`'s title until its read loads, and gives the file items that name and the file name.
     - Selected file shows one file, or the items Show info or Edit metadata… on the selection chose, followed while the selection lasts and read together with `POST /api/library/item-summary` and `details`, whose rows `infoModel.ts` words; Edit and the menus' Edit metadata… open the sections' editors, asking before an editor's changes are dropped.
     - keeps what it showed when a later load fails.
     - keeps what Selected file shows, which Show info or Edit metadata… in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
     - shows both files' tags the active profile shows, leaving out those it hides.
     - takes a 404 for the playing item, which has left the catalog, as no item, so the library still loads.
-    - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set and the comment among them, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags' catalog order) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
+    - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags' catalog order) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
     - the stars' changes, for either file, through the ratings service.
     - Show exact times, kept per device.
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomizationTab.ts`
@@ -555,9 +554,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the name dialog, an edit dialog with a text or password field before any others, its Save disabled while the name has a problem, and Enter saving, which its caller closes or keeps open with the server's refusal as the problem.
     - the confirmation, with Cancel focused and its confirming button named, red for a delete or discard.
     - the notice, with one OK, focused, and after it the notice's action when it offers one.
-    - the confirmation's, choice's, and notice's message, with a menu whose Copy text copies it.
-    - the choice, a question with two answers, one button each, the first focused, which Android's back gesture or a click outside answers with neither, as the creation question uses.
-    - the host that shows the control-token prompt, a name dialog with a password field and Continue, and the service's confirmations, choices, and notices.
+    - the confirmation's and notice's message, with a menu whose Copy text copies it.
+    - the host that shows the control-token prompt, a name dialog with a password field and Continue, and the service's confirmations and notices.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Menu.tsx`
   - the app's menu list: items with an icon at their left and a label, red for a destructive action, or disabled with their reason as their tooltip, in groups with a rule between them, a pick closing the menu before its action runs; its container places it.
   - the context menu's host, in the fullscreen stage, or in the open dialog the element it acts on is in: the menu showing, at its point, below and to the right of it or on its other side where it would cross the window's edge, kept 8 px inside the window, closed on a press outside it, a pick, a scroll outside it, a resize, or the browser tab hiding, and the element it acts on tinted while it is open.
@@ -580,7 +578,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - keeping a box placed by script 8 px inside the window, for the context menu, the bell's list, the profile picker, the color picker, and the field validation tooltip, placing a box at a point as a context menu opens, and placing a list under the button that opens it, as the bell's list and the profile picker open.
 - `src/clients/web/ReelRoulette.WebUI/src/dialogs/dialogs.ts`
   - the "Discard changes?" confirmation, with a red Discard, that the Tags tab and the update notice's reload ask.
-  - the page's confirmations, choices, and notices: each one asked for opens above the last and settles with its answer, a choice with the answer chosen or null, a notice that offers an action settling true for it and false for OK, and a notice's text is relayed to `last.log` as a popup's is and kept in the list behind the bell. A notice whose message is already open doesn't open again; it is still relayed, and settles when the one showing closes.
+  - the page's confirmations and notices: each one asked for opens above the last and settles with its answer, a notice that offers an action settling true for it and false for OK, and a notice's text is relayed to `last.log` as a popup's is and kept in the list behind the bell. A notice whose message is already open doesn't open again; it is still relayed, and settles when the one showing closes.
 - `src/clients/web/ReelRoulette.WebUI/src/notifications/notificationMenus.ts`
   - the menus on the bell's list rows and the popups: Copy text, which copies the message with its second line on a line of its own, and Dismiss, which takes a message out of the list or closes a popup, which a lasting state's row leaves out.
 - `src/clients/web/ReelRoulette.WebUI/src/notifications/notifications.ts`
@@ -666,7 +664,6 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Presets reloaded for a preset event or a resync are taken in one batch with the applied filter following the active preset's new filter, when another device changed it while it applied unchanged, without a dropdown pick's `headerFilterChanged`, which `appliedFilterFollowed` stands in for, so the library starts over and the Filter tab keeps its changes.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profiles.ts`
   - the profiles service: switching, through the profile loader, after "Discard changes?" while any tab holds unsaved changes, why the picker's profiles are disabled while a tab's Apply is saving, the picker's open state, closing it as the panel opens over the screen and as the header hides, Add Profile's and Edit Profile's target, the sources they load, their saves, with what the profile hides, and deletes with their popups and notices, and a picker row's menu.
-  - `askWhichProfiles`, the creation question the Tags tab and the preset tabs ask once a second profile exists, answering the profile "Only this profile" names, the active one, or none for "All profiles", or null when cancelled.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profileLoader.ts`
   - the profile list, loaded with the profile's values as the server becomes ready, and alone as it becomes ready again and after a resync, and taken from `profilesChanged` and this device's delete.
   - what the active profile keeps, through `GET /api/profiles/{id}/state`: read as the page loads, beside the list, and after a read that failed, one read shared by every caller, each play's wait among them, with a play's time limit, after this page's saves.
@@ -677,7 +674,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - what a profile hides, by tag name, category id, and preset id, ignoring case, a tag hidden with its category by the catalog's first entry for it, and whether it shows a tag, category, or preset.
   - a filter as a profile applies it, without its conditions on the tags it hides, locked to `shared/fixtures/profile-filter-projection.json` as Core's `ProfileFilterProjection` is, and as it compares it, with its sources cut to the profile's own.
   - the full order once a shown category or preset is dragged, moving only the dragged one.
-  - Show in's choice, from the profile list, from a creation answer, and as a change in the visibility route's request.
+  - Show in's choice, from the profile list, every profile for one not saved yet, and as a change in the visibility route's request.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profileModel.ts`
   - a profile as the server lists it, the default one, the picker's order, a profile's first letter, the name field's problem, the sources a profile shows, whether it shows a source, the sources it lists, and how many of a bulk change's items it shows.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profileColors.ts`
@@ -863,9 +860,9 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the page's listener, which an open dialog stops, which keeps every key the page takes from the browser, so a key no shortcut binds does nothing, and which takes focus off the focused control before a shortcut runs.
     - the page's listener that has a dropdown give up focus after a pick.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/nowPlaying.ts`
-  - the playing item's file name, which Copy name and media failure messages use, its name, the title or else the file name, which the now-playing line shows whole as its tooltip too, the name an item event's popup gives, and duration, the time format, m:ss or h:mm:ss from an hour, and the seek row's elapsed and total time, the elapsed time in the total's shape.
+  - the playing item's file name, which Copy name and media failure messages use, its name, the title or else the file name without the extension, which Copy title copies and the now-playing line shows whole as its tooltip too, the name an item event's popup gives, and duration, the time format, m:ss or h:mm:ss from an hour, and the seek row's elapsed and total time, the elapsed time in the total's shape.
 - `src/clients/web/ReelRoulette.WebUI/src/info/metadataEditor.ts`
-  - the Info tab's two metadata editors, Current file's and Selected file's: each holds the items it opened on, one with its values or several by id, and its typed fields until Save lands or Cancel, and saves only the fields it changes, with its failure in the notice and a popup for several; `metadataEdit.ts` holds the fields' rules, what each changes and the write it sends.
+  - the Info tab's two metadata editors, Current file's and Selected file's: each holds the items it opened on, one with its values or several by id, and its typed fields until Save lands or Cancel, and saves only the fields it changes, with its failure in the notice and a popup for several; `metadataEdit.ts` holds the fields' rules: what each starts at, an untitled item's Title at its file's name without the extension, what each changes, and the write it sends.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/MetadataFields.tsx`
   - an editor's fields, with Keep current, X, and undo for several items, and Discard changes and Save, icon buttons.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playingTitle.ts`
@@ -918,9 +915,9 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts`
   - filter JSON serialize/parse aligned with the server's `FilterState`, with the wire shape typed by OpenAPI's generated `FilterState` schema, and a filter without its categories' AND match modes, as the WebUI keeps the filters it reads for its own use, how filter presets' filters are compared (`filterHolding`), and the rows of the server's filter presets, for the preset dropdown and the Filter tab (`presetRows`).
   - Typed durations are parsed strictly; durations from the server are read leniently, so fractional seconds in a stored preset read as whole seconds.
-  - the year range, read as the server's parser reads it, locked to `shared/fixtures/filter-year-range.json`, and written as `{ from, to }` only while set.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterDateRange.ts`
-  - a date filter's range, a preset or a custom range of days, as the WebUI keeps it: the presets with their labels and Filters line wording, the years a custom range may hold (1970 to 2099, since the server can't resolve days at the calendar's ends), a stored range read as the server's parser reads it, locked to `shared/fixtures/filter-date-ranges.json`.
+  - a date filter's range, a preset or a custom range of days, as the WebUI keeps it: every preset with its label and Filters line wording, the years a custom range may hold (1800 to 2099, since the server can't resolve file dates at the calendar's ends), a stored range read as the server's parser reads it, locked to `shared/fixtures/filter-date-ranges.json`.
+  - the YYYY-MM-DD day text a custom range's dates are, which typed release dates are read by too.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterDialog.ts`
   - the Filter tab's state and actions:
     - open (on the section it was left on, General the first time; without unsaved changes it starts over from the applied filter and the preset dropdown's preset; it then loads sources, which it hands to the store for the Library tab's Filters line, and the tag model together, and then presets, keeping the working copy and taking only what loaded, so when either of the first two fails, the preset dropdown keeps what it shows).
@@ -934,7 +931,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the active profile's sources, which it lists from every source, listing new ones when they change and starting over on a switch.
     - the fields' problems and whether each action is disabled or held, with Add Preset and Update disabled while the filter is the profile's default one, the built-in one, or a preset's, and Update on Default while it is the default one or a preset's, saying why, a held one moving to the field that holds it, within the press, after showing its section.
     - Load, which puts the chosen preset's filter in the tab.
-    - the tag categories expanded, remembered in the per-device store.
+    - the tag categories expanded, remembered in the per-device store, and each category's search, kept while the page is.
     - the loads for a tag catalog change, a source enabled or disabled, or a resync while it shows, once for a burst and without starting over, failing quietly with one relayed line.
     - the presets reloaded for a preset event or a resync, whether it shows or not, which take the loaded preset list by the merge that keeps the tab's preset changes and takes the server's version of every other preset, the working filter taking the applied preset's new filter from another device only while it is the applied filter.
     - nothing loading, and Apply and the loads for server events doing nothing, while the server runs without a library, or while Apply's preset writes are being sent.
@@ -945,7 +942,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Apply, which saves the preset changes and then the default filter, each request with its own time limit, shows why in a notice while presets would take each other's names or filters, doesn't start while another is running or a profile switch is loading, applies the filter, updates the preset dropdown, and starts the library over.
   - Apply closes the panel as the overlay.
   - Whether the filter the tab shows includes every one of some tags: its working copy while it holds unsaved changes, and otherwise the applied filter.
-  - Filter by this tag, or these tags, from a tag's menu: shows the tab on its Tags section, once the load it starts as it shows has landed, with the tags included in the working filter until Apply and the categories that list them expanded.
+  - Filter by this tag, or these tags, from a tag's menu: shows the tab on its Tags section, once the load it starts as it shows has landed, with the tags included in the working filter until Apply and the categories that list them expanded, their searches cleared.
   - Load into filter, Update from filter, and Delete…, from a preset row's menu, and Only this source, from a source's menu, which share one path each with Load, Update, Edit Preset's Delete, and a source's check.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterMenus.ts`
   - the menus on the Filter tab: a preset row's, through `presetMenus.ts`, with Apply, shown while the preset isn't the applied filter and disabled with its reason while the tab holds unsaved changes, through the Library tab's preset pick, then Load into filter and Update from filter, shown while the tab's filter isn't the preset's, Update from filter disabled with Update preset's reasons for that preset, then Edit…, Copy name, and Delete…; and a source's, with Only this source, shown unless it is the only enabled source checked and disabled with its reason on a source turned off on the server, then Copy name and Copy path.
@@ -953,12 +950,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the General tab's Basic Filters, media type, and audio choices with their labels, which the Filters line names them by.
   - the General tab's fields as a draft beside the working filter and their reading into it.
   - the rating filters' labels.
-  - the Date Filter's choices and each date filter's fields, whose dates a choice other than Custom range keeps until Apply.
-  - the fields' problems (durations and a maximum below the minimum, a custom range's From and To, the year range's years and a To before its From, the new preset name, Favorites only with Blacklisted only, Only unrated with a minimum rating, and no source checked), the fields each action uses, the one beside Add Preset, and why a General field holds an action.
-  - a filter with the General tab's durations, date ranges, and year range as their fields read.
+  - the Date Filter's date filters, Added, Created, and Released, each with the presets it offers, and each one's fields, whose dates a choice other than Custom range keeps until Apply.
+  - the fields' problems (durations and a maximum below the minimum, a custom range's From and To, the new preset name, Favorites only with Blacklisted only, Only unrated with a minimum rating, and no source checked), the fields each action uses, the one beside Add Preset, and why a General field holds an action.
+  - a filter with the General tab's durations and date ranges as their fields read.
   - the source list the fields were filled from, which checking the same sources again keeps, through loads of the sources.
   - include and exclude toggles.
-  - the Tags section's categories with Uncategorized for filter tags the catalog does not have, each with how many of its tags the filter uses and whether they differ from the applied filter, leaving out those the active profile hides, which never count as tags the catalog doesn't have.
+  - the Tags section's categories with Uncategorized for filter tags the catalog does not have, each with how many of its tags the filter uses and whether they differ from the applied filter, and its tags narrowed to those holding its searched text, leaving out those the active profile hides, which never count as tags the catalog doesn't have.
   - source names, which admin uses too, and labels.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetNames.ts`
   - Default's name, a preset found by its id, and the problems with a new preset's name and Edit Preset's, flagging a name another preset has, worded apart when only one the active profile hides has it. `src/text/names.ts` compares two names ignoring case.
@@ -970,7 +967,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the preset changes the Filter, Settings, and Randomization tabs hold until Apply:
     - Edit Preset with its rename, its Show in, and its Delete, which asks first.
     - the presets the active profile shows, by what it hides or a preset's held Show in, kept in one list with those it hides, which the name checks and the reorder use, a drag moving only the dragged preset among them.
-    - Add Preset's creation question, whose answer the create sends as `onlyProfileId`, and the held Show in choices, which Apply sends after the preset writes and Discard changes and Clear all drop.
+    - the held Show in choices, which Apply sends after the preset writes and Discard changes and Clear all drop.
     - Choose Preset's chosen preset, kept apart from the heading's and started over on it each time the Presets section comes into view.
     - saving them one at a time, stopping at the first that fails with the server's reason, with the ids the server gave the new ones, each with its own time limit, loading the presets again after a refused or unanswered one.
     - taking a loaded preset list by the merge (`takeLoaded`), but not while the writes are being sent: the Filter tab on `presetsReloaded`, and the other two whenever the store's presets change.
@@ -1002,7 +999,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - open (loads the tag model for its item), close, which keeps its changes, Discard changes (dropping the changes at once, then following the playing item and loading again).
     - the loads for a tag catalog change or a resync while it shows without changes, once for a burst, failing quietly with one relayed line.
     - the categories expanded, remembered in the per-device store, a category expanding when a tag is added to it or moved into it, and Uncategorized when a deleted category's tags move into it.
-    - category and tag edits held until Save, with a new one's creation question answer and the Show in choices of Edit Tag, Edit {n} Tags, and Edit Category, a renamed tag's held add or remove following it to its new name, and a deleted tag's renames kept for Save to send first, or dropped with a tag Save hasn't created.
+    - category and tag edits held until Save, with the Show in choices of Edit Tag, Edit {n} Tags, and Edit Category, a renamed tag's held add or remove following it to its new name, and a deleted tag's renames kept for Save to send first, or dropped with a tag Save hasn't created.
     - the categories and tags the active profile shows, by what it hides or a held Show in, the full catalog kept for the order and the name checks, a drag moving only the dragged category among them.
     - the Edit Tag, Edit Category, and New Category dialogs, whose Save does nothing while the name has a problem, with Edit Tag's and Edit Category's Delete asking first, as a tag's and a category's menus' Delete… do.
     - one tag's edit or several started and held, and one tag or several deleted after asking once, which Edit {n} Tags and the selected tags' menu share with Edit Tag and one tag's menu.
@@ -1031,7 +1028,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - category rows and chips with what the items have, the add and remove each chip shows, and whether Save has given it its name, each row's count of tags in use and whether it holds unsaved changes, leaving out what the active profile hides or a held Show in leaves out of it.
   - a tag's edit held, each rename or move as one more in the order they were made, and held changes moved to a tag renamed elsewhere or dropped for one deleted.
   - category options, the Edit Tag, category, and new tag name problems, a name only a hidden one has and one free only once Save renames or deletes its tag each worded apart, order moves by the profile's reorder rule.
-  - a tag's or category's Show in as saved or as its creation answer gives it, or every profile for a merged tag, and the one visibility request a save sends for the held ones.
+  - a tag's or category's Show in as saved, or every profile for a new or merged tag, and the one visibility request a save sends for the held ones.
   - the save plan's input, with Uncategorized for a new or moved tag whose category is gone, and each save step's request.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/autoTag.ts`
   - Auto Tag's state and actions:
@@ -1049,7 +1046,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionModel.ts`
   - an item as the WebUI keeps it, from the contract's item: its times in milliseconds, its media type by name, its metadata as one object, and null for what it lacks, for one item and a list-query page.
 - `src/clients/web/ReelRoulette.WebUI/src/library/itemMetadata.ts`
-  - an item's metadata as the WebUI keeps it, each field null while it isn't set, its fields with their Info tab labels, and the name the app shows for an item, its title or else its file name.
+  - an item's metadata as the WebUI keeps it, each field null while it isn't set, its fields with their Info tab labels, the rule that reads typed release date text, locked to `shared/fixtures/release-date-text.json`, the name the app shows for an item, its title or else its file's name without its extension, which an untitled item's editor starts its Title at too.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionSync.ts`
   - pure SSE patch helpers for favorite, blacklist, playback, rating, and metadata fields on loaded tiles, matched by item id only, for one item or a batch.
 - `src/clients/web/ReelRoulette.WebUI/src/selection/selection.ts`
@@ -1064,29 +1061,29 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Edit metadata… and Show info, on the selection, or on one item once the menu's read of it worked, which show the Info tab and hand it the items: Edit metadata… opens Selected file's editor on them, and Show info shows them, Show info's label and icon shared with the menus on the playing item.
     - Clear playback stats… after its confirmation (`POST /api/playback/clear-stats`).
     - Delete files…, after the control access check and its confirmation, which ends selection when it acts on the selection, so its answer never ends a later one (`POST /api/library/delete-files`), shows a notice for files that couldn't be deleted, and moves the player on, as Next does, when it deleted the playing item.
-    - on one item, Copy path and Show in File Manager through `fileLocation.ts`.
+    - on one item, Copy title, Copy name, Copy path, and Show in File Manager through `fileLocation.ts`.
   - the menus' items, one list for both: each with its icon, the favorite and blacklist adds and removes only while they would change something, from a summary of what the menu acts on, or all four without one, Clear playback stats… disabled with its reason while nothing has stats to clear, and Delete file… for one item; and the summary of loaded tiles.
   - Each says what it did in a Your actions popup with the count the server answered, under one key, and a failure shows in the notice.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/saveFile.ts`
   - saves a file as a plain browser download, as the library export does.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/copyText.ts`
-  - `copyItem`, a copy's menu item, whose label, popup, and failure notice all come from what it copies, with Copy name and Copy path from it.
+  - `copyItem`, a copy's menu item, whose label, popup, and failure notice all come from what it copies, with Copy title, Copy name, and Copy path from it.
   - every menu's copy: with the Clipboard API where the browser has it and otherwise, as over plain HTTP from another device, or when it refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in or else in the fullscreen stage, saying so in a Your actions popup or, when it can't, in the notice.
 - `src/clients/web/ReelRoulette.WebUI/src/library/fileLocation.ts`
   - a menu's file items:
-    - Copy name and Copy path, through `src/ui/copyText.ts`.
+    - Copy title and Copy name, in a menu that gives the item's shown name, and Copy path, through `src/ui/copyText.ts`.
     - Show in File Manager, `POST /api/show-in-file-manager/{itemId}`, offered while the server lists `api.showInFileManager`, whose refusal shows in the notice with the server's reason.
-  - Each pops up as Your actions with the file name as the second line, which `last.log` never gets.
+  - Each pops up as Your actions with the file name, or for Copy title the shown name, as the second line, which `last.log` never gets.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryQuerySession.ts`
   - list-query window: first page, fill-on-scroll, hide/show, patch or reload, resync, and the filter and search of the query it shows, for Select all, and whether a new query changes them, which ends selection.
   - An event for one item or a batch of them, favorite and blacklist, rating, or metadata, takes the patch-or-reload rule for each item and then reloads the window once or patches every loaded tile it names.
-  - A metadata change reloads when a title may have changed, since every sort breaks its ties by the title or else the file name and search matches titles, or a year under the Year sort or a year range, a loaded tile comparing its own, and an item not loaded counting as changed.
+  - A metadata change reloads when a title may have changed, since every sort breaks its ties by the title or else the file name and search matches titles, or a release date under the Release date sort or a released range, a loaded tile comparing its own, and an item not loaded counting as changed.
   - A favorite or blacklist on an item that is not loaded uses the event's previous values, and a rating change the event's rating and previous rating, which under Only unrated or a minimum rating reload only when the change takes a loaded tile out or brings an item in or takes it out, and under the Rating sort always.
   - an item that is not loaded reloads whenever the change could take it out of the results too, so the count follows.
   - Each reload, but not a further page, tells the library, which checks the selection.
   - Tag save writes the tiles loaded now, updates the stored filter when a tag is renamed or deleted, and reloads that window once when a tag filter can change which files are shown.
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`
-  - pending-only tag-editor save plan, a new tag's or category's `onlyProfileId` and the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `FilterTagRevision` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
+  - pending-only tag-editor save plan, the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `FilterTagRevision` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
   - An incoming rename or delete retargets that filter before the reload.
   - A rename or delete event for a wider set of files still applies.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryBrowseModel.ts`
@@ -1095,7 +1092,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - justified-row layout (`getAspectRatio`, `buildRows`), aiming for the row height it is given, from 120 to 300 px and 160 by default, each row from 0.625 to 1.5 times that high, with tiles one gap apart across a row and between rows, 2, 3, or 4 px as the row height it aims for sets it (`tileGap`), and the gap, each row's height, and each tile's edges on whole device pixels.
   - the controller places the scroller's scrollbar in the tab's right margin and lays the rows out to the scroller's width less the right padding that keeps the tiles' width.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridTile.ts`
-  - one item's grid tile element, changed in place only where it differs: the item's name, its title or else its file name, as the tile's tooltip and in its name bar, thumbnail URL builder, filled favorite and blacklist badges, the playing icon every tile has, which shows only on the playing tile, the check icon beside the thumbnail, with its tooltip and selected mark, the shared `menu-surface` class every tile carries, and the class that rings the tile a menu acts on alone.
+  - one item's grid tile element, changed in place only where it differs: the item's name, its title or else its file name without the extension, as the tile's tooltip and in its name bar, thumbnail URL builder, filled favorite and blacklist badges, the playing icon every tile has, which shows only on the playing tile, the check icon beside the thumbnail, with its tooltip and selected mark, the shared `menu-surface` class every tile carries, and the class that rings the tile a menu acts on alone.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridRows.ts`
   - the rows in view, kept by their place in the layout, with each item's tile kept by item id and moved into whichever row holds it, so scrolling, patches, further pages, reloads, and width changes create only the rows and tiles coming into view; an item loaded twice gets a tile in each place. The playing, selected, and menu marks change only the tiles whose mark differs, and tiles coming into view start marked.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridVirtualizer.ts`

@@ -2,7 +2,6 @@ import type { RouteResponse } from "../api/routes";
 import { noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, readJson, refusalError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
-import { askWhichProfiles } from "../profiles/profiles";
 import type { Profile } from "../profiles/profileModel";
 import {
   moveInFullOrder,
@@ -55,11 +54,6 @@ export interface PresetDraftState<R extends PresetBase> {
    * it is closed.
    */
   presetEdit: { id: string; name: string; showIn: ShowInChoice } | null;
-  /**
-   * The creation question's answer for each preset Add Preset added since the last Apply, by its temporary id: the
-   * profile "Only this profile" named, or null for "All profiles".
-   */
-  onlyProfiles: Readonly<Record<string, string | null>>;
   /** The Show in choices Edit Preset's Save holds until Apply, by preset id. */
   showIn: Readonly<Record<string, ShowInChoice>>;
 }
@@ -112,11 +106,10 @@ export interface PresetActions {
   updatePreset(): void;
   typeNewPresetName(text: string): void;
   /**
-   * Asks which profiles show the new preset, once a second profile exists, then adds what the tab holds as the last
-   * preset, with the typed name and the answer, until Apply creates it. Disabled while the name is empty or taken, and
-   * held like Apply. Cancelling the question adds nothing and keeps the typed name.
+   * Adds what the tab holds as the last preset, with the typed name, until Apply creates it, shown in every profile.
+   * Disabled while the name is empty or taken, and held like Apply.
    */
-  addPreset(): Promise<void>;
+  addPreset(): void;
   /**
    * Moves the preset at `from` to `to`, both counted among the presets the profile shows, until Apply saves the list.
    * Only that preset moves: it goes right before the shown preset it was dropped in front of, or right after the last
@@ -170,8 +163,8 @@ export interface PresetDraftsOptions<R extends PresetBase> {
   store: Pick<AppStore, "identity" | "profiles" | "newProfiles" | "activeProfile" | "profileHidden">;
   api: Pick<AppApi, "post">;
   connection: Pick<ServerConnection, "loadPresets">;
-  /** The confirmations, the creation question, and the notices of what failed. */
-  dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
+  /** The confirmations and the notices of what failed. */
+  dialogs: Pick<Dialogs, "confirm" | "notice">;
   /** The one-off messages: Update says what it did. */
   notifications: Pick<Notifications, "notify">;
   kind: PresetDraftKind<R>;
@@ -214,11 +207,8 @@ export interface PresetDrafts<R extends PresetBase> {
   takeLoaded(): void;
   /** Loads the presets again and takes them as `takeLoaded` does, unless they don't load. */
   reload(): Promise<void>;
-  /**
-   * Adds the preset `make` gives as the last one, under a temporary id and the name typed as it's asked for, once the
-   * question of which profiles show it is answered, and says whether it did.
-   */
-  add(make: (id: string, name: string) => R): Promise<boolean>;
+  /** Adds the preset `make` gives as the last one, under a temporary id and the name typed, until Apply creates it. */
+  add(make: (id: string, name: string) => R): void;
   /** Gives the preset with this id what `held` gives it, until Apply saves the list, and says so. */
   updateInto(id: string, held: (preset: R) => R): void;
   readonly actions: Omit<PresetActions, "loadPreset" | "updatePreset" | "addPreset">;
@@ -256,13 +246,10 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
     return store.profiles.peek() ?? [];
   }
 
-  /**
-   * A preset's Show in as the server has it, or for a preset added since the last Apply, as the creation question's
-   * answer gives it.
-   */
+  /** A preset's Show in as the server has it, or for a preset added since the last Apply, every profile. */
   function savedShowIn(state: PresetDraftState<R>, id: string): ShowInChoice {
     const saved = state.savedPresets.some((row) => row.id === id) ? { id } : null;
-    return startingShowIn("preset", saved, state.onlyProfiles[id] ?? null, profileList(), store.newProfiles.peek());
+    return startingShowIn("preset", saved, profileList(), store.newProfiles.peek());
   }
 
   /** The Show in choices Apply saves: each one held for a preset the tab still has that differs from its saved one. */
@@ -275,8 +262,8 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
 
   /**
    * Whether the active profile shows the preset with this id: as its held Show in says, until Apply saves it, and
-   * otherwise unless the profile hides it. A preset added since the last Apply shows, as both creation answers show it
-   * in the active profile.
+   * otherwise unless the profile hides it. A preset added since the last Apply shows, as something new shows in every
+   * profile.
    */
   function shown(state: PresetDraftState<R>, id: string): boolean {
     return shownWithHeld(state.showIn[id], store.activeProfile.peek(), showsPreset(store.profileHidden.peek(), id));
@@ -335,15 +322,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
       case "update":
         return api.post("/api/presets/{presetId}/update", { ...kind.updated(write.preset), clientId } satisfies Schemas["UpdatePresetRequest"], byId(write.id));
       case "create": {
-        // "Only this profile" names the profile; "All profiles" sends none.
-        const onlyProfileId = tab.peek()!.onlyProfiles[write.id] ?? null;
-        const body = {
-          kind: kind.kind,
-          name: write.name,
-          ...kind.created(write.preset),
-          ...(onlyProfileId === null ? {} : { onlyProfileId }),
-          clientId
-        } satisfies Schemas["AddPresetRequest"];
+        const body = { kind: kind.kind, name: write.name, ...kind.created(write.preset), clientId } satisfies Schemas["AddPresetRequest"];
         return api.post(ADD_PRESET_ROUTE, body, request);
       }
       case "reorder": {
@@ -386,15 +365,13 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
         const { id } = (await readJson(response)) as RouteResponse<typeof ADD_PRESET_ROUTE, "post">;
         const after = tab.peek()!;
         const renamed = (ref: string | null) => (ref === write.id ? id : ref);
-        // Saved, it no longer needs its creation answer, and a held Show in moves to its new id.
-        const { [write.id]: _answer, ...onlyProfiles } = after.onlyProfiles;
+        // Saved, a held Show in moves to its new id.
         const { [write.id]: heldShowIn, ...showIn } = after.showIn;
         tab.update({
           presets: after.presets.map((row) => (row.id === write.id ? { ...row, id } : row)),
           savedPresets: [...after.savedPresets, { ...write.preset, id, name: write.name }],
           headingPreset: renamed(after.headingPreset),
           chosenPreset: renamed(after.chosenPreset),
-          onlyProfiles,
           showIn: heldShowIn ? { ...showIn, [id]: heldShowIn } : showIn
         });
         return id;
@@ -448,7 +425,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
     if (!plan.writes) {
       return null;
     }
-    // Worked out before the creates, which a new preset's Show in is compared against its creation answer for.
+    // Worked out before the creates, while a new preset's Show in is still compared against every profile.
     const showIn = showInChanges(current);
     const createdIds = new Map<string, string>();
     let sent: SentWrite = "landed";
@@ -519,7 +496,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
   }
 
   return {
-    start: (presets) => ({ presets, savedPresets: presets, newPresetName: "", presetEdit: null, onlyProfiles: {}, showIn: {} }),
+    start: (presets) => ({ presets, savedPresets: presets, newPresetName: "", presetEdit: null, showIn: {} }),
     view,
     shown,
     taking,
@@ -535,21 +512,11 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
       }
     },
 
-    async add(make) {
-      const name = tab.peek()!.newPresetName.trim();
-      const answer = await askWhichProfiles(store, dialogs, "preset", name);
-      const after = tab.peek();
-      if (!answer || !after) {
-        return false;
-      }
+    add(make) {
+      const current = tab.peek()!;
       // A temporary id, which no server id can be, until Apply creates the preset.
       const id = `unsaved-${++unsavedPresets}`;
-      tab.update({
-        presets: [...after.presets, make(id, name)],
-        newPresetName: "",
-        onlyProfiles: { ...after.onlyProfiles, [id]: answer.onlyProfileId }
-      });
-      return true;
+      tab.update({ presets: [...current.presets, make(id, current.newPresetName.trim())], newPresetName: "" });
     },
 
     updateInto(id, held) {

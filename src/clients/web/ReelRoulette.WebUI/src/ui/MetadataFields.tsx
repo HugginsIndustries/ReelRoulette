@@ -1,5 +1,5 @@
 import type { EditedSection, MetadataEditorView } from "../info/metadataEditor";
-import { METADATA_FIELDS, type MetadataField } from "../library/itemMetadata";
+import { METADATA_FIELDS, fileNameStem, type MetadataField } from "../library/itemMetadata";
 import { isFlagged } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { HeldButton, ValidatedField } from "./FieldValidation";
@@ -7,6 +7,9 @@ import { Icon } from "./Icon";
 
 /** The editor's Discard changes, which drops what was typed and closes it, as the other tabs' undo button is named. */
 export const DISCARD_CHANGES_LABEL = "Discard changes";
+
+/** The Release date field's placeholder for one item while it is empty, the way a day is written. */
+export const RELEASE_DATE_PLACEHOLDER = "YYYY-MM-DD";
 
 /** A field's placeholder for several items while it keeps each item's own value. */
 export const KEEP_CURRENT = "Keep current";
@@ -18,12 +21,12 @@ export const EACH_FILE_NAME = "Each file's name";
 const LABELS = Object.fromEntries(METADATA_FIELDS.map(({ field, label }) => [field, label])) as Record<MetadataField, string>;
 
 /**
- * An Info tab section's metadata, turned into fields by its Edit: Title, Year beside Genre, Creator or artist, Album or
- * series, and Comment, with Discard changes (`undo`), which closes the editor, and Save (`save`), icon buttons as the
- * other tabs' footers have, Save's orange dot saying it would change something. For one item each
- * field starts at its value, and Title shows the file's name while it is empty. For several, every field starts at
- * Keep current; a field typed in turns orange with an undo after it, and X, there while a field keeps its values,
- * clears it on every item.
+ * An Info tab section's metadata, turned into fields by its Edit: Title, then Release date, each as wide as the section,
+ * with Discard changes (`undo`), which closes the editor, and Save (`save`), icon buttons as the other tabs' footers
+ * have, Save's orange dot saying it would change something. For one item each field starts at its value, an item
+ * without a title its Title at its file's name without the extension, and while empty, Title shows that name, which the
+ * item then shows, and Release date how a day is written. For several, every field starts at Keep current; a field typed in turns orange
+ * with an undo after it, and X, there while a field keeps its values, clears it on every item.
  */
 export function MetadataFields({ section, view }: { section: EditedSection; view: MetadataEditorView }) {
   const { metadataEditor } = useApp();
@@ -31,13 +34,7 @@ export function MetadataFields({ section, view }: { section: EditedSection; view
   return (
     <div class="info-edit" id={`info-edit-${section}`}>
       {field("title")}
-      <div class="info-edit-pair">
-        {field("year")}
-        {field("genre")}
-      </div>
-      {field("creator")}
-      {field("album")}
-      {field("comment")}
+      {field("releaseDate")}
       <div class="info-edit-actions">
         <button
           id={`info-edit-discard-${section}`}
@@ -73,59 +70,48 @@ function Field({ section, view, field }: { section: EditedSection; view: Metadat
   const several = view.items.kind === "several";
   const changed = several && view.changes[field];
   const cleared = view.draft.cleared.includes(field);
-  const placeholder = !several
-    ? field === "title" && view.items.kind === "item"
-      ? view.items.fileName
-      : undefined
-    : cleared
+  const placeholder =
+    view.items.kind === "item"
       ? field === "title"
-        ? EACH_FILE_NAME
-        : CLEARED
-      : KEEP_CURRENT;
+        ? fileNameStem(view.items.fileName)
+        : RELEASE_DATE_PLACEHOLDER
+      : cleared
+        ? field === "title"
+          ? EACH_FILE_NAME
+          : CLEARED
+        : KEEP_CURRENT;
   const classes = changed ? "ctl is-changed" : "ctl";
   const onInput = (text: string) => metadataEditor.type(section, field, text);
-  let control;
-  if (field === "comment") {
-    control = (
-      <textarea
-        id={id}
-        class={`${classes} ctl-multiline`}
-        rows={3}
-        placeholder={placeholder}
-        value={view.draft.text.comment}
-        onInput={(event) => onInput(event.currentTarget.value)}
-      />
-    );
-  } else {
-    control = (
-      <ValidatedField problem={field === "year" ? view.yearProblem : null} flagged={field === "year" && isFlagged(view.yearProblem)}>
-        {(validated) => (
-          <input
-            {...validated}
-            id={id}
-            class={classes}
-            type="text"
-            {...(field === "year" ? { inputMode: "numeric" as const } : {})}
-            autocomplete="off"
-            placeholder={placeholder}
-            value={view.draft.text[field]}
-            onInput={(event) => onInput(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              // Enter in a field of one line saves, while Save can.
-              if (event.key === "Enter" && !event.isComposing) {
-                event.preventDefault();
-                if (view.saveReason === null) {
-                  void metadataEditor.save(section);
-                }
+  const control = (
+    <ValidatedField
+      problem={field === "releaseDate" ? view.releaseDateProblem : null}
+      flagged={field === "releaseDate" && isFlagged(view.releaseDateProblem)}
+    >
+      {(validated) => (
+        <input
+          {...validated}
+          id={id}
+          class={classes}
+          type="text"
+          autocomplete="off"
+          placeholder={placeholder}
+          value={view.draft.text[field]}
+          onInput={(event) => onInput(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            // Enter in a field saves, while Save can.
+            if (event.key === "Enter" && !event.isComposing) {
+              event.preventDefault();
+              if (view.saveReason === null) {
+                void metadataEditor.save(section);
               }
-            }}
-          />
-        )}
-      </ValidatedField>
-    );
-  }
+            }
+          }}
+        />
+      )}
+    </ValidatedField>
+  );
   return (
-    <div class={field === "year" ? "info-edit-field info-edit-year" : "info-edit-field"}>
+    <div class="info-edit-field">
       <label for={id}>{label}</label>
       {several ? (
         <div class="info-edit-row">

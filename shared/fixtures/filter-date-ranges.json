@@ -1,78 +1,109 @@
 [
-  { "name": "missing reads as no limit", "filter": {}, "addedRange": null, "createdRange": null },
-  { "name": "null reads as no limit", "filter": { "addedRange": null, "createdRange": null }, "addedRange": null, "createdRange": null },
-  { "name": "last 7 days", "filter": { "addedRange": "last7Days" }, "addedRange": "last7Days", "createdRange": null },
-  { "name": "last 30 days", "filter": { "createdRange": "last30Days" }, "addedRange": null, "createdRange": "last30Days" },
-  { "name": "last 90 days", "filter": { "addedRange": "last90Days" }, "addedRange": "last90Days", "createdRange": null },
-  { "name": "this year", "filter": { "createdRange": "thisYear" }, "addedRange": null, "createdRange": "thisYear" },
-  { "name": "a preset in another case", "filter": { "addedRange": "LAST7DAYS" }, "addedRange": "last7Days", "createdRange": null },
+  { "name": "missing reads as no limit", "filter": {}, "addedRange": null, "createdRange": null, "releasedRange": null },
+  { "name": "null reads as no limit", "filter": { "addedRange": null, "createdRange": null }, "addedRange": null, "createdRange": null, "releasedRange": null },
+  { "name": "last 7 days", "filter": { "addedRange": "last7Days" }, "addedRange": "last7Days", "createdRange": null, "releasedRange": null },
+  { "name": "last 30 days", "filter": { "createdRange": "last30Days" }, "addedRange": null, "createdRange": "last30Days", "releasedRange": null },
+  { "name": "last 90 days", "filter": { "addedRange": "last90Days" }, "addedRange": "last90Days", "createdRange": null, "releasedRange": null },
+  { "name": "this year", "filter": { "createdRange": "thisYear" }, "addedRange": null, "createdRange": "thisYear", "releasedRange": null },
+  { "name": "a preset in another case", "filter": { "addedRange": "LAST7DAYS" }, "addedRange": "last7Days", "createdRange": null, "releasedRange": null },
   {
     "name": "a custom range",
     "filter": { "addedRange": { "from": "2026-01-03", "to": "2026-03-31" } },
     "addedRange": { "from": "2026-01-03", "to": "2026-03-31" },
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
   {
     "name": "a custom range of one day",
     "filter": { "createdRange": { "from": "2026-02-28", "to": "2026-02-28" } },
     "addedRange": null,
-    "createdRange": { "from": "2026-02-28", "to": "2026-02-28" }
+    "createdRange": { "from": "2026-02-28", "to": "2026-02-28" },
+    "releasedRange": null
   },
   {
     "name": "both together",
     "filter": { "addedRange": "last30Days", "createdRange": { "from": "2020-01-01", "to": "2020-12-31" } },
     "addedRange": "last30Days",
-    "createdRange": { "from": "2020-01-01", "to": "2020-12-31" }
+    "createdRange": { "from": "2020-01-01", "to": "2020-12-31" },
+    "releasedRange": null
+  },
+  { "name": "this year as a release date range", "filter": { "releasedRange": "thisYear" }, "addedRange": null, "createdRange": null, "releasedRange": "thisYear" },
+  { "name": "last year", "filter": { "releasedRange": "lastYear" }, "addedRange": null, "createdRange": null, "releasedRange": "lastYear" },
+  { "name": "last 5 years", "filter": { "releasedRange": "last5Years" }, "addedRange": null, "createdRange": null, "releasedRange": "last5Years" },
+  { "name": "last 10 years", "filter": { "releasedRange": "last10Years" }, "addedRange": null, "createdRange": null, "releasedRange": "last10Years" },
+  { "name": "a release date preset in another case", "filter": { "releasedRange": "LAST10YEARS" }, "addedRange": null, "createdRange": null, "releasedRange": "last10Years" },
+  { "name": "a release date preset on another date filter", "filter": { "addedRange": "lastYear" }, "addedRange": "lastYear", "createdRange": null, "releasedRange": null },
+  {
+    "name": "a custom release date range before 1970",
+    "filter": { "releasedRange": { "from": "1927-01-01", "to": "1969-12-31" } },
+    "addedRange": null,
+    "createdRange": null,
+    "releasedRange": { "from": "1927-01-01", "to": "1969-12-31" }
+  },
+  {
+    "name": "all three together",
+    "filter": { "addedRange": "last30Days", "createdRange": "thisYear", "releasedRange": { "from": "1990-01-01", "to": "1999-12-31" } },
+    "addedRange": "last30Days",
+    "createdRange": "thisYear",
+    "releasedRange": { "from": "1990-01-01", "to": "1999-12-31" }
   },
   {
     "name": "a range that ends before it starts reads as no limit",
     "filter": { "addedRange": { "from": "2026-03-31", "to": "2026-01-03" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
-  { "name": "an unknown preset reads as no limit", "filter": { "addedRange": "last365Days" }, "addedRange": null, "createdRange": null },
-  { "name": "an empty preset reads as no limit", "filter": { "createdRange": "" }, "addedRange": null, "createdRange": null },
+  { "name": "an unknown preset reads as no limit", "filter": { "addedRange": "last365Days" }, "addedRange": null, "createdRange": null, "releasedRange": null },
+  { "name": "an empty preset reads as no limit", "filter": { "createdRange": "" }, "addedRange": null, "createdRange": null, "releasedRange": null },
   {
     "name": "a date that isn't one reads as no limit",
     "filter": { "addedRange": { "from": "2026-02-30", "to": "2026-03-31" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
   {
     "name": "a leap day",
     "filter": { "createdRange": { "from": "2024-02-29", "to": "2024-03-01" } },
     "addedRange": null,
-    "createdRange": { "from": "2024-02-29", "to": "2024-03-01" }
+    "createdRange": { "from": "2024-02-29", "to": "2024-03-01" },
+    "releasedRange": null
   },
   {
     "name": "a leap day in a century year that isn't a leap year reads as no limit",
     "filter": { "addedRange": { "from": "1900-02-29", "to": "1900-03-01" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
   {
     "name": "year zero reads as no limit",
     "filter": { "addedRange": { "from": "0000-01-01", "to": "2026-03-31" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
   {
     "name": "a date written another way reads as no limit",
     "filter": { "createdRange": { "from": "01/03/2026", "to": "2026-03-31" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
   {
     "name": "a range without its end reads as no limit",
     "filter": { "addedRange": { "from": "2026-01-03" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
   {
     "name": "a date that isn't a string reads as no limit",
     "filter": { "addedRange": { "from": 20260103, "to": "2026-03-31" } },
     "addedRange": null,
-    "createdRange": null
+    "createdRange": null,
+    "releasedRange": null
   },
-  { "name": "a number reads as no limit", "filter": { "createdRange": 7 }, "addedRange": null, "createdRange": null }
+  { "name": "a number reads as no limit", "filter": { "createdRange": 7 }, "addedRange": null, "createdRange": null, "releasedRange": null }
 ]

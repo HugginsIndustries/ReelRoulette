@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { YEAR_LABEL, type FilterSource } from "../filter/filterDialogModel";
+import { DATE_FILTERS, type FilterSource } from "../filter/filterDialogModel";
 import { AUDIO_FILTER, MEDIA_TYPE_FILTER, createDefaultFilterState, type FilterState } from "../filter/filterStateModel";
-import { dateRangeSummary, filterSummaryParts, yearRangeSummary } from "../filter/filterSummaryModel";
+import { dateRangeSummary, filterSummaryParts } from "../filter/filterSummaryModel";
 import { testSource } from "./contractFixtures";
 
 function filter(changes: Partial<FilterState>): FilterState {
@@ -88,15 +88,15 @@ describe("filterSummaryParts", () => {
     expect(dateRangeSummary("thisYear")).toBe("this year");
   });
 
-  it("names the year range after Year: both ends, one year alone, and each open end its own way, years written plainly", () => {
-    const part = (from: number | null, to: number | null) => filterSummaryParts(filter({ yearRange: { from, to } }), null);
-    expect(part(2001, 2001)).toEqual([`${YEAR_LABEL} 2001`]);
-    const both = part(1990, 1999)[0]!;
-    expect([both.startsWith(`${YEAR_LABEL} 1990`), both.endsWith("1999")]).toEqual([true, true]);
-    const later = part(2010, null)[0]!;
-    const earlier = part(null, 2010)[0]!;
-    expect([later.startsWith(`${YEAR_LABEL} 2010`), earlier.startsWith(`${YEAR_LABEL} 2010`), later === earlier]).toEqual([true, true, false]);
-    expect(part(1000, 2000)[0]).not.toContain(",");
+  it("names the released range after its label, as Added and Created are, each of its presets its own way", () => {
+    const released = DATE_FILTERS.find(({ range }) => range === "released")!;
+    const named = (releasedRange: FilterState["releasedRange"]) => filterSummaryParts(filter({ releasedRange }), null);
+    for (const preset of released.presets) {
+      expect(named(preset), preset).toEqual([`${released.label} ${dateRangeSummary(preset)}`]);
+    }
+    expect(new Set(released.presets.map((preset) => named(preset)[0])).size).toBe(released.presets.length);
+    const silent = { from: "1927-01-01", to: "1969-12-31" };
+    expect(named(silent)).toEqual([`${released.label} ${dateRangeSummary(silent)}`]);
   });
 
   it("counts the included and excluded tags", () => {
@@ -120,7 +120,7 @@ describe("filterSummaryParts", () => {
       maxDurationSeconds: 600,
       addedRange: "thisYear",
       createdRange: "last7Days",
-      yearRange: { from: 1990, to: 1999 },
+      releasedRange: "lastYear",
       selectedTags: ["Beach", "Sunset"],
       excludedTags: ["Rain"]
     });
@@ -137,7 +137,7 @@ describe("filterSummaryParts", () => {
       "Max 10:00",
       "Added this year",
       "Created in last 7 days",
-      `${YEAR_LABEL} ${yearRangeSummary({ from: 1990, to: 1999 })}`,
+      `${DATE_FILTERS.find(({ range }) => range === "released")!.label} ${dateRangeSummary("lastYear")}`,
       "2 tags",
       "1 tag excluded"
     ]);

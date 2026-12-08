@@ -14,7 +14,7 @@ import { RATING_KEY_PAUSE_MS, ratingText } from "./rating";
 /** An item as a rating control shows it: its id, its name for the popups, and the rating it shows now. */
 export interface RatedItem {
   itemId: string;
-  /** Its title, or else its file's name. */
+  /** Its title, or else its file's name without the extension. */
   name: string;
   shown: number | null;
 }

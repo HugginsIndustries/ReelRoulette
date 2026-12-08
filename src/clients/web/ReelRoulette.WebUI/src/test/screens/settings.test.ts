@@ -1758,8 +1758,8 @@ describe("Show names on tiles", () => {
       return found!;
     });
     const name = tile.querySelector(".library-grid-tile-name")!;
-    expect(name.textContent).toBe("clip 1.mp4");
-    expect(tile.title).toBe("clip 1.mp4");
+    expect(name.textContent).toBe("clip 1");
+    expect(tile.title).toBe("clip 1");
     expect(currentStyle(name).display).toBe("none");
 
     await openSettings();
@@ -1772,7 +1772,7 @@ describe("Show names on tiles", () => {
     // The same tile, not rendered again.
     expect(document.querySelector('.library-grid-tile[data-item-id="item-1"]')).toBe(tile);
     expect(currentStyle(name).display).toBe("block");
-    expect(tile.title).toBe("clip 1.mp4");
+    expect(tile.title).toBe("clip 1");
 
     await openSettings();
     await click(tileNamesBox());
@@ -1869,7 +1869,7 @@ describe("Notifications", () => {
     // Back on, it pops up again.
     await click(checkbox("Your actions"));
     await click(playerButton("Favorite"));
-    await waitFor(() => expect(popupsShown()).toEqual(["Removed from favorites | clip 1.mp4"]));
+    await waitFor(() => expect(popupsShown()).toEqual(["Removed from favorites | clip 1"]));
 
     fireEvent.change(positionSelect(), { target: { value: "top-right" } });
     await settle();

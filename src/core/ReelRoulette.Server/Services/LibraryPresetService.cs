@@ -61,8 +61,7 @@ public sealed class LibraryPresetService
     }
 
     /// <summary>
-    /// Adds a preset after every other one, with a new id, shown in every profile, or with
-    /// <paramref name="onlyProfileId"/> only in that profile and the default one. It is refused for an empty name or
+    /// Adds a preset after every other one, with a new id, shown in every profile. It is refused for an empty name or
     /// another preset's of its kind, ignoring case, for content that is not an object, and for a filter that is the
     /// default one or another preset's.
     /// </summary>
@@ -70,8 +69,7 @@ public sealed class LibraryPresetService
         LibraryPresetKind kind,
         string? name,
         JsonElement? content,
-        string? clientId,
-        string? onlyProfileId = null)
+        string? clientId)
     {
         var trimmed = name?.Trim() ?? string.Empty;
         lock (_lock)
@@ -91,9 +89,7 @@ public sealed class LibraryPresetService
             };
             var unsaved = WritePresetChange($"create of {preset.Id}", session =>
             {
-                session.CreatePreset(
-                    new LibraryCatalogPreset { Id = preset.Id, Kind = kind, Name = preset.Name, ContentJson = preset.Content.GetRawText() },
-                    onlyProfileId);
+                session.CreatePreset(new LibraryCatalogPreset { Id = preset.Id, Kind = kind, Name = preset.Name, ContentJson = preset.Content.GetRawText() });
                 return true;
             });
             if (unsaved != null)

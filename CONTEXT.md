@@ -90,7 +90,7 @@ ReelRoulette is a thin-client, API-first system:
     - Version 10 to 11 adds whether new profiles show each tag, category, and preset, on for every one, and the tables of the profiles that differ, empty, so everything shows in every profile as before.
     - Version 11 to 12 adds each profile's settings, randomization options, and current filter, with every profile on the defaults, the tables of its random picks, empty, and each preset's kind, a filter preset for every one.
     - Version 12 to 13 adds each source's media types, `all` for every one.
-    - Version 13 to 14 renames the name sort key, keeping every stored key, since it now holds the key of the item's title or else its file's name, and adds each item's title, year, genre, creator, album, and comment, none for every item, with the year sort's indexes.
+    - Version 13 to 14 renames the name sort key, keeping every stored key, since it now holds the key of the item's title or else its file's name, and adds each item's title and release date, none for every item, with the release date sort's indexes.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - An upgrade that cannot run leaves the catalog unchanged and is reported like a catalog that cannot be read.
   - A `library.db`, `library.db.previous`, or `library.db.incoming` that a newer version saved, or that cannot be opened or read at the moment, is left unchanged.
@@ -165,9 +165,10 @@ ReelRoulette is a thin-client, API-first system:
   - Item-tag writes find an item's rows by its primary key, never by the tag's index, so a write to every item takes about as long as the other bulk writes.
 - `POST /api/library/item-summary` answers how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by the same rule clear-stats clears them by, for the library menus, and with `details` the items' figures together for the Info tab's Selected files: their plays and their videos' durations added up, their latest play, the tags every one has, and each compared field's shared value, or that they differ.
 - `POST /api/rating` sets an item's rating, in stars, a multiple of 0.5 from 0.5 to 5, or clears it with null, refusing any other rating with 400, and changes neither favorite nor blacklist.
-- Each item has metadata kept in the catalog: a title, a year, a genre, a creator or artist, an album or series, and a comment, each none until set. Editing it never touches the item's file.
+- Each item has metadata kept in the catalog: a title and a release date, each none until set. Editing it never touches the item's file.
   - `POST /api/metadata` changes one item's metadata and `POST /api/bulk/metadata` the same fields on many items in one write, skipping ids no item has. Each changes only the fields its `metadata` names, trimmed, clears a field named with null or blank text, and keeps the rest.
-  - A year is a whole number from 1 to 9999, and any other is refused with 400 and a sentence for the user.
+  - A release date is a day written YYYY-MM-DD, from 0001-01-01 to 9999-12-31, read after trimming its padding, and any other text is refused with 400 and a sentence for the user.
+  - C# and the WebUI read typed release date text by one rule, locked to `shared/fixtures/release-date-text.json`.
   - Each publishes one `itemMetadataChanged` with the items it changed, only when it changed any, and the bulk write a `last.log` line with the fields it named, never their values, and its counts.
 - A favorite clears blacklist, and a blacklist clears favorite.
 - Clear-stats clears every played row only with `allItems`, and an id list clears only those items; a request with neither, or both, is refused and clears nothing.
@@ -239,15 +240,13 @@ ReelRoulette is a thin-client, API-first system:
 - `POST /api/play/{itemId}` and `GET /api/media/{token}` open the file to tell a missing file (`404`) from one that is there but can't be read (`503`, with `play_media_unreadable` on play), such as on a stalled drive or share, and log the unreadable answer to `last.log` without the path.
 - Filters can keep only files a browser can play: `onlyBrowserPlayable` keeps photos and the videos whose file name ends in `.mp4`, `.m4v`, or `.webm`, in the library query, its counts, and random selection. The scan adds `.m4v` and `.webm` files with the other supported video and photo types.
 - Filters can keep only unrated items, or items rated at or above a minimum: `onlyUnrated` keeps items with no rating, and `minRating`, in stars, keeps items rated at or above it, so it leaves unrated items out, in the library query, its counts, and random selection. The library query also sorts by `Rating`, with an unrated item as 0 stars.
-- Filters can keep items by their date added and their date created, the file's modified time:
-  - `addedRange` and `createdRange` each hold a preset, `last7Days`, `last30Days`, `last90Days`, or `thisYear`, or a custom range of days, and the server resolves them each time it filters, in its own time zone and to whole days, in the library query, its counts, and random selection.
+- Filters can keep items by their date added, their date created, the file's modified time, and their release date:
+  - `addedRange`, `createdRange`, and `releasedRange` each hold a preset, `last7Days`, `last30Days`, `last90Days`, `thisYear`, `lastYear`, `last5Years`, or `last10Years`, or a custom range of days, and the server resolves them each time it filters, in its own time zone and to whole days, in the library query, its counts, and random selection.
+  - The server takes any preset in any of the three, and the Filter tab offers each filter its own.
   - An item without that date is left out.
   - Core's preset comparison compares them by the choice, and the WebUI's Filter tab sets them.
   - The library query sorts by `DateAdded` and `DateCreated`, and library items carry `dateAddedUtc` and `dateCreatedUtc` when the catalog has them.
-- Filters can keep items by their year: `yearRange` keeps the items whose year falls from its `from` to its `to`, each included and either left open, in the library query, its counts, and random selection.
-  - An item without a year is left out, and a range that isn't one, such as one that ends before it starts, is no limit, by the rule `shared/fixtures/filter-year-range.json` locks.
-  - Core's preset comparison compares it by its two ends.
-  - The library query sorts by `Year`, with an item without a year as year 0, through the year's own indexes, and library items carry each metadata field once it's set.
+  - The library query sorts by `ReleaseDate`, with an item without a release date first from oldest and last from newest, through the release date's own indexes, which `releasedRange` reads too, and library items carry each metadata field once it's set.
 - Presets: each is a filter, settings, or randomization preset, with an id of its own, kept across renames. Names are unique, and the order is kept, within each kind.
   - A settings or randomization preset holds values that only the WebUI reads, so any object is taken.
   - Default isn't a preset: it has no id, so no route can update, rename, or delete it.
@@ -273,11 +272,11 @@ ReelRoulette is a thin-client, API-first system:
   - These writes publish nothing, so other pages keep theirs until they load or switch profile.
   - A tag rename or delete rewrites each profile's current filter too, and deleting a profile deletes what it keeps.
 - Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
-  - A tag, category, or preset created with `onlyProfileId`, on `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/add`, for "Only this profile", shows only in that profile and the default one; created without one, such as a tag Auto Tag applies, it shows in every profile.
+  - A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/add`, as from Auto Tag.
   - `POST /api/profiles/visibility` takes a list of tags, categories, and presets and sets, for each, whether new profiles show it and which other profiles show it, in one write that skips any the catalog doesn't have.
   - A profile's create and update take what it hides, `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
   - A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own.
-  - Each visibility write, each creation with `onlyProfileId`, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
+  - Each visibility write, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
   - In a profile, the library query and both its counts, the ids-only query, and random picks and their cycle numbers leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides, by the rule `shared/fixtures/profile-filter-projection.json` locks.
   - In a profile, random picks' tag spread counts only the tags it shows.
   - A filter preset updated with a `profileId` keeps its stored conditions on the tags, categories, and sources that profile hides, one at a time, where an empty source list means every source and a result naming every source is stored as an empty list.
@@ -287,7 +286,7 @@ ReelRoulette is a thin-client, API-first system:
   - `itemStateChanged` also carries `previousIsFavorite` and `previousIsBlacklisted`, and `clientId`, the client whose favorite or blacklist request made the change, which the WebUI sends.
   - `itemRatingChanged`, published only when a rating changed, carries the item's id and path, its `rating` and `previousRating`, in stars or null for none, and the `clientId` of the rating request.
   - `bulkItemStateChanged` and `bulkItemRatingChanged` carry what the bulk request set, `count`, the named items in the library, the items that changed with their values before and after, and the request's `clientId`, and `itemsRemoved` the ids of the items delete files, duplicate apply, or a source's removal took out of the library.
-  - `itemMetadataChanged` carries each item the write changed, with its `sourceId` and all six metadata fields after the change, and the request's `clientId`.
+  - `itemMetadataChanged` carries each item the write changed, with its `sourceId` and both metadata fields after the change, and the request's `clientId`.
   - Library items carry `durationSeconds` beside the `duration` string, and a rated item its `rating`, in stars from 0.5 to 5 in half-star steps.
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
   - They also carry the item's `rating`, in stars from 0.5 to 5 in half-star steps, or null for none.
@@ -400,16 +399,16 @@ ReelRoulette is a thin-client, API-first system:
   - With Show in fullscreen off, entering fullscreen, native or pseudo, closes the popups showing, and none pop up there.
 - The kinds:
   - Your actions:
-    - "Added to favorites", "Removed from favorites", "Blacklisted", and "Removed from blacklist", with the item's title, or else its file name, as the second line.
+    - "Added to favorites", "Removed from favorites", "Blacklisted", and "Removed from blacklist", with the item's title, or else its file name without the extension, as the second line.
     - "Paired." after the header's Pair, which pairing on start with the runtime config's token only relays.
     - "Filters applied.", "Settings applied.", and "Randomization options applied."
     - "Updated preset "{name}" locally — Apply to save."
     - "Tag editor changes applied", or "Updated tags on {n} items." for a save of a selection's tags, with the count the server answered.
-    - "Opened in the file manager." and "Path copied.", with the file name as the second line.
-    - "Rated {rating}", with {rating} as a rating reads, such as "3.5 stars", and "Rating cleared", with the item's title, or else its file name, as the second line, under one key, so a second rating replaces the first.
+    - "Opened in the file manager.", "Name copied.", and "Path copied.", with the file name as the second line, and "Title copied.", with the item's title, or else its file name without the extension.
+    - "Rated {rating}", with {rating} as a rating reads, such as "3.5 stars", and "Rating cleared", with the item's title, or else its file name without the extension, as the second line, under one key, so a second rating replaces the first.
   - Other devices:
-    - "Added to favorites on another device", "Removed from favorites on another device", "Blacklisted on another device", and "Removed from blacklist on another device", with the item's title the event carries, or else its file name, as the second line, which `last.log` leaves out, for an `itemStateChanged` whose `clientId` isn't this device's, one without a client id counting as another device's.
-    - "Rated {rating} on another device" and "Rating cleared on another device", with the item's title, or else its file name, as the second line, which `last.log` leaves out, for such an `itemRatingChanged`, under a key per item apart from the favorite's.
+    - "Added to favorites on another device", "Removed from favorites on another device", "Blacklisted on another device", and "Removed from blacklist on another device", with the item's title the event carries, or else its file name without the extension, as the second line, which `last.log` leaves out, for an `itemStateChanged` whose `clientId` isn't this device's, one without a client id counting as another device's.
+    - "Rated {rating} on another device" and "Rating cleared on another device", with the item's title, or else its file name without the extension, as the second line, which `last.log` leaves out, for such an `itemRatingChanged`, under a key per item apart from the favorite's.
     - None of these shows for an item in a source the active profile hides, by the event's `sourceId`.
     - One message for another device's batch of favorites, blacklistings, or ratings, counting the items it changed that the active profile shows, and none when it changed none of them, "Added {n} items to favorites on another device", "Removed {n} items from favorites on another device", "Blacklisted {n} items on another device", "Removed {n} items from the blacklist on another device", "Rated {n} items {rating} on another device", or "Cleared the rating on {n} items on another device", with "1 item" for one and {n} grouped as the count line is, under one key for favorites and blacklistings and one for ratings.
     - For presets another device added, renamed, updated, or deleted, told apart by `presetCatalogChanged`'s `clientId` and by comparing the reloaded list with each preset as the page held it when its event came, `Preset "{name}" added on another device`, `Preset "{name}" renamed to "{new name}" on another device`, `Preset "{name}" updated on another device`, or `Preset "{name}" deleted on another device`, with "Settings preset" or "Randomization preset" in place of "Preset" for those kinds, a preset renamed and updated in one burst reading as updated by its new name, and several in one burst `{n} presets changed on another device`, all under one key.
@@ -515,14 +514,12 @@ ReelRoulette is a thin-client, API-first system:
 - Add Profile's and Edit Profile's Tags page reads "A category's tags show only while the category does." over every category, Uncategorized last, each a checkbox over its tags' checkboxes, which are disabled while it is unchecked and keep their checks, or "No tags yet." while the catalog has no tags, and its Presets page has a checkbox for each preset, under Filter presets, Settings presets, and Randomization presets, each shown only while there are any, or "No presets".
   - Each page has Select all and Select none over its boxes, each disabled while it would change nothing, which on Tags check or uncheck every category and tag.
   - On Tags, each category with tags has its own Select all and Select none after its name, a check (`check`) and an X (`close`) with those tooltips, which check or uncheck only its tags, not its own box; each is disabled while it would change nothing, and both while the category is unchecked.
-  - Edit Profile starts from what the profile hides, and Add Profile from what a profile added later would hide, so the "All profiles" ones start checked.
+  - Edit Profile starts from what the profile hides, and Add Profile from what a profile added later would hide, so what Show in leaves out of profiles added later starts unchecked.
   - Opening the dialog loads the tag catalog when none has loaded, saying "Loading the tags failed: {the server's reason}" when it fails, and the Tags page lists no tags until it has, nor the Presets page "No presets" until the presets have loaded.
   - Save sends what the profile hides only for the tags and presets that have loaded, so a list that couldn't load keeps what the profile hides.
-- The creation question: once a second profile exists, Add tag, a category's New tag in this category, New Category, once its dialog closes, and Add Preset ask `Which profiles show the new {tag|category|preset} "{name}"?` with "Only this profile" and "All profiles".
-  - "Only this profile" creates it with the active profile's `onlyProfileId`, the default profile's included, which keeps it out of the others, and "All profiles" shows it in every profile, those added later included.
-  - Android's back gesture or a press outside cancels the creation.
+- Add tag, a category's New tag in this category, New Category, and Add Preset ask nothing about profiles, and what they create shows in every profile, those added later included.
 - Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset}.`
-  - It starts from the profile list, or for one not saved yet from its creation answer.
+  - It starts from the profile list, or for one not saved yet at every profile, Profiles added later included.
   - A change is held with the dialog's other changes until the Tags tab's Save or the preset's tab's Apply, which send it as `POST /api/profiles/visibility` after the creates, and Discard changes drops it.
   - Save sends every held choice, tags' and categories' alike, in one request, and Apply one choice in each.
   - In Edit {n} Tags, a box only some of the tags have checked shows a dash. Left alone, it keeps each tag's own choice, and a press sets it for all of them, checked at first.
@@ -962,17 +959,17 @@ ReelRoulette is a thin-client, API-first system:
 #### Info tab (the panel's, same shell as the Settings tab)
 
 - Current file, then Selected file, then Library, with Show exact times (`calendar_clock`) at the right of its header, as Auto Tag sits in the Tags tab's: off by default, orange while on, and kept per device as `info.exactTimes`.
-- The header's now-playing name, the item's title or else its file name, opens the panel on it with a click, and its tooltip is the full name, then "Show info".
+- The header's now-playing name, the item's title or else its file name without the extension, opens the panel on it with a click, and its tooltip is the full name, then "Show info".
   - It follows a title change from `itemMetadataChanged`, a history step's play answer, and the player's read after a resync, which keep the playing item's title in place (`src/playback/playingTitle.ts`).
 - The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
 - With nothing playing, Current file says "Nothing is playing yet."
-  - Otherwise it shows the playing item's title, or else its file name, and the file's full path, each with a menu of the file items, whose Copy name copies the file name, as Context menus below describes.
-  - Then, from `POST /api/library/item`, the Rating line, Year, Genre, Creator or artist, and Album or series, each only while it's set, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, its comment under them as written, under the label Comment, and nothing there without one, and the file's tags as chips in a row of their own below them, right-aligned and wrapping, with no label, and nothing there for a file without tags.
+  - Otherwise it shows the playing item's title, or else its file name without the extension, and the file's full path, each with a menu of the file items, whose Copy title copies the name shown and Copy name the whole file name, as Context menus below describes.
+  - Then, from `POST /api/library/item`, the Rating line, Release date while it's set, as stored, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, and the file's tags as chips in a row of their own below them, right-aligned and wrapping, with no label, and nothing there for a file without tags.
 - Selected file shows the file that Show info or Edit metadata… on one tile in the library's menus chose, the same way as Current file but without Adjustment, and its rating can be changed there too. With nothing chosen, it says "Nothing is selected."
 - For the selection Show info or Edit metadata… on it chose, the section reads "Selected files", over "{n} items" and the files together, from `POST /api/library/item-summary` with `details`, which the tab's loads read, a selection of one item included.
-  - Title, Year, Genre, Creator or artist, Album or series, Rating, Added, Created, Favorite, and Blacklisted show the value every file shares, or "Mixed" where they differ, the metadata left out where none has one.
+  - Title, Release date, Rating, Added, Created, Favorite, and Blacklisted show the value every file shares, or "Mixed" where they differ, the metadata left out where none has one.
   - Plays and, with videos among them, Duration add up, Last played is the latest play, or "Never", and Has audio is as the videos share it.
-  - The comment they share, or "Mixed", shows under the rows, and the tags every one has as chips; no path, Loudness, True peak, or Adjustment shows.
+  - The tags every one has show as chips under the rows; no path, Loudness, True peak, or Adjustment shows.
   - A selection it shows is followed while it lasts, and its items are kept once it ends.
   - Show info and Edit metadata… open the tab and scroll to the section, with the info the menu already had. It scrolls there again once the tab's load finishes, since Current file's info can load above it and push it down.
   - The file stays until Show info or Edit metadata… chooses another file or the selection, the profile is switched, the page reloads, or its read answers 404 because it left the library.
@@ -980,13 +977,14 @@ ReelRoulette is a thin-client, API-first system:
   - Each of the tab's loads reads it with `POST /api/library/item`, so a refresh that moves or renames the file updates its name and path.
 - Its rows and the Library section's cards alternate shades (`shaded-rows`), every other one on a faint band in both themes, so a line reads across at a glance.
 - Current file and Selected file each have Edit (`edit`, "Edit metadata") at their heading's right, which opens the section's metadata editor (`src/info/metadataEditor.ts`, `src/ui/MetadataFields.tsx`), disabled with why it can't open: "Nothing to edit" with no file, "Already editing" while its editor is open, "Its info is loading" while the playing file's read is on its way, "Its info couldn't load" once it failed, "It's no longer in the library" once it answered 404, "The server is running without a library", or "This device isn't paired".
-  - The editor shows the file's title, or else its name, and path, or "{n} items", over Title, Year beside Genre, Creator or artist, Album or series, and Comment, a field of several lines, each label above its field, then Discard changes (`undo`), which closes the editor, and Save (`save`), icon buttons as the other tabs' footers have.
+  - The editor shows the file's title, or else its name without the extension, and path, or "{n} items", over Title and Release date, each label above its field, then Discard changes (`undo`), which closes the editor, and Save (`save`), icon buttons as the other tabs' footers have.
   - It stays on what it opened on until Save lands or Cancel, so another item playing never changes it.
-  - For one item each field starts at its value, Title shows the file's name while empty, and Save sends `POST /api/metadata` with only the fields changed, each trimmed, an emptied field as null.
+  - For one item each field starts at its value, and an item without a title its Title at its file's name without the extension, which left as it is or emptied changes nothing, so the item stays untitled.
+  - Title shows the file's name without the extension while empty, the name the item then shows, and Save sends `POST /api/metadata` with only the fields changed, each trimmed, an emptied field as null.
   - For several, every field starts at "Keep current"; a field typed in turns orange with an undo after it, "Keep current: {field}", and X, "Clear on every item: {field}", there while a field keeps its values, clears it on every item, its placeholder then "Cleared", or "Each file's name" for Title.
     - Save sends `POST /api/bulk/metadata` with every item's id and only the fields typed in or cleared, and pops up "Saved the metadata of {n} items." with the server's count.
-  - Save is disabled with "Change a field first" while nothing would change, and turns orange with the unsaved-changes dot once something would; Enter in a field of one line saves.
-  - A year that isn't a whole number from 1 to 9999 is flagged with "A year is a whole number from 1 to 9999.", which disables Save.
+  - Save is disabled with "Change a field first" while nothing would change, and turns orange with the unsaved-changes dot once something would; Enter in a field saves.
+  - The release date is typed as text, its placeholder "YYYY-MM-DD" for one item while empty, and text that isn't a day written that way is flagged with "A release date is a day written YYYY-MM-DD, such as 1977-05-25.", which disables Save.
   - A failed save keeps what was typed and shows "Metadata update failed: {why}", or "Metadata update failed." without a reason, in the notice.
   - Pointing Selected file or Current file's editor elsewhere while its editor holds changes asks "Discard changes?", and a profile switch drops both editors.
   - The tab follows the device's own `itemMetadataChanged`, as another device's.
@@ -1181,7 +1179,7 @@ ReelRoulette is a thin-client, API-first system:
   - Until Save, Edit Tag flags a deleted tag's name, which disables its Save, since the Tags tab's Save sends renames before deletes. It can take a renamed tag's old name, which undoes the rename.
   - Deleting a tag or category Save hasn't created yet only drops it, with the tag's renames, so Save sends nothing for it. Any other deleted tag keeps its renames, and Save deletes it after them.
   - Saving an unchanged name closes the dialog without a change.
-- Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, after the creation question once a second profile exists, expanding the category, without putting it on the playing item.
+- Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, expanding the category, without putting it on the playing item.
 - Tag categories, here and in the Filter tab's Tags section, expand and collapse when their header's name or padding is tapped or clicked, with no arrows, while the drag handle and the Filter tab's match mode select keep their own actions.
   - They start collapsed, new ones included, and each tab remembers per device which are expanded (`tags.expandedCategories` and `filter.expandedTagCategories` in the per-device store).
   - A category expands when a tag is added to it or moved into it, or its tags are all selected, and Uncategorized when a deleted category's tags move into it.
@@ -1193,7 +1191,7 @@ ReelRoulette is a thin-client, API-first system:
 - Header with **Auto Tag**, and a footer with add category, the new tag's category, New tag name, Add tag, **Discard changes** (`undo`), disabled without changes, and **Save**.
 - With no tag to show, in an empty library or a profile that hides every tag, it says "No tags yet." over any categories it shows.
 - It edits the playing item's tags and follows the playing item, unless it holds an add or remove for its item.
-  - Then it stays on that item, with the line "Editing tags for {name}", the item's title or else its file name, while that item isn't the one playing, until those changes are saved and the save lands, they are undone, or Discard changes drops them.
+  - Then it stays on that item, with the line "Editing tags for {name}", the item's title or else its file name without the extension, while that item isn't the one playing, until those changes are saved and the save lands, they are undone, or Discard changes drops them.
   - Catalog changes and a category reorder don't hold it.
 - Edit tags… in the Library tab's menus points it at what the menu acts on.
   - On the selection, it reads "Editing tags for {n} items", follows the selection while it lasts, and once selection ends keeps those items while it holds adds or removes and follows the playing item otherwise.
@@ -1264,18 +1262,18 @@ ReelRoulette is a thin-client, API-first system:
   - Audio filter.
   - Minimum and maximum duration typed as whole MM:SS or HH:MM:SS with seconds under 60, and minutes under 60 in HH:MM:SS, or a number of seconds, where an empty field means no limit and its placeholder says "No minimum" or "No maximum".
     - Durations from the server are read leniently, so fractional seconds in a stored preset read as whole seconds.
-  - A Date Filter section with Added and Created dropdowns, each Any time, Last 7 days, Last 30 days, Last 90 days, This year, or Custom range, whose From and To rows show while it is chosen, each the device's date picker (`<input type="date">`) from 1970 to 2099.
+  - A Date Filter section with Added, Created, and Released dropdowns, whose From and To rows show while Custom range is chosen, each the device's date picker (`<input type="date">`) from 1800 to 2099.
+    - Added and Created each offer Any time, Last 7 days, Last 30 days, Last 90 days, This year, or Custom range.
+    - Released, the release date, offers Any time, This year, Last year, Last 5 years, Last 10 years, or Custom range.
     - Choosing Custom range fills an empty From or To with the device's today.
-    - An emptied date, a date outside those years, or a To before its From is flagged, holding Apply with "Correct the Added dates to apply." or "Correct the Created dates to apply.", and Add Preset and Update with "Correct the Added dates first." or "Correct the Created dates first."
+    - An emptied date, a date outside those years, or a To before its From is flagged, holding Apply with "Correct the Added dates to apply.", and Add Preset and Update with "Correct the Added dates first.", each naming its filter.
     - A range left for another choice keeps its dates until Apply.
     - A filter keeps the choice, never resolved dates, and the WebUI reads a stored range as the server does, locked to `shared/fixtures/filter-date-ranges.json`.
-  - Then Year, with From and To on rows of their own, each a text field on the numeric keyboard, where an empty field means no limit and its placeholder says "No minimum" or "No maximum".
-    - A year that isn't a whole number from 1 to 9999, or a To before its From, is flagged, holding Apply with "Correct the years to apply." and Add Preset and Update with "Correct the years first."
-    - The WebUI reads a stored year range as the server does, locked to `shared/fixtures/filter-year-range.json`, and presets match by both its ends, locked to `shared/fixtures/preset-filter-equality.json`.
 - Tags:
   - Global AND/OR across categories.
   - Per-category AND/OR in a select named "Match mode for {category}", reading "AND" and "OR" as Combine categories using does, where AND stores no entry, as a category without one matches all its tags, and a filter read from the server or the device drops its AND entries.
   - Include/exclude tri-state chips from `POST /api/tag-editor/model`.
+  - Each category has a Search… field on a row of its own above its chips, "Search {category}", which shows only the tags whose names hold the typed text, ignoring case and the text's padding, while the category's count covers all its tags; the tab keeps each category's search until the page reloads.
   - With no tags it says "No tags yet. Add them in the Tags tab."
 - Presets:
   - The preset list, by id, which Apply saves one write per changed preset, and preset rows with a drag handle and no edit button.
@@ -1289,7 +1287,7 @@ ReelRoulette is a thin-client, API-first system:
     - Load and Update read "Load preset" and "Update preset", or "Load Default" and "Update Default" on Default, as their names and tooltips.
     - On Default it writes the tab's filter into the tab's copy of the active profile's default filter, popping up "Updated Default locally — Apply to save.".
     - On Default it is disabled with "Default already has this filter." while the filter is that one, and with `Preset "{name}" already has this filter.` while a preset has it.
-  - Add Preset, an `add` icon button, adds the preset last, after the creation question once a second profile exists.
+  - Add Preset, an `add` icon button, adds the preset last.
   - Add Preset and Update are disabled while the filter, as its General fields read, is the tab's default filter or the built-in one, which the server refuses as a preset, with "Choose a filter to save as a preset." as their tooltip, or a preset's, the chosen one's included, with `Preset "{name}" already has this filter.` naming the first such preset.
   - A held Add Preset or Update shows a red dot where Apply's dot sits, in place of the badge.
   - A preset that holds the active profile's default filter anyway, which a tag delete, the retired desktop's Add Preset, or an earlier release's WebUI can leave, shows as Default.
@@ -1415,7 +1413,7 @@ ReelRoulette is a thin-client, API-first system:
     - Its Edit… opens Edit {n} Tags, it has no Copy name, and its Delete…, as the dialog's Delete, asks once, "Delete {n} tags?".
   - A category's holds Select all tags (`select_all`), shown while one of its tags isn't selected, which selects them and expands the category, then New tag in this category (`new_label`), which chooses the category in the footer and moves to New tag name at once, so a phone opens its keyboard, then Edit…, Copy name, and Delete…, Edit… and Delete… as Edit Category's, which Uncategorized's leaves out.
   - An Info tab tag's, in Current file and Selected file, holds Filter by this tag, shown while the filter doesn't include the tag, then Copy name.
-  - Filter by this tag, or these tags, shows the Filter tab on its Tags section, once the load it starts as it shows has landed, with each tag included in the working filter, and taken out of its excluded tags, until Apply, and the categories that list them expanded. The match modes stay as they are.
+  - Filter by this tag, or these tags, shows the Filter tab on its Tags section, once the load it starts as it shows has landed, with each tag included in the working filter, and taken out of its excluded tags, until Apply, and the categories that list them expanded, their searches cleared so the tags show. The match modes stay as they are.
 - The menus on the Filter tab (`src/filter/filterMenus.ts`):
   - A preset row's opens anywhere on it but its drag handle and holds:
     - Apply (`filter_alt`), which applies the preset at once, as picking it in the Library tab's preset dropdown does, shown while the dropdown doesn't name the preset unstarred, and disabled with "Apply or discard the Filter tab's changes first" while the tab holds unsaved changes.
@@ -1433,24 +1431,24 @@ ReelRoulette is a thin-client, API-first system:
   - Copy text copies the message, with its second line on a line of its own, saying "Text copied." or "Couldn't copy the text.".
   - A menu opened from the list keeps it open while it is used.
 - A Log Viewer row's menu and its expanded entry's hold Copy line (`content_copy`), which copies the entry's line exactly as `last.log` holds it, saying "Line copied." or "Couldn't copy the line.".
-- An Auto Tag file row's menu holds Copy path and Show in File Manager, the file items without Copy name, with the file's name, the last part of its path, as the popups' second line.
+- An Auto Tag file row's menu holds Copy path and Show in File Manager, the file items without Copy title and Copy name, with the file's name, the last part of its path, as the popups' second line.
 - An in-app dialog's message, a confirmation's, a choice's, or a notice's, has a menu with Copy text, which shows in the dialog.
 - Diagnostics' values, the Server card's Version, Running for, Library, and update line, and each API events box, all of its events at once, have a menu with Copy (`content_copy`), which names what it copied, as in "Client ID copied." and "Couldn't copy the client ID.".
 - Copy name, on tags, categories, presets, profiles, and sources, and Copy path, on sources, say "Name copied." or "Path copied." with the name as the popup's second line, as the file items do.
   - In those menus, the copies are a group of their own, after the other actions and before a red Delete or Remove.
 - Every copy item comes from `copyItem` (`src/ui/copyText.ts`), which words its label, popup, and failure notice from what it copies, and every copy goes through one helper there, which copies with the Clipboard API where the browser has it, and otherwise, as over plain HTTP from another device, or when the Clipboard API refuses, from a hidden read-only text field with `document.execCommand('copy')`, placed in the open dialog the menu shows in, or else in the fullscreen stage, and says so in a Your actions popup, or in the notice when it can't.
 - The file items (`src/library/fileLocation.ts`) are:
-  - Copy name (`content_copy`) and Copy path (`content_copy`), saying "Name copied." or "Path copied." with the file's name as the popup's second line, or "Couldn't copy the name." or "Couldn't copy the path." in the notice.
+  - Copy title (`content_copy`), in the menus that name the item, which copies the name the app shows for it, its title or else its file name without the extension, for a titled item and an untitled one alike, saying "Title copied." with that name as the popup's second line, or "Couldn't copy the title." in the notice.
+  - Copy name (`content_copy`), in those same menus, which copies the whole file name, and Copy path (`content_copy`), saying "Name copied." or "Path copied." with the file's name as the popup's second line, or "Couldn't copy the name." or "Couldn't copy the path." in the notice.
   - Show in File Manager (`folder_open`), shown while the last version check listed `api.showInFileManager`, which the server lists only for a browser on the server machine while it has a desktop, which asks the server to open its file manager at the file and says "Opened in the file manager.", and whose refusal shows "Show in File Manager failed: {the server's reason}", or "Show in File Manager failed." without one, in the notice.
 
 #### In-app dialogs
 
-- Confirmations, choices, edit and name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
+- Confirmations, edit and name dialogs, and notices are themed modal dialogs in the browser's top layer, rendered inside the fullscreen stage, so they show in fullscreen and in iOS pseudo-fullscreen.
 - Each opens above any already open.
 - Android's back gesture or a click outside closes only the top one, and Escape closes none.
 - Enter in a dialog's name field saves it.
 - A confirmation opens with Cancel focused, and its confirming button names the action, such as a red Delete or Discard.
-- A choice asks a question with two answers, one button each, the first focused, such as the creation question's "Only this profile" and "All profiles", and Android's back gesture or a click outside answers neither.
 - A notice shows a message with one OK, and may offer one action after it, such as **Turn off Enhanced audio**, with OK focused.
   - Its text is relayed to `last.log` as a popup's is, and the list behind the bell keeps it.
 - A failed pairing shows in a notice.
@@ -1490,8 +1488,7 @@ ReelRoulette is a thin-client, API-first system:
   - A media type or audio choice other than the first.
   - "{n} of {total} sources", out of the active profile's sources (loading `GET /api/sources` once when a source filter applies and the Filter tab hasn't loaded them).
   - "Min" and "Max" with the duration as the Filter tab shows it.
-  - "Added in last 30 days", "Added this year", or a custom range in the device's own date format, such as "Added Jan 3 – Mar 31, 2026", and Created the same way.
-  - "Year 1990–1999", "Year 2001", "Year 2010 or later", or "Year 1979 or earlier".
+  - "Added in last 30 days", "Added this year", or a custom range in the device's own date format, such as "Added Jan 3 – Mar 31, 2026", and Created and Released the same way, such as "Released last year" or "Released in last 5 years".
   - "{n} tags" and "{n} tags excluded" ("1 tag" for one).
   - Tapping or clicking it opens the Filter tab.
 - The Random line, shown below it in its style once the page holds the profile's values, reads "Random:" and then the Randomization tab's options:
@@ -1501,7 +1498,7 @@ ReelRoulette is a thin-client, API-first system:
   - Joined by " · ", or "Pure random" with every option off.
   - It never names Remember plays for, and tapping or clicking it opens the Randomization tab.
 - Each line ends with a chevron, its text cut off with "…" before it, and tints faintly with the pointer over it on a device that can hover.
-- The controls, in order, are the preset dropdown and search, which share a row from a panel about 546 px wide and stack narrower, then sort with its direction (Name, Last played, Play count, Duration, Date added, Date created, Rating, which starts on Highest → Lowest, with an unrated file as 0 stars, and Year, which starts on Newest → Oldest).
+- The controls, in order, are the preset dropdown and search, which share a row from a panel about 546 px wide and stack narrower, then sort with its direction (Name, Last played, Play count, Duration, Date added, Date created, Rating, which starts on Highest → Lowest, with an unrated file as 0 stars, and Release date, which starts on Newest → Oldest).
   - On a phone on its side the preset and search take the first row and sort spans the second.
   - They take the other tabs' field and button styles, and they and the two lines are 32 px high, on a phone on its side too, with the controls' text at 16 px.
   - They stay while the library loads, is empty, or fails.
@@ -1524,7 +1521,7 @@ ReelRoulette is a thin-client, API-first system:
   - Search waits briefly so typing does not query once per character.
 - Favorite, blacklist, playback, tag, rating, and metadata updates patch the loaded tiles or reload that window whether the tab is shown or hidden.
   - An update for many items at once, a bulk favorite, blacklist, or rating event, or `itemMetadataChanged`, patches every loaded tile it names or reloads the window once.
-  - A metadata change reloads it when a title may have changed, since every sort breaks its ties by the title or else the file name and search matches titles, or a year under the Year sort or a year range, an item not loaded counting as changed, since the event carries no values from before.
+  - A metadata change reloads it when a title may have changed, since every sort breaks its ties by the title or else the file name and search matches titles, or a release date under the Release date sort or a released range, an item not loaded counting as changed, since the event carries no values from before.
   - `itemsRemoved` reloads the window once.
   - A source added, updated, enabled or disabled, or removed (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) reloads the window, keeping its scroll position, and the check of the selected ids that follows drops a disabled or removed source's items from the selection.
   - These, a finished refresh, and `itemsRemoved` reload the window through one coalesced reload: a burst shares one, only one is in flight at a time, and events during one get one more after it.
@@ -1545,7 +1542,7 @@ ReelRoulette is a thin-client, API-first system:
   - Tiles with 4 px corners, 2 px apart across a row and between rows while the rows aim for 120 to 179 px, 3 px for 180 to 239 px, and 4 px for 240 to 300 px, with the gap, each row's height, and each tile's edges on whole device pixels, laid out again on the new ones after a browser zoom.
   - The browser's thin scrollbar centered in the tab's right margin, which the scroller reaches into, keeping its room (`scrollbar-gutter: stable`) and a right padding so the tiles keep their width whether a scrollbar takes room or not.
   - Row spacers + 900px overscan.
-  - Tiles with their name, the item's title or else its file name, as a hover tooltip, and in a bar only while the Settings tab's Show names on tiles is on, which a class on the Library tab shows without rendering the tiles again.
+  - Tiles with their name, the item's title or else its file name without the extension, as a hover tooltip, and in a bar only while the Settings tab's Show names on tiles is on, which a class on the Library tab shows without rendering the tiles again.
   - Favorite and blacklist badges as filled icons (`FILL` 1, weight 700, optical size 20) with a soft drop shadow and no dark rectangle.
   - A filled translucent `play_circle` in the middle of the playing tile only, moved as another item plays without rendering the tiles again.
   - `GET /api/thumbnail/{itemId}` with the page's thumbnail version when `hasThumbnail`, so the browser keeps a thumbnail until it changes.
@@ -1590,7 +1587,7 @@ ReelRoulette is a thin-client, API-first system:
   - Edit metadata… (`edit_note`), which opens the Info tab with Selected file's editor open on the items the menu acts on: the selection, or one item, shown only once the menu's read of it worked, since the editor starts at its values.
   - Show info (`info`), shown as Edit metadata… is, which opens the Info tab with Selected file showing the same items, without opening its editor.
   - Clear playback stats… (`delete_history`), disabled with "No playback stats to clear" while none of the items has any, which asks "Clear playback stats for {n} items?" with a red Clear and sends the ids to `POST /api/playback/clear-stats`.
-  - Copy path and Show in File Manager, the file items without Copy name, only while it acts on one item.
+  - The file items, Copy title, Copy name, Copy path, and Show in File Manager, only while it acts on one item, a selected one whose tile isn't loaded included.
   - A red Delete files… (`delete_forever`), which reads Delete file… for one item, and after which the player moves on, as Next does, when the playing item was one of the files deleted.
 - Delete files… asks `GET /control/access` first, and on its 401 shows the control-token prompt (`src/api/controlAccess.ts`), titled "Control token", with a password field under the field validation pattern and Continue, which posts `POST /control/pair` and stays open with the server's reason in the field for a wrong token.
   - Then it asks "Permanently delete {n} files from disk and remove them from the library? This can't be undone." with a red "Delete {n} Files", ends selection once that is pressed, so its answer never ends a later one, sends the ids to `POST /api/library/delete-files`, says "Deleted {n} files.", and shows a notice for files that couldn't be deleted, whose items stay.

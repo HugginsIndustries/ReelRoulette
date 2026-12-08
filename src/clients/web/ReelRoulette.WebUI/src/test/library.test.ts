@@ -1605,7 +1605,7 @@ describe("menus", () => {
 
     await t.library.openTileMenu("item-3", POINT);
     expect(t.contextMenu.view.peek()!.point).toEqual(POINT);
-    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"]);
+    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy title", "Copy name", "Copy path", "Delete file…"]);
     expect(t.grid.ringed.at(-1)).toBe("item-3");
     expect(t.requests("/api/library/item-summary")).toEqual([]);
 
@@ -1624,6 +1624,8 @@ describe("menus", () => {
       "Edit metadata…",
       "Show info",
       "Clear playback stats… (No playback stats to clear)",
+      "Copy title",
+      "Copy name",
       "Copy path",
       "Delete file…"
     ]);

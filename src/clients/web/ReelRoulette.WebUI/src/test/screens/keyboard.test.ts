@@ -763,34 +763,34 @@ describe("rating keys", () => {
     [3, "Rated 3 stars"],
     [4, "Rated 4 stars"],
     [5, "Rated 5 stars"]
-  ])("Shift+%i sets the playing item's rating once the keys pause, with a popup naming the file, and opens no panel tab", async (stars, text) => {
+  ])("Shift+%i sets the playing item's rating once the keys pause, with a popup naming the item, and opens no panel tab", async (stars, text) => {
     const page = await playRated(null);
     expect(await pressShiftDigit(stars)).toBe(false);
     expect(shownTab()).toBeNull();
     expect(page.server.requests("POST", "/api/rating")).toEqual([]);
 
     await waitFor(() => expect(page.server.requests("POST", "/api/rating").map((call) => call.body)).toEqual([{ itemId: "item-video", rating: stars, clientId: page.clientId() }]));
-    await waitFor(() => expect(popupsShown()).toEqual([`${text} | holiday clip.mp4`]));
+    await waitFor(() => expect(popupsShown()).toEqual([`${text} | holiday clip`]));
   });
 
-  it("Shift+0 clears the playing item's rating, with a popup naming the file", async () => {
+  it("Shift+0 clears the playing item's rating, with a popup naming the item", async () => {
     const page = await playRated(3);
     expect(await pressShiftDigit(0)).toBe(false);
     expect(shownTab()).toBeNull();
 
     await waitFor(() => expect(page.server.requests("POST", "/api/rating").map((call) => call.body)).toEqual([{ itemId: "item-video", rating: null, clientId: page.clientId() }]));
-    await waitFor(() => expect(popupsShown()).toEqual(["Rating cleared | holiday clip.mp4"]));
+    await waitFor(() => expect(popupsShown()).toEqual(["Rating cleared | holiday clip"]));
   });
 
   it.each([
     ["-", 1.5, "Rated 1.5 stars"],
     ["=", 2.5, "Rated 2.5 stars"]
-  ])("%s steps the rating the random pick gives the playing item by half a star, with a popup naming the file", async (key, stepped, text) => {
+  ])("%s steps the rating the random pick gives the playing item by half a star, with a popup naming the item", async (key, stepped, text) => {
     const page = await playRated(2);
     expect(await press(key)).toBe(false);
 
     await waitFor(() => expect(page.server.requests("POST", "/api/rating").map((call) => call.body)).toEqual([{ itemId: "item-video", rating: stepped, clientId: page.clientId() }]));
-    await waitFor(() => expect(popupsShown()).toEqual([`${text} | holiday clip.mp4`]));
+    await waitFor(() => expect(popupsShown()).toEqual([`${text} | holiday clip`]));
   });
 
   it("- and = repeat while held, sending the last step once the keys pause", async () => {
@@ -803,7 +803,7 @@ describe("rating keys", () => {
     await waitFor(() => expect(ratingsSent(page.server)).toEqual([3]));
     await waitForKeysPause();
     expect(ratingsSent(page.server)).toEqual([3]);
-    expect(popupsShown()).toEqual(["Rated 3 stars | holiday clip.mp4"]);
+    expect(popupsShown()).toEqual(["Rated 3 stars | holiday clip"]);
   });
 
   it("Shift+3 then Shift+4 within the keys' pause send one request, with 4 stars", async () => {
@@ -814,7 +814,7 @@ describe("rating keys", () => {
     await waitFor(() => expect(ratingsSent(page.server)).toEqual([4]));
     await waitForKeysPause();
     expect(ratingsSent(page.server)).toEqual([4]);
-    expect(popupsShown()).toEqual(["Rated 4 stars | holiday clip.mp4"]);
+    expect(popupsShown()).toEqual(["Rated 4 stars | holiday clip"]);
   });
 
   it("do nothing while nothing plays, while typing in a text field, or while the server asks for pairing", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adjustmentText, fileRows, loudnessText, MIXED, orderTags, summaryComment, summaryRows, timeAgo, truePeakText, type ItemSummary } from "../info/infoModel";
+import { adjustmentText, fileRows, loudnessText, MIXED, orderTags, summaryRows, timeAgo, truePeakText, type ItemSummary } from "../info/infoModel";
 import { projectionItemOf, type LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { formatPlaybackTime } from "../playback/nowPlaying";
 import { hiddenInProfile } from "../profiles/profileVisibility";
@@ -165,12 +165,8 @@ describe("several files together", () => {
         dateCreatedUtc: MIXED_VALUE,
         rating: NONE,
         hasAudio: NONE,
-        year: { mixed: false, value: 2019 },
+        releaseDate: { mixed: false, value: "1977-05-25" },
         title: MIXED_VALUE,
-        genre: NONE,
-        creator: { mixed: false, value: "Sam" },
-        album: NONE,
-        comment: NONE,
         tags: [],
         ...details
       }
@@ -181,9 +177,8 @@ describe("several files together", () => {
 
   it("shows each field's shared value or Mixed, leaving out the metadata none has, and adds up the plays", () => {
     const shown = rows(summary());
-    expect(shown).toMatchObject({ Title: MIXED, Year: "2019", "Creator or artist": "Sam", Created: MIXED, Plays: (1234).toLocaleString(), Rating: ratingText(null) });
-    expect(Object.keys(shown)).not.toContain("Genre");
-    expect(Object.keys(shown)).not.toContain("Album or series");
+    expect(shown).toMatchObject({ Title: MIXED, "Release date": "1977-05-25", Created: MIXED, Plays: (1234).toLocaleString(), Rating: ratingText(null) });
+    expect(Object.keys(rows(summary({ title: NONE })))).not.toContain("Title");
     expect(shown.Added).toBe(exactTimeText(Date.parse(ADDED)));
   });
 
@@ -207,11 +202,5 @@ describe("several files together", () => {
     expect([shown.Duration, shown["Has audio"]]).toEqual([formatPlaybackTime(3725), MIXED]);
     expect(Object.keys(rows(summary()))).not.toContain("Duration");
     expect(Object.keys(rows(summary()))).not.toContain("Has audio");
-  });
-
-  it("shows the comment they share, Mixed, or none", () => {
-    expect(summaryComment(summary({ comment: { mixed: false, value: "Roof" } }))).toBe("Roof");
-    expect(summaryComment(summary({ comment: MIXED_VALUE }))).toBe(MIXED);
-    expect(summaryComment(summary())).toBeNull();
   });
 });

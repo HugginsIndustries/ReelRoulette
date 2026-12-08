@@ -10,9 +10,9 @@ using Xunit;
 namespace ReelRoulette.Core.Tests;
 
 /// <summary>
-/// The routes that set which profiles show a tag, category, or preset: the creation choice on the tag, category, and
-/// preset creates, the visibility route, a profile write's hidden lists, and the preset update's <c>profileId</c>, each
-/// checked against shared/api/openapi.yaml.
+/// The routes that set which profiles show a tag, category, or preset: the tag, category, and preset creates, which show
+/// it in every profile, the visibility route, a profile write's hidden lists, and the preset update's <c>profileId</c>,
+/// each checked against shared/api/openapi.yaml.
 /// </summary>
 public sealed class VisibilityRouteTests : IDisposable
 {
@@ -41,39 +41,19 @@ public sealed class VisibilityRouteTests : IDisposable
     }
 
     [Fact]
-    public void EachCreate_WithAProfile_ShowsOnlyThereAndInTheDefaultProfile_AndPublishesProfilesChanged()
+    public void EachCreate_ShowsEverywhere_AndPublishesNoProfilesChanged()
     {
-        var tag = new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = _kids };
-        var category = new UpsertCategoryRequest { Id = "pets", Name = "Pets", OnlyProfileId = _kids };
-        var preset = new AddPresetRequest { Kind = "filter", Name = "Kids only", FilterState = Filter("""{"onlyUnrated":true}"""), OnlyProfileId = _kids, ClientId = "client-1" };
+        var revision = _state.GetCurrentRevision();
+        var tag = new UpsertTagRequest { Name = "Cid", CategoryId = "people" };
+        var category = new UpsertCategoryRequest { Id = "pets", Name = "Pets" };
+        var preset = new AddPresetRequest { Kind = "filter", Name = "All", FilterState = Filter("""{"onlyUnrated":true}"""), ClientId = "client-1" };
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(tag), "UpsertTagRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(category), "UpsertCategoryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(preset), "AddPresetRequest");
 
-        // Each create publishes its own profilesChanged, in which Travel already hides what it created.
-        var tagEvent = PublishedBy(() => ServerHostComposition.UpsertTag(tag, _state, _operations, _profiles));
-        Assert.Null(tagEvent.ClientId);
-        Assert.Equal(["Cid"], tagEvent.Profiles.Single(profile => profile.Id == _travel).HiddenTags);
-        var categoryEvent = PublishedBy(() => ServerHostComposition.UpsertCategory(category, _state, _operations, _profiles));
-        Assert.Null(categoryEvent.ClientId);
-        Assert.Equal(["pets"], categoryEvent.Profiles.Single(profile => profile.Id == _travel).HiddenCategoryIds);
-        var presetEvent = PublishedBy(() => ServerHostComposition.AddPreset(preset, _presets, _profiles));
-        Assert.Equal("client-1", presetEvent.ClientId);
-        Assert.Equal([PresetId("Kids only")], presetEvent.Profiles.Single(profile => profile.Id == _travel).HiddenPresetIds);
-
-        Assert.Empty(Hides(_kids));
-        Assert.Equal(["category pets", "preset Kids only", "tag Cid"], Hides(_travel));
-        Assert.Empty(Hides(LibraryCatalogStore.DefaultProfileId));
-    }
-
-    [Fact]
-    public void EachCreate_WithoutAProfile_ShowsEverywhere_AndPublishesNoProfilesChanged()
-    {
-        var revision = _state.GetCurrentRevision();
-
-        ServerHostComposition.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = " " }, _state, _operations, _profiles);
-        ServerHostComposition.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets" }, _state, _operations, _profiles);
-        ServerHostComposition.AddPreset(new AddPresetRequest { Kind = "filter", Name = "All", FilterState = Filter("""{"onlyUnrated":true}""") }, _presets, _profiles);
+        ServerHostComposition.UpsertTag(tag, _state, _operations);
+        ServerHostComposition.UpsertCategory(category, _state, _operations);
+        ServerHostComposition.AddPreset(preset, _presets);
 
         Assert.Empty(Hides(_kids));
         Assert.Empty(Hides(_travel));

@@ -1,31 +1,18 @@
+using ReelRoulette.Core.Filtering;
+
 namespace ReelRoulette.Core.Library;
 
 /// <summary>
 /// An item's metadata, kept in the catalog and never written to its file. Each field is null until it is edited, and
 /// text is stored trimmed, with blank stored as null. An item without a title shows, sorts, and searches by its file's
-/// name.
+/// name. A release date is a whole day, stored and sent as YYYY-MM-DD text (see <see cref="FilterDateRange.DayText"/>).
 /// </summary>
 public sealed record ItemMetadata
 {
-    /// <summary>The oldest year an item can have.</summary>
-    public const int MinYear = 1;
-
-    /// <summary>The newest year an item can have.</summary>
-    public const int MaxYear = 9999;
-
     public static ItemMetadata None { get; } = new();
 
     public string? Title { get; init; }
-    public int? Year { get; init; }
-    public string? Genre { get; init; }
-
-    /// <summary>The creator or artist.</summary>
-    public string? Creator { get; init; }
-
-    /// <summary>The album or series.</summary>
-    public string? Album { get; init; }
-
-    public string? Comment { get; init; }
+    public DateOnly? ReleaseDate { get; init; }
 
     /// <summary>The name the item sorts by: its title, or else its file's name.</summary>
     public static string SortName(string? title, string fileName) => title ?? fileName;
@@ -33,7 +20,27 @@ public sealed record ItemMetadata
     /// <summary>Text as the catalog stores it: trimmed, and null when blank.</summary>
     public static string? StoredText(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    public static bool IsYear(int year) => year is >= MinYear and <= MaxYear;
+    /// <summary>
+    /// Reads typed release date text: trimmed, blank or null is none, and anything else must be a day written YYYY-MM-DD
+    /// (see <see cref="FilterDateRange.TryParseDay"/>), or it isn't a release date and this returns false. The WebUI
+    /// reads it by the same rule, and both are locked to shared/fixtures/release-date-text.json.
+    /// </summary>
+    public static bool TryReadReleaseDate(string? text, out DateOnly? releaseDate)
+    {
+        releaseDate = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        if (!FilterDateRange.TryParseDay(text.Trim(), out var day))
+        {
+            return false;
+        }
+
+        releaseDate = day;
+        return true;
+    }
 }
 
 /// <summary>The metadata fields a change names.</summary>
@@ -42,12 +49,8 @@ public enum ItemMetadataFields
 {
     None = 0,
     Title = 1,
-    Year = 2,
-    Genre = 4,
-    Creator = 8,
-    Album = 16,
-    Comment = 32,
-    All = Title | Year | Genre | Creator | Album | Comment
+    ReleaseDate = 2,
+    All = Title | ReleaseDate
 }
 
 /// <summary>
@@ -63,11 +66,7 @@ public sealed record ItemMetadataUpdate(ItemMetadataFields Fields, ItemMetadata 
         return new ItemMetadata
         {
             Title = Names(ItemMetadataFields.Title) ? ItemMetadata.StoredText(Values.Title) : current.Title,
-            Year = Names(ItemMetadataFields.Year) ? Values.Year : current.Year,
-            Genre = Names(ItemMetadataFields.Genre) ? ItemMetadata.StoredText(Values.Genre) : current.Genre,
-            Creator = Names(ItemMetadataFields.Creator) ? ItemMetadata.StoredText(Values.Creator) : current.Creator,
-            Album = Names(ItemMetadataFields.Album) ? ItemMetadata.StoredText(Values.Album) : current.Album,
-            Comment = Names(ItemMetadataFields.Comment) ? ItemMetadata.StoredText(Values.Comment) : current.Comment
+            ReleaseDate = Names(ItemMetadataFields.ReleaseDate) ? Values.ReleaseDate : current.ReleaseDate
         };
     }
 

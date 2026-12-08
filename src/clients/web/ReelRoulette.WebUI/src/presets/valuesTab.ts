@@ -123,7 +123,7 @@ export interface ValuesTabOptions {
   connection: Pick<ServerConnection, "loadPresets">;
   /** Apply closes the panel as the overlay; beside the player it stays open. */
   panel: Pick<PanelHost, "closeIfOverlay">;
-  dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
+  dialogs: Pick<Dialogs, "confirm" | "notice">;
   notifications: Pick<Notifications, "notify">;
   copyText: CopyText;
   words: ValuesTabWords;
@@ -476,12 +476,12 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
       }
     },
 
-    async addPreset() {
+    addPreset() {
       if (blocked("addPreset")) {
         return;
       }
       const held = kind.held.peek();
-      await drafts.add((id, name) => ({ id, name, values: held }));
+      drafts.add((id, name) => ({ id, name, values: held }));
     },
 
     presetGroups(id) {

@@ -111,7 +111,7 @@ export function createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog
     },
 
     autoTagFileGroups(file) {
-      return [fileLocation.menuItems({ itemId: file.itemId, path: file.fullPath, name: basenameFromPath(file.fullPath) }, { withName: false })];
+      return [fileLocation.menuItems({ itemId: file.itemId, path: file.fullPath, name: basenameFromPath(file.fullPath) })];
     }
   };
 }

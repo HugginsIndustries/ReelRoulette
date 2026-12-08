@@ -470,17 +470,15 @@ describe("Show in", () => {
     expect(tagShowInBase(MODEL, edits, "Bob", PROFILES, NEW_PROFILES)).toEqual(everywhere);
   });
 
-  it("starts a tag or category Save hasn't created yet from its creation answer", () => {
+  it("starts a tag or category Save hasn't created yet in every profile, those added later included", () => {
     const edits = pending({
-      upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "places", onlyProfileId: KIDS.id }]]),
+      upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "places" }]]),
       renameTags: [{ oldName: "Sunset", newName: "Dusk", newCategoryId: null }],
-      upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3, onlyProfileId: null }]])
+      upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3 }]])
     });
-    expect(tagShowInBase(MODEL, edits, "Dusk", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: false, profileIds: [KIDS.id] });
-    expect(categoryShowInBase(MODEL, edits, "food", PROFILES, NEW_PROFILES)).toEqual({
-      showsInNewProfiles: true,
-      profileIds: [KIDS.id, TRAVEL_PROFILE.id]
-    });
+    const everywhere = { showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] };
+    expect(tagShowInBase(MODEL, edits, "Dusk", PROFILES, NEW_PROFILES)).toEqual(everywhere);
+    expect(categoryShowInBase(MODEL, edits, "food", PROFILES, NEW_PROFILES)).toEqual(everywhere);
   });
 
   it("counts a held Show in as an unsaved change", () => {
@@ -654,37 +652,6 @@ describe("saving", () => {
     ]);
   });
 
-  it("gives a new tag or category its creation answer, and one the saved catalog has none", () => {
-    const steps = planTagEdits({
-      model: MODEL,
-      pending: pending({
-        upsertCategories: new Map([
-          ["food", { id: "food", name: "Food", sortOrder: 3, onlyProfileId: KIDS.id }],
-          ["mood", { id: "mood", name: "Feel", sortOrder: 1, onlyProfileId: KIDS.id }]
-        ]),
-        upsertTags: new Map([
-          ["sunset", { name: "Sunset", categoryId: "food", onlyProfileId: KIDS.id }],
-          ["beach", { name: "Beach", categoryId: "food", onlyProfileId: KIDS.id }],
-          ["dusk", { name: "Dusk", categoryId: "food", onlyProfileId: null }]
-        ]),
-        deleteTags: new Map([["beach", { name: "Beach" }]])
-      }),
-      order: ["places", "mood", "people", "food", "uncategorized"],
-      itemTagChanges: new Map(),
-      itemIds: [],
-      ...NO_PROFILES
-    });
-    expect(steps).toEqual([
-      { kind: "upsert-category", id: "mood", name: "Feel", sortOrder: 1 },
-      { kind: "upsert-category", id: "food", name: "Food", sortOrder: 3, onlyProfileId: KIDS.id },
-      { kind: "upsert-tag", name: "Sunset", categoryId: "food", onlyProfileId: KIDS.id },
-      { kind: "upsert-tag", name: "Beach", categoryId: "food" },
-      { kind: "upsert-tag", name: "Dusk", categoryId: "food" },
-      { kind: "delete-tag", name: "Beach" }
-    ]);
-    expect(steps.filter((step) => "onlyProfileId" in step)).toHaveLength(2);
-  });
-
   it("sends Uncategorized, as the tab shows, for a new or moved tag whose category is deleted, or was new and never saved", () => {
     const steps = planTagEdits({
       model: MODEL,
@@ -738,13 +705,13 @@ describe("saving", () => {
     ]);
   });
 
-  it("sends a new tag's or category's held Show in only when it differs from its creation answer's", () => {
+  it("sends a new tag's or category's held Show in only when it differs from every profile", () => {
     const plan = (choice: { showsInNewProfiles: boolean; profileIds: string[] }) =>
       planTagEdits({
         model: MODEL,
         pending: pending({
-          upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3, onlyProfileId: KIDS.id }]]),
-          upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "food", onlyProfileId: KIDS.id }]]),
+          upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3 }]]),
+          upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "food" }]]),
           tagShowIn: new Map([["sunset", { name: "Sunset", choice }]]),
           categoryShowIn: new Map([["food", choice]])
         }),
@@ -755,7 +722,7 @@ describe("saving", () => {
         newProfiles: NEW_PROFILES,
         clientId: "client-1"
       });
-    expect(plan({ showsInNewProfiles: false, profileIds: [KIDS.id] }).map((step) => step.kind)).toEqual(["upsert-category", "upsert-tag"]);
+    expect(plan({ showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] }).map((step) => step.kind)).toEqual(["upsert-category", "upsert-tag"]);
     const toTravel = { showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] };
     const steps = plan(toTravel);
     expect(steps.map((step) => step.kind)).toEqual(["upsert-category", "upsert-tag", "set-visibility"]);
@@ -772,17 +739,6 @@ describe("saving", () => {
     });
     expect(tagSaveRequest({ kind: "delete-category", categoryId: "c" }).body).toEqual({ categoryId: "c", newCategoryId: null });
     expect(tagSaveRequest({ kind: "upsert-tag", name: "T", categoryId: "" }).body).toEqual({ name: "T", categoryId: "" });
-    expect(tagSaveRequest({ kind: "upsert-tag", name: "T", categoryId: "c", onlyProfileId: "kids" }).body).toEqual({
-      name: "T",
-      categoryId: "c",
-      onlyProfileId: "kids"
-    });
-    expect(tagSaveRequest({ kind: "upsert-category", id: "c", name: "C", sortOrder: 2, onlyProfileId: "kids" }).body).toEqual({
-      id: "c",
-      name: "C",
-      sortOrder: 2,
-      onlyProfileId: "kids"
-    });
     const request = { changes: [{ kind: "category" as const, id: "c", showsInNewProfiles: true, profileIds: [] }], clientId: "client-1" };
     expect(tagSaveRequest({ kind: "set-visibility", request })).toEqual({
       route: "/api/profiles/visibility",

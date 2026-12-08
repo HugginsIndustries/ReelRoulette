@@ -77,7 +77,7 @@ public sealed class LibraryCatalogNameSortKeyTests
     [InlineData(LibraryListSort.DateAdded)]
     [InlineData(LibraryListSort.DateCreated)]
     [InlineData(LibraryListSort.Rating)]
-    [InlineData(LibraryListSort.Year)]
+    [InlineData(LibraryListSort.ReleaseDate)]
     public void Query_EverySortInBothDirections_MatchesThePreviousOrder(LibraryListSort sort)
     {
         using var dir = new TempDirectory();
@@ -263,8 +263,8 @@ public sealed class LibraryCatalogNameSortKeyTests
 
     /// <summary>
     /// One item per fixture name, with play counts, last-played times, durations, write times, dates added, ratings, and
-    /// years that tie often and are null or zero for some, so every sort reaches its name and id tie-breaks. The dates
-    /// added differ from the write times, so the two date sorts order differently. Some items have a title, another
+    /// release dates that tie often and are null or zero for some, so every sort reaches its name and id tie-breaks. The
+    /// dates added differ from the write times, so the two date sorts order differently. Some items have a title, another
     /// fixture name with a suffix, so the name tie-break orders them by it; none of the names the other tests look for
     /// gets one.
     /// </summary>
@@ -286,7 +286,7 @@ public sealed class LibraryCatalogNameSortKeyTests
             Metadata = new ItemMetadata
             {
                 Title = i % 8 == 7 ? Names[i * 7 % Names.Length] + " title" : null,
-                Year = i % 4 == 0 ? null : 1990 + i % 3
+                ReleaseDate = i % 4 == 0 ? null : new DateOnly(1990 + i % 2, i % 3 == 0 ? 12 : 2, 9)
             }
         });
         CatalogSeed.Write(directory, sources: [new SeedSource("on", "/media", "On")], items: items);
@@ -309,7 +309,7 @@ public sealed class LibraryCatalogNameSortKeyTests
             LibraryListSort.DateAdded => $"COALESCE(items.date_added_utc, 0) {direction}",
             LibraryListSort.DateCreated => $"COALESCE(items.last_write_time_utc, 0) {direction}",
             LibraryListSort.Rating => $"COALESCE(items.rating, 0) {direction}",
-            LibraryListSort.Year => $"COALESCE(items.year, 0) {direction}",
+            LibraryListSort.ReleaseDate => $"COALESCE(items.release_date, '') {direction}",
             _ => $"{name} {direction}"
         };
         var orderBy = sort == LibraryListSort.Name

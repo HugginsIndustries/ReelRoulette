@@ -25,12 +25,6 @@ export type TagMatchMode = (typeof TAG_MATCH_MODE)[keyof typeof TAG_MATCH_MODE];
 /** How the Favorites or Blacklisted filter treats its flag: ignored, required, or excluded. */
 export type FlagFilterMode = NonNullable<ApiFilterState["favoritesMode"]>;
 
-/** The years a year filter keeps, each end included, with either end open: a null end is no first or no last year. */
-export interface FilterYearRange {
-  from: number | null;
-  to: number | null;
-}
-
 export interface FilterState {
   favoritesMode: FlagFilterMode;
   blacklistedMode: FlagFilterMode;
@@ -56,8 +50,8 @@ export interface FilterState {
   addedRange: FilterDateRange | null;
   /** Only files whose date created, their modified time, falls in this range, or null for any time. */
   createdRange: FilterDateRange | null;
-  /** Only items whose year falls in this range, or null for any year. An item without a year is outside every range. */
-  yearRange: FilterYearRange | null;
+  /** Only items whose release date falls in this range, or null for any time. An item without one is outside every range. */
+  releasedRange: FilterDateRange | null;
 }
 
 export function createDefaultFilterState(): FilterState {
@@ -81,7 +75,7 @@ export function createDefaultFilterState(): FilterState {
     maxDurationSeconds: null,
     addedRange: null,
     createdRange: null,
-    yearRange: null
+    releasedRange: null
   };
 }
 
@@ -295,42 +289,8 @@ export function cloneFilterState(source: FilterState): FilterState {
       : null,
     addedRange: copyDateRange(source.addedRange),
     createdRange: copyDateRange(source.createdRange),
-    yearRange: copyYearRange(source.yearRange)
+    releasedRange: copyDateRange(source.releasedRange)
   };
-}
-
-/**
- * A year range from `from` to `to`, or null for none when it has neither end or ends before it starts, as Core's
- * FilterYearRange.Of makes one.
- */
-export function yearRangeOf(from: number | null, to: number | null): FilterYearRange | null {
-  if (from === null && to === null) {
-    return null;
-  }
-  return from !== null && to !== null && to < from ? null : { from, to };
-}
-
-/**
- * A copy of a year range, written as `from` then `to`, each end null when open, so the preset comparison, which compares
- * the written text, reads two copies of it alike.
- */
-function copyYearRange(range: FilterYearRange | null): FilterYearRange | null {
-  return range && { from: range.from, to: range.to };
-}
-
-/**
- * A stored filter's year range, read as the server's list filter parser reads it: an object whose `from` and `to` are
- * each a whole number, null, or left out. A range with an end that is anything else, with neither end, or that ends
- * before it starts, reads as no limit, as does anything that isn't an object. Locked to
- * shared/fixtures/filter-year-range.json.
- */
-function readYearRange(value: unknown): FilterYearRange | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-  const { from = null, to = null } = value as Record<string, unknown>;
-  const isEnd = (end: unknown): end is number | null => end === null || Number.isInteger(end);
-  return isEnd(from) && isEnd(to) ? yearRangeOf(from, to) : null;
 }
 
 /** A duration as the Filter tab shows it: `MM:SS`, or `HH:MM:SS` from one hour. */
@@ -427,9 +387,8 @@ export function parseServerDuration(text: string): number | null | "invalid" {
 
 /**
  * Serialize for POST /api/random and preset snapshots. Each flag filter is written as its mode, and the minimum rating,
- * each duration, each date range, and the year range only when the filter has one. A custom range and the year range
- * are written as `from` then `to`, so the preset comparison, which compares the written text, reads two copies of
- * either alike.
+ * each duration, and each date range only when the filter has one. A custom range is written as `from` then `to`, so
+ * the preset comparison, which compares the written text, reads two copies of it alike.
  */
 export function serializeFilterStateForApi(state: FilterState): ApiFilterState {
   const out: ApiFilterState = {
@@ -471,8 +430,8 @@ export function serializeFilterStateForApi(state: FilterState): ApiFilterState {
   if (state.createdRange !== null) {
     out.createdRange = copyDateRange(state.createdRange);
   }
-  if (state.yearRange !== null) {
-    out.yearRange = copyYearRange(state.yearRange);
+  if (state.releasedRange !== null) {
+    out.releasedRange = copyDateRange(state.releasedRange);
   }
 
   return out;
@@ -597,7 +556,7 @@ export function filterStateFromApiObject(raw: ApiFilterState | null | undefined)
   // Locked to shared/fixtures/filter-date-ranges.json.
   base.addedRange = readDateRange(o.addedRange);
   base.createdRange = readDateRange(o.createdRange);
-  base.yearRange = readYearRange(o.yearRange);
+  base.releasedRange = readDateRange(o.releasedRange);
 
   return base;
 }
@@ -642,8 +601,8 @@ function comparablePresetSnapshot(state: FilterState): string {
  * Preset comparison, which no preset may share with another or with the default filter. An unset global match mode
  * means AND, so it equals an explicit AND, and a category's AND mode counts as no entry. Tags compare as
  * case-insensitive sets, source IDs as sets, so a list naming every source differs from all sources, category modes
- * by key in any order, durations in whole seconds, date ranges by the choice, so Last 30 days differs from a custom
- * range of the same days, and the year range by its two ends. Core's FilterStateComparison is the C# copy. Locked to
+ * by key in any order, durations in whole seconds, and date ranges by the choice, so Last 30 days differs from a custom
+ * range of the same days. Core's FilterStateComparison is the C# copy. Locked to
  * shared/fixtures/preset-filter-equality.json.
  */
 export function filterStatesEqualForPresetMatch(a: FilterState, b: FilterState): boolean {

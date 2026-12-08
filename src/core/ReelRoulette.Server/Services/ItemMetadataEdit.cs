@@ -6,21 +6,12 @@ namespace ReelRoulette.Server.Services;
 /// <summary>Reads a metadata write's <c>metadata</c> object into the change it asks for.</summary>
 internal static class ItemMetadataEdit
 {
-    public static readonly string YearRefused =
-        $"The year must be a whole number from {ItemMetadata.MinYear} to {ItemMetadata.MaxYear}.";
-
-    private static readonly (string Name, ItemMetadataFields Field)[] TextFields =
-    [
-        ("title", ItemMetadataFields.Title),
-        ("genre", ItemMetadataFields.Genre),
-        ("creator", ItemMetadataFields.Creator),
-        ("album", ItemMetadataFields.Album),
-        ("comment", ItemMetadataFields.Comment)
-    ];
+    public const string ReleaseDateRefused = "The release date must be a day written YYYY-MM-DD, such as 1977-05-25.";
 
     /// <summary>
-    /// Each field the object names is set, to text, a year, or null to clear it, and a field it leaves out keeps its
-    /// value. A field of the wrong kind, or a year outside the years an item can have, refuses the whole write.
+    /// Each field the object names is set, to text, a release date, or null to clear it, and a field it leaves out keeps
+    /// its value. A field of the wrong kind, or release date text that isn't a day (see
+    /// <see cref="ItemMetadata.TryReadReleaseDate"/>), refuses the whole write.
     /// </summary>
     public static bool TryRead(JsonElement? metadata, out ItemMetadataUpdate? update, out string? error)
     {
@@ -33,48 +24,36 @@ internal static class ItemMetadataEdit
         }
 
         var fields = ItemMetadataFields.None;
-        var text = new Dictionary<ItemMetadataFields, string?>();
-        foreach (var (name, field) in TextFields)
+        string? title = null;
+        if (edit.TryGetProperty("title", out var titleProperty))
         {
-            if (!edit.TryGetProperty(name, out var property))
+            if (titleProperty.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
-                continue;
-            }
-
-            if (property.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            {
-                error = $"metadata.{name} must be text or null";
+                error = "metadata.title must be text or null";
                 return false;
             }
 
-            fields |= field;
-            text[field] = property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+            title = titleProperty.ValueKind == JsonValueKind.String ? titleProperty.GetString() : null;
+            fields |= ItemMetadataFields.Title;
         }
 
-        int? year = null;
-        if (edit.TryGetProperty("year", out var yearProperty))
+        DateOnly? releaseDate = null;
+        if (edit.TryGetProperty("releaseDate", out var releaseDateProperty))
         {
-            if (yearProperty.ValueKind == JsonValueKind.Number && yearProperty.TryGetInt32(out var value) && ItemMetadata.IsYear(value))
+            var text = releaseDateProperty.ValueKind == JsonValueKind.String ? releaseDateProperty.GetString() : null;
+            if (releaseDateProperty.ValueKind is not (JsonValueKind.String or JsonValueKind.Null) || !ItemMetadata.TryReadReleaseDate(text, out releaseDate))
             {
-                year = value;
-            }
-            else if (yearProperty.ValueKind != JsonValueKind.Null)
-            {
-                error = YearRefused;
+                error = ReleaseDateRefused;
                 return false;
             }
 
-            fields |= ItemMetadataFields.Year;
+            fields |= ItemMetadataFields.ReleaseDate;
         }
 
         update = new ItemMetadataUpdate(fields, new ItemMetadata
         {
-            Title = text.GetValueOrDefault(ItemMetadataFields.Title),
-            Year = year,
-            Genre = text.GetValueOrDefault(ItemMetadataFields.Genre),
-            Creator = text.GetValueOrDefault(ItemMetadataFields.Creator),
-            Album = text.GetValueOrDefault(ItemMetadataFields.Album),
-            Comment = text.GetValueOrDefault(ItemMetadataFields.Comment)
+            Title = title,
+            ReleaseDate = releaseDate
         });
         return true;
     }

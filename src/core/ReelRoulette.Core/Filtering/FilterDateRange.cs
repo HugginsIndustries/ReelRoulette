@@ -9,7 +9,10 @@ public enum FilterDateRangePreset
     Last7Days,
     Last30Days,
     Last90Days,
-    ThisYear
+    ThisYear,
+    LastYear,
+    Last5Years,
+    Last10Years
 }
 
 /// <summary>
@@ -57,33 +60,52 @@ public sealed record FilterDateRange
         return false;
     }
 
-    /// <summary>Reads a custom range's day, written YYYY-MM-DD.</summary>
+    /// <summary>Reads a day written YYYY-MM-DD, from 0001-01-01 to 9999-12-31, with no padding, such as a custom range's day or a release date.</summary>
     public static bool TryParseDay(string? text, out DateOnly day) =>
         DateOnly.TryParseExact(text, DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
 
+    /// <summary>Reads a day written by <see cref="DayText"/>, such as a stored release date.</summary>
+    public static DateOnly ParseDay(string text) => DateOnly.ParseExact(text, DayFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>Writes a day as YYYY-MM-DD, the text <see cref="TryParseDay"/> reads.</summary>
+    public static string DayText(DateOnly day) => day.ToString(DayFormat, CultureInfo.InvariantCulture);
+
     /// <summary>
-    /// The range as UTC ticks, from the start of its first day to the start of the day after its last, in the
-    /// clock's time zone: Last N days is today and the N − 1 days before it, and This year is 1 January to
-    /// 31 December. Each day starts at its own offset, so a range stays whole days across a daylight saving change.
+    /// The range's first and last day, in the clock's time zone: Last N days is today and the N − 1 days before it, This
+    /// year is 1 January to 31 December, Last year is the year before's, and Last N years runs from the same day N years
+    /// ago to today.
     /// </summary>
-    public (long FromUtcTicks, long ToUtcTicks) Resolve(FilterClock clock)
+    public (DateOnly First, DateOnly Last) Days(FilterClock clock)
     {
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.Now, clock.Zone).DateTime);
-        var (first, last) = Preset switch
+        return Preset switch
         {
             FilterDateRangePreset.Last7Days => (today.AddDays(-6), today),
             FilterDateRangePreset.Last30Days => (today.AddDays(-29), today),
             FilterDateRangePreset.Last90Days => (today.AddDays(-89), today),
             FilterDateRangePreset.ThisYear => (new DateOnly(today.Year, 1, 1), new DateOnly(today.Year, 12, 31)),
+            FilterDateRangePreset.LastYear => (new DateOnly(today.Year - 1, 1, 1), new DateOnly(today.Year - 1, 12, 31)),
+            FilterDateRangePreset.Last5Years => (today.AddYears(-5), today),
+            FilterDateRangePreset.Last10Years => (today.AddYears(-10), today),
             _ => (From!.Value, To!.Value)
         };
+    }
+
+    /// <summary>
+    /// The range's <see cref="Days"/> as UTC ticks, from the start of its first day to the start of the day after its
+    /// last, in the clock's time zone. Each day starts at its own offset, so a range stays whole days across a daylight
+    /// saving change.
+    /// </summary>
+    public (long FromUtcTicks, long ToUtcTicks) Resolve(FilterClock clock)
+    {
+        var (first, last) = Days(clock);
         return (StartOfDayUtcTicks(first, clock.Zone), StartOfDayUtcTicks(last.AddDays(1), clock.Zone));
     }
 
     /// <summary>How a filter comparison writes the range: the preset's name, or the custom range's first and last day.</summary>
     internal string ComparisonKey => Preset is { } preset
         ? PresetName(preset)
-        : From!.Value.ToString(DayFormat, CultureInfo.InvariantCulture) + ".." + To!.Value.ToString(DayFormat, CultureInfo.InvariantCulture);
+        : DayText(From!.Value) + ".." + DayText(To!.Value);
 
     // A midnight that doesn't exist in the zone takes the zone's standard offset rather than throwing.
     private static long StartOfDayUtcTicks(DateOnly day, TimeZoneInfo zone)

@@ -92,12 +92,12 @@ describe("libraryProjectionModel", () => {
 
   it("reads the metadata a read carries, each field it leaves out as none", () => {
     const result = pageOf([
-      { id: "i1", sourceId: "s1", fileName: "clip.mp4", title: "Rooftop at sunset", year: 2019, genre: "Travel", creator: "Sam", album: "Summer", comment: "Roof" },
+      { id: "i1", sourceId: "s1", fileName: "clip.mp4", title: "Rooftop at sunset", releaseDate: "2019-06-01" },
       { id: "i2", sourceId: "s1", fileName: "plain.mp4" }
     ]);
     expect(result.items.map((entry) => entry.metadata)).toEqual([
-      { title: "Rooftop at sunset", year: 2019, genre: "Travel", creator: "Sam", album: "Summer", comment: "Roof" },
-      { title: null, year: null, genre: null, creator: null, album: null, comment: null }
+      { title: "Rooftop at sunset", releaseDate: "2019-06-01" },
+      { title: null, releaseDate: null }
     ]);
   });
 

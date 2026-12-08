@@ -568,9 +568,8 @@ paths:
     post:
       summary: Add a preset after every other one of its kind
       description: |
-        Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. With
-        `onlyProfileId`, for "Only this profile", it shows only in that profile and the default one, and the route
-        publishes `profilesChanged` too.
+        Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. A new
+        preset shows in every profile.
       operationId: postPresetAdd
       requestBody:
         required: true
@@ -2417,7 +2416,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ItemMetadataResponse"
         "400":
-          description: Missing item id, `metadata` that isn't an object, a field of the wrong kind, or a year outside 1 to 9999
+          description: Missing item id, `metadata` that isn't an object, a field of the wrong kind, or a release date that isn't a day
           content:
             application/json:
               schema:
@@ -2460,7 +2459,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/BulkChangeResponse"
         "400":
-          description: No item ids, `metadata` that isn't an object, a field of the wrong kind, or a year outside 1 to 9999
+          description: No item ids, `metadata` that isn't an object, a field of the wrong kind, or a release date that isn't a day
           content:
             application/json:
               schema:
@@ -2635,8 +2634,7 @@ paths:
     post:
       summary: Create or update category metadata
       description: |
-        A new category shows in every profile, or with `onlyProfileId`, for "Only this profile", only in that profile
-        and the default one, and the route then publishes `profilesChanged` too.
+        A new category shows in every profile.
       operationId: postTagEditorUpsertCategory
       requestBody:
         required: true
@@ -2660,8 +2658,7 @@ paths:
     post:
       summary: Create or update tag metadata
       description: |
-        A new tag shows in every profile, or with `onlyProfileId`, for "Only this profile", only in that profile and
-        the default one, and the route then publishes `profilesChanged` too.
+        A new tag shows in every profile.
       operationId: postTagEditorUpsertTag
       requestBody:
         required: true
@@ -3849,8 +3846,9 @@ components:
             The days an item's date added, when its file came into the library, must fall in: a preset, which rolls
             with the clock, or a custom range. The server resolves it in its own time zone, to whole days:
             `last7Days` is today and the 6 days before it, `last30Days` and `last90Days` likewise, `thisYear` is
-            1 January to 31 December, and a custom range covers its first and last days. Items without a date
-            added are left out. Another value, such as an unknown preset, a date that isn't one, or a range that
+            1 January to 31 December, `lastYear` is the year before's, `last5Years` and `last10Years` run from the
+            same day 5 or 10 years ago to today, and a custom range covers its first and last days. Items without a
+            date added are left out. Another value, such as an unknown preset, a date that isn't one, or a range that
             ends before it starts, counts as missing, which is no limit. Defaults to no limit.
         createdRange:
           anyOf:
@@ -3860,42 +3858,30 @@ components:
           description: |
             The days an item's date created, its file's modified time, must fall in, written and read as
             `addedRange` is. Items without a date created are left out. Defaults to no limit.
-        yearRange:
+        releasedRange:
           anyOf:
-            - $ref: "#/components/schemas/FilterYearRange"
+            - $ref: "#/components/schemas/FilterDateRangePreset"
+            - $ref: "#/components/schemas/FilterCustomDateRange"
             - type: "null"
           description: |
-            The years an item's year must fall in, each end included, with either end open. Items without a year
-            are left out. Another value, such as an end that isn't a whole number, a range with neither end, or one
-            that ends before it starts, counts as missing, which is no limit. Defaults to no limit.
-
-    FilterYearRange:
-      type: object
-      description: A filter's `yearRange`, from its first year to its last, either of which may be left out or null.
-      properties:
-        from:
-          type: integer
-          format: int32
-          nullable: true
-          description: The first year the range keeps.
-        to:
-          type: integer
-          format: int32
-          nullable: true
-          description: The last year the range keeps, on or after `from`.
+            The days an item's release date must fall in, written and read as `addedRange` is. Items without a
+            release date are left out. Defaults to no limit.
 
     FilterDateRangePreset:
       type: string
-      description: A date range that rolls with the clock, as a filter's `addedRange` or `createdRange`, matched in any case.
+      description: A date range that rolls with the clock, as a filter's `addedRange`, `createdRange`, or `releasedRange`, matched in any case.
       enum:
         - last7Days
         - last30Days
         - last90Days
         - thisYear
+        - lastYear
+        - last5Years
+        - last10Years
 
     FilterCustomDateRange:
       type: object
-      description: A custom range of whole days, as a filter's `addedRange` or `createdRange`.
+      description: A custom range of whole days, as a filter's `addedRange`, `createdRange`, or `releasedRange`.
       required:
         - from
         - to
@@ -4197,12 +4183,8 @@ components:
         - dateCreatedUtc
         - rating
         - hasAudio
-        - year
+        - releaseDate
         - title
-        - genre
-        - creator
-        - album
-        - comment
         - tags
       properties:
         playCount:
@@ -4230,17 +4212,9 @@ components:
           $ref: "#/components/schemas/SharedNumberValue"
         hasAudio:
           $ref: "#/components/schemas/SharedBooleanValue"
-        year:
-          $ref: "#/components/schemas/SharedIntegerValue"
+        releaseDate:
+          $ref: "#/components/schemas/SharedDateValue"
         title:
-          $ref: "#/components/schemas/SharedTextValue"
-        genre:
-          $ref: "#/components/schemas/SharedTextValue"
-        creator:
-          $ref: "#/components/schemas/SharedTextValue"
-        album:
-          $ref: "#/components/schemas/SharedTextValue"
-        comment:
           $ref: "#/components/schemas/SharedTextValue"
         tags:
           type: array
@@ -4289,9 +4263,9 @@ components:
           type: boolean
           nullable: true
 
-    SharedIntegerValue:
+    SharedDateValue:
       type: object
-      description: A whole number every item shares, as `LibraryItemSummaryDetails` describes a shared field.
+      description: A day every item shares, written YYYY-MM-DD, as `LibraryItemSummaryDetails` describes a shared field.
       required:
         - mixed
         - value
@@ -4299,8 +4273,8 @@ components:
         mixed:
           type: boolean
         value:
-          type: integer
-          format: int32
+          type: string
+          format: date
           nullable: true
 
     SharedTextValue:
@@ -4337,8 +4311,8 @@ components:
           type: string
           nullable: true
           description: |
-            `Name` sorts by the item's title, or else its file's name, ignoring case. `Year` sorts items without a
-            year first ascending and last descending, as the other sorts treat a missing value.
+            `Name` sorts by the item's title, or else its file's name, ignoring case. `ReleaseDate` sorts items
+            without a release date first ascending and last descending, as the other sorts treat a missing value.
           enum:
             - Name
             - LastPlayed
@@ -4347,7 +4321,7 @@ components:
             - DateAdded
             - DateCreated
             - Rating
-            - Year
+            - ReleaseDate
           default: Name
         sortDescending:
           type: boolean
@@ -4457,22 +4431,10 @@ components:
         title:
           type: string
           description: The item's title, present only once set. An item without one shows, sorts, and searches by its file's name.
-        year:
-          type: integer
-          format: int32
-          description: The item's year, from 1 to 9999, present only once set.
-        genre:
+        releaseDate:
           type: string
-          description: The item's genre, present only once set.
-        creator:
-          type: string
-          description: The item's creator or artist, present only once set.
-        album:
-          type: string
-          description: The item's album or series, present only once set.
-        comment:
-          type: string
-          description: The item's comment, present only once set.
+          format: date
+          description: The item's release date, a day from 0001-01-01 to 9999-12-31, present only once set.
         hasAudio:
           type: boolean
           description: Present once the loudness scan has looked at a video. False for a file without an audio track or one whose track the scan measured as digital silence, and true otherwise.
@@ -4704,7 +4666,7 @@ components:
           description: The file's name, which copying it and a message about a file that couldn't play use.
         title:
           type: string
-          description: The item's title, present only once set. An item without one shows its file's name.
+          description: The item's title, present only once set. An item without one shows its file's name without the extension.
         mediaType:
           type: string
           enum:
@@ -4886,57 +4848,26 @@ components:
           type: string
           nullable: true
           description: The title. Clearing it shows, sorts, and searches the item by its file's name again.
-        year:
-          type: integer
-          format: int32
-          nullable: true
-          description: The year, a whole number from 1 to 9999.
-        genre:
+        releaseDate:
           type: string
           nullable: true
-        creator:
-          type: string
-          nullable: true
-          description: The creator or artist.
-        album:
-          type: string
-          nullable: true
-          description: The album or series.
-        comment:
-          type: string
-          nullable: true
+          description: |
+            The release date, a day written YYYY-MM-DD from 0001-01-01 to 9999-12-31, read after trimming its padding.
+            Null or blank text clears it.
 
     ItemMetadataSnapshot:
       type: object
       description: An item's metadata, each field null when it isn't set.
       required:
         - title
-        - year
-        - genre
-        - creator
-        - album
-        - comment
+        - releaseDate
       properties:
         title:
           type: string
           nullable: true
-        year:
-          type: integer
-          format: int32
-          nullable: true
-        genre:
+        releaseDate:
           type: string
-          nullable: true
-        creator:
-          type: string
-          nullable: true
-          description: The creator or artist.
-        album:
-          type: string
-          nullable: true
-          description: The album or series.
-        comment:
-          type: string
+          format: date
           nullable: true
 
     ItemMetadataRequest:
@@ -5464,13 +5395,6 @@ components:
           description: >-
             A settings or randomization preset's values, which must be an object, stored as posted. Ignored for a
             filter preset.
-        onlyProfileId:
-          type: string
-          nullable: true
-          description: >-
-            For "Only this profile": the profile that shows the new preset, with the default profile. The default
-            profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null
-            shows it in every profile.
         clientId:
           type: string
           nullable: true
@@ -5998,13 +5922,6 @@ components:
           type: integer
           format: int32
           nullable: true
-        onlyProfileId:
-          type: string
-          nullable: true
-          description: >-
-            For "Only this profile": the profile that shows a new category, with the default profile. The default
-            profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null
-            shows it in every profile.
 
     UpsertTagRequest:
       type: object
@@ -6014,13 +5931,6 @@ components:
           type: string
         categoryId:
           type: string
-        onlyProfileId:
-          type: string
-          nullable: true
-          description: >-
-            For "Only this profile": the profile that shows a new tag, with the default profile. The default
-            profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null
-            shows it in every profile.
 
     RenameTagRequest:
       type: object

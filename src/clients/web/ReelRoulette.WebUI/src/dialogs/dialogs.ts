@@ -9,20 +9,12 @@ export interface ConfirmRequest {
   danger?: boolean;
 }
 
-/** A question with two answers, such as the creation question's "Only this profile" and "All profiles". */
-export interface ChoiceRequest {
-  message: string;
-  /** The answers' buttons, in order. */
-  choices: readonly [string, string];
-}
-
 /** The question asked before something drops unsaved changes, such as the Tags tab's held for other items. */
 export const DISCARD_CHANGES: ConfirmRequest = { message: "Discard changes?", confirmLabel: "Discard", danger: true };
 
-/** A confirmation, a choice, or a notice that is showing. A notice may offer one action beside its OK. */
+/** A confirmation or a notice that is showing. A notice may offer one action beside its OK. */
 export type OpenDialog =
   | { id: number; kind: "confirm"; message: string; confirmLabel: string; danger: boolean }
-  | { id: number; kind: "choice"; message: string; choices: readonly [string, string] }
   | { id: number; kind: "notice"; message: string; action?: string };
 
 /**
@@ -37,11 +29,6 @@ export interface Dialogs {
    */
   confirm(request: ConfirmRequest): Promise<boolean>;
   /**
-   * Asks a question with two answers, one button each. The answer chosen, or null for Android's back gesture or a
-   * click outside.
-   */
-  choose(request: ChoiceRequest): Promise<string | null>;
-  /**
    * Shows a message the user must see, with one OK, and relays it to `last.log` as a status message is relayed.
    * `logText` replaces `message` in the log when `message` names a file or preset. Settles when it closes. A notice
    * whose message is already open doesn't open again, so a failure that repeats, such as a missing photo under
@@ -55,9 +42,9 @@ export interface Dialogs {
   noticeWithAction(message: string, action: string): Promise<boolean>;
   /**
    * Closes one: true for its confirming button or a notice's action, false for Cancel, OK, Android's back gesture, or a
-   * click outside. A choice takes the answer chosen, or false for Android's back gesture or a click outside.
+   * click outside.
    */
-  answer(id: number, confirmed: boolean | string): void;
+  answer(id: number, confirmed: boolean): void;
 }
 
 export interface DialogsOptions {
@@ -69,12 +56,12 @@ export interface DialogsOptions {
 
 export function createDialogs(options: DialogsOptions): Dialogs {
   const open = signal<readonly OpenDialog[]>([]);
-  const settles = new Map<number, (answer: boolean | string) => void>();
+  const settles = new Map<number, (answer: boolean) => void>();
   /** Each open notice's promise, which a notice with the same message returns in place of opening again. */
   const noticesClosing = new Map<number, Promise<boolean>>();
   let lastId = 0;
 
-  function show(dialog: OpenDialog, settle: (answer: boolean | string) => void): void {
+  function show(dialog: OpenDialog, settle: (answer: boolean) => void): void {
     settles.set(dialog.id, settle);
     open.value = [...open.peek(), dialog];
   }
@@ -92,7 +79,7 @@ export function createDialogs(options: DialogsOptions): Dialogs {
     const closed = new Promise<boolean>((resolve) =>
       show({ id, kind: "notice", message, ...(action ? { action } : {}) }, (chosen) => {
         noticesClosing.delete(id);
-        resolve(chosen === true);
+        resolve(chosen);
       })
     );
     noticesClosing.set(id, closed);
@@ -105,15 +92,7 @@ export function createDialogs(options: DialogsOptions): Dialogs {
     confirm(request) {
       return new Promise((resolve) => {
         const { message, confirmLabel, danger = false } = request;
-        show({ id: ++lastId, kind: "confirm", message, confirmLabel, danger }, (answer) => resolve(answer === true));
-      });
-    },
-
-    choose(request) {
-      return new Promise((resolve) => {
-        show({ id: ++lastId, kind: "choice", message: request.message, choices: request.choices }, (answer) =>
-          resolve(typeof answer === "string" ? answer : null)
-        );
+        show({ id: ++lastId, kind: "confirm", message, confirmLabel, danger }, resolve);
       });
     },
 

@@ -26,7 +26,7 @@ export interface LibraryProjectionItem {
   /** The rating in stars, from 0.5 to 5 in half-star steps, or null for an unrated item. */
   rating: number | null;
   tags: string[];
-  /** Its title, year, genre, creator, album, and comment, each null while it isn't set. */
+  /** Its title and release date, each null while it isn't set. */
   metadata: ItemMetadata;
   hasThumbnail: boolean;
   /** Changes whenever the thumbnail is written again; part of the thumbnail URL so it can be cached. */

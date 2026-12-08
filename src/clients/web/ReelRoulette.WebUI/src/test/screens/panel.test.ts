@@ -187,14 +187,14 @@ beforeEach(() => {
 });
 
 describe("main page", () => {
-  it("shows the header with the logo and the file name, and the player", async () => {
+  it("shows the header with the logo and the item's name, and the player", async () => {
     await mount();
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await waitFor(() => expect(videoSrc()).toContain("/api/media/item-1"));
 
     const header = document.querySelector("header.top-bar") as HTMLElement;
     expect(within(header).getAllByAltText("ReelRoulette")).toHaveLength(3);
-    expect(document.getElementById("now-playing-name")!.textContent).toBe("clip 1.mp4");
+    expect(document.getElementById("now-playing-name")!.textContent).toBe("clip 1");
     expect(document.getElementById("media-container")).not.toBeNull();
   });
 

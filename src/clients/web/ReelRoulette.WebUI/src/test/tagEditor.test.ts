@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ChoiceRequest, ConfirmRequest } from "../dialogs/dialogs";
+import type { ConfirmRequest } from "../dialogs/dialogs";
 import { createDefaultFilterState } from "../filter/filterStateModel";
 import { createRetargetFilters } from "../filter/retargetFilters";
 import { NO_METADATA } from "../library/itemMetadata";
@@ -204,8 +204,6 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     remembered.setItem("rr_device.tags.scanFullLibrary", JSON.stringify(options.scanFullLibrary));
   }
   const confirm = vi.fn(async (_request: ConfirmRequest) => true);
-  /** The creation question's answer, or null when it is cancelled. It asks only once a second profile exists. */
-  const choose = vi.fn(async (_request: ChoiceRequest): Promise<string | null> => "All profiles");
   const selection = createLibrarySelection();
   /** The messages shown in the in-app notice, in order, and the line each sent to the log. */
   const notices: string[] = [];
@@ -225,7 +223,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     retargetFilters: createRetargetFilters({ store, library, filterDialog: { reviseTags: vi.fn() } }),
     autoTag,
     device,
-    dialogs: { confirm, notice, choose },
+    dialogs: { confirm, notice },
     notifications,
     newId: () => "new-category"
   });
@@ -249,7 +247,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   const modelRequests = () => server.posts.filter((post) => post.path === "/api/tag-editor/model").map((post) => post.body.itemIds);
   /** The requests saves sent, in order. */
   const saveRequests = () => server.posts.filter((post) => post.path !== "/api/tag-editor/model");
-  return { editor, autoTag, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, choose, models, modelRequests, saveRequests };
+  return { editor, autoTag, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, models, modelRequests, saveRequests };
 }
 
 /** Lets fetch replies finish. */
@@ -312,7 +310,7 @@ function renameTag(editor: TagEditor, name: string, newName: string, categoryId:
 async function addTag(editor: TagEditor, name: string, categoryId: string): Promise<void> {
   editor.chooseNewTagCategory(categoryId);
   editor.typeNewTag(name);
-  await editor.addTag();
+  editor.addTag();
 }
 
 describe("opening and closing", () => {
@@ -376,10 +374,10 @@ describe("opening and closing", () => {
     expect(context.view().noModel).toBe(false);
 
     context.editor.addCategory();
-    await context.editor.saveNewCategory();
+    context.editor.saveNewCategory();
     expect(context.view().noModel).toBe(false);
     context.editor.typeNewCategoryName("Food");
-    await context.editor.saveNewCategory();
+    context.editor.saveNewCategory();
     expect(context.view().noModel).toBe(true);
   });
 
@@ -477,7 +475,7 @@ describe("opening and closing", () => {
     editor.moveCategory("people", 0);
     editor.addCategory();
     editor.typeNewCategoryName("Food");
-    await editor.saveNewCategory();
+    editor.saveNewCategory();
     expect(context.view().savePending).toBe(true);
     expect(context.server.posts).toHaveLength(1);
 
@@ -562,7 +560,7 @@ describe("following the playing item", () => {
     store.current.value = OTHER;
     await settle();
     expect(context.view().itemIds).toEqual(["item-1"]);
-    expect(context.view().editingFor).toBe("clip.mp4");
+    expect(context.view().editingFor).toBe("clip");
     expect(context.modelRequests()).toHaveLength(1);
 
     // Playing the held item again ends the line, and playing another brings it back.
@@ -571,7 +569,7 @@ describe("following the playing item", () => {
     expect(context.view().editingFor).toBeNull();
     store.current.value = OTHER;
     await settle();
-    expect(context.view().editingFor).toBe("clip.mp4");
+    expect(context.view().editingFor).toBe("clip");
 
     editor.discardChanges();
     await settle();
@@ -588,7 +586,7 @@ describe("following the playing item", () => {
     editor.toggleTag("Bob", "add");
     store.current.value = OTHER;
     await settle();
-    expect(context.view().editingFor).toBe("clip.mp4");
+    expect(context.view().editingFor).toBe("clip");
 
     editor.toggleTag("Bob", "add");
     await settle();
@@ -599,7 +597,7 @@ describe("following the playing item", () => {
     editor.toggleTag("Bob", "add");
     store.current.value = ITEM;
     await settle();
-    expect(context.view().editingFor).toBe("other.mp4");
+    expect(context.view().editingFor).toBe("other");
     editor.editTag("Bob");
     await editor.deleteEditedTag();
     await settle();
@@ -640,7 +638,7 @@ describe("following the playing item", () => {
     listeners.itemTagsChanged!({ resolvedItemIds: ["item-1"], addedTags: [], removedTags: ["Beach"], catalogReplacedTag: "Beach" });
     await settle();
     expect(places()).toEqual([["Robert", "add"]]);
-    expect(context.view().editingFor).toBe("clip.mp4");
+    expect(context.view().editingFor).toBe("clip");
 
     editor.save();
     await settle();
@@ -662,7 +660,7 @@ describe("following the playing item", () => {
     expect(context.view().itemTagChanges.size).toBe(0);
     // Until the save lands, the editor stays on its item.
     expect(context.view().itemIds).toEqual(["item-1"]);
-    expect(context.view().editingFor).toBe("clip.mp4");
+    expect(context.view().editingFor).toBe("clip");
     await settle();
     const applyAt = server.posts.findIndex((post) => post.path === "/api/tag-editor/apply-item-tags");
     expect(server.posts[applyAt]!.body.itemIds).toEqual(["item-1"]);
@@ -798,7 +796,7 @@ describe("Edit tags…", () => {
     expect(context.view()).toMatchObject({ itemIds: ["item-2"], editingFor: null });
   });
 
-  it("on a tile alone names it by its title, or else its file's name, as a metadata change gives it", async () => {
+  it("on a tile alone names it by its title, or else its file's name without the extension, as a metadata change gives it", async () => {
     const context = await withItems(OTHER);
     context.tiles[0]!.metadata = { ...NO_METADATA, title: "Rooftop at sunset" };
     await editTags(context, { kind: "item", itemId: "item-1" });
@@ -810,7 +808,7 @@ describe("Edit tags…", () => {
     expect(context.view().editingFor).toBe("Rooftop at sunset");
     context.listeners.itemMetadataChanged!(changed("item-1", null));
     await settle();
-    expect(context.view().editingFor).toBe("clip.mp4");
+    expect(context.view().editingFor).toBe("clip");
     context.listeners.itemMetadataChanged!(changed("item-1", "Encore"));
     await settle();
     expect(context.view().editingFor).toBe("Encore");
@@ -819,7 +817,7 @@ describe("Edit tags…", () => {
   it("on a tile alone names it, stays through an undo, leaves for a new playing item without adds or removes, and stays with them", async () => {
     const context = await withItems(OTHER);
     expect(await editTags(context, { kind: "item", itemId: "item-1" })).toBe(true);
-    expect(context.view()).toMatchObject({ editingFor: "clip.mp4", editingForTitle: "clip.mp4", editsSeveral: false, itemIds: ["item-1"] });
+    expect(context.view()).toMatchObject({ editingFor: "clip", editingForTitle: "clip", editsSeveral: false, itemIds: ["item-1"] });
     expect(context.modelRequests().at(-1)).toEqual(["item-1"]);
     expect(chip(context, "Beach")).toMatchObject({ canAdd: false, canRemove: true });
     expect(chip(context, "Bob")).toMatchObject({ canAdd: true, canRemove: false });
@@ -834,7 +832,7 @@ describe("Edit tags…", () => {
     context.editor.toggleTag("Bob", "add");
     context.store.current.value = THIRD;
     await settle();
-    expect(context.view()).toMatchObject({ itemIds: ["item-1"], editingFor: "clip.mp4" });
+    expect(context.view()).toMatchObject({ itemIds: ["item-1"], editingFor: "clip" });
 
     context.editor.toggleTag("Bob", "add");
     context.store.current.value = OTHER;
@@ -846,7 +844,7 @@ describe("Edit tags…", () => {
   it("asks to discard adds and removes held for other items, Cancel keeps everything, and Discard keeps the catalog changes", async () => {
     const context = await withItems();
     context.editor.typeNewTag("Sunset");
-    await context.editor.addTag();
+    context.editor.addTag();
     // Catalog changes alone, or adds held for the same tile, ask nothing.
     expect(await editTags(context, { kind: "item", itemId: "item-1" })).toBe(true);
     context.editor.toggleTag("Bob", "add");
@@ -892,7 +890,7 @@ describe("Edit tags…", () => {
     await editTags(context, { kind: "item", itemId: "item-3" });
     replies.forEach((reply) => reply());
     await settle();
-    expect(context.view()).toMatchObject({ target: { kind: "item" }, itemIds: ["item-3"], editingFor: "third.mp4" });
+    expect(context.view()).toMatchObject({ target: { kind: "item" }, itemIds: ["item-3"], editingFor: "third" });
     expect(context.modelRequests().at(-1)).toEqual(["item-3"]);
   });
 
@@ -906,7 +904,7 @@ describe("Edit tags…", () => {
     context.editor.save();
     await settle();
     await editTags(context, { kind: "item", itemId: "item-3" });
-    expect(context.view()).toMatchObject({ itemIds: ["item-3"], editingFor: "third.mp4" });
+    expect(context.view()).toMatchObject({ itemIds: ["item-3"], editingFor: "third" });
     for (const name of ["Beach", "Bob"]) {
       expect(chip(context, name)).toMatchObject({ state: "state-none", canAdd: false, canRemove: false });
     }
@@ -971,9 +969,9 @@ describe("Edit Tags", () => {
     await openOn(context);
     context.editor.addCategory();
     context.editor.typeNewCategoryName(" Food ");
-    await context.editor.saveNewCategory();
+    context.editor.saveNewCategory();
     expect(context.titles()).toEqual(["Places", "People", "Food", "Uncategorized"]);
-    expect(context.view().pending.upsertCategories.get("new-category")).toEqual({ id: "new-category", name: "Food", sortOrder: 3, onlyProfileId: null });
+    expect(context.view().pending.upsertCategories.get("new-category")).toEqual({ id: "new-category", name: "Food", sortOrder: 3 });
   });
 
   it("the Edit Tag dialog disables Save while the name is empty, and keeps its fields after it closes", async () => {
@@ -1066,12 +1064,12 @@ describe("Edit Tags dialogs", () => {
     await openOn(context);
     editor.addCategory();
     expect(context.view()).toMatchObject({ newCategory: { name: "" }, newCategoryProblem: EMPTY_FIELD, newCategoryFlagged: false });
-    await editor.saveNewCategory();
+    editor.saveNewCategory();
     expect(context.view().newCategory).toEqual({ name: "" });
 
     editor.typeNewCategoryName(" PEOPLE ");
     expect(context.view()).toMatchObject({ newCategoryProblem: TAKEN_CATEGORY, newCategoryFlagged: true });
-    await editor.saveNewCategory();
+    editor.saveNewCategory();
     expect(context.view().newCategory).toEqual({ name: " PEOPLE " });
     expect(context.view().savePending).toBe(false);
 
@@ -1151,7 +1149,7 @@ describe("Edit Tags dialogs", () => {
     const { editor } = context;
     await openOn(context);
     expect(context.view()).toMatchObject({ newTagProblem: EMPTY_FIELD, newTagFlagged: false, addTagDisabled: true });
-    await editor.addTag();
+    editor.addTag();
     expect(context.view().savePending).toBe(false);
 
     editor.typeNewTag(" bob ");
@@ -1160,7 +1158,7 @@ describe("Edit Tags dialogs", () => {
       newTagFlagged: true,
       addTagDisabled: true
     });
-    await editor.addTag();
+    editor.addTag();
     expect(context.view().newTagName).toBe(" bob ");
     expect(context.view().savePending).toBe(false);
   });
@@ -1190,85 +1188,45 @@ describe("Edit Tags dialogs", () => {
     expect(context.view().categories?.find((category) => category.id === "people")?.collapsed).toBe(true);
     editor.chooseNewTagCategory("people");
     editor.typeNewTag("  Sunset ");
-    await editor.addTag();
-    expect(context.view().pending.upsertTags.get("sunset")).toEqual({ name: "Sunset", categoryId: "people", onlyProfileId: null });
+    editor.addTag();
+    expect(context.view().pending.upsertTags.get("sunset")).toEqual({ name: "Sunset", categoryId: "people" });
     expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.find((category) => category.id === "people")?.collapsed).toBe(false);
     expect(remembered.values.get("rr_device.tags.expandedCategories")).toBe('["people"]');
     expect(context.view().newTagName).toBe("");
-    await editor.addTag();
+    editor.addTag();
     expect(context.view().pending.upsertTags.size).toBe(1);
   });
 });
 
 describe("profiles", () => {
-  const ONLY_THIS = "Only this profile";
-  const ALL = "All profiles";
   const chipsIn = (context: ReturnType<typeof setup>, id: string) =>
     context.view().categories?.find((category) => category.id === id)?.chips.map((chip) => chip.name);
 
-  it("asks which profiles show a new tag only once a second profile exists, and cancelling the question keeps the name", async () => {
+  it("creates a new tag and a new category at once in another profile, each starting Show in at every profile", async () => {
     const context = setup();
-    const { editor, store, choose } = context;
-    await openOn(context);
-    editor.typeNewTag("Sunset");
-    await editor.addTag();
-    expect(choose).not.toHaveBeenCalled();
-    expect(context.view().pending.upsertTags.get("sunset")).toMatchObject({ onlyProfileId: null });
-
-    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
-    editor.typeNewTag("Dusk");
-    choose.mockResolvedValueOnce(null);
-    await editor.addTag();
-    expect(choose).toHaveBeenCalledWith({ message: 'Which profiles show the new tag "Dusk"?', choices: [ONLY_THIS, ALL] });
-    expect(context.view().newTagName).toBe("Dusk");
-    expect(context.view().pending.upsertTags.has("dusk")).toBe(false);
-
-    choose.mockResolvedValueOnce(ONLY_THIS);
-    await editor.addTag();
-    expect(context.view().pending.upsertTags.get("dusk")).toMatchObject({ name: "Dusk", onlyProfileId: MAIN_PROFILE.id });
-  });
-
-  it("checks the new tag's name again once the question is answered, since another device may have taken it", async () => {
-    const context = setup();
-    const { editor, store, server, choose } = context;
-    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
-    await openOn(context);
-    const asking = held();
-    choose.mockImplementationOnce(async () => ((await asking.promise) ? ALL : null));
-    editor.typeNewTag("Sunset");
-    const adding = editor.addTag();
-    server.model.tags.push({ name: "Sunset", categoryId: "people" });
-    await serverEvents(context, ["tagCatalogChanged"]);
-    asking.answer(true);
-    await adding;
-    expect(context.view().pending.upsertTags.size).toBe(0);
-    expect(context.view().newTagName).toBe("Sunset");
-  });
-
-  it("asks which profiles show a new category once its dialog has closed, and cancelling the question adds nothing", async () => {
-    const context = setup();
-    const { editor, store, choose } = context;
+    const { editor, store } = context;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
     store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
-    editor.addCategory();
-    editor.typeNewCategoryName("Food");
-    choose.mockImplementationOnce(async () => {
-      expect(context.view().newCategory).toBeNull();
-      return null;
-    });
-    await editor.saveNewCategory();
-    expect(choose).toHaveBeenCalledWith({ message: 'Which profiles show the new category "Food"?', choices: [ONLY_THIS, ALL] });
-    expect(context.titles()).toEqual(["Places", "People"]);
-    expect(context.view().savePending).toBe(false);
+    const everywhere = { showsInNewProfiles: true, profileIds: [KIDS_PROFILE.id] };
+
+    editor.chooseNewTagCategory("people");
+    editor.typeNewTag("Sunset");
+    editor.addTag();
+    expect(context.view().pending.upsertTags.get("sunset")).toEqual({ name: "Sunset", categoryId: "people" });
+    expect(chipsIn(context, "people")).toContain("Sunset");
+    editor.editTag("Sunset");
+    expect(context.view().edit?.showIn).toEqual(everywhere);
+    editor.cancelEdit();
 
     editor.addCategory();
     editor.typeNewCategoryName("Food");
-    choose.mockResolvedValueOnce(ONLY_THIS);
-    await editor.saveNewCategory();
+    editor.saveNewCategory();
     expect(context.titles()).toEqual(["Places", "People", "Food"]);
-    expect(context.view().pending.upsertCategories.get("new-category")).toMatchObject({ onlyProfileId: KIDS_PROFILE.id });
+    expect(context.view().pending.upsertCategories.get("new-category")).toEqual({ id: "new-category", name: "Food", sortOrder: 2 });
+    editor.editCategory("new-category");
+    expect(context.view().categoryEdit?.showIn).toEqual(everywhere);
   });
 
   it("puts a new tag in Uncategorized when the profile shows no category", async () => {
@@ -1280,7 +1238,7 @@ describe("profiles", () => {
     await openOn(context);
     expect(context.view().categoryOptions).toEqual([]);
     editor.typeNewTag("Sunset");
-    await editor.addTag();
+    editor.addTag();
     expect(context.view().pending.upsertTags.get("sunset")).toMatchObject({ categoryId: "uncategorized" });
   });
 
@@ -1727,7 +1685,7 @@ describe("Auto Tag", () => {
     autoTag.checkRow(0, true);
     editor.addCategory();
     editor.typeNewCategoryName("Food");
-    await editor.saveNewCategory();
+    editor.saveNewCategory();
     expect(context.view().savePending).toBe(true);
     expect(autoTag.view.value.applyPending).toBe(true);
     const posted = server.posts.length;

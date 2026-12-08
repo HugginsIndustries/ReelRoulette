@@ -6,16 +6,16 @@ import {
   AUDIO_FILTERS,
   BASIC_FILTERS,
   DATE_FILTERS,
-  DATE_RANGE_CHOICES,
   FILTER_FIELD_SECTION,
   MEDIA_TYPES,
   MIN_RATING_LABEL,
   ONLY_UNRATED_LABEL,
   SOURCE_OFF_REASON,
-  YEAR_LABEL,
+  dateRangeChoices,
   filterHeldReason,
   filterTagCategories,
   sourceLabel,
+  type DateFilter,
   type DateRangeChoice,
   type FilterAction,
   type FilterField,
@@ -197,7 +197,6 @@ function GeneralPanel({ view }: { view: FilterDialogView }) {
           {DATE_FILTERS.map((filter) => (
             <DateFilterRows key={filter.range} filter={filter} view={view} />
           ))}
-          <YearRows view={view} />
         </div>
       </div>
     </>
@@ -213,11 +212,12 @@ function dateChoiceValue(choice: DateRangeChoice): string {
  * A date filter: its dropdown, and while Custom range is chosen, its From and To, each the device's date picker. A
  * picker may report a date only on `change`, so each field takes both `input` and `change`.
  */
-function DateFilterRows({ filter, view }: { filter: (typeof DATE_FILTERS)[number]; view: FilterDialogView }) {
+function DateFilterRows({ filter, view }: { filter: DateFilter; view: FilterDialogView }) {
   const { filterDialog } = useApp();
   const { range, label } = filter;
   const draft = view.general[range];
   const id = `filter-${range}`;
+  const choices = dateRangeChoices(filter);
   return (
     <>
       <div class="filter-row">
@@ -228,13 +228,13 @@ function DateFilterRows({ filter, view }: { filter: (typeof DATE_FILTERS)[number
           value={dateChoiceValue(draft.choice)}
           onChange={(event) => {
             const value = event.currentTarget.value;
-            const choice = DATE_RANGE_CHOICES.find((entry) => dateChoiceValue(entry.value) === value);
+            const choice = choices.find((entry) => dateChoiceValue(entry.value) === value);
             if (choice) {
               filterDialog.chooseDateRange(range, choice.value);
             }
           }}
         >
-          {DATE_RANGE_CHOICES.map((choice) => (
+          {choices.map((choice) => (
             <option key={dateChoiceValue(choice.value)} value={dateChoiceValue(choice.value)}>{choice.label}</option>
           ))}
         </select>
@@ -253,7 +253,7 @@ function DateFilterRows({ filter, view }: { filter: (typeof DATE_FILTERS)[number
  * A custom range's From or To, from the years the server can resolve. Its icon sits after the field, since a desktop
  * browser draws its calendar button at the field's right end.
  */
-function DateRow({ filter, end, view }: { filter: (typeof DATE_FILTERS)[number]; end: "from" | "to"; view: FilterDialogView }) {
+function DateRow({ filter, end, view }: { filter: DateFilter; end: "from" | "to"; view: FilterDialogView }) {
   const { filterDialog } = useApp();
   const { range, label } = filter;
   const draft = view.general[range];
@@ -275,52 +275,6 @@ function DateRow({ filter, end, view }: { filter: (typeof DATE_FILTERS)[number];
             value={end === "from" ? draft.fromText : draft.toText}
             onInput={take}
             onChange={take}
-          />
-        )}
-      </ValidatedField>
-    </div>
-  );
-}
-
-/** The year range: its label, and its From and To under it, as a date filter's custom range shows. */
-function YearRows({ view }: { view: FilterDialogView }) {
-  return (
-    <>
-      <div class="filter-row">
-        <span class="date-label">{YEAR_LABEL}</span>
-      </div>
-      <div class="date-range" id="filter-year-range">
-        <YearRow end="from" view={view} />
-        <YearRow end="to" view={view} />
-      </div>
-    </>
-  );
-}
-
-/** The year range's From or To, a year on the numeric keyboard, empty for no limit, as a duration's field is. */
-function YearRow({ end, view }: { end: "from" | "to"; view: FilterDialogView }) {
-  const { filterDialog } = useApp();
-  const from = end === "from";
-  const field = from ? "yearFrom" : "yearTo";
-  return (
-    <div class="filter-row">
-      <span class="date-label">{from ? "From" : "To"}</span>
-      <ValidatedField class="year-field" problem={view.problems[field]} flagged={view.flagged[field]} reveal={{ from: filterDialog.reveal, field, show: () => showSection(filterDialog.tab.peek()) }}>
-        {(control) => (
-          <input
-            {...control}
-            type="text"
-            inputMode="numeric"
-            id={`filter-year-${end}`}
-            class="ctl"
-            autocomplete="off"
-            aria-label={`${YEAR_LABEL} ${end}`}
-            placeholder={from ? "No minimum" : "No maximum"}
-            value={from ? view.general.yearFromText : view.general.yearToText}
-            onInput={(event) => filterDialog.typeYear(end, event.currentTarget.value)}
-            onChange={(event) =>
-              filterDialog.changeGeneral(from ? { yearFromText: event.currentTarget.value } : { yearToText: event.currentTarget.value })
-            }
           />
         )}
       </ValidatedField>
@@ -524,7 +478,7 @@ function DurationRow({ which, view }: { which: "min" | "max"; view: FilterDialog
 function TagsPanel({ view }: { view: FilterDialogView }) {
   const { filterDialog, store } = useApp();
   // In a profile, the tags and categories it hides don't show.
-  const categories = filterTagCategories(view.tagModel, view.working, view.expanded, view.applied, store.profileHidden.value);
+  const categories = filterTagCategories(view.tagModel, view.working, view.expanded, view.applied, store.profileHidden.value, view.searches);
   if (categories.length === 0) {
     return <p class="filter-hint">No tags yet. Add them in the Tags tab.</p>;
   }
@@ -551,7 +505,10 @@ function TagsPanel({ view }: { view: FilterDialogView }) {
   );
 }
 
-/** A tag category, which its header toggles, with its match mode, which keeps its own action. */
+/**
+ * A tag category, which its header toggles, with its match mode, which keeps its own action, and its Search field above
+ * its tags.
+ */
 function TagCategory({ category }: { category: FilterTagCategory }) {
   const { filterDialog } = useApp();
   const categoryId = category.id ?? "";
@@ -570,10 +527,27 @@ function TagCategory({ category }: { category: FilterTagCategory }) {
         </select>
       }
     >
+      <SearchField collapseKey={category.collapseKey} name={category.name} search={category.search} />
       {category.chips.map((chip) => (
         <TagChip key={chip.name} chip={chip} />
       ))}
     </Category>
+  );
+}
+
+/** A tag category's Search field, on a row of its own above its tags, which it narrows. */
+function SearchField({ collapseKey, name, search }: { collapseKey: string; name: string; search: string }) {
+  const { filterDialog } = useApp();
+  return (
+    <input
+      class="ctl filter-category-search"
+      type="search"
+      placeholder="Search…"
+      aria-label={`Search ${name}`}
+      autocomplete="off"
+      value={search}
+      onInput={(event) => filterDialog.search(collapseKey, event.currentTarget.value)}
+    />
   );
 }
 

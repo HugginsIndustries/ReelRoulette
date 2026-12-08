@@ -13,9 +13,10 @@ import {
   changesField,
   clearInDraft,
   metadataEdit,
+  releaseDateProblem,
   startDraft,
   typeInDraft,
-  yearProblem,
+  type ItemStart,
   type MetadataDraft
 } from "./metadataEdit";
 
@@ -35,7 +36,7 @@ export interface MetadataEditorView {
   changes: Readonly<Record<MetadataField, boolean>>;
   /** Whether Save changes anything: the orange dot. */
   unsaved: boolean;
-  yearProblem: FieldProblem | null;
+  releaseDateProblem: FieldProblem | null;
   /** Why Save is disabled, or null while it can save. */
   saveReason: string | null;
 }
@@ -51,9 +52,9 @@ export const METADATA_UPDATE_FAILED = "Metadata update failed";
 
 /**
  * The Info tab's metadata editors, one for Current file and one for Selected file, each open from its Edit until Save
- * lands or Discard changes. An editor for one item starts at its values and saves only the fields changed; one for several
- * starts every field at Keep current and saves only the fields typed in or cleared. Each holds its own items, so a
- * new playing item or a load of the tab never changes what it edits.
+ * lands or Discard changes. An editor for one item starts at its values, an item without a title its Title at its file's
+ * name, and saves only the fields changed; one for several starts every field at Keep current and saves only the fields
+ * typed in or cleared. Each holds its own items, so a new playing item or a load of the tab never changes what it edits.
  */
 export interface MetadataEditor {
   readonly current: ReadonlySignal<MetadataEditorView | null>;
@@ -89,9 +90,9 @@ export function createMetadataEditor(options: MetadataEditorOptions): MetadataEd
   const { store, api, dialogs, notifications } = options;
   const states = { current: signal<EditorState | null>(null), selected: signal<EditorState | null>(null) };
 
-  /** The values Save compares the fields with: one item's as the editor opened, or none for several. */
-  function startOf(items: EditedItems): ItemMetadata | null {
-    return items.kind === "item" ? items.start : null;
+  /** What Save compares the fields with: one item as the editor opened on it, or none for several. */
+  function startOf(items: EditedItems): ItemStart | null {
+    return items.kind === "item" ? { metadata: items.start, fileName: items.fileName } : null;
   }
 
   function viewOf(state: EditorState | null): MetadataEditorView | null {
@@ -101,13 +102,13 @@ export function createMetadataEditor(options: MetadataEditorOptions): MetadataEd
     const start = startOf(state.items);
     const changes = Object.fromEntries(METADATA_FIELDS.map(({ field }) => [field, changesField(state.draft, start, field)]));
     const unsaved = changesAny(state.draft, start);
-    const problem = yearProblem(state.draft);
+    const problem = releaseDateProblem(state.draft);
     return {
       items: state.items,
       draft: state.draft,
       changes: changes as Record<MetadataField, boolean>,
       unsaved,
-      yearProblem: problem,
+      releaseDateProblem: problem,
       saveReason: state.saving ? SAVING_REASON : problem ? problem.message : unsaved ? null : NO_METADATA_CHANGE_REASON
     };
   }

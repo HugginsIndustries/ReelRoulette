@@ -66,14 +66,14 @@ export function TagEditor() {
                     if (event.key === "Enter") {
                       event.preventDefault();
                       if (view && !view.addTagDisabled) {
-                        void tagEditor.addTag();
+                        tagEditor.addTag();
                       }
                     }
                   }}
                 />
               )}
             </ValidatedField>
-            <button id="tag-editor-add-tag-btn" class="icon-btn" type="button" title="Add tag" aria-label="Add tag" disabled={!view || view.addTagDisabled} onClick={() => void tagEditor.addTag()}><Icon name="add" /></button>
+            <button id="tag-editor-add-tag-btn" class="icon-btn" type="button" title="Add tag" aria-label="Add tag" disabled={!view || view.addTagDisabled} onClick={() => tagEditor.addTag()}><Icon name="add" /></button>
             <button id="tag-editor-discard-btn" class="icon-btn" type="button" title="Discard changes" aria-label="Discard changes" disabled={!view?.savePending} onClick={() => tagEditor.discardChanges()}><Icon name="undo" /></button>
             <button id="tag-editor-apply-btn" class={saveClass} type="button" title="Save" aria-label="Save" disabled={view ? !view.savePending : undefined} onClick={() => tagEditor.save()}><Icon name="save" /><span class="unsaved-dot" hidden={!view?.savePending}></span></button>
           </div>
@@ -259,7 +259,7 @@ function NewCategoryDialog({ view }: { view: TagEditorView }) {
       problem={view.newCategoryProblem}
       flagged={view.newCategoryFlagged}
       onInput={(text) => tagEditor.typeNewCategoryName(text)}
-      onSave={() => void tagEditor.saveNewCategory()}
+      onSave={() => tagEditor.saveNewCategory()}
       onCancel={() => tagEditor.cancelNewCategory()}
     />
   );

@@ -148,7 +148,7 @@ public sealed class LibraryCatalogSession
         items.fingerprint_algorithm, items.fingerprint_version, items.file_size_bytes, items.last_write_time_utc,
         items.fingerprint_last_utc, items.fingerprint_status, items.loudness_error,
         items.thumbnail_revision, items.thumbnail_width, items.thumbnail_height, items.rating, items.date_added_utc,
-        items.title, items.year, items.genre, items.creator, items.album, items.comment
+        items.title, items.release_date
         """;
 
     /// <summary>The browse page query.</summary>
@@ -382,12 +382,8 @@ public sealed class LibraryCatalogSession
         MIN(last_write_time_utc), MAX(last_write_time_utc), COUNT(last_write_time_utc),
         MIN(rating), MAX(rating), COUNT(rating),
         MIN(CASE WHEN {{IsVideoSql}} THEN has_audio END), MAX(CASE WHEN {{IsVideoSql}} THEN has_audio END), COUNT(CASE WHEN {{IsVideoSql}} THEN has_audio END),
-        MIN(year), MAX(year), COUNT(year),
-        MIN(title), MAX(title), COUNT(title),
-        MIN(genre), MAX(genre), COUNT(genre),
-        MIN(creator), MAX(creator), COUNT(creator),
-        MIN(album), MAX(album), COUNT(album),
-        MIN(comment), MAX(comment), COUNT(comment)
+        MIN(release_date), MAX(release_date), COUNT(release_date),
+        MIN(title), MAX(title), COUNT(title)
         """;
 
     private (CatalogItemSummary Summary, CatalogItemDetails? Details) Summarize(IReadOnlyCollection<string>? itemIds, bool withDetails)
@@ -454,12 +450,8 @@ public sealed class LibraryCatalogSession
         private readonly SharedField<long> _dateCreated = new();
         private readonly SharedField<long> _rating = new();
         private readonly SharedField<long> _hasAudio = new();
-        private readonly SharedField<long> _year = new();
+        private readonly SharedField<string> _releaseDate = new();
         private readonly SharedField<string> _title = new();
-        private readonly SharedField<string> _genre = new();
-        private readonly SharedField<string> _creator = new();
-        private readonly SharedField<string> _album = new();
-        private readonly SharedField<string> _comment = new();
         private readonly Dictionary<string, (string Name, int Count)> _tags = new(StringComparer.Ordinal);
 
         public void Read(SqliteDataReader reader, int first)
@@ -474,13 +466,13 @@ public sealed class LibraryCatalogSession
             _videoCount += reader.GetInt32(first + 2);
             _durationTicks += reader.GetInt64(first + 3);
             var column = first + 4;
-            foreach (var field in new[] { _dateAdded, _dateCreated, _rating, _hasAudio, _year })
+            foreach (var field in new[] { _dateAdded, _dateCreated, _rating, _hasAudio })
             {
                 field.Read(reader, column, reader.GetInt64);
                 column += 3;
             }
 
-            foreach (var field in new[] { _title, _genre, _creator, _album, _comment })
+            foreach (var field in new[] { _releaseDate, _title })
             {
                 field.Read(reader, column, reader.GetString);
                 column += 3;
@@ -505,12 +497,8 @@ public sealed class LibraryCatalogSession
             RatingHalfStars = Number(_rating, count),
             // Only videos have audio, so the videos are what it's shared among.
             HasAudio = Number(_hasAudio, _videoCount),
-            Year = Number(_year, count),
+            ReleaseDate = Text(_releaseDate, count),
             Title = Text(_title, count),
-            Genre = Text(_genre, count),
-            Creator = Text(_creator, count),
-            Album = Text(_album, count),
-            Comment = Text(_comment, count),
             SharedTags = [.. _tags.Values.Where(tag => tag.Count == count).Select(tag => tag.Name).Order(StringComparer.Ordinal)]
         };
     }
@@ -883,11 +871,8 @@ public sealed class LibraryCatalogSession
         return presets;
     }
 
-    /// <summary>
-    /// Adds a preset after every other one, shown in every profile, or with <paramref name="onlyProfileId"/> only in that
-    /// profile and the default one (see <see cref="MarkOnlyInProfile"/>).
-    /// </summary>
-    public void CreatePreset(LibraryCatalogPreset preset, string? onlyProfileId = null)
+    /// <summary>Adds a preset after every other one, shown in every profile.</summary>
+    public void CreatePreset(LibraryCatalogPreset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
         Commit((connection, transaction) =>
@@ -897,7 +882,6 @@ public sealed class LibraryCatalogSession
                 "SELECT COALESCE(MAX(position) + 1, 0) FROM presets;",
                 transaction);
             InsertPreset(connection, transaction, position, preset);
-            MarkOnlyInProfile(connection, transaction, LibraryCatalogVisibilityKind.Preset, preset.Id, onlyProfileId);
             return true;
         });
     }
@@ -1711,40 +1695,6 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Makes a tag (by fold), category, or preset just created show only in <paramref name="profileId"/> and the default
-    /// profile, for "Only this profile": new profiles don't show it, and that profile differs. With no profile it shows
-    /// everywhere, and with the default profile's id or one the catalog doesn't have, only in the default profile.
-    /// </summary>
-    private static void MarkOnlyInProfile(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        LibraryCatalogVisibilityKind kind,
-        string key,
-        string? profileId)
-    {
-        if (profileId == null)
-        {
-            return;
-        }
-
-        var table = VisibilityTable.Of(kind);
-        LibraryCatalogStore.Execute(
-            connection,
-            transaction,
-            $"UPDATE {table.Table} SET shows_in_new_profiles = 0 WHERE {table.Key} = $key{table.Collate};",
-            ("$key", key));
-        LibraryCatalogStore.Execute(
-            connection,
-            transaction,
-            $"""
-            INSERT OR IGNORE INTO {table.Rows} ({table.RowsKey}, profile_id)
-            SELECT $key, id FROM profiles WHERE id = $profile AND id != '{LibraryCatalogStore.DefaultProfileId}';
-            """,
-            ("$key", key),
-            ("$profile", profileId));
-    }
-
-    /// <summary>
     /// Where one kind's visibility is kept: its table and key, whose rows the profiles that differ have, and what lists
     /// it as hidden: a tag's name, keyed by its fold, or a category's or preset's id. Category ids compare ignoring case.
     /// </summary>
@@ -2003,7 +1953,7 @@ public sealed class LibraryCatalogSession
                     fingerprint_algorithm, fingerprint_version, file_size_bytes, last_write_time_utc,
                     fingerprint_last_utc, fingerprint_status, loudness_error,
                     thumbnail_revision, thumbnail_width, thumbnail_height, name_sort_key, rating, date_added_utc,
-                    title, title_fold, year, genre, creator, album, comment)
+                    title, title_fold, release_date)
                 """ + (requireSource
                     ? """
                       SELECT
@@ -2012,7 +1962,7 @@ public sealed class LibraryCatalogSession
                           $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
                           $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
                           $thumbRevision, $thumbWidth, $thumbHeight, $nameKey, $rating, $added,
-                          $title, $titleFold, $year, $genre, $creator, $album, $comment
+                          $title, $titleFold, $releaseDate
                       WHERE EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE);
                       """
                     : """
@@ -2022,7 +1972,7 @@ public sealed class LibraryCatalogSession
                           $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
                           $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
                           $thumbRevision, $thumbWidth, $thumbHeight, $nameKey, $rating, $added,
-                          $title, $titleFold, $year, $genre, $creator, $album, $comment);
+                          $title, $titleFold, $releaseDate);
                       """),
                 ("$id", item.Id),
                 ("$position", position),
@@ -2058,11 +2008,7 @@ public sealed class LibraryCatalogSession
                 ("$added", item.DateAddedUtc is null ? DBNull.Value : item.DateAddedUtc.Value.ToUniversalTime().Ticks),
                 ("$title", (object?)item.Metadata.Title ?? DBNull.Value),
                 ("$titleFold", item.Metadata.Title is { } title ? LibraryCatalogStore.Fold(title) : DBNull.Value),
-                ("$year", (object?)item.Metadata.Year ?? DBNull.Value),
-                ("$genre", (object?)item.Metadata.Genre ?? DBNull.Value),
-                ("$creator", (object?)item.Metadata.Creator ?? DBNull.Value),
-                ("$album", (object?)item.Metadata.Album ?? DBNull.Value),
-                ("$comment", (object?)item.Metadata.Comment ?? DBNull.Value)) > 0;
+                ("$releaseDate", StoredReleaseDate(item.Metadata.ReleaseDate))) > 0;
             if (!inserted)
             {
                 return false;
@@ -2354,11 +2300,6 @@ public sealed class LibraryCatalogSession
     public IReadOnlyList<CatalogItemMetadataChange> SetItemsMetadata(IReadOnlyList<string> identifiers, ItemMetadataUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        if (update.Names(ItemMetadataFields.Year) && update.Values.Year is int year && !ItemMetadata.IsYear(year))
-        {
-            throw new ArgumentOutOfRangeException(nameof(update), year, $"A year is from {ItemMetadata.MinYear} to {ItemMetadata.MaxYear}, or null for none.");
-        }
-
         var ids = DistinctIds(identifiers);
         if (ids.Count == 0)
         {
@@ -2373,24 +2314,19 @@ public sealed class LibraryCatalogSession
                 connection,
                 transaction,
                 ids,
-                "id, full_path, source_id, file_name, title, year, genre, creator, album, comment",
+                "id, full_path, source_id, file_name, title, release_date",
                 reader => (FullPath: reader.GetString(1), SourceId: reader.GetString(2), FileName: reader.GetString(3), Metadata: ReadMetadata(reader, 4)));
             using var write = connection.CreateCommand();
             write.Transaction = transaction;
             write.CommandText = """
                 UPDATE items
-                SET title = $title, title_fold = $titleFold, year = $year, genre = $genre, creator = $creator,
-                    album = $album, comment = $comment, name_sort_key = $nameKey
+                SET title = $title, title_fold = $titleFold, release_date = $releaseDate, name_sort_key = $nameKey
                 WHERE id = $id;
                 """;
             var id = write.Parameters.Add("$id", SqliteType.Text);
             var title = write.Parameters.Add("$title", SqliteType.Text);
             var titleFold = write.Parameters.Add("$titleFold", SqliteType.Text);
-            var yearValue = write.Parameters.Add("$year", SqliteType.Integer);
-            var genre = write.Parameters.Add("$genre", SqliteType.Text);
-            var creator = write.Parameters.Add("$creator", SqliteType.Text);
-            var album = write.Parameters.Add("$album", SqliteType.Text);
-            var comment = write.Parameters.Add("$comment", SqliteType.Text);
+            var releaseDate = write.Parameters.Add("$releaseDate", SqliteType.Text);
             var nameKey = write.Parameters.Add("$nameKey", SqliteType.Blob);
             var changed = false;
             foreach (var itemId in ids)
@@ -2418,11 +2354,7 @@ public sealed class LibraryCatalogSession
                 id.Value = itemId;
                 title.Value = (object?)after.Title ?? DBNull.Value;
                 titleFold.Value = after.Title is { } text ? LibraryCatalogStore.Fold(text) : DBNull.Value;
-                yearValue.Value = (object?)after.Year ?? DBNull.Value;
-                genre.Value = (object?)after.Genre ?? DBNull.Value;
-                creator.Value = (object?)after.Creator ?? DBNull.Value;
-                album.Value = (object?)after.Album ?? DBNull.Value;
-                comment.Value = (object?)after.Comment ?? DBNull.Value;
+                releaseDate.Value = StoredReleaseDate(after.ReleaseDate);
                 nameKey.Value = LibraryCatalogNameSortKey.Compute(ItemMetadata.SortName(after.Title, before.FileName));
                 changed |= write.ExecuteNonQuery() > 0;
             }
@@ -2671,10 +2603,9 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Creates a category, shown in every profile, or with <paramref name="onlyProfileId"/> only in that profile and the
-    /// default one (see <see cref="MarkOnlyInProfile"/>), or renames one, and moves it when a sort order is given.
+    /// Creates a category, shown in every profile, or renames one, and moves it when a sort order is given.
     /// </summary>
-    public bool UpsertCategory(string? id, string name, int? sortOrder, string? onlyProfileId = null)
+    public bool UpsertCategory(string? id, string name, int? sortOrder)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -2701,7 +2632,6 @@ public sealed class LibraryCatalogSession
                     ("$position", position),
                     ("$name", name.Trim()),
                     ("$sort", sortOrder ?? position));
-                MarkOnlyInProfile(connection, transaction, LibraryCatalogVisibilityKind.Category, categoryId, onlyProfileId);
                 return true;
             }
 
@@ -2726,11 +2656,10 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Creates a tag, shown in every profile, or with <paramref name="onlyProfileId"/> only in that profile and the
-    /// default one (see <see cref="MarkOnlyInProfile"/>), or moves an existing one to the category named. False when
-    /// the tag exists and no other category is named.
+    /// Creates a tag, shown in every profile, or moves an existing one to the category named. False when the tag exists
+    /// and no other category is named.
     /// </summary>
-    public bool UpsertTag(string name, string? categoryId, string? onlyProfileId = null)
+    public bool UpsertTag(string name, string? categoryId)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -2756,7 +2685,6 @@ public sealed class LibraryCatalogSession
                     ("$name", trimmed),
                     ("$fold", fold),
                     ("$category", category));
-                MarkOnlyInProfile(connection, transaction, LibraryCatalogVisibilityKind.Tag, fold, onlyProfileId);
                 return true;
             }
 
@@ -3767,19 +3695,19 @@ public sealed class LibraryCatalogSession
         return tags;
     }
 
-    /// <summary>The metadata columns from <paramref name="first"/>: title, year, genre, creator, album, and comment.</summary>
+    /// <summary>The metadata columns from <paramref name="first"/>: title and release date.</summary>
     private static ItemMetadata ReadMetadata(SqliteDataReader reader, int first)
     {
         return new ItemMetadata
         {
             Title = reader.IsDBNull(first) ? null : reader.GetString(first),
-            Year = reader.IsDBNull(first + 1) ? null : reader.GetInt32(first + 1),
-            Genre = reader.IsDBNull(first + 2) ? null : reader.GetString(first + 2),
-            Creator = reader.IsDBNull(first + 3) ? null : reader.GetString(first + 3),
-            Album = reader.IsDBNull(first + 4) ? null : reader.GetString(first + 4),
-            Comment = reader.IsDBNull(first + 5) ? null : reader.GetString(first + 5)
+            ReleaseDate = reader.IsDBNull(first + 1) ? null : FilterDateRange.ParseDay(reader.GetString(first + 1))
         };
     }
+
+    /// <summary>A release date as the catalog stores it: its YYYY-MM-DD text, or null for none.</summary>
+    private static object StoredReleaseDate(DateOnly? releaseDate) =>
+        releaseDate is { } day ? FilterDateRange.DayText(day) : DBNull.Value;
 
     private static LibraryCatalogItem ReadListedItem(SqliteDataReader reader)
     {
@@ -3846,14 +3774,6 @@ public sealed class LibraryCatalogSession
         }
     }
 
-    private static void AddWhenSet(JsonObject node, string name, string? value)
-    {
-        if (value != null)
-        {
-            node[name] = value;
-        }
-    }
-
     private static JsonObject ToItem(LibraryCatalogItem item)
     {
         var node = new JsonObject
@@ -3897,16 +3817,15 @@ public sealed class LibraryCatalogSession
             node["rating"] = ItemRating.ToStars(halfStars);
         }
 
-        AddWhenSet(node, "title", item.Metadata.Title);
-        if (item.Metadata.Year is int year)
+        if (item.Metadata.Title is string title)
         {
-            node["year"] = year;
+            node["title"] = title;
         }
 
-        AddWhenSet(node, "genre", item.Metadata.Genre);
-        AddWhenSet(node, "creator", item.Metadata.Creator);
-        AddWhenSet(node, "album", item.Metadata.Album);
-        AddWhenSet(node, "comment", item.Metadata.Comment);
+        if (item.Metadata.ReleaseDate is { } releaseDate)
+        {
+            node["releaseDate"] = FilterDateRange.DayText(releaseDate);
+        }
 
         if (item.LoudnessError != null)
         {
@@ -4229,7 +4148,7 @@ public readonly record struct CatalogSharedText(bool Mixed, string? Value);
 
 /// <summary>
 /// The figures the Info tab shows of several items together. Times are UTC ticks as the catalog stores them, the
-/// rating is in half stars, and has audio is 1 or 0 among the videos.
+/// rating is in half stars, has audio is 1 or 0 among the videos, and the release date is its YYYY-MM-DD text.
 /// </summary>
 public sealed class CatalogItemDetails
 {
@@ -4246,12 +4165,8 @@ public sealed class CatalogItemDetails
     public CatalogSharedNumber DateCreatedUtc { get; init; }
     public CatalogSharedNumber RatingHalfStars { get; init; }
     public CatalogSharedNumber HasAudio { get; init; }
-    public CatalogSharedNumber Year { get; init; }
+    public CatalogSharedText ReleaseDate { get; init; }
     public CatalogSharedText Title { get; init; }
-    public CatalogSharedText Genre { get; init; }
-    public CatalogSharedText Creator { get; init; }
-    public CatalogSharedText Album { get; init; }
-    public CatalogSharedText Comment { get; init; }
 
     /// <summary>The tags every one of the items has, by name.</summary>
     public IReadOnlyList<string> SharedTags { get; init; } = [];

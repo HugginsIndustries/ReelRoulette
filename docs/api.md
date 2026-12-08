@@ -145,7 +145,7 @@ Reconnect/resync behavior:
   - The WebUI updates its loaded tiles and the playing item from `items`, and a client whose `clientId` isn't the event's pops up one message for the batch, such as "Added 3 items to favorites on another device".
 - `bulkItemRatingChanged`, from `POST /api/bulk/rating`, includes `rating`, the rating the request set in stars or null for none, `count`, `items`, the ones whose rating changed, each with `itemId`, `sourceId`, `rating`, and `previousRating`, and `clientId`, published once for the request when `count` is above 0.
   - The WebUI applies it as it applies `itemRatingChanged` to each item, and another client pops up one message for the batch, such as "Rated 3 items 3.5 stars on another device".
-- `itemMetadataChanged`, from `POST /api/metadata` and `POST /api/bulk/metadata`, includes `items`, the ones the write changed, each with `itemId`, `sourceId`, and `metadata`, all six fields after the change, each null when not set, and `clientId`, from the request, or null when it named none.
+- `itemMetadataChanged`, from `POST /api/metadata` and `POST /api/bulk/metadata`, includes `items`, the ones the write changed, each with `itemId`, `sourceId`, and `metadata`, both fields after the change, each null when not set, and `clientId`, from the request, or null when it named none.
   - It is published once for the write, only when it changed an item, and goes to every client.
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
 - `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
@@ -302,8 +302,7 @@ Reconnect/resync behavior:
 - It compares the Favorites and Blacklisted modes, treats a missing or `null` `globalMatchMode` as `true` (AND) the same as filtering does, compares included and excluded tags as case-insensitive sets and `includedSourceIds` as sets, compares `categoryLocalMatchModes` by key in any order, treats a missing tag or source list as empty, ignores empty tag and source names, and treats an empty `categoryLocalMatchModes`, or a category's AND entry, as none.
 - `shared/fixtures/preset-filter-equality.json`, which Core and the WebUI both read, locks that comparison.
 - Both compare `onlyBrowserPlayable` and `onlyUnrated`, each missing equal to false, and `minRating`, missing equal to null, as is a value that isn't a rating.
-- Both also compare `addedRange` and `createdRange` by the choice, a preset's name or a custom range's days, so `last30Days` differs from a custom range of the same days, and the WebUI reads them as the server does, locked to `shared/fixtures/filter-date-ranges.json`.
-- Core also compares `yearRange` by its two ends.
+- Both also compare `addedRange`, `createdRange`, and `releasedRange` by the choice, a preset's name or a custom range's days, so `last30Days` differs from a custom range of the same days, and the WebUI reads them as the server does, locked to `shared/fixtures/filter-date-ranges.json`.
 
 #### Random pick options
 
@@ -348,21 +347,15 @@ Reconnect/resync behavior:
 
 #### Date filter
 
-- `addedRange` keeps items whose date added falls in a range, and `createdRange` items whose date created, the file's modified time, does; the two can be used together.
+- `addedRange` keeps items whose date added falls in a range, `createdRange` items whose date created, the file's modified time, does, and `releasedRange` items whose release date does; they can be used together.
 - An item's date added is when the source stage of the refresh that found its file started, or its modified time for a file the library held before the catalog recorded dates added.
-- Each field is a preset, `last7Days`, `last30Days`, `last90Days`, or `thisYear`, read in any case, or a custom range, `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }`.
+- Each field is a preset, `last7Days`, `last30Days`, `last90Days`, `thisYear`, `lastYear`, `last5Years`, or `last10Years`, read in any case, or a custom range, `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }`.
+- Each field takes any preset.
 - A filter holds the choice, never resolved dates, so a preset holding `last30Days` always means the last 30 days.
-- The server resolves a range each time it filters, in its own time zone and to whole days: `last7Days` is today and the 6 days before it, `last30Days` and `last90Days` likewise, `thisYear` is 1 January to 31 December, and a custom range covers its first and last days.
-- The library query, its counts, and random selection apply both, and an item without that date is left out.
+- The server resolves a range each time it filters, in its own time zone and to whole days: `last7Days` is today and the 6 days before it, `last30Days` and `last90Days` likewise, `thisYear` is 1 January to 31 December, `lastYear` the year before's, `last5Years` and `last10Years` run from the same day 5 or 10 years ago to today, and a custom range covers its first and last days.
+- The library query, its counts, and random selection apply each, and an item without that date is left out.
 - An unknown preset, a date that isn't one, a custom range without both dates, and one that ends before it starts read as no limit, and `shared/fixtures/filter-date-ranges.json` locks that reading.
 - A missing or null field applies no restriction, so a preset saved without the fields filters as before.
-
-#### Year filter
-
-- `yearRange`, `{ "from": year, "to": year }`, keeps items whose year falls from `from` to `to`, each included, and either end may be left out or null for an open end.
-- The library query, its counts, and random selection apply it, and an item without a year is left out.
-- An end that isn't a whole number, a range with neither end, and one that ends before it starts read as no limit, and `shared/fixtures/filter-year-range.json` locks that reading.
-- A missing or null `yearRange` applies no restriction, so a preset saved without it filters as before.
 
 #### Presets
 
@@ -380,7 +373,7 @@ Reconnect/resync behavior:
 - Each write publishes `presetCatalogChanged` with the preset's id, or a null `presetId` for a reorder, and the request's `clientId`, so a client can tell its own change from another device's.
 - The WebUI's Filter, Settings, and Randomization tabs save each preset they changed with these routes, one at a time: deletes, then renames, then updates, then new presets, then one reorder, with each rename after the one that frees its name and each update after the one that frees what it holds, so none is refused for a name or a filter another of the tab's own changes gives up.
 - Changes that would have presets take each other's names or what they hold, in a loop, can't be sent in any order, so the tab doesn't send them.
-- `POST /api/presets/add` takes an optional `onlyProfileId`, for "Only this profile", as the visibility section below describes.
+- `POST /api/presets/add` adds a preset shown in every profile.
 - `POST /api/presets/{presetId}/update` takes an optional `profileId`, the profile a filter preset's update is made in: the preset keeps its stored conditions on each tag the profile hides, itself or through its category, each hidden category's match mode, and each source the profile hides, decided one at a time.
   - An empty source list, stored or posted, means every source, and a result naming every source in the catalog, turned on or off, is stored as an empty list; sources are stored as posted when the profile hides none.
   - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
@@ -433,9 +426,7 @@ Reconnect/resync behavior:
 - Each tag, category, and preset shows either in every profile or only in some, and the default profile shows them all.
 - It is kept as whether new profiles show it and which profiles differ from that, so a profile added later shows what new profiles show, and hiding one that new profiles show in one profile leaves it shown in profiles added later.
 - A profile hides a tag in a category it hides, and its `hiddenTags` lists only the tags it hides by their own visibility.
-- `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` take an optional `onlyProfileId`, for "Only this profile": a new tag, category, or preset then shows only in that profile and the default one, and the route publishes `profilesChanged` too.
-  - The default profile's id, or one the library doesn't have, shows it only in the default profile.
-  - Without one, as for a tag Auto Tag applies or a tag added to a file by a new name, it shows in every profile.
+- A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` alike, as from Auto Tag or a tag added to a file by a new name, so a create publishes no `profilesChanged`.
 - `POST /api/profiles/visibility` (`{ changes: [{ kind, id, showsInNewProfiles, profileIds? }], clientId? }`) sets the visibility of each change's tag, category, or preset: `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
   - It makes every change in one write, skipping one the library doesn't have, answers 200 with no body, and publishes one `profilesChanged`.
   - It answers **404** when the library has none of them, with the reason for the first, **400** for no changes or any with another `kind`, which makes none of them, and **500** for a write the catalog doesn't take.
@@ -485,7 +476,7 @@ Reconnect/resync behavior:
   - The body accepts:
     - `filterState` (omitted or null applies no filter predicates).
     - `search`.
-    - `sortMode` (`Name`, `LastPlayed`, `PlayCount`, `Duration`, `DateAdded`, `DateCreated`, `Rating`, `Year`; default `Name`, where `Name` sorts by the item's title, or else its file's name, `DateAdded` by the date added, and `DateCreated` by the file's modified time).
+    - `sortMode` (`Name`, `LastPlayed`, `PlayCount`, `Duration`, `DateAdded`, `DateCreated`, `Rating`, `ReleaseDate`; default `Name`, where `Name` sorts by the item's title, or else its file's name, `DateAdded` by the date added, and `DateCreated` by the file's modified time).
     - `sortDescending` (default false; direction applies only to the primary key).
     - `offset` (default 0).
     - `limit` (default 100, maximum 10,000, so a client can reload the window it has loaded in one request).
@@ -493,11 +484,11 @@ Reconnect/resync behavior:
   - Search is an invariant-lowercase substring and stays accent-sensitive.
   - Selected and excluded tags match an item's tags, and find their category, by the invariant-lowercase fold the catalog identifies tags by.
   - Name sort is accent-sensitive and ignores case.
-  - Null last-played, duration, date added, date created, rating, and year sort as the minimum.
+  - Null last-played, duration, date added, date created, rating, and release date sort as the minimum.
   - Ties break by the name ascending, the title or else the filename, then item id ascending, including when the primary sort is descending.
   - The response has `items`, `totalCount` (after search and filter), and `searchBaselineCount` (after search, before filter), both within the profile's sources.
   - Every item carries `id`, `sourceId`, `fullPath`, `relativePath`, `fileName`, `mediaType`, `isFavorite`, `isBlacklisted`, `playCount`, `fingerprintAlgorithm`, `fingerprintVersion`, and `tags`, which OpenAPI's `LibraryProjectionItem` requires.
-  - Items carry `duration` as `hh:mm:ss` in whole seconds and `durationSeconds` as a number when the catalog has a duration, `integratedLoudness` in LUFS when the loudness scan has measured it, `peakDb`, the true peak in dBTP, when the scan has measured it, `dateAddedUtc` and `dateCreatedUtc`, the date added and the file's modified time as ISO UTC strings, when the catalog has them, and `title`, `year`, `genre`, `creator`, `album`, and `comment` once each is set.
+  - Items carry `duration` as `hh:mm:ss` in whole seconds and `durationSeconds` as a number when the catalog has a duration, `integratedLoudness` in LUFS when the loudness scan has measured it, `peakDb`, the true peak in dBTP, when the scan has measured it, `dateAddedUtc` and `dateCreatedUtc`, the date added and the file's modified time as ISO UTC strings, when the catalog has them, and `title` and `releaseDate`, `YYYY-MM-DD`, once each is set.
     - A missing value is left out rather than sent as null.
   - Listed items include `hasThumbnail`, `thumbnailVersion`, `thumbnailWidth`, and `thumbnailHeight` for that page only.
   - Dimensions come from the item row when both are positive.
@@ -513,7 +504,7 @@ Reconnect/resync behavior:
   - Each request writes one `Library ids query` line to `last.log` with the count, how many ids `itemIds` named when the request has it, and its elapsed time.
   - A non-object `filterState` returns **400**.
 - `POST /api/library/item-summary` — for `{ itemIds }`, how many of the named items are in the library, and how many of those are favorites, are blacklisted, and have playback stats to clear, a play count or a last played time, as `POST /api/playback/clear-stats` counts them, as `{ count, favoriteCount, blacklistedCount, playedCount, details }`.
-  - With `details: true` it also answers `details`, the items' figures together, which the WebUI's Info tab shows for a selection: `playCount` added up, `lastPlayedUtc` the latest play, `videoCount`, `durationSeconds` the videos' known durations added up, `tags` the tags every one has, and for `dateAddedUtc`, `dateCreatedUtc`, `rating`, `hasAudio` (among the videos), `year`, `title`, `genre`, `creator`, `album`, and `comment`, `{ mixed, value }`: the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included.
+  - With `details: true` it also answers `details`, the items' figures together, which the WebUI's Info tab shows for a selection: `playCount` added up, `lastPlayedUtc` the latest play, `videoCount`, `durationSeconds` the videos' known durations added up, `tags` the tags every one has, and for `dateAddedUtc`, `dateCreatedUtc`, `rating`, `hasAudio` (among the videos), `releaseDate`, and `title`, `{ mixed, value }`: the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included.
   - Without it, `details` is null, and the menus' reads don't pay for the figures.
   - The WebUI's library menus ask it when they open on several items that reach items they haven't loaded, to show only the actions that would change something; a menu on one item reads that item with `POST /api/library/item` instead.
   - Ids match exactly and each counts once, an id no item has isn't counted, and an empty or missing list answers zeros.
@@ -575,10 +566,10 @@ Reconnect/resync behavior:
   - Each request writes one `last.log` line with what it set, its counts, and its elapsed time.
   - The single favorite, blacklist, and rating routes write through the same code, one item at a time, and write no such line.
 - `POST /api/metadata` (`{ itemId, metadata, clientId? }`) changes one item's metadata, named by catalog id only, and `POST /api/bulk/metadata` (`{ itemIds, metadata, clientId? }`) the same fields on every named item in one write, skipping ids no item has.
-  - `metadata` names the fields to change, any of `title`, `year`, `genre`, `creator` (the creator or artist), `album` (the album or series), and `comment`: a field it names is set, text trimmed, or cleared with null or blank text, and a field it leaves out keeps its value.
-  - A year is a whole number from 1 to 9999.
-  - Each answers **400** for no item id, a `metadata` that isn't an object, a text field that isn't text or null, or another year, the last with "The year must be a whole number from 1 to 9999." as its `error`, and the single route **404** for an unknown id.
-  - The single route answers with the item's id, its `metadata`, all six fields, and the revision of the `itemMetadataChanged` it published, or the server's current revision when nothing changed; the bulk route answers `{ count }`, how many named items are in the library.
+  - `metadata` names the fields to change, `title`, `releaseDate`, or both: a field it names is set, text trimmed, or cleared with null or blank text, and a field it leaves out keeps its value.
+  - A release date is text holding a day written `YYYY-MM-DD`, from `0001-01-01` to `9999-12-31`, read after trimming its padding.
+  - Each answers **400** for no item id, a `metadata` that isn't an object, a title that isn't text or null, or a release date that isn't a day, the last with "The release date must be a day written YYYY-MM-DD, such as 1977-05-25." as its `error`, and the single route **404** for an unknown id.
+  - The single route answers with the item's id, its `metadata`, both fields, and the revision of the `itemMetadataChanged` it published, or the server's current revision when nothing changed; the bulk route answers `{ count }`, how many named items are in the library.
   - Each publishes one `itemMetadataChanged` for the items it changed, when it changed any, and the bulk route `resyncRequired` in its place when it would list more than 1,000 items.
   - The bulk route writes one `last.log` line with the fields it named, never their values, its counts, and its elapsed time, and the single route writes no such line.
   - Editing metadata never touches an item's file.
@@ -638,7 +629,7 @@ Reconnect/resync behavior:
   - Item-tag writes find an item's rows by its primary key, through statements prepared once per write, so an apply on every item of a 49,455-item catalog takes under a second.
   - The WebUI replaces or removes that name in the applied filter and saved presets before it patches or reloads, including on another device.
   - A rename or delete of a tag no file has publishes only `tagCatalogChanged`, without the old name, so on it the WebUI clears a kept Auto Tag scan that names a tag the event's tags leave out.
-- A tag or category upsert takes an optional `onlyProfileId`, for "Only this profile", as Visibility above describes.
+- A new tag or category shows in every profile, as Visibility above describes.
 - A change the catalog doesn't take is refused with **409** and a reason the WebUI shows after the step that failed: a new tag already in the category it names, a rename or delete of a tag the catalog doesn't have, a delete of a category it doesn't have, or an item-tag edit that changes nothing. An item-tag edit naming no item still in the library is refused with **404**. A category upsert is refused only for a blank id or name, with **400**.
 
 - `POST /api/tag-editor/model`

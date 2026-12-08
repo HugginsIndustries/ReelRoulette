@@ -879,7 +879,7 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
     expect(within(profileDialog()).queryByRole("button", { name: "Select all" })).toBeNull();
   });
 
-  it("start Add Profile with only the \"All profiles\" ones checked, leaving what a profile added later would hide unchecked", async () => {
+  it("start Add Profile with what a profile added later shows checked, and what it would hide unchecked", async () => {
     const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], serveTagsAndPresets, {
       hiddenTags: ["bob"],
       hiddenCategoryIds: ["Places"],
@@ -961,7 +961,7 @@ describe("switching", () => {
   it("starts the library over, loads the Info tab and the cycle again, and leaves the playing item playing", async () => {
     const { server } = await mountProfiles();
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
-    await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip.mp4"));
+    await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip"));
     await openPanelTab("Info");
     // The loads the play and the tab opening asked for land first, gathered for 250 ms.
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -973,7 +973,7 @@ describe("switching", () => {
     await waitFor(() => expect(server.requests("GET", "/api/library/stats").length).toBeGreaterThan(stats));
     expect(profileIds(server.requests("GET", "/api/library/stats")).at(-1)).toBe("kids");
     await waitFor(() => expect(server.requests("POST", "/api/library/query").length).toBeGreaterThan(queries));
-    expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip.mp4");
+    expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip");
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
     expect(popupsShown()).toEqual([]);
 
@@ -1167,11 +1167,11 @@ describe("the profile's sources", () => {
     expect(popupsShown()).toEqual([]);
     page.stream().emit("itemStateChanged", 6, state("videos"));
     await settle();
-    expect(popupsShown()).toEqual(["Added to favorites on another device | clip.mp4"]);
+    expect(popupsShown()).toEqual(["Added to favorites on another device | clip"]);
 
     page.stream().emit("itemRatingChanged", 7, { itemId: "item-photos", path: "/media/photos/a.jpg", sourceId: "photos", rating: 4, previousRating: null, clientId: "another-client" });
     await settle();
-    expect(popupsShown()).toEqual(["Added to favorites on another device | clip.mp4"]);
+    expect(popupsShown()).toEqual(["Added to favorites on another device | clip"]);
 
     const item = (id: string, sourceId: string) => ({ itemId: id, sourceId, isFavorite: false, isBlacklisted: true, previousIsFavorite: false, previousIsBlacklisted: false });
     page.stream().emit("bulkItemStateChanged", 8, { flag: "blacklist", value: true, count: 5, items: [item("a", "videos"), item("b", "photos"), item("c", "videos")], clientId: "another-client" });

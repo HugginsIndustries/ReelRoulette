@@ -31,7 +31,7 @@ interface TileEffectCase {
   previousRating?: number | null;
   playCount?: number;
   titleChanged?: boolean;
-  yearChanged?: boolean;
+  releaseDateChanged?: boolean;
   /** A filter as the wire carries it, read the way the WebUI reads one. */
   filter: ApiFilterState;
   sortMode: LibrarySortMode;
@@ -948,7 +948,7 @@ describe("library query decisions", () => {
       previousRating: entry.previousRating ?? null,
       playCount: entry.playCount,
       titleChanged: entry.titleChanged,
-      yearChanged: entry.yearChanged
+      releaseDateChanged: entry.releaseDateChanged
     };
     expect(libraryQueryTileEffect(change, filterStateFromApiObject(entry.filter), { sortMode: entry.sortMode, searchQuery: entry.search ?? "" })).toBe(entry.expected);
   });

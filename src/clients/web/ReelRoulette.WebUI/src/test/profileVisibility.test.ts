@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { createDefaultFilterState, filterStateFromApiObject, filterStatesEqualForPresetMatch, type ApiFilterState } from "../filter/filterStateModel";
 import type { Profile } from "../profiles/profileModel";
 import {
-  creationShowIn,
   filterAsSeen,
   hiddenInProfile,
   moveInFullOrder,
@@ -15,6 +14,7 @@ import {
   showsPreset,
   showsTag,
   showsTagIn,
+  startingShowIn,
   visibilityChange
 } from "../profiles/profileVisibility";
 import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
@@ -134,10 +134,10 @@ describe("Show in", () => {
     expect(showInChoiceOf("preset", "p1", profiles, null)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
   });
 
-  it("gives a creation answer's choice: one profile without those added later, or every profile", () => {
-    expect(creationShowIn("kids", profiles)).toEqual({ showsInNewProfiles: false, profileIds: ["kids"] });
-    expect(creationShowIn(MAIN_PROFILE.id, profiles)).toEqual({ showsInNewProfiles: false, profileIds: [] });
-    expect(creationShowIn(null, profiles)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
+  it("starts a saved one from the profile list, and one not saved yet in every profile, those added later included", () => {
+    const newProfiles = { hiddenTags: ["Beach"], hiddenCategoryIds: [], hiddenPresetIds: [] };
+    expect(startingShowIn("tag", { id: "Beach" }, profiles, newProfiles)).toEqual({ showsInNewProfiles: false, profileIds: ["travel"] });
+    expect(startingShowIn("tag", null, profiles, newProfiles)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
   });
 
   it("shows a choice in the profiles it names and always in the default profile", () => {

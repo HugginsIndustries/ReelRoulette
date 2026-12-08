@@ -1,16 +1,14 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { YEAR_LABEL, YEAR_ORDER_PROBLEM, filterHeldReason } from "../../filter/filterDialogModel";
-import { YEAR_PROBLEM } from "../../library/itemMetadata";
-import { FILTER_SUMMARY_LABEL, yearRangeSummary } from "../../filter/filterSummaryModel";
+import { DATE_FILTERS, DATE_YEARS_PROBLEM, filterHeldReason } from "../../filter/filterDialogModel";
+import { FILTER_SUMMARY_LABEL, dateRangeSummary } from "../../filter/filterSummaryModel";
 import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "../fakePresetServer";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
-  backGesture,
   chooseProfile,
   CLEAR_EDGE_X,
   click,
@@ -19,9 +17,7 @@ import {
   copiedBy,
   currentStyle,
   DEFAULT_VIEWPORT,
-  dialogWith,
   FakeServer,
-  findDialog,
   fingerPress,
   json,
   KIDS_PROFILE,
@@ -397,6 +393,11 @@ function matchMode(title: string): HTMLSelectElement {
 
 function categoryToggle(title: string): HTMLButtonElement {
   return category(title).querySelector(".tag-category-toggle") as HTMLButtonElement;
+}
+
+/** A tag category's Search field. */
+function searchField(title: string): HTMLInputElement {
+  return within(category(title)).getByRole("searchbox", { name: `Search ${title}`, hidden: true }) as HTMLInputElement;
 }
 
 function presetSelectInDialog(): HTMLSelectElement {
@@ -1653,7 +1654,7 @@ describe("Only unrated and Min Rating", () => {
   });
 });
 
-type DateFilterName = "Added" | "Created";
+type DateFilterLabel = "Added" | "Created" | "Released";
 
 /** Today on this device while a test chooses Custom range: 22 October 2026. */
 const TODAY = new Date(2026, 9, 22, 12, 0, 0);
@@ -1665,17 +1666,17 @@ const RANGE_PRESET = {
   filterState: { addedRange: "last30Days", createdRange: { from: "2020-01-01", to: "2020-12-31" } }
 };
 
-function dateSelect(name: DateFilterName): HTMLSelectElement {
+function dateSelect(name: DateFilterLabel): HTMLSelectElement {
   return byId<HTMLSelectElement>(`filter-${name.toLowerCase()}`);
 }
 
 /** A custom range's From or To, which shows only while Custom range is chosen. */
-function dateField(name: DateFilterName, end: "from" | "to"): HTMLInputElement {
+function dateField(name: DateFilterLabel, end: "from" | "to"): HTMLInputElement {
   return byId<HTMLInputElement>(`filter-${name.toLowerCase()}-${end}`);
 }
 
 /** Chooses a date filter's range by its option value, on `TODAY`, which Custom range fills an empty date with. */
-async function chooseRange(name: DateFilterName, value: string): Promise<void> {
+async function chooseRange(name: DateFilterLabel, value: string): Promise<void> {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(TODAY);
   try {
@@ -1687,12 +1688,17 @@ async function chooseRange(name: DateFilterName, value: string): Promise<void> {
 }
 
 describe("Date Filter", () => {
-  it("has Added and Created each a dropdown, with From and To only while Custom range is chosen", async () => {
+  it("has Added, Created, and Released each a dropdown, Released with its own presets, with From and To only while Custom range is chosen", async () => {
     await mountFilter();
     await openDialog();
-    for (const name of ["Added", "Created"] as const) {
+    const options = (name: DateFilterLabel) => new Set([...dateSelect(name).options].map((option) => [option.value, option.textContent]));
+    for (const name of ["Added", "Created", "Released"] as const) {
       expect(within(dialog()).getByLabelText(name)).toBe(dateSelect(name));
-      expect(new Set([...dateSelect(name).options].map((option) => [option.value, option.textContent]))).toEqual(
+      expect(dateSelect(name).value).toBe("");
+      expect(byId(`filter-${name.toLowerCase()}-range`)).toBeNull();
+    }
+    for (const name of ["Added", "Created"] as const) {
+      expect(options(name)).toEqual(
         new Set([
           ["", "Any time"],
           ["last7Days", "Last 7 days"],
@@ -1702,9 +1708,17 @@ describe("Date Filter", () => {
           ["custom", "Custom range"]
         ])
       );
-      expect(dateSelect(name).value).toBe("");
-      expect(byId(`filter-${name.toLowerCase()}-range`)).toBeNull();
     }
+    expect(options("Released")).toEqual(
+      new Set([
+        ["", "Any time"],
+        ["thisYear", "This year"],
+        ["lastYear", "Last year"],
+        ["last5Years", "Last 5 years"],
+        ["last10Years", "Last 10 years"],
+        ["custom", "Custom range"]
+      ])
+    );
 
     await chooseRange("Created", "custom");
     expect(byId("filter-added-range")).toBeNull();
@@ -1712,7 +1726,7 @@ describe("Date Filter", () => {
       const field = dateField("Created", end);
       expect(field.type).toBe("date");
       expect(field.getAttribute("aria-label")).toBe(`Created ${end}`);
-      expect([field.min, field.max]).toEqual(["1970-01-01", "2099-12-31"]);
+      expect([field.min, field.max]).toEqual(["1800-01-01", "2099-12-31"]);
       expect(field.closest(".date-range")?.id).toBe("filter-created-range");
     }
     await chooseRange("Created", "thisYear");
@@ -1774,7 +1788,7 @@ describe("Date Filter", () => {
     expect([dateField("Added", "from").value, dateField("Added", "to").value]).toEqual(["2026-10-22", "2026-10-22"]);
   });
 
-  it("flags an empty date, a date outside 1970 to 2099, and a To before its From, holding Apply, Add Preset, and Update, and a held press moves to the date", async () => {
+  it("flags an empty date, a date outside 1800 to 2099, and a To before its From, holding Apply, Add Preset, and Update, and a held press moves to the date", async () => {
     const { server, presets } = await mountFilter([FAVORITES_PRESET]);
     await openDialog();
     await showTab("Presets");
@@ -1821,13 +1835,13 @@ describe("Date Filter", () => {
     expect(document.activeElement).toBe(to);
 
     await type(to, "2100-01-01");
-    expect(tooltipOf(to)?.textContent).toBe("Choose a date from 1970 to 2099.");
+    expect(tooltipOf(to)?.textContent).toBe(DATE_YEARS_PROBLEM);
     await type(to, "");
     expect(tooltipOf(to)?.textContent).toBe("Choose an end date.");
 
     await chooseRange("Created", "custom");
-    await type(dateField("Created", "from"), "1969-12-31");
-    expect(tooltipOf(dateField("Created", "from"))?.textContent).toBe("Choose a date from 1970 to 2099.");
+    await type(dateField("Created", "from"), "1799-12-31");
+    expect(tooltipOf(dateField("Created", "from"))?.textContent).toBe(DATE_YEARS_PROBLEM);
     expect(applyButton().title).toBe("Correct the Added dates to apply.");
     await type(to, "2026-12-31");
     expect(applyButton().title).toBe("Correct the Created dates to apply.");
@@ -1907,154 +1921,72 @@ describe("Date Filter", () => {
   });
 });
 
-/** The year range's From or To, found by its name. */
-function yearField(end: "from" | "to"): HTMLInputElement {
-  return box(`${YEAR_LABEL} ${end}`);
-}
-
 /** The Library tab's Filters line. */
 function filtersLineText(): string {
   return document.querySelector("#library-filter-summary .library-line-text")?.textContent ?? "";
 }
 
-const NINETIES_PRESET = { id: "preset-nineties", kind: "filter" as const, name: "Nineties", filterState: { yearRange: { from: 1990, to: 1999 } } };
+const RECENT_RELEASES_PRESET = {
+  id: "preset-recent-releases",
+  kind: "filter" as const,
+  name: "Recent releases",
+  filterState: { releasedRange: "last5Years" }
+};
 
-describe("Year range", () => {
-  it("has From and To text fields on the numeric keyboard, each empty for no limit, which apply a range with either end open, named on the Filters line", async () => {
+/** Released's label, which the Filters line names it by. */
+const RELEASED_LABEL = DATE_FILTERS.find(({ range }) => range === "released")!.label;
+
+describe("Released", () => {
+  it("applies each preset and a custom range reaching before 1970, named on the Filters line, holds Apply while the range ends before it starts, and Any time applies none", async () => {
     const { server } = await mountFilter();
     await openDialog();
-    const from = yearField("from");
-    const to = yearField("to");
-    for (const field of [from, to]) {
-      expect([field.type, field.inputMode, field.value]).toEqual(["text", "numeric", ""]);
-    }
-    expect([from.placeholder, to.placeholder]).toEqual(["No minimum", "No maximum"]);
-
-    await type(from, "1990");
-    await type(to, "1999");
-    expect(applyShowsChanges()).toBe(true);
+    await chooseRange("Released", "last5Years");
     let applied = await applyAndWait(server);
-    expect(applied.yearRange).toEqual({ from: 1990, to: 1999 });
-    expect(Object.keys(applied.yearRange)).toEqual(["from", "to"]);
-    expect((await nextPick(server)).filterState.yearRange).toEqual({ from: 1990, to: 1999 });
-    await waitFor(() => expect(filtersLineText()).toBe(`${FILTER_SUMMARY_LABEL}${YEAR_LABEL} ${yearRangeSummary({ from: 1990, to: 1999 })}`));
+    expect(applied.releasedRange).toBe("last5Years");
+    expect((await nextPick(server)).filterState.releasedRange).toBe("last5Years");
+    await waitFor(() => expect(filtersLineText()).toBe(`${FILTER_SUMMARY_LABEL}${RELEASED_LABEL} ${dateRangeSummary("last5Years")}`));
+    for (const preset of ["thisYear", "lastYear", "last10Years"]) {
+      await chooseRange("Released", preset);
+      expect((await applyAndWait(server)).releasedRange, preset).toBe(preset);
+    }
 
-    await type(from, "");
+    await chooseRange("Released", "custom");
+    const from = dateField("Released", "from");
+    const to = dateField("Released", "to");
+    expect(from.closest(".date-range")?.id).toBe("filter-released-range");
+    await type(from, "1927-01-01");
+    await type(to, "1926-12-31");
+    expect([flagged(from), flagged(to)]).toEqual([false, true]);
+    expect(heldState(applyButton()).held).toBe(true);
+    expect(applyButton().title).toBe(filterHeldReason("apply", "releasedTo"));
+    await type(to, "1969-12-31");
+    expect(flagged(to)).toBe(false);
     applied = await applyAndWait(server);
-    expect(applied.yearRange).toEqual({ from: null, to: 1999 });
-    await type(from, "2010");
-    await type(to, "");
-    expect((await applyAndWait(server)).yearRange).toEqual({ from: 2010, to: null });
+    expect(applied.releasedRange).toEqual({ from: "1927-01-01", to: "1969-12-31" });
+    expect(Object.keys(applied.releasedRange)).toEqual(["from", "to"]);
 
-    await type(from, "");
+    await chooseRange("Released", "");
     applied = await applyAndWait(server);
-    expect(applied).not.toHaveProperty("yearRange");
+    expect(applied).not.toHaveProperty("releasedRange");
     await waitFor(() => expect(document.getElementById("library-filter-summary")!.hidden).toBe(true));
   });
 
-  it("flags a year that isn't a whole number from 1 to 9999, and a To before its From, holding Apply, Add Preset, and Update, and a held press moves to the year", async () => {
-    const { server, presets } = await mountFilter([FAVORITES_PRESET]);
+  it("is saved in a preset, which shows unstarred when picked, and Update keeps another choice", async () => {
+    const { server, presets } = await mountFilter([FAVORITES_PRESET, RECENT_RELEASES_PRESET]);
+    await pickPreset("preset-recent-releases");
+    expect(selectedPresetLabel()).toBe("Recent releases");
     await openDialog();
-    await showTab("Presets");
-    await loadInDialog("Favorites");
-    fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
-    await showTab("General");
-    const queries = libraryQueries(server).length;
-    const logsBefore = server.logLines().length;
-    const from = yearField("from");
-    const to = yearField("to");
-    const presetButton = (name: string) => within(dialog()).getByRole("button", { name, hidden: true }) as HTMLButtonElement;
-
-    for (const text of ["0", "10000", "1990.5", "19x0"]) {
-      await type(from, text);
-      expect(flagged(from), text).toBe(true);
-      expect(tooltipOf(from)?.textContent, text).toBe(YEAR_PROBLEM);
-    }
-    expect(flagged(to)).toBe(false);
-    expect(tabMarked("General")).toBe(true);
-    expect(heading()).toBe("Preset: Favorites*");
-    for (const button of [applyButton(), presetButton("Add preset"), presetButton("Update preset")]) {
-      expect(heldState(button), button.id).toEqual({ held: true, marked: true });
-    }
-    expect(applyButton().title).toBe(filterHeldReason("apply", "yearFrom"));
-    expect(presetButton("Add preset").title).toBe(filterHeldReason("addPreset", "yearFrom"));
-    expect(presetButton("Update preset").title).toBe(filterHeldReason("updatePreset", "yearFrom"));
-
-    for (const button of ["Update preset", "Add preset"]) {
-      await showTab("Presets");
-      await click(dialogButton(button));
-      expect(selectedTab(), button).toBe("General");
-      expect(document.activeElement, button).toBe(from);
-    }
-    await showTab("Tags");
-    await apply();
-    expect(selectedTab()).toBe("General");
-    expect(document.activeElement).toBe(from);
-    expect(from.value).toBe("19x0");
-
-    await type(from, "1999");
-    await type(to, "1990");
-    expect(flagged(from)).toBe(false);
-    expect(flagged(to)).toBe(true);
-    expect(tooltipOf(to)?.textContent).toBe(YEAR_ORDER_PROBLEM);
-    expect(applyButton().title).toBe(filterHeldReason("apply", "yearTo"));
-    await showTab("Tags");
-    await apply();
-    expect(document.activeElement).toBe(to);
-    expect(presetRows()).toEqual(["Favorites"]);
-    expect(presets.writes).toHaveLength(0);
-    expect(libraryQueries(server)).toHaveLength(queries);
-    expect(server.logLines().slice(logsBefore)).toEqual([]);
-
-    // The same year in both is one year.
-    await type(to, "1999");
-    expect(tabMarked("General")).toBe(false);
-    expect(heldState(applyButton()).held).toBe(false);
-    expect(await applyAndWait(server)).toMatchObject({ favoritesMode: "only", yearRange: { from: 1999, to: 1999 } });
-  });
-
-  it("is saved in a preset, which shows unstarred when picked or loaded, and keeps it while a year is typed or has a problem", async () => {
-    const { server, presets } = await mountFilter([FAVORITES_PRESET, NINETIES_PRESET]);
-    await pickPreset("preset-nineties");
-    expect(selectedPresetLabel()).toBe("Nineties");
-    await openDialog();
-    expect(heading()).toBe("Preset: Nineties");
-    expect([yearField("from").value, yearField("to").value]).toEqual(["1990", "1999"]);
+    expect(heading()).toBe("Preset: Recent releases");
+    expect(dateSelect("Released").value).toBe("last5Years");
     expect(applyShowsChanges()).toBe(false);
 
-    // While a year is typed, the heading's star follows the text, and the preset stays the one the filter is named for.
-    for (const text of ["", "1", "19", "199", "19x"]) {
-      fireEvent.input(yearField("from"), { target: { value: text } });
-      await settle();
-      expect(heading(), text).toBe("Preset: Nineties*");
-    }
-    await type(yearField("from"), "1990");
-    expect(heading()).toBe("Preset: Nineties");
-
-    await click(box("Only never played"));
-    expect(heading()).toBe("Preset: Nineties*");
+    await chooseRange("Released", "last10Years");
+    expect(heading()).toBe("Preset: Recent releases*");
     await showTab("Presets");
     await click(dialogButton("Update preset"));
-    expect(heading()).toBe("Preset: Nineties");
+    expect(heading()).toBe("Preset: Recent releases");
     await applyAndWait(server);
-    expect(presets.summaries()).toEqual(["update preset-nineties"]);
-    expect(presets.list[1]!.filterState).toMatchObject({ onlyNeverPlayed: true, yearRange: { from: 1990, to: 1999 } });
-    await waitFor(() => expect(selectedPresetLabel()).toBe("Nineties"));
-
-    await click(clearAllButton());
-    expect([yearField("from").value, yearField("to").value]).toEqual(["", ""]);
-    // Once the years are typed in, the heading names the preset the filter comes to match.
-    await click(box("Only never played"));
-    await type(yearField("from"), "1990");
-    await type(yearField("to"), "1999");
-    expect(heading()).toBe("Preset: Nineties");
-    await click(clearAllButton());
-    await showTab("Presets");
-    await loadInDialog("Nineties");
-    expect(heading()).toBe("Preset: Nineties");
-    await showTab("General");
-    expect([yearField("from").value, yearField("to").value]).toEqual(["1990", "1999"]);
-    expect(applyShowsChanges()).toBe(false);
+    expect(presets.list[1]!.filterState).toMatchObject({ releasedRange: "last10Years" });
   });
 });
 
@@ -2068,6 +2000,21 @@ describe("Tags tab", () => {
     expect(chipNames("Places")).toEqual(["alps", "Beach"]);
     expect(chipNames("People")).toEqual(["Alice", "Bob"]);
     expect((byId<HTMLSelectElement>("filter-global-match")).value).toBe("and");
+  });
+
+  it("each category's Search field shows only its tags that hold the typed text, keeping the others' and what the filter uses", async () => {
+    await mountFilter();
+    await openDialog();
+    await showTab("Tags");
+    await includeTag("Bob");
+
+    await type(searchField("People"), "ALI");
+    expect(chipNames("People")).toEqual(["Alice"]);
+    expect(chipNames("Places")).toEqual(["alps", "Beach"]);
+    expect(category("People").querySelector(".category-count")!.textContent).toBe("1");
+    await type(searchField("People"), " ");
+    expect(chipNames("People")).toEqual(["Alice", "Bob"]);
+    expect(chipState("Bob")).toBe("include");
   });
 
   it("include and exclude chips toggle and replace each other, and apply", async () => {
@@ -3683,11 +3630,6 @@ describe("in a profile", () => {
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
   });
 
-  /** The creation question for the new preset `name`. */
-  function creationQuestion(name: string): HTMLDialogElement {
-    return dialogWith(`Which profiles show the new preset "${name}"?`);
-  }
-
   /** Edit Preset's Show in checkbox for a profile, or "Profiles added later", by its label, after the profile's circle. */
   function showInBox(edit: HTMLElement, label: string): HTMLInputElement {
     return within(edit).getByRole("checkbox", { name: new RegExp(`${label}$`) }) as HTMLInputElement;
@@ -3833,50 +3775,18 @@ describe("in a profile", () => {
     });
   });
 
-  it("Add Preset asks no question with one profile, and creates the preset in every profile", async () => {
-    const { presets } = await mountFilter([]);
-    await openDialog();
-    await click(box("Only never played"));
-    await showTab("Presets");
-    await addPreset("Mine");
-    expect(findDialog('Which profiles show the new preset "Mine"?')).toBeNull();
-    expect(presetRows()).toEqual(["Mine"]);
-    await apply();
-    await waitFor(() => expect(presets.summaries()).toEqual(["add Mine"]));
-    expect(presets.writes[0]!.body).not.toHaveProperty("onlyProfileId");
-  });
-
-  it("Add Preset asks which profiles show it once a second profile exists, each answer creating it as it says, and Android's back gesture cancels, keeping the name", async () => {
+  it("Add Preset in another profile asks nothing, and Apply creates the preset for every profile", async () => {
     const { presets } = await mountInProfile(KIDS, []);
     await openDialog();
     await click(box("Only never played"));
     await showTab("Presets");
-    const name = byId<HTMLInputElement>("filter-new-preset-name");
-
     await addPreset("Mine");
-    const question = creationQuestion("Mine");
-    expect(new Set(Array.from(question.querySelectorAll("button")).map((button) => button.textContent))).toEqual(new Set(["Only this profile", "All profiles"]));
-    await backGesture(question);
-    expect(findDialog('Which profiles show the new preset "Mine"?')).toBeNull();
-    expect(presetRows()).toEqual([]);
-    expect(name.value).toBe("Mine");
-    expect(applyShowsChanges()).toBe(true);
-
-    await click(dialogButton("Add preset"));
-    await press(buttonIn(creationQuestion("Mine"), "Only this profile"));
+    expect(appDialogs()).toEqual([]);
     expect(presetRows()).toEqual(["Mine"]);
-    expect(name.value).toBe("");
-
-    await showTab("General");
-    await click(box("Only videos with known duration"));
-    await showTab("Presets");
-    await addPreset("Ours");
-    await press(buttonIn(creationQuestion("Ours"), "All profiles"));
-    expect(presetRows()).toEqual(["Mine", "Ours"]);
+    expect(byId<HTMLInputElement>("filter-new-preset-name").value).toBe("");
 
     await apply();
-    await waitFor(() => expect(presets.summaries()).toEqual(["add Mine only kids", "add Ours"]));
-    expect(presets.writes[1]!.body).not.toHaveProperty("onlyProfileId");
+    await waitFor(() => expect(presets.summaries()).toEqual(["add Mine"]));
   });
 
   it("Edit Preset's Show in alone is a change, which Apply saves and Discard changes drops, and a new preset's changed Show in is saved under the id the server gave it", async () => {
@@ -3905,18 +3815,17 @@ describe("in a profile", () => {
     expect(presets.writes[0]!.body).toEqual({ changes: [{ kind: "preset", id: BEACH_PRESET.id, showsInNewProfiles: true, profileIds: ["travel"] }], clientId: page.clientId() });
     expect(applyShowsChanges()).toBe(false);
 
-    // On the default profile, "Only this profile" keeps the new preset out of every other profile.
+    // A new preset's Show in starts at every profile.
     await showTab("General");
     await click(box("Only never played"));
     await showTab("Presets");
     await addPreset("Mine");
-    await press(buttonIn(creationQuestion("Mine"), "Only this profile"));
     edit = await editPreset("Mine");
-    expect(showInChecked(edit)).toEqual([]);
+    expect(showInChecked(edit)).toEqual(["Kids", "Travel", "later"]);
     await click(showInBox(edit, "Travel"));
     await press(byId("filter-preset-edit-save-btn"));
     await apply();
-    await waitFor(() => expect(presets.summaries().slice(1)).toEqual(["add Mine only default", "visibility preset-3 travel"]));
+    await waitFor(() => expect(presets.summaries().slice(1)).toEqual(["add Mine", "visibility preset-3 kids later"]));
     expect(applyShowsChanges()).toBe(false);
   });
 

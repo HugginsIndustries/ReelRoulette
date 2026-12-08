@@ -47,32 +47,33 @@ describe("nowPlaying", () => {
     expect(nowPlayingView(null)).toBeNull();
   });
 
-  it("shows the file name, falling back to the path, with the duration when known", () => {
+  it("shows the file's name without the extension, falling back to the path's, with the duration when known", () => {
     expect(nowPlayingView({ id: "C:\\media\\clip.mp4", fileName: "clip.mp4", durationSeconds: 125 })).toEqual({
-      name: "clip.mp4",
+      name: "clip",
       duration: "2:05"
     });
     expect(nowPlayingView({ id: "/media/film.mkv", fileName: "film.mkv", durationSeconds: 6517 })?.duration).toBe("1:48:37");
     expect(nowPlayingView({ id: "/mnt/media/photo.jpg", fileName: "", durationSeconds: null })).toEqual({
-      name: "photo.jpg",
+      name: "photo",
       duration: ""
     });
   });
 
-  it("shows the title in place of the file name, which the file's own name keeps", () => {
+  it("shows the title in place of the file's name without the extension, which the file's own name keeps whole", () => {
     const titled = { id: "C:\\media\\IMG_4021.MOV", fileName: "IMG_4021.MOV", title: "Rooftop at sunset", durationSeconds: 5 };
     expect(nowPlayingView(titled)?.name).toBe("Rooftop at sunset");
     expect(playingFileName(titled)).toBe("IMG_4021.MOV");
-    expect(nowPlayingView({ ...titled, title: null })?.name).toBe("IMG_4021.MOV");
+    expect(nowPlayingView({ ...titled, title: null })?.name).toBe("IMG_4021");
   });
 
-  it("names an item an event names by its title, or else its path's file name", () => {
+  it("names an item an event names by its title, or else its path's file name without the extension", () => {
     expect(changedItemName({ title: "Encore", path: "/media/clip.mp4" })).toBe("Encore");
-    expect(changedItemName({ path: "C:\\media\\clip.mp4" })).toBe("clip.mp4");
+    expect(changedItemName({ path: "C:\\media\\clip.mp4" })).toBe("clip");
   });
 
   it("gives a long name whole, for the header's ellipsis to cut", () => {
-    const longName = `${"b".repeat(50)}.mkv`;
-    expect(nowPlayingView({ id: longName, fileName: longName })?.name).toBe(longName);
+    const longStem = "b".repeat(50);
+    const longName = `${longStem}.mkv`;
+    expect(nowPlayingView({ id: longName, fileName: longName })?.name).toBe(longStem);
   });
 });

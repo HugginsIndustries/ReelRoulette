@@ -267,6 +267,7 @@ public sealed class FilterStateTests : IDisposable
             Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("filter"), out var parsed, out var error), $"{name}: {error}");
             Assert.True(ExpectedRange(testCase.GetProperty("addedRange")) == parsed!.AddedRange, $"{name}: read added {parsed.AddedRange}.");
             Assert.True(ExpectedRange(testCase.GetProperty("createdRange")) == parsed.CreatedRange, $"{name}: read created {parsed.CreatedRange}.");
+            Assert.True(ExpectedRange(testCase.GetProperty("releasedRange")) == parsed.ReleasedRange, $"{name}: read released {parsed.ReleasedRange}.");
         }
     }
 
@@ -322,47 +323,43 @@ public sealed class FilterStateTests : IDisposable
             new FilterStateModel { AddedRange = FilterDateRange.Of(FilterDateRangePreset.Last30Days), CreatedRange = FilterDateRange.Custom(new DateOnly(2030, 9, 22), new DateOnly(2030, 10, 21)) }));
     }
 
+    // The library query, its count, select-all, and the random pick, as the routes run them, at 22:00 on 21 October 2030
+    // five hours behind UTC, when it is already 22 October in UTC. Each release date sits at a range's edge in that zone.
+    // A custom range can reach release dates long before any file's dates, and an item without a release date is outside
+    // every range, even the widest.
     [Fact]
-    public void Parser_ReadsYearRange_AsTheSharedFixtureSays()
+    public void LibraryQueryAndRandomPick_ApplyReleasedRange()
     {
-        using var fixture = JsonDocument.Parse(File.ReadAllText(OpenApiSpec.RepoPath("shared", "fixtures", "filter-year-range.json")));
-        var cases = fixture.RootElement.EnumerateArray().ToList();
-        Assert.NotEmpty(cases);
-        foreach (var testCase in cases)
-        {
-            var name = testCase.GetProperty("name").GetString();
-            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("filter"), out var parsed, out var error), $"{name}: {error}");
-            var expected = testCase.GetProperty("yearRange");
-            var expectedRange = expected.ValueKind == JsonValueKind.Null
-                ? null
-                : FilterYearRange.Of(ExpectedYear(expected, "from"), ExpectedYear(expected, "to"));
-            Assert.True(expectedRange == parsed!.YearRange, $"{name}: read {parsed.YearRange}.");
-        }
-    }
-
-    // The library query, its count, and the random pick, as the routes run them. A filter without a year range, as a
-    // preset saved before there was one holds, has no year limit, and an item without a year is outside every range.
-    [Fact]
-    public void LibraryQueryAndRandomPick_ApplyYearRange()
-    {
-        var host = SeedItemsWithYears(("y1989", 1989), ("y1990", 1990), ("y1999", 1999), ("y2000", 2000), ("none", null));
+        var host = SeedItemsWithReleaseDates(
+            ("d1927", new DateOnly(1927, 10, 6)),
+            ("d2020", new DateOnly(2020, 10, 21)),
+            ("d2025", new DateOnly(2025, 10, 20)),
+            ("d2029", new DateOnly(2029, 12, 31)),
+            ("d2030", new DateOnly(2030, 1, 1)),
+            ("today", new DateOnly(2030, 10, 21)),
+            ("tomorrow", new DateOnly(2030, 10, 22)),
+            ("none", null));
+        host.Session.Time = new TestClock(new DateTimeOffset(2030, 10, 22, 3, 0, 0, TimeSpan.Zero), TestClock.FiveHoursBehindUtc);
         var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
         var playback = Playback(host);
+        string[] all = ["d1927", "d2020", "d2025", "d2029", "d2030", "none", "today", "tomorrow"];
         (string Filter, string[] Ids)[] cases =
         [
-            ("""{}""", ["none", "y1989", "y1990", "y1999", "y2000"]),
-            ("""{"yearRange":null}""", ["none", "y1989", "y1990", "y1999", "y2000"]),
-            ("""{"yearRange":{"from":1990,"to":1999}}""", ["y1990", "y1999"]),
-            ("""{"yearRange":{"from":1999,"to":1999}}""", ["y1999"]),
-            ("""{"yearRange":{"from":1999}}""", ["y1999", "y2000"]),
-            ("""{"yearRange":{"to":1990}}""", ["y1989", "y1990"]),
-            ("""{"yearRange":{"to":0}}""", []),
-            ("""{"yearRange":{"from":2001}}""", [])
+            ("""{}""", all),
+            ("""{"releasedRange":null}""", all),
+            ("""{"releasedRange":"thisYear"}""", ["d2030", "today", "tomorrow"]),
+            ("""{"releasedRange":"lastYear"}""", ["d2029"]),
+            ("""{"releasedRange":"last5Years"}""", ["d2029", "d2030", "today"]),
+            ("""{"releasedRange":"last10Years"}""", ["d2020", "d2025", "d2029", "d2030", "today"]),
+            ("""{"releasedRange":{"from":"1900-01-01","to":"1969-12-31"}}""", ["d1927"]),
+            ("""{"releasedRange":{"from":"2030-10-22","to":"2030-10-22"}}""", ["tomorrow"]),
+            ("""{"releasedRange":{"from":"0001-01-01","to":"9999-12-31"}}""", ["d1927", "d2020", "d2025", "d2029", "d2030", "today", "tomorrow"])
         ];
 
         foreach (var (filter, ids) in cases)
         {
             Assert.Equal(ids, QueryIds(operations, $$"""{"filterState":{{filter}}}"""));
+            Assert.Equal(ids, SelectAllIds(operations, filter));
             if (ids.Length > 0)
             {
                 Assert.Equal(ids, PickIds(playback, $$"""{"filterState":{{filter}}}"""));
@@ -371,18 +368,17 @@ public sealed class FilterStateTests : IDisposable
     }
 
     [Fact]
-    public void Comparison_TellsFiltersApartByYearRange()
+    public void Comparison_TellsTheReleasedRangeFromTheOtherDateRanges()
     {
-        Assert.False(FilterStateComparison.IsDefault(new FilterStateModel { YearRange = FilterYearRange.Of(1990, null) }));
+        var lastYear = FilterDateRange.Of(FilterDateRangePreset.LastYear);
+        Assert.False(FilterStateComparison.IsDefault(new FilterStateModel { ReleasedRange = lastYear }));
+        Assert.False(FilterStateComparison.SameFilter(new FilterStateModel { ReleasedRange = lastYear }, new FilterStateModel { AddedRange = lastYear }));
         Assert.False(FilterStateComparison.SameFilter(
-            new FilterStateModel { YearRange = FilterYearRange.Of(1990, null) },
-            new FilterStateModel { YearRange = FilterYearRange.Of(null, 1990) }));
-        Assert.False(FilterStateComparison.SameFilter(
-            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 1999) },
-            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 2000) }));
+            new FilterStateModel { ReleasedRange = lastYear },
+            new FilterStateModel { ReleasedRange = FilterDateRange.Of(FilterDateRangePreset.Last5Years) }));
         Assert.True(FilterStateComparison.SameFilter(
-            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 1999) },
-            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 1999) }));
+            new FilterStateModel { ReleasedRange = FilterDateRange.Custom(new DateOnly(1927, 1, 1), new DateOnly(1969, 12, 31)) },
+            new FilterStateModel { ReleasedRange = FilterDateRange.Custom(new DateOnly(1927, 1, 1), new DateOnly(1969, 12, 31)) }));
     }
 
     public void Dispose()
@@ -495,11 +491,11 @@ public sealed class FilterStateTests : IDisposable
         return host;
     }
 
-    private LibraryCatalogHost SeedItemsWithYears(params (string Id, int? Year)[] years)
+    private LibraryCatalogHost SeedItemsWithReleaseDates(params (string Id, DateOnly? ReleaseDate)[] releaseDates)
     {
         Directory.CreateDirectory(_tempDir);
         var items = new List<SeedItem>();
-        foreach (var (id, year) in years)
+        foreach (var (id, releaseDate) in releaseDates)
         {
             var path = Path.Combine(_tempDir, id + ".mp4");
             File.WriteAllBytes(path, [0x01, 0x02]);
@@ -508,7 +504,7 @@ public sealed class FilterStateTests : IDisposable
                 FileName = id + ".mp4",
                 RelativePath = id + ".mp4",
                 SourceId = "s1",
-                Metadata = new ItemMetadata { Year = year }
+                Metadata = new ItemMetadata { ReleaseDate = releaseDate }
             });
         }
 
@@ -516,14 +512,11 @@ public sealed class FilterStateTests : IDisposable
         return CatalogOpen.Host(_tempDir);
     }
 
-    private static int? ExpectedYear(JsonElement range, string name) =>
-        range.GetProperty(name).ValueKind == JsonValueKind.Null ? null : range.GetProperty(name).GetInt32();
-
-    // A fixture writes a preset range as its name and a custom range as its days.
     /// <summary>A filter's category match modes in key order, keys folded, as one line.</summary>
     private static string DescribeModes(Dictionary<string, TagMatchModeValue>? modes) =>
         string.Join(",", (modes ?? []).Select(pair => $"{pair.Key.ToLowerInvariant()}={pair.Value}").Order(StringComparer.Ordinal));
 
+    // A fixture writes a preset range as its name and a custom range as its days.
     private static FilterDateRange? ExpectedRange(JsonElement expected) => expected.ValueKind switch
     {
         JsonValueKind.Null => null,
@@ -547,14 +540,23 @@ public sealed class FilterStateTests : IDisposable
         return ids;
     }
 
-    // Shuffle, on by default, picks every eligible item once before any again, so six picks of a new cycle cover each
-    // set these tests pick from, of up to five items.
+    // Select-all's ids for a filter state, written as JSON.
+    private static string[] SelectAllIds(LibraryOperationsService operations, string filter)
+    {
+        using var document = JsonDocument.Parse(filter);
+        var response = operations.QueryLibraryIds(new LibraryIdsQueryRequest { FilterState = document.RootElement.Clone() }, out var error);
+        Assert.True(response != null, error);
+        return [.. response.Ids.Order(StringComparer.Ordinal)];
+    }
+
+    // Shuffle, on by default, picks every eligible item once before any again, so 16 picks of a new cycle cover each set
+    // these tests pick from, of up to eight items.
     private static string[] PickIds(LibraryPlaybackService playback, string body)
     {
         var request = Body<RandomRequest>(body);
         Assert.True(playback.TryResetRandom());
         var picked = new SortedSet<string>(StringComparer.Ordinal);
-        for (var attempt = 0; attempt < 6; attempt++)
+        for (var attempt = 0; attempt < 16; attempt++)
         {
             Assert.True(playback.TrySelectRandom(request, out var response, out var statusCode, out var error), $"{body}: {statusCode} {error}");
             picked.Add(response!.Item!.ItemId);

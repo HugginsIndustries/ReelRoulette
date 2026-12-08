@@ -417,7 +417,7 @@ describe("startup and connection", () => {
     expect(page.server.logLines().some((line) => line.includes("Rooftop"))).toBe(false);
   });
 
-  it("pops up another device's rating changes, not this device's own, under a key apart from the favorite's, leaving the file name out of the log", async () => {
+  it("pops up another device's rating changes, not this device's own, under a key apart from the favorite's, leaving the item's name out of the log", async () => {
     const page = mountPage();
     await pageReady(page.server);
     const path = "C:\\media\\holiday clip.mp4";
@@ -427,7 +427,7 @@ describe("startup and connection", () => {
     page.stream().emit("itemStateChanged", 4, { itemId: "item-video", path, isFavorite: true, isBlacklisted: false, clientId: "another-client" });
     page.stream().emit("itemRatingChanged", 5, { itemId: "item-video", path, rating: 3.5, previousRating: 2, clientId: "another-client" });
     await waitFor(() => expect(toastTexts()).toEqual(["Added to favorites on another device", "Rated 3.5 stars on another device"]));
-    expect(document.querySelectorAll("#toasts .toast-text")[1]!.textContent).toContain("holiday clip.mp4");
+    expect(document.querySelectorAll("#toasts .toast-text")[1]!.querySelector(".toast-detail")!.textContent).toBe("holiday clip");
 
     // A second rating replaces the first, and one without a client id counts as another device's.
     page.stream().emit("itemRatingChanged", 6, { itemId: "item-video", path, rating: null, previousRating: 3.5 });
@@ -552,7 +552,7 @@ describe("preset dropdown", () => {
 });
 
 describe("now playing", () => {
-  it("is hidden before anything plays, then shows the file name, its full name and Show info as a tooltip, and the duration", async () => {
+  it("is hidden before anything plays, then shows its file's name without the extension, that name and Show info as a tooltip, and the duration", async () => {
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     mountPage({ server });
@@ -560,11 +560,11 @@ describe("now playing", () => {
     expect((name.closest(".now-playing") as HTMLElement).style.display).toBe("none");
 
     await startRandomPick();
-    await waitFor(() => expect(name.textContent).toBe("holiday clip.mp4"));
-    expect(name.title).toBe("holiday clip.mp4\nShow info");
+    await waitFor(() => expect(name.textContent).toBe("holiday clip"));
+    expect(name.title).toBe("holiday clip\nShow info");
     const line = name.closest(".now-playing") as HTMLElement;
     expect(line.style.display).not.toBe("none");
-    expect((line.textContent ?? "").replace(/\s+/g, " ").trim()).toBe("holiday clip.mp4 1:05");
+    expect((line.textContent ?? "").replace(/\s+/g, " ").trim()).toBe("holiday clip 1:05");
   });
 
 });
@@ -714,7 +714,7 @@ describe("page structure", () => {
 
     await pageReady(server);
     await startRandomPick();
-    await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip.mp4"));
+    await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip"));
     // Each start empties the bar; after that only the player moves it.
     seek.value = "40";
     await pickPreset("preset-favorites");

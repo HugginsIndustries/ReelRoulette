@@ -194,7 +194,7 @@ describe("createServerConnection", () => {
     stream.emit("sourceAdded", 11, added);
     stream.emit("sourceUpdated", 12, renamed);
     stream.emit("sourceRemoved", 13, { sourceId: "source-2" });
-    const metadata = { items: [{ itemId: "e", sourceId: "source-1", metadata: { title: "Rooftop", year: 2019, genre: null, creator: null, album: null, comment: null } }], clientId: null };
+    const metadata = { items: [{ itemId: "e", sourceId: "source-1", metadata: { title: "Rooftop", releaseDate: "2019-06-01" } }], clientId: null };
     stream.emit("itemMetadataChanged", 14, metadata);
 
     expect(received).toEqual([

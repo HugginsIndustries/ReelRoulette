@@ -223,11 +223,10 @@ async function typeNewPreset(tab: Tab, name: string): Promise<void> {
   await flush();
 }
 
-/** Adds a preset from what the tab holds, for every profile. */
+/** Adds a preset from what the tab holds. */
 async function addPreset(tab: Tab, name: string): Promise<void> {
   await typeNewPreset(tab, name);
   await click(button(tab, "Add preset"));
-  await click(buttonIn(dialogWith(`Which profiles show the new preset "${name}"?`), "All profiles"));
 }
 
 function presetRows(tab: Tab): string[] {
@@ -360,7 +359,7 @@ describe.each(TABS)("the $name tab", (tab) => {
     expect(valuesSent(server).at(-1)).toEqual({ kind: tab.prefix, values: {}, replacesAll: true, presetId: null });
   });
 
-  it("updates a preset from what the tab holds, but not Default, and Add asks which profiles show the new one, each until Apply", async () => {
+  it("updates a preset from what the tab holds, but not Default, and Add adds a new one, each until Apply", async () => {
     const { server, presets } = await mountTab(tab);
     const [, day] = tab.presets;
     await showSection(tab, "Presets");
@@ -382,11 +381,10 @@ describe.each(TABS)("the $name tab", (tab) => {
 
     await click(box(tab));
     await click(button(tab, "Add preset"));
-    await click(buttonIn(dialogWith('Which profiles show the new preset "Mine"?'), "Only this profile"));
     expect([heading(tab), presetRows(tab), presets.summaries(), valuesSent(server)]).toEqual(["Preset: Mine", ["Night", "Day", "Mine"], [], []]);
 
     await apply(tab);
-    expect(presets.summaries()).toEqual([`update ${day.id}`, `add Mine only ${MAIN_PROFILE.id}`]);
+    expect(presets.summaries()).toEqual([`update ${day.id}`, "add Mine"]);
     expect([presets.writes[0]!.body.values, presets.writes[1]!.body]).toEqual([holding(both), expect.objectContaining({ kind: tab.prefix, values: holding({ [tab.value]: false }) })]);
     expect(valuesSent(server)).toEqual([{ kind: tab.prefix, values: presets.writes[1]!.body.values, replacesAll: true, presetId: "preset-3" }]);
     expect([heading(tab), choosePreset(tab).selectedOptions[0]!.textContent, ...pending(tab)]).toEqual(["Preset: Mine", "Mine", false, false]);
@@ -560,7 +558,7 @@ describe("a field with a problem", () => {
       fireEvent.click(action);
       expect([name, document.activeElement === byCategory(), shownAtFocus.splice(0)]).toEqual([name, true, [["Randomization"]]]);
       await flush();
-      expect([name, sectionsShown(RANDOMIZATION), findDialog("Which profiles show the new preset \"Mine\"?")]).toEqual([name, ["Randomization"], null]);
+      expect([name, sectionsShown(RANDOMIZATION), presetRows(RANDOMIZATION).includes("Mine")]).toEqual([name, ["Randomization"], false]);
     }
     expect([presets.summaries(), valuesSent(server)]).toEqual([[], []]);
 

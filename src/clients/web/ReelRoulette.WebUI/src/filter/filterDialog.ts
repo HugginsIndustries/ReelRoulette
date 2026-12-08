@@ -46,7 +46,9 @@ import {
   filterTagCategories,
   sharedFilterReason,
   toggleFilterTag,
+  type DateFilterName,
   type DateRangeChoice,
+  type FilterSearches,
   type DateRangeDraft,
   type FilterAction,
   type FilterField,
@@ -93,13 +95,15 @@ interface FilterDialogState extends PresetDraftState<PresetRow> {
   savedDefaultFilter: FilterState;
   /** The tag categories expanded in the Tags section, which this device remembers; every other one is collapsed. */
   expanded: ReadonlySet<string>;
+  /** What each tag category's Search field holds, which the tab keeps while the page does. */
+  searches: FilterSearches;
 }
 
 /** What the dialog shows. Each change replaces it. */
 export interface FilterDialogView extends FilterDialogState, Omit<PresetDraftView<PresetRow>, "newPresetNameProblem" | "loop"> {
   /**
    * The working filter's preset, as the preset dropdown will name it once applied, starred while the filter, with each
-   * duration, date range, and year as its fields read, differs from that preset's.
+   * duration and date range as its fields read, differs from that preset's.
    */
   heading: string;
   /**
@@ -116,7 +120,7 @@ export interface FilterDialogView extends FilterDialogState, Omit<PresetDraftVie
   /**
    * The working filter, as its General fields read, is the tab's default filter by the preset comparison, which
    * disables Clear all filters, the actions that save it as a preset, and Update on Default. A duration whose text
-   * isn't valid isn't, nor is a custom range or a year range with a problem.
+   * isn't valid isn't, nor is a custom range with a problem.
    */
   filterIsDefault: boolean;
   /**
@@ -192,8 +196,8 @@ export interface FilterDialog extends PresetActions {
   discardChanges(): void;
   /** Goes back to the default filter and the saved presets, which Apply then applies. */
   clearAll(): void;
-  /** Takes General tab fields the user changed. An empty duration or year means no limit. */
-  changeGeneral(change: Partial<Omit<GeneralDraft, "sourceChecked" | "startSourceIds" | "added" | "created">>): void;
+  /** Takes General tab fields the user changed. An empty duration means no limit. */
+  changeGeneral(change: Partial<Omit<GeneralDraft, "sourceChecked" | "startSourceIds" | DateFilterName>>): void;
   checkSource(index: number, checked: boolean): void;
   /**
    * Only this source, in a source's menu: checks the source at `index` and unchecks the other enabled ones. A source
@@ -202,16 +206,16 @@ export interface FilterDialog extends PresetActions {
   onlySource(index: number): void;
   /** Takes a duration's text while it is typed. The working filter takes it when the field changes. */
   typeDuration(which: "min" | "max", text: string): void;
-  /** Takes the year range's From or To while it is typed. The working filter takes it when the field changes. */
-  typeYear(end: "from" | "to", text: string): void;
   /**
    * Chooses a date filter's range. Custom range fills an empty From or To with today on this device, so the range is
    * valid at once; another choice keeps the dates in their fields until Apply.
    */
-  chooseDateRange(range: "added" | "created", choice: DateRangeChoice): void;
+  chooseDateRange(range: DateFilterName, choice: DateRangeChoice): void;
   /** Takes a custom range's From or To, YYYY-MM-DD or empty. */
-  changeDate(range: "added" | "created", end: "from" | "to", text: string): void;
+  changeDate(range: DateFilterName, end: "from" | "to", text: string): void;
   toggleTag(name: string, action: TagChipAction): void;
+  /** Takes what a tag category's Search field holds, by its collapse key. */
+  search(collapseKey: string, text: string): void;
   /** True combines categories with AND, false with OR. */
   setGlobalMatch(and: boolean): void;
   /** Sets a category's match mode. The Uncategorized row's category id is empty. */
@@ -226,7 +230,7 @@ export interface FilterDialog extends PresetActions {
   /**
    * Filter by this tag, or these tags, in a tag's menu: shows the tab on its Tags section, once the load it starts as it
    * shows has landed, with the tags included in the working filter, until Apply, and the categories that list them
-   * expanded.
+   * expanded, their searches cleared so the tags show.
    */
   filterByTags(names: readonly string[]): Promise<void>;
   /**
@@ -256,8 +260,8 @@ export interface FilterDialogOptions {
   panel: Pick<PanelHost, "closeIfOverlay" | "showTab">;
   /** This device's memory, for the tag categories expanded. */
   device: DeviceStore;
-  /** The in-app dialogs, for the confirmations, the creation question, and the notices of what failed. */
-  dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
+  /** The in-app dialogs, for the confirmations and the notices of what failed. */
+  dialogs: Pick<Dialogs, "confirm" | "notice">;
   /** The one-off messages: Apply and Update preset say what they did. */
   notifications: Pick<Notifications, "notify">;
   /** The tag catalog the tabs share, which takes each catalog the dialog loads. */
@@ -300,10 +304,10 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
    * Works out the heading, the unsaved changes, whether the filter is the default one, and the fields' and actions'
    * problems. The heading's preset follows the working filter: Default for the default filter, a saved preset with the
    * same filter, or else the last preset. The heading stars it while the filter, as its General fields read, differs
-   * from its filter, as while a duration's text isn't valid, a custom range or the year range has a problem, or no
-   * enabled source is checked. The chosen preset stays where it was put, or Default once the list no longer has it.
-   * Presets go by id. In a profile, the heading and Choose Preset name only the presets it shows, and filters compare
-   * as it sees them, without the conditions on the tags and sources it hides.
+   * from its filter, as while a duration's text isn't valid, a custom range has a problem, or no enabled source is
+   * checked. The chosen preset stays where it was put, or Default once the list no longer has it. Presets go by id. In
+   * a profile, the heading and Choose Preset name only the presets it shows, and filters compare as it sees them,
+   * without the conditions on the tags and sources it hides.
    */
   function settled(state: FilterDialogState): FilterDialogView {
     const seen = store.filterView.peek();
@@ -312,8 +316,8 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     const { shownPresets, presetsChanged } = presetView;
     const problems = filterFieldProblems(state.general, state.sources, state.newPresetName, state.presets, shown);
     const applied = store.shownApplied.peek();
-    // A duration or year still being typed isn't in the working filter yet, so it counts as its field reads. Text that
-    // isn't valid, a custom range or year range with a problem, or no enabled source checked differs from every filter.
+    // A duration still being typed isn't in the working filter yet, so it counts as its field reads. Text that isn't
+    // valid, a custom range with a problem, or no enabled source checked differs from every filter.
     const typed = filterAsFieldsRead(state.working, state.general, state.sources);
     // The preset follows the working filter, so text passed through while typing, such as an emptied field, doesn't
     // change it; only the heading's star follows the text.
@@ -596,7 +600,8 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       general: generalDraftFromFilter(begin.working, remote.sources),
       sources: remote.sources,
       tagModel: remote.tagModel,
-      expanded: readExpanded()
+      expanded: readExpanded(),
+      searches: {}
     });
     drafts.startChoiceOver();
     if (tab.peek() === null) {
@@ -702,7 +707,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
   }
 
   /** A date filter's fields, which the working filter takes at once, but for a custom range with a problem. */
-  function takeDateRange(current: FilterDialogView, range: "added" | "created", draft: DateRangeDraft): void {
+  function takeDateRange(current: FilterDialogView, range: DateFilterName, draft: DateRangeDraft): void {
     const general = { ...current.general, [range]: draft };
     update({ general, working: filterWithGeneralDraft(current.working, general, current.sources) });
   }
@@ -808,7 +813,6 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
         headingPreset: null,
         presets: current.savedPresets,
         defaultFilter: current.savedDefaultFilter,
-        onlyProfiles: {},
         showIn: {}
       });
     },
@@ -849,14 +853,6 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       }
     },
 
-    typeYear(end, text) {
-      const current = view.peek();
-      if (current) {
-        const general = end === "from" ? { ...current.general, yearFromText: text } : { ...current.general, yearToText: text };
-        update({ general });
-      }
-    },
-
     chooseDateRange(range, choice) {
       const current = view.peek();
       if (!current) {
@@ -883,6 +879,13 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       const current = view.peek();
       if (current) {
         update({ working: toggleFilterTag(current.working, name, action) });
+      }
+    },
+
+    search(collapseKey, text) {
+      const current = view.peek();
+      if (current) {
+        update({ searches: { ...current.searches, [collapseKey]: text } });
       }
     },
 
@@ -939,7 +942,9 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       const holders = filterTagCategories(current.tagModel, working, current.expanded, working, store.profileHidden.peek())
         .filter((category) => category.chips.some((chip) => containsIgnoringCase(names, chip.name)))
         .map((category) => category.collapseKey);
-      setExpanded(new Set([...current.expanded, ...holders]), { working });
+      // A search kept from before could hide the tags it includes, so each category it expands shows all its tags.
+      const searches = { ...current.searches, ...Object.fromEntries(holders.map((key) => [key, ""])) };
+      setExpanded(new Set([...current.expanded, ...holders]), { working, searches });
     },
 
     reviseTags(revise) {
@@ -997,16 +1002,15 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       }
     },
 
-    async addPreset() {
+    addPreset() {
       const current = view.peek();
       if (!current || blocked("addPreset")) {
         return;
       }
       const working = readGeneral(current);
-      if (await drafts.add((id, name) => ({ id, name, filterState: cloneFilterState(working) }))) {
-        update({ working: readGeneral(view.peek()!) });
-        tab.value = "presets";
-      }
+      drafts.add((id, name) => ({ id, name, filterState: cloneFilterState(working) }));
+      update({ working });
+      tab.value = "presets";
     }
   };
 

@@ -12,6 +12,7 @@ import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 import type { MenuGroups, MenuItem } from "../ui/menuModel";
 import type { FileLocation } from "./fileLocation";
+import { shownName } from "./itemMetadata";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
 import type { LibrarySelection } from "./librarySelection";
 
@@ -161,9 +162,9 @@ export interface BulkActions {
   /**
    * A menu's items for `target`, in their groups: the favorite and blacklist actions that apply to the items the
    * summary describes, or all four while it is null, as when its read failed; Rate…, which starts at the rating of the
-   * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Clear playback stats…, disabled
-   * with its reason while none has stats to clear; Copy path and Show in File Manager, only on one item; and Delete files…, which names
-   * one file for one item.
+   * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Clear
+   * playback stats…, disabled with its reason while none has stats to clear; Copy title, Copy name, Copy path, and Show
+   * in File Manager, only on one item; and Delete files…, which names one file for one item.
    */
   menuGroups(target: BulkTarget, facts: MenuFacts): MenuGroups;
   /** Edit tags…, which the player's menu shares, on `target`. */
@@ -256,7 +257,12 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
 
     menuGroups(target, { summary, item }) {
       const file = item?.fullPath
-        ? fileLocation.menuItems({ itemId: item.id, path: item.fullPath, name: item.fileName }, { withName: false })
+        ? fileLocation.menuItems({
+            itemId: item.id,
+            path: item.fullPath,
+            name: item.fileName,
+            shownName: shownName(item.metadata.title, item.fileName)
+          })
         : [];
       const info: InfoTarget | null = target.kind === "selection" ? { kind: "selection" } : item ? { kind: "item", item } : null;
       return [

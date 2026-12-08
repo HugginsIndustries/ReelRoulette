@@ -22,7 +22,6 @@ import type { ServerEventPayloads } from "../types/serverContracts";
 import {
   adjustmentText,
   fileRows,
-  summaryComment,
   summaryRows,
   INFO_FAILED_REASON,
   INFO_GONE_REASON,
@@ -172,16 +171,15 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     item: LibraryProjectionItem | null,
     lastPlayedFor: (itemLastPlayedUtcMs: number | null) => number | null,
     adjustment: string | null
-  ): Pick<InfoFileView, "rows" | "rating" | "tags" | "comment"> {
+  ): Pick<InfoFileView, "rows" | "rating" | "tags"> {
     if (!item) {
-      return { rows: null, rating: null, tags: [], comment: null };
+      return { rows: null, rating: null, tags: [] };
     }
     return {
       rows: fileRows(item, lastPlayedFor(item.lastPlayedUtcMs), Date.now(), adjustment, exactTimes.value),
       rating: ratings.shown(item.id, item.rating),
       // The item's read isn't scoped to the profile, so the tags it hides are left out here.
-      tags: orderTags(item.tags, tagCatalog.catalog.value, store.profileHidden.value),
-      comment: item.metadata.comment
+      tags: orderTags(item.tags, tagCatalog.catalog.value, store.profileHidden.value)
     };
   }
 
@@ -240,7 +238,6 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       selectedSeveral = {
         count: summary?.count ?? target.itemIds.length,
         rows: summary && summaryRows(summary, Date.now(), exactTimes.value),
-        comment: summary && summaryComment(summary),
         tags: summary ? orderTags(summary.details.tags, tagCatalog.catalog.value, store.profileHidden.value) : []
       };
     }

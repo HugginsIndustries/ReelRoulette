@@ -253,11 +253,11 @@ public sealed class ItemIdContractTests : IDisposable
             return Assert.IsType<ItemMetadataResponse>(Value(ServerHostComposition.SetMetadata(request, state, operations)));
         }
 
-        var set = Write("""{"itemId":"item-1","metadata":{"title":" Pilot ","year":1999,"genre":"Drama","creator":"Ann","album":"Season 1","comment":"Uncut"},"clientId":" client-a "}""");
-        var changed = Write("""{"itemId":"item-1","metadata":{"genre":"Comedy","comment":null},"clientId":"client-b"}""");
-        // Metadata the item already has publishes nothing, and answers with the current revision.
-        var same = Write("""{"itemId":"item-1","metadata":{"genre":"Comedy"}}""");
-        var cleared = Write("""{"itemId":"item-1","metadata":{"title":"  ","year":null}}""");
+        var set = Write("""{"itemId":"item-1","metadata":{"title":" Pilot ","releaseDate":" 1999-04-30 "},"clientId":" client-a "}""");
+        var changed = Write("""{"itemId":"item-1","metadata":{"releaseDate":null},"clientId":"client-b"}""");
+        // Metadata the item already has publishes nothing, and answers with the current revision; blank is none.
+        var same = Write("""{"itemId":"item-1","metadata":{"releaseDate":"  "}}""");
+        var cleared = Write("""{"itemId":"item-1","metadata":{"title":"  "}}""");
 
         var events = state.GetReplayAfter(0).Events;
         Assert.Equal(["itemMetadataChanged", "itemMetadataChanged", "itemMetadataChanged"], events.Select(envelope => envelope.EventType));
@@ -265,32 +265,33 @@ public sealed class ItemIdContractTests : IDisposable
         var items = payloads.Select(payload => Assert.Single(payload.Items)).ToList();
         Assert.All(items, item => Assert.Equal(("item-1", "s1"), (item.ItemId, item.SourceId)));
         Assert.Equal(
-            [("Pilot", 1999, "Drama", "Uncut"), ("Pilot", 1999, "Comedy", null), (null, null, "Comedy", null)],
-            items.Select(item => (item.Metadata.Title, item.Metadata.Year, item.Metadata.Genre, item.Metadata.Comment)));
-        Assert.All(items, item => Assert.Equal(("Ann", "Season 1"), (item.Metadata.Creator, item.Metadata.Album)));
+            [("Pilot", (DateOnly?)new DateOnly(1999, 4, 30)), ("Pilot", null), (null, null)],
+            items.Select(item => (item.Metadata.Title, item.Metadata.ReleaseDate)));
         Assert.Equal(["client-a", "client-b", null], payloads.Select(payload => payload.ClientId));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payloads[0]), "ItemMetadataChangedPayload");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payloads[2]), "ItemMetadataChangedPayload");
 
         Assert.Equal(("item-1", "Pilot", events[0].Revision), (set.ItemId, set.Metadata.Title, set.Revision));
-        Assert.Equal(("Comedy", events[1].Revision), (changed.Metadata.Genre, changed.Revision));
-        Assert.Equal(("Comedy", events[1].Revision), (same.Metadata.Genre, same.Revision));
+        Assert.Equal(("Pilot", (DateOnly?)null, events[1].Revision), (changed.Metadata.Title, changed.Metadata.ReleaseDate, changed.Revision));
+        Assert.Equal(("Pilot", (DateOnly?)null, events[1].Revision), (same.Metadata.Title, same.Metadata.ReleaseDate, same.Revision));
         Assert.Equal(((string?)null, events[2].Revision), (cleared.Metadata.Title, cleared.Revision));
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(set), "ItemMetadataResponse");
+        var sent = OpenApiSpec.SerializeAsServer(set);
+        OpenApiSpec.AssertMatchesSchema(sent, "ItemMetadataResponse");
+        Assert.Equal("1999-04-30", sent.GetProperty("metadata").GetProperty("releaseDate").GetString());
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(cleared), "ItemMetadataResponse");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(cleared.Metadata), "ItemMetadataSnapshot");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(items[0]), "ItemMetadataChangedItem");
-        var full = Request<ItemMetadataRequest>("""{"itemId":"item-1","metadata":{"title":"A","year":1,"genre":"B","creator":"C","album":"D","comment":"E"},"clientId":"c"}""");
+        var full = Request<ItemMetadataRequest>("""{"itemId":"item-1","metadata":{"title":"A","releaseDate":"0001-01-01"},"clientId":"c"}""");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(full), "ItemMetadataRequest");
         OpenApiSpec.AssertMatchesSchema(full.Metadata!.Value, "ItemMetadataEdit");
         var read = operations.ReadLibraryItem("item-1")!;
-        Assert.Equal(("Comedy", "Ann", "Season 1", 3.0), (read["genre"]!.GetValue<string>(), read["creator"]!.GetValue<string>(), read["album"]!.GetValue<string>(), read["rating"]!.GetValue<double>()));
+        Assert.Equal(3.0, read["rating"]!.GetValue<double>());
         Assert.False(read.AsObject().ContainsKey("title"));
-        Assert.False(read.AsObject().ContainsKey("year"));
+        Assert.False(read.AsObject().ContainsKey("releaseDate"));
     }
 
     [Fact]
-    public void Metadata_RefusesAnEmptyIdMetadataOfTheWrongKindOrAYearOutsideTheRange_AndAnItemNotInTheLibrary()
+    public void Metadata_RefusesAnEmptyIdMetadataOfTheWrongKindOrAReleaseDateThatIsntADay_AndAnItemNotInTheLibrary()
     {
         CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4")) { Metadata = new ItemMetadata { Title = "Kept" } }]);
         var host = CatalogOpen.Host(_tempDir);
@@ -305,16 +306,16 @@ public sealed class ItemIdContractTests : IDisposable
                      """{"itemId":"item-1"}""",
                      """{"itemId":"item-1","metadata":"New"}""",
                      """{"itemId":"item-1","metadata":{"title":3}}""",
-                     """{"itemId":"item-1","metadata":{"title":"New","genre":["Drama"]}}""",
-                     """{"itemId":"item-1","metadata":{"year":"1999"}}""",
-                     """{"itemId":"item-1","metadata":{"year":1999.5}}"""
+                     """{"itemId":"item-1","metadata":{"releaseDate":19990430}}""",
+                     """{"itemId":"item-1","metadata":{"releaseDate":true}}"""
                  })
         {
             Assert.Equal(StatusCodes.Status400BadRequest, Status(json));
         }
 
-        Assert.Equal("The year must be a whole number from 1 to 9999.", OpenApiSpec.ErrorReason(Write("""{"itemId":"item-1","metadata":{"title":"New","year":0}}""")));
-        Assert.Equal("The year must be a whole number from 1 to 9999.", OpenApiSpec.ErrorReason(Write("""{"itemId":"item-1","metadata":{"year":10000}}""")));
+        Assert.Equal(ItemMetadataEdit.ReleaseDateRefused, OpenApiSpec.ErrorReason(Write("""{"itemId":"item-1","metadata":{"title":"New","releaseDate":"1999-02-29"}}""")));
+        Assert.Equal(ItemMetadataEdit.ReleaseDateRefused, OpenApiSpec.ErrorReason(Write("""{"itemId":"item-1","metadata":{"releaseDate":"1999"}}""")));
+        Assert.Equal(ItemMetadataEdit.ReleaseDateRefused, OpenApiSpec.ErrorReason(Write("""{"itemId":"item-1","metadata":{"releaseDate":1999}}""")));
         Assert.Equal(StatusCodes.Status404NotFound, Status("""{"itemId":"missing","metadata":{"title":"New"}}"""));
         Assert.Equal("The file is no longer in the library.", OpenApiSpec.ErrorReason(Write("""{"itemId":"missing","metadata":{"title":"New"}}""")));
         Assert.Empty(state.GetReplayAfter(0).Events);
@@ -735,7 +736,7 @@ public sealed class ItemIdContractTests : IDisposable
                     ThumbnailHeight = 180,
                     RatingHalfStars = 7,
                     DateAddedUtc = at,
-                    Metadata = new ItemMetadata { Title = "Full", Year = 2030, Genre = "Drama", Creator = "Ann", Album = "Pilot", Comment = "First cut" },
+                    Metadata = new ItemMetadata { Title = "Full", ReleaseDate = new DateOnly(2030, 1, 2) },
                     Tags = ["Ann"]
                 },
                 new SeedItem("bare", Path.Combine(_tempDir, "bare.mp4")) { SourceId = "s1" }
@@ -745,7 +746,9 @@ public sealed class ItemIdContractTests : IDisposable
         var required = OpenApiSpec.ReadSchemaRequired("LibraryProjectionItem");
         string[] pageOnly = ["hasThumbnail", "thumbnailVersion", "thumbnailWidth", "thumbnailHeight"];
 
-        var read = operations.ReadLibraryItem("full")!.AsObject().Select(property => property.Key).Order(StringComparer.Ordinal);
+        var full = operations.ReadLibraryItem("full")!;
+        Assert.Equal("2030-01-02", full["releaseDate"]!.GetValue<string>());
+        var read = full.AsObject().Select(property => property.Key).Order(StringComparer.Ordinal);
         Assert.Equal(named.Except(pageOnly), read);
         var bare = operations.ReadLibraryItem("bare")!.AsObject().Select(property => property.Key).Order(StringComparer.Ordinal);
         Assert.Equal(required, bare);

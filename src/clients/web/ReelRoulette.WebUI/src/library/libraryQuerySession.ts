@@ -115,16 +115,16 @@ export interface LibraryTileChange {
   /** A play's count after it, which every playback change carries. */
   playCount?: number;
   /**
-   * Whether a metadata change may have changed the title and the year: for a loaded tile, whether they differ from its
-   * own, and for an item that isn't loaded, whose values before the event doesn't carry, true.
+   * Whether a metadata change may have changed the title and the release date: for a loaded tile, whether they differ
+   * from its own, and for an item that isn't loaded, whose values before the event doesn't carry, true.
    */
   titleChanged?: boolean;
-  yearChanged?: boolean;
+  releaseDateChanged?: boolean;
 }
 
 export type LibraryTileEffectFilter = Pick<
   FilterState,
-  "favoritesMode" | "blacklistedMode" | "onlyNeverPlayed" | "onlyUnrated" | "minRating" | "selectedTags" | "excludedTags" | "yearRange"
+  "favoritesMode" | "blacklistedMode" | "onlyNeverPlayed" | "onlyUnrated" | "minRating" | "selectedTags" | "excludedTags" | "releasedRange"
 >;
 
 /** The sort and the search a tile change's effect depends on. */
@@ -299,12 +299,12 @@ function ratingChangeReloads(change: LibraryTileChange, filter: LibraryTileEffec
 
 /**
  * A title can move an item under every sort, since the others break their ties by the title or else the file's name,
- * and can bring it into a search's results or take it out, since search matches titles. A year moves an item under the
- * Year sort and can bring it into a year range or take it out.
+ * and can bring it into a search's results or take it out, since search matches titles. A release date moves an item
+ * under the release date sort and can bring it into a released range or take it out.
  */
 function metadataChangeReloads(change: LibraryTileChange, filter: LibraryTileEffectFilter, controls: LibraryTileEffectControls): boolean {
-  const yearCounts = controls.sortMode === "Year" || filter.yearRange !== null;
-  return change.titleChanged === true || (yearCounts && change.yearChanged === true);
+  const releaseDateCounts = controls.sortMode === "ReleaseDate" || filter.releasedRange !== null;
+  return change.titleChanged === true || (releaseDateCounts && change.releaseDateChanged === true);
 }
 
 /** An in-flight reset stays a reset. Any other open query, or a reload effect, reads the loaded window again. */
@@ -745,7 +745,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
             kind: "metadata",
             loaded: loaded != null,
             titleChanged: !loaded || loaded.metadata.title !== payload.metadata.title,
-            yearChanged: !loaded || loaded.metadata.year !== payload.metadata.year
+            releaseDateChanged: !loaded || loaded.metadata.releaseDate !== payload.metadata.releaseDate
           };
         })
       );

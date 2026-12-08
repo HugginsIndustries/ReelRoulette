@@ -545,23 +545,19 @@ public static class ServerHostComposition
         return Results.Ok(presets.GetPresets().Select(ApiContractMapper.MapPreset).ToList());
     }
 
-    /// <summary>Adds a preset, publishing <c>profilesChanged</c> too when it shows only in some profiles.</summary>
-    internal static IResult AddPreset(AddPresetRequest request, LibraryPresetService presets, LibraryProfileService profiles)
+    /// <summary>Adds a preset, shown in every profile.</summary>
+    internal static IResult AddPreset(AddPresetRequest request, LibraryPresetService presets)
     {
         if (LibraryPresetKinds.Parse(request.Kind) is not { } kind)
         {
             return PresetKindNotValid();
         }
 
-        var clientId = NormalizeOptionalIdentity(request.ClientId);
-        var result = profiles.WriteTrackingVisibility(
-            () => presets.CreatePreset(
-                kind,
-                request.Name,
-                PresetContent(kind, request.FilterState, request.Values),
-                clientId,
-                NormalizeOptionalIdentity(request.OnlyProfileId)),
-            clientId);
+        var result = presets.CreatePreset(
+            kind,
+            request.Name,
+            PresetContent(kind, request.FilterState, request.Values),
+            NormalizeOptionalIdentity(request.ClientId));
         return PresetWritten(result, answersWithPreset: true);
     }
 
@@ -1605,40 +1601,32 @@ public static class ServerHostComposition
         });
 
     /// <summary>
-    /// Saves a category, publishing <c>profilesChanged</c> too when a new one shows only in some profiles. Its only
-    /// refusal, a blank name, is answered 400 before the catalog sees it.
+    /// Saves a category, a new one shown in every profile. Its only refusal, a blank name, is answered 400 before the
+    /// catalog sees it.
     /// </summary>
-    internal static IResult UpsertCategory(
-        UpsertCategoryRequest request,
-        ServerStateService state,
-        LibraryOperationsService operations,
-        LibraryProfileService profiles)
+    internal static IResult UpsertCategory(UpsertCategoryRequest request, ServerStateService state, LibraryOperationsService operations)
     {
         if (string.IsNullOrWhiteSpace(request.Id) || string.IsNullOrWhiteSpace(request.Name))
         {
             return Results.BadRequest(new { error = "id and name are required" });
         }
 
-        _ = profiles.WriteTrackingVisibility(() => operations.UpsertCategory(request), clientId: null);
+        _ = operations.UpsertCategory(request);
         return ReplyWithTagCatalog(state, operations, "upsertCategory");
     }
 
     /// <summary>
-    /// Creates a tag, or moves one to another category, and refuses one already in the category it names. It publishes
-    /// <c>profilesChanged</c> too when a new tag shows only in some profiles.
+    /// Creates a tag, shown in every profile, or moves one to another category, and refuses one already in the category
+    /// it names.
     /// </summary>
-    internal static IResult UpsertTag(
-        UpsertTagRequest request,
-        ServerStateService state,
-        LibraryOperationsService operations,
-        LibraryProfileService profiles)
+    internal static IResult UpsertTag(UpsertTagRequest request, ServerStateService state, LibraryOperationsService operations)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Results.BadRequest(new { error = "name is required" });
         }
 
-        return profiles.WriteTrackingVisibility(() => operations.UpsertTag(request), clientId: null)
+        return operations.UpsertTag(request)
             ? ReplyWithTagCatalog(state, operations, "upsertTag")
             : TagChangeRefused($"A tag named \"{request.Name.Trim()}\" already exists.");
     }

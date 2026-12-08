@@ -53,13 +53,6 @@ export interface TagRename {
   newCategoryId: string | null;
 }
 
-/**
- * A category or tag the editor holds for Save. A new one keeps the creation question's answer: the profile "Only this
- * profile" chose, or null for "All profiles".
- */
-export type HeldCategory = TagCategory & { onlyProfileId?: string | null };
-export type HeldTag = CatalogTag & { onlyProfileId?: string | null };
-
 /** A tag's Show in choice held for Save, with the tag's name as the editor shows it. */
 export interface HeldTagShowIn {
   name: string;
@@ -68,9 +61,9 @@ export interface HeldTagShowIn {
 
 /** Catalog edits the user made that Save has not sent yet. Tag keys are normalized names. */
 export interface PendingTagEdits {
-  upsertCategories: ReadonlyMap<string, HeldCategory>;
+  upsertCategories: ReadonlyMap<string, TagCategory>;
   deleteCategoryIds: ReadonlySet<string>;
-  upsertTags: ReadonlyMap<string, HeldTag>;
+  upsertTags: ReadonlyMap<string, CatalogTag>;
   /** Each edit's rename or move of a tag, in the order they were made, which Save sends them in. */
   renameTags: readonly TagRename[];
   deleteTags: ReadonlyMap<string, { name: string }>;
@@ -383,7 +376,7 @@ interface EditedTag extends CatalogTag {
   /** The saved tag it was, by its saved name, or null for a new tag or one another tag merged into. */
   savedName: string | null;
   /** The new tag it was, which Save creates, or null for a saved tag or one another tag merged into. */
-  newTag: HeldTag | null;
+  newTag: CatalogTag | null;
   /** Its held renames and moves, in order. */
   renames: TagRename[];
 }
@@ -678,8 +671,7 @@ export function toggleItemTagChange(
 
 /**
  * The Show in choice the tag the editor shows as `name` has without one held for it: the saved tag's, as the profile
- * list has it, for a tag Save hasn't created yet, the one its creation question's answer gives, or for a merged tag,
- * every profile.
+ * list has it, or for a tag Save hasn't created yet or a merged tag, every profile.
  */
 export function tagShowInBase(
   model: TagEditorModel | null,
@@ -689,12 +681,12 @@ export function tagShowInBase(
   newProfiles: NewProfiles | null
 ): ShowInChoice {
   const tag = editedTags(model, pending).find((candidate) => tagFold(candidate.name) === tagFold(name));
-  return startingShowIn("tag", tag?.savedName ? { id: tag.savedName } : null, tag?.newTag?.onlyProfileId ?? null, profiles, newProfiles);
+  return startingShowIn("tag", tag?.savedName ? { id: tag.savedName } : null, profiles, newProfiles);
 }
 
 /**
  * The Show in choice a category has without one held for it: the saved category's, as the profile list has it, or for
- * a category Save hasn't created yet, the one its creation question's answer gives.
+ * a category Save hasn't created yet, every profile.
  */
 export function categoryShowInBase(
   model: TagEditorModel | null,
@@ -704,8 +696,7 @@ export function categoryShowInBase(
   newProfiles: NewProfiles | null
 ): ShowInChoice {
   const saved = (model?.categories ?? []).some((category) => category.id === categoryId);
-  const onlyProfileId = pending.upsertCategories.get(categoryId)?.onlyProfileId ?? null;
-  return startingShowIn("category", saved ? { id: categoryId } : null, onlyProfileId, profiles, newProfiles);
+  return startingShowIn("category", saved ? { id: categoryId } : null, profiles, newProfiles);
 }
 
 /**
@@ -751,7 +742,7 @@ export interface TagSavePlanState {
 
 /**
  * The request for the Show in choices held, each naming its tag by its final name, leaving out one that is now as its
- * tag or category has it, such as a new one's left as its creation question's answer gives it, or null for none.
+ * tag or category has it, such as a new one's left at every profile, or null for none.
  */
 function heldVisibility(state: TagSavePlanState, display: TagEditorDisplay): SetVisibilityRequest | null {
   const changes: VisibilityChange[] = [];
@@ -771,9 +762,8 @@ function heldVisibility(state: TagSavePlanState, display: TagEditorDisplay): Set
 }
 
 /**
- * The requests that save the editor's changes, in the order they are sent. A new tag or category carries its creation
- * question's answer; one the saved catalog has already takes none. A new or moved tag whose category is gone goes to
- * Uncategorized, as the tab shows it.
+ * The requests that save the editor's changes, in the order they are sent. A new or moved tag whose category is gone
+ * goes to Uncategorized, as the tab shows it.
  */
 export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   const display = tagEditorDisplay(state.model, state.pending, state.order);
@@ -784,8 +774,6 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   });
   const shownCategoryId = (categoryId: string) =>
     display.categories.some((category) => category.id === categoryId) ? categoryId : UNCATEGORIZED_CATEGORY_ID;
-  const savedCategories = new Set((state.model?.categories ?? []).map((category) => String(category.id || "")));
-  const savedTags = new Set((state.model?.tags ?? []).map((tag) => tagFold(tag.name)));
   const addTags: string[] = [];
   const removeTags: string[] = [];
   for (const change of state.itemTagChanges.values()) {
@@ -793,16 +781,9 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   }
   return planTagEditorSave({
     baselineCategories: (state.model?.categories ?? []).map(toPlan),
-    displayCategories: display.categories.map((category) => ({
-      ...toPlan(category),
-      onlyProfileId: savedCategories.has(category.id) ? null : (state.pending.upsertCategories.get(category.id)?.onlyProfileId ?? null)
-    })),
+    displayCategories: display.categories.map(toPlan),
     deleteCategoryIds: [...state.pending.deleteCategoryIds],
-    upsertTags: [...state.pending.upsertTags.values()].map((tag) => ({
-      name: tag.name,
-      categoryId: shownCategoryId(tag.categoryId),
-      onlyProfileId: savedTags.has(tagFold(tag.name)) ? null : (tag.onlyProfileId ?? null)
-    })),
+    upsertTags: [...state.pending.upsertTags.values()].map((tag) => ({ name: tag.name, categoryId: shownCategoryId(tag.categoryId) })),
     renameTags: state.pending.renameTags.map((rename) => ({
       ...rename,
       newCategoryId: rename.newCategoryId === null ? null : shownCategoryId(rename.newCategoryId)
@@ -842,7 +823,7 @@ export function tagSaveRequest(step: TagSaveStep): TagSaveRequest {
     case "upsert-category":
       return {
         route: "/api/tag-editor/upsert-category",
-        body: { id: step.id, name: step.name, sortOrder: step.sortOrder, ...(step.onlyProfileId ? { onlyProfileId: step.onlyProfileId } : {}) },
+        body: { id: step.id, name: step.name, sortOrder: step.sortOrder },
         label: "Category update"
       };
     case "delete-category":
@@ -854,7 +835,7 @@ export function tagSaveRequest(step: TagSaveStep): TagSaveRequest {
     case "upsert-tag":
       return {
         route: "/api/tag-editor/upsert-tag",
-        body: { name: step.name, categoryId: step.categoryId || "", ...(step.onlyProfileId ? { onlyProfileId: step.onlyProfileId } : {}) },
+        body: { name: step.name, categoryId: step.categoryId || "" },
         label: "Tag update"
       };
     case "rename-tag":

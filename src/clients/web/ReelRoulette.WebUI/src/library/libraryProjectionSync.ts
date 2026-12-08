@@ -44,7 +44,7 @@ export function applyItemRatingChanged(index: ProjectionItemIndex, payload: Item
   return true;
 }
 
-/** Puts the event's metadata, all six fields, on the loaded tile with its id, saying whether any changed. */
+/** Puts the event's metadata, both fields, on the loaded tile with its id, saying whether any changed. */
 export function applyItemMetadataChanged(index: ProjectionItemIndex, payload: ItemMetadataChange): boolean {
   const item = findProjectionItem(index, payload.itemId);
   if (!item || sameMetadata(item.metadata, payload.metadata)) {

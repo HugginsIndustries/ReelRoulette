@@ -299,7 +299,7 @@ public sealed class PlaybackItemResponse
     /// <summary>The file's name, which copying it and a message about a file that couldn't play use.</summary>
     public string FileName { get; set; } = string.Empty;
 
-    /// <summary>The item's title, left out while it has none, so the item shows its file's name.</summary>
+    /// <summary>The item's title, left out while it has none, so the item shows its file's name without the extension.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; set; }
 
@@ -457,20 +457,12 @@ public sealed class BulkItemMetadataRequest
 public sealed class ItemMetadataSnapshot
 {
     public string? Title { get; set; }
-    public int? Year { get; set; }
-    public string? Genre { get; set; }
-    public string? Creator { get; set; }
-    public string? Album { get; set; }
-    public string? Comment { get; set; }
+    public DateOnly? ReleaseDate { get; set; }
 
     public static ItemMetadataSnapshot From(ItemMetadata metadata) => new()
     {
         Title = metadata.Title,
-        Year = metadata.Year,
-        Genre = metadata.Genre,
-        Creator = metadata.Creator,
-        Album = metadata.Album,
-        Comment = metadata.Comment
+        ReleaseDate = metadata.ReleaseDate
     };
 }
 
@@ -520,9 +512,6 @@ public sealed class AddPresetRequest
 
     /// <summary>A settings or randomization preset's values, read for those kinds alone.</summary>
     public JsonElement? Values { get; set; }
-
-    /// <summary>For "Only this profile": the profile that shows the new preset, with the default one. Null shows it in every profile.</summary>
-    public string? OnlyProfileId { get; set; }
 
     public string? ClientId { get; set; }
 }
@@ -770,18 +759,12 @@ public sealed class UpsertCategoryRequest
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public int? SortOrder { get; set; }
-
-    /// <summary>For "Only this profile": the profile that shows a new category, with the default one. Null shows it in every profile.</summary>
-    public string? OnlyProfileId { get; set; }
 }
 
 public sealed class UpsertTagRequest
 {
     public string Name { get; set; } = string.Empty;
     public string CategoryId { get; set; } = string.Empty;
-
-    /// <summary>For "Only this profile": the profile that shows a new tag, with the default one. Null shows it in every profile.</summary>
-    public string? OnlyProfileId { get; set; }
 }
 
 public sealed class RenameTagRequest
@@ -1523,12 +1506,8 @@ public sealed class LibraryItemSummaryDetails
     /// <summary>Among the videos only.</summary>
     public SharedValue<bool> HasAudio { get; set; } = new();
 
-    public SharedValue<int> Year { get; set; } = new();
+    public SharedValue<DateOnly> ReleaseDate { get; set; } = new();
     public SharedTextValue Title { get; set; } = new();
-    public SharedTextValue Genre { get; set; } = new();
-    public SharedTextValue Creator { get; set; } = new();
-    public SharedTextValue Album { get; set; } = new();
-    public SharedTextValue Comment { get; set; } = new();
 
     /// <summary>The tags every one of them has, by name.</summary>
     public List<string> Tags { get; set; } = [];

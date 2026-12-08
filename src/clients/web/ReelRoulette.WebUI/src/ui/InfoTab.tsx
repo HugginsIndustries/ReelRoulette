@@ -155,16 +155,18 @@ function EditedFile({ section, view }: { section: EditedSection; view: MetadataE
 }
 
 /**
- * A file's title, or else its name, and its full path, each with a menu that copies the file's name or path or shows
- * the file in the file manager, then once they load its rating, its rows, its comment as written, and its tags in a row
- * of their own, which a file without tags doesn't show, each with a menu that filters by it or copies its name.
- * `openMenu` opens the name's and the path's menus in place of the context menu's own open.
+ * A file's title, or else its name without the extension, and its full path, each with a menu that copies the title it
+ * shows, the file's name, or its path, or shows the file in the file manager, then once they load its rating, its rows,
+ * and its tags in a row of their own, which a file without tags doesn't show, each with a menu that filters by it or
+ * copies its name. `openMenu` opens the name's and the path's menus in place of the context menu's own open.
  */
 function FileInfo({ file, openMenu }: { file: InfoFileView; openMenu?: MenuSurfaceOptions["open"] }) {
   const { infoTab, fileLocation } = useApp();
   const name = useRef<HTMLParagraphElement>(null);
   const path = useRef<HTMLDivElement>(null);
-  const fileGroups = () => [fileLocation.menuItems({ itemId: file.itemId, path: file.path, name: file.fileName })];
+  const fileGroups = () => [
+    fileLocation.menuItems({ itemId: file.itemId, path: file.path, name: file.fileName, shownName: file.name })
+  ];
   useMenuSurface(name, fileGroups, { open: openMenu });
   useMenuSurface(path, fileGroups, { open: openMenu });
 
@@ -180,7 +182,7 @@ function FileInfo({ file, openMenu }: { file: InfoFileView; openMenu?: MenuSurfa
             <span class="info-rating-label">Rating</span>
             <RatingStars rating={file.rating} onSet={(rating) => infoTab.setRating(file, rating)} />
           </div>
-          <InfoDetails rows={file.rows} comment={file.comment} tags={file.tags} />
+          <InfoDetails rows={file.rows} tags={file.tags} />
         </>
       ) : null}
     </>
@@ -188,23 +190,23 @@ function FileInfo({ file, openMenu }: { file: InfoFileView; openMenu?: MenuSurfa
 }
 
 /**
- * Several selected files together: how many, then once the summary loads their rows, the comment they share, and the
- * tags every one has, as one file's show.
+ * Several selected files together: how many, then once the summary loads their rows and the tags every one has, as
+ * one file's show.
  */
 function SeveralInfo({ several }: { several: InfoSeveralView }) {
   return (
     <>
       <p class="info-file-name">{countText(several.count, "item")}</p>
-      {several.rows ? <InfoDetails rows={several.rows} comment={several.comment} tags={several.tags} /> : null}
+      {several.rows ? <InfoDetails rows={several.rows} tags={several.tags} /> : null}
     </>
   );
 }
 
 /**
- * A file's rows, or several files' together, every other one shaded, then the comment as written, and the tags in a row
- * of their own, each with its menu, none without tags.
+ * A file's rows, or several files' together, every other one shaded, then the tags in a row of their own, each with
+ * its menu, none without tags.
  */
-function InfoDetails({ rows, comment, tags }: { rows: readonly InfoRow[]; comment: string | null; tags: readonly string[] }) {
+function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly string[] }) {
   return (
     <>
       <dl class="info-table shaded-rows">
@@ -215,12 +217,6 @@ function InfoDetails({ rows, comment, tags }: { rows: readonly InfoRow[]; commen
           </div>
         ))}
       </dl>
-      {comment !== null ? (
-        <p class="info-comment">
-          <span class="info-comment-label">Comment</span>
-          {comment}
-        </p>
-      ) : null}
       {tags.length > 0 ? (
         <div class="info-tags">
           {tags.map((tag) => (

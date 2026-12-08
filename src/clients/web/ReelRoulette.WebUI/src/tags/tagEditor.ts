@@ -9,7 +9,6 @@ import { libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import { playingFileName, playingName } from "../playback/nowPlaying";
-import { askWhichProfiles } from "../profiles/profiles";
 import { sameShowIn, tagFold, type ShowInChoice } from "../profiles/profileVisibility";
 import {
   createTagSaveSession,
@@ -96,11 +95,11 @@ interface TagEditorState {
    */
   itemIds: string[];
   /**
-   * The name of the one item being edited, its title or else its file's name, for the line that names it while it isn't
-   * the one playing.
+   * The name of the one item being edited, its title or else its file's name without the extension, for the line that
+   * names it while it isn't the one playing.
    */
   itemName: string;
-  /** That item's file's name, which the line names it by once its title is cleared. */
+  /** That item's file's name, whose name without the extension the line names it by once its title is cleared. */
   itemFileName: string;
   order: string[];
   orderChanged: boolean;
@@ -135,8 +134,9 @@ export interface TagEditorView extends TagEditorState {
   /** Save is enabled and marked while there is something to save. */
   savePending: boolean;
   /**
-   * The bold part of the line "Editing tags for …": how many items, for the selected items, or the file name of the
-   * item being edited while it isn't the one playing; null hides the line.
+   * The bold part of the line "Editing tags for …": how many items, for the selected items, or the name of the item
+   * being edited, its title or else its file's name without the extension, while it isn't the one playing; null hides
+   * the line.
    */
   editingFor: string | null;
   /** The line's tooltip: the item's name, or null for the selected items. */
@@ -219,11 +219,10 @@ export interface TagEditor {
   addCategory(): void;
   typeNewCategoryName(text: string): void;
   /**
-   * Closes the dialog, then asks which profiles show the new category, once a second profile exists, and adds it last,
-   * before Uncategorized, holding the answer for Save. Does nothing while the name is empty or taken; cancelling the
-   * question adds nothing.
+   * Closes the dialog and adds the category last, before Uncategorized, until Save, shown in every profile. Does nothing
+   * while the name is empty or taken.
    */
-  saveNewCategory(): Promise<void>;
+  saveNewCategory(): void;
   cancelNewCategory(): void;
 
   /** Opens the Edit Category dialog. Not for Uncategorized. */
@@ -250,11 +249,10 @@ export interface TagEditor {
    */
   newTagIn(categoryId: string): void;
   /**
-   * Asks which profiles show the new tag, once a second profile exists, then creates it in the chosen category, until
-   * Save, expanding the category so its chip shows. It doesn't put the tag on the playing item; the chip's add does.
-   * Does nothing while the name has a problem; cancelling the question keeps the name in its field.
+   * Creates the new tag in the chosen category, until Save, shown in every profile, expanding the category so its chip
+   * shows. It doesn't put the tag on the playing item; the chip's add does. Does nothing while the name has a problem.
    */
-  addTag(): Promise<void>;
+  addTag(): void;
 
   /** Opens the Edit Tag dialog, whose Save runs `onSaved`. */
   editTag(tagName: string, onSaved?: () => void): void;
@@ -286,8 +284,8 @@ export interface TagEditorOptions {
   autoTag: Pick<AutoTag, "clearKeptScan">;
   /** This device's memory, for the categories expanded. */
   device: DeviceStore;
-  /** The in-app dialogs, for the confirmations, the creation question, and the notices of what failed. */
-  dialogs: Pick<Dialogs, "confirm" | "notice" | "choose">;
+  /** The in-app dialogs, for the confirmations and the notices of what failed. */
+  dialogs: Pick<Dialogs, "confirm" | "notice">;
   /** The one-off messages: a save that landed says so. */
   notifications: Pick<Notifications, "notify">;
   /** Ids for new categories. */
@@ -1024,24 +1022,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
     },
 
-    async saveNewCategory() {
+    saveNewCategory() {
       if (!state.newCategory || view.peek()?.newCategoryProblem) {
         return;
       }
-      const name = state.newCategory.name.trim();
-      update({ newCategory: null });
-      const answer = await askWhichProfiles(store, dialogs, "category", name);
-      if (!answer) {
-        return;
-      }
       const id = newId();
-      const upsertCategories = new Map(state.pending.upsertCategories).set(id, {
-        id,
-        name,
-        sortOrder: state.order.length,
-        onlyProfileId: answer.onlyProfileId
-      });
-      update({ pending: { ...state.pending, upsertCategories }, order: addCategoryToOrder(state.order, id) });
+      const upsertCategories = new Map(state.pending.upsertCategories).set(id, { id, name: state.newCategory.name.trim(), sortOrder: state.order.length });
+      update({ newCategory: null, pending: { ...state.pending, upsertCategories }, order: addCategoryToOrder(state.order, id) });
     },
 
     cancelNewCategory() {
@@ -1093,9 +1080,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       let upsertCategories = state.pending.upsertCategories;
       if (name !== category.name.trim()) {
         const sortOrder = Math.max(0, state.order.indexOf(edit.categoryId));
-        // A new category keeps its creation question's answer.
-        const held = upsertCategories.get(edit.categoryId);
-        upsertCategories = new Map(upsertCategories).set(edit.categoryId, { ...held, id: edit.categoryId, name, sortOrder });
+        upsertCategories = new Map(upsertCategories).set(edit.categoryId, { id: edit.categoryId, name, sortOrder });
       }
       update({ pending: { ...state.pending, upsertCategories, categoryShowIn }, categoryEdit: null });
     },
@@ -1141,20 +1126,14 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       reveal.reveal("newTag");
     },
 
-    async addTag() {
+    addTag() {
       const current = view.peek();
       if (!current || current.addTagDisabled) {
         return;
       }
       const name = state.newTagName.trim();
       const categoryId = state.newTagCategoryId || UNCATEGORIZED_CATEGORY_ID;
-      const answer = await askWhichProfiles(store, dialogs, "tag", name);
-      // Another device may have given a tag the name while the question asked.
-      if (!answer || view.peek()?.addTagDisabled) {
-        return;
-      }
-      const key = tagFold(name);
-      const upsertTags = new Map(state.pending.upsertTags).set(key, { name, categoryId, onlyProfileId: answer.onlyProfileId });
+      const upsertTags = new Map(state.pending.upsertTags).set(tagFold(name), { name, categoryId });
       const expanded = state.expanded.has(categoryId) ? state.expanded : withExpanded([categoryId], true);
       update({ pending: { ...state.pending, upsertTags }, expanded, newTagName: "" });
     },

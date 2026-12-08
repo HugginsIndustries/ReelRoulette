@@ -986,7 +986,7 @@ export function createLibrary(options: LibraryOptions): Library {
     void session.applyRatings(shown(payload.items));
   });
   // A title change can move a tile under every sort, which all break ties by name, and bring an item into a search or
-  // take one out, and under the Year sort or a year range, a year change can.
+  // take one out, and under the release date sort or a released range, a release date change can.
   connection.on("itemMetadataChanged", (payload) => {
     void session.applyMetadata(shown(payload.items));
   });

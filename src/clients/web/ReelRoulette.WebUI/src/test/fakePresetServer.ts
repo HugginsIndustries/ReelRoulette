@@ -45,10 +45,10 @@ export interface FakePresets {
   /** The writes it answered, in order, taken or refused. */
   readonly writes: PresetWrite[];
   /**
-   * The writes it answered, each as `add Mine`, `add Mine only kids` for a preset added "Only this profile",
-   * `rename preset-1 Cats`, `update preset-1`, `delete preset-1`, `reorder preset-2,preset-1`, or
-   * `visibility preset-1 kids,travel later` for its Show in, the profiles besides the default that show it, or `none`,
-   * and `later` while profiles added later do, with its status after it when refused, as `add Mine (409)`.
+   * The writes it answered, each as `add Mine`, `rename preset-1 Cats`, `update preset-1`, `delete preset-1`,
+   * `reorder preset-2,preset-1`, or `visibility preset-1 kids,travel later` for its Show in, the profiles besides the
+   * default that show it, or `none`, and `later` while profiles added later do, with its status after it when refused,
+   * as `add Mine (409)`.
    */
   summaries(): string[];
   /**
@@ -188,7 +188,7 @@ export function createFakePresets(initial: readonly FakePreset[] = []): FakePres
     const [id, action] = [decodeURIComponent(route?.[1] ?? ""), route?.[2] ?? write.path];
     const text =
       action === "add"
-        ? `add ${write.body?.name}${write.body?.onlyProfileId === undefined ? "" : ` only ${write.body.onlyProfileId}`}`
+        ? `add ${write.body?.name}`
         : action === "reorder"
           ? `reorder ${(write.body?.presetIds ?? []).join(",")}`
           : action === "rename"

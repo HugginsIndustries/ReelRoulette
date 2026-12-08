@@ -10,14 +10,11 @@ export type TagSaveCategory = {
   sortOrder: number;
 };
 
-/**
- * One request of a save. A new category's or tag's `onlyProfileId`, the creation question's "Only this profile", is
- * there only when it was given.
- */
+/** One request of a save. */
 export type TagSaveStep =
-  | { kind: "upsert-category"; id: string; name: string; sortOrder: number; onlyProfileId?: string }
+  | { kind: "upsert-category"; id: string; name: string; sortOrder: number }
   | { kind: "delete-category"; categoryId: string }
-  | { kind: "upsert-tag"; name: string; categoryId: string; onlyProfileId?: string }
+  | { kind: "upsert-tag"; name: string; categoryId: string }
   | { kind: "rename-tag"; oldName: string; newName: string; newCategoryId: string | null }
   | { kind: "delete-tag"; name: string }
   | { kind: "set-visibility"; request: SetVisibilityRequest }
@@ -29,11 +26,11 @@ export type AutoTagSaveAssignment = { tagName: string; itemPaths: string[]; item
 
 export type TagSavePlanInput = {
   baselineCategories: readonly TagSaveCategory[];
-  /** The categories in the order shown, a new one with the creation question's answer when it chose one profile. */
-  displayCategories: readonly (TagSaveCategory & { onlyProfileId?: string | null })[];
+  /** The categories in the order shown. */
+  displayCategories: readonly TagSaveCategory[];
   deleteCategoryIds: readonly string[];
-  /** The tags to create or move, a new one with the creation question's answer when it chose one profile. */
-  upsertTags: readonly { name: string; categoryId: string; onlyProfileId?: string | null }[];
+  /** The tags to create or move. */
+  upsertTags: readonly { name: string; categoryId: string }[];
   renameTags: readonly { oldName: string; newName: string; newCategoryId: string | null }[];
   deleteTags: readonly { name: string }[];
   /** The Show in choices to save, sent once the catalog's tags and categories have their final names, or none. */
@@ -111,13 +108,7 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
     if (!changed) {
       return;
     }
-    steps.push({
-      kind: "upsert-category",
-      id,
-      name: category.name.trim(),
-      sortOrder: index,
-      ...(category.onlyProfileId ? { onlyProfileId: category.onlyProfileId } : {})
-    });
+    steps.push({ kind: "upsert-category", id, name: category.name.trim(), sortOrder: index });
   });
 
   for (const categoryId of input.deleteCategoryIds) {
@@ -133,12 +124,7 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
     if (!name) {
       continue;
     }
-    steps.push({
-      kind: "upsert-tag",
-      name,
-      categoryId: tag.categoryId || UNCATEGORIZED_CATEGORY_ID,
-      ...(tag.onlyProfileId ? { onlyProfileId: tag.onlyProfileId } : {})
-    });
+    steps.push({ kind: "upsert-tag", name, categoryId: tag.categoryId || UNCATEGORIZED_CATEGORY_ID });
   }
 
   for (const rename of input.renameTags) {

@@ -227,7 +227,7 @@ export function NameDialog({ label, fieldId, inputType = "text", value, problem,
   );
 }
 
-/** A confirmation's, a choice's, or a notice's message, with a menu that copies it. */
+/** A confirmation's or a notice's message, with a menu that copies it. */
 function DialogMessage({ id, message }: { id: string; message: string }) {
   const element = useCopyMenu<HTMLParagraphElement>("text", message);
   return <p id={id} class="dialog-message menu-surface" ref={element}>{message}</p>;
@@ -249,30 +249,6 @@ function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind:
           <button type="button" class={dialog.danger ? "btn btn-danger" : "btn"} onClick={() => answer(true)}>
             {dialog.confirmLabel}
           </button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
-
-/**
- * A question with two answers, one button each, the first focused. Android's back gesture or a press outside answers
- * neither, which cancels what asked it.
- */
-function ChoiceDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: "choice" }>; answer: (chosen: string | false) => void }) {
-  const messageId = useId();
-  const first = useRef<HTMLButtonElement>(null);
-  return (
-    <Dialog role="alertdialog" labelledBy={messageId} onCancel={() => answer(false)} initialFocus={first}>
-      <div class="dialog-body">
-        <DialogMessage id={messageId} message={dialog.message} />
-        <div class="dialog-actions">
-          <span class="dialog-spacer" />
-          {dialog.choices.map((choice, index) => (
-            <button key={choice} ref={index === 0 ? first : undefined} type="button" class="btn" onClick={() => answer(choice)}>
-              {choice}
-            </button>
-          ))}
         </div>
       </div>
     </Dialog>
@@ -329,8 +305,8 @@ function ControlTokenDialog() {
 }
 
 /**
- * The control-token prompt, and the confirmations, choices, and notices the dialog service shows, each above the ones
- * before it.
+ * The control-token prompt, and the confirmations and notices the dialog service shows, each above the ones before
+ * it.
  */
 export function DialogHost() {
   const { dialogs } = useApp();
@@ -340,8 +316,6 @@ export function DialogHost() {
       {dialogs.open.value.map((dialog) =>
         dialog.kind === "confirm" ? (
           <ConfirmDialog key={dialog.id} dialog={dialog} answer={(confirmed) => dialogs.answer(dialog.id, confirmed)} />
-        ) : dialog.kind === "choice" ? (
-          <ChoiceDialog key={dialog.id} dialog={dialog} answer={(chosen) => dialogs.answer(dialog.id, chosen)} />
         ) : (
           <NoticeDialog key={dialog.id} dialog={dialog} answer={(confirmed) => dialogs.answer(dialog.id, confirmed)} />
         )

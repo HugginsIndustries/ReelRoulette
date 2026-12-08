@@ -1,4 +1,3 @@
-import { readTypedYear, YEAR_PROBLEM } from "../library/itemMetadata";
 import { compareTagNames } from "../library/tagNameOrder";
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { DEFAULT_PRESET_NAME, newPresetNameProblem, type PresetShown } from "../presets/presetNames";
@@ -8,7 +7,7 @@ import { namesEqualIgnoringCase } from "../text/names";
 import type { components } from "../types/openapi.generated";
 import type { FieldProblem } from "../validation/fieldValidation";
 import {
-  DATE_RANGE_PRESETS,
+  DATE_RANGE_PRESET_WORDING,
   EARLIEST_DAY,
   LATEST_DAY,
   isDayText,
@@ -23,10 +22,8 @@ import {
   cloneFilterState,
   formatDurationForDisplay,
   parseTypedDuration,
-  yearRangeOf,
   type AudioFilterMode,
   type FilterState,
-  type FilterYearRange,
   type FlagFilterMode,
   type MediaTypeFilter,
   type PresetRow,
@@ -69,21 +66,44 @@ export const AUDIO_FILTERS = [
 /** What a date filter's dropdown offers: Any time, which is null, a preset, or Custom range. */
 export type DateRangeChoice = FilterDateRangePreset | "custom" | null;
 
-/** A date filter dropdown's choices, in the order it offers them. */
-export const DATE_RANGE_CHOICES: readonly { value: DateRangeChoice; label: string }[] = [
-  { value: null, label: "Any time" },
-  ...DATE_RANGE_PRESETS.map(({ value, label }) => ({ value, label })),
-  { value: "custom", label: "Custom range" }
-];
+/** Which date a date filter keeps items by: their date added, their date created, or their release date. */
+export type DateFilterName = "added" | "created" | "released";
 
-/** The General tab's date filters, in the order they show, each with the label the Filters line names it by too. */
-export const DATE_FILTERS: readonly { range: "added" | "created"; field: "addedRange" | "createdRange"; label: string }[] = [
-  { range: "added", field: "addedRange", label: "Added" },
-  { range: "created", field: "createdRange", label: "Created" }
-];
+/**
+ * A date filter in the General tab: the date it keeps items by, the filter's field holding its range, the label the
+ * Filters line names it by too, and the presets its dropdown offers, in order.
+ */
+export interface DateFilter {
+  range: DateFilterName;
+  field: "addedRange" | "createdRange" | "releasedRange";
+  label: string;
+  presets: readonly FilterDateRangePreset[];
+}
 
-/** The year range's label in the Date Filter section, which the Filters line names it by too. */
-export const YEAR_LABEL = "Year";
+/** The presets Added and Created offer. */
+const FILE_DATE_PRESETS: readonly FilterDateRangePreset[] = ["last7Days", "last30Days", "last90Days", "thisYear"];
+
+/** Each date filter by its name, in the order they show, which the typecheck holds to every `DateFilterName`. */
+const DATE_FILTERS_BY_NAME = {
+  added: { field: "addedRange", label: "Added", presets: FILE_DATE_PRESETS },
+  created: { field: "createdRange", label: "Created", presets: FILE_DATE_PRESETS },
+  released: { field: "releasedRange", label: "Released", presets: ["thisYear", "lastYear", "last5Years", "last10Years"] }
+} satisfies Record<DateFilterName, Omit<DateFilter, "range">>;
+
+/** The General tab's date filters, in the order they show, one for every `DateFilterName`. */
+export const DATE_FILTERS: readonly DateFilter[] = (Object.keys(DATE_FILTERS_BY_NAME) as DateFilterName[]).map((range) => ({
+  range,
+  ...DATE_FILTERS_BY_NAME[range]
+}));
+
+/** A date filter dropdown's choices, in the order it offers them: Any time, the filter's presets, and Custom range. */
+export function dateRangeChoices(filter: DateFilter): { value: DateRangeChoice; label: string }[] {
+  return [
+    { value: null, label: "Any time" },
+    ...filter.presets.map((value) => ({ value, label: DATE_RANGE_PRESET_WORDING[value].label })),
+    { value: "custom", label: "Custom range" }
+  ];
+}
 
 /**
  * A date filter's fields: its choice, and the From and To dates of a custom range, each YYYY-MM-DD or empty. The dates
@@ -98,7 +118,6 @@ export interface DateRangeDraft {
 /** A media source as `GET /api/sources` returns it. */
 export type FilterSource = components["schemas"]["SourceResponse"];
 
-
 /** What the Favorites or Blacklisted dropdown offers: the mode its filter takes while its checkbox is on. */
 export type FlagFilterChoice = Exclude<FlagFilterMode, "off">;
 
@@ -110,7 +129,7 @@ const DEFAULT_BLACKLISTED_CHOICE: FlagFilterChoice = "excluded";
  * What the General tab's fields show. It is filled from the working filter when the dialog opens or starts over,
  * and otherwise keeps what the user left, such as a duration that is not valid, a Favorites or Blacklisted choice
  * whose checkbox is off, or a custom range's dates while another choice is made, which the working filter cannot hold.
- * An empty duration or year means no limit.
+ * An empty duration means no limit.
  */
 export interface GeneralDraft {
   favoritesOn: boolean;
@@ -130,9 +149,7 @@ export interface GeneralDraft {
   maxText: string;
   added: DateRangeDraft;
   created: DateRangeDraft;
-  /** The year range's From and To, each a year or empty. */
-  yearFromText: string;
-  yearToText: string;
+  released: DateRangeDraft;
   /** Whether each source is checked, in the order of the sources list. */
   sourceChecked: boolean[];
   /**
@@ -159,11 +176,23 @@ export interface FilterTagCategory {
   collapseKey: string;
   collapsed: boolean;
   localMode: TagMatchMode;
+  /** What its Search field holds. */
+  search: string;
+  /** Its tags that hold the searched text, ignoring case, by name. */
   chips: FilterTagChip[];
-  /** How many of its tags the filter includes or excludes, which its header shows while above 0. */
+  /** How many of its tags the filter includes or excludes, whether or not the search shows them, which its header shows while above 0. */
   inUse: number;
   /** One of its tags is included or excluded differently from the applied filter, until Apply. */
   unsaved: boolean;
+}
+
+/** What each tag category's Search field holds, by its collapse key; a category not named holds nothing. */
+export type FilterSearches = Readonly<Record<string, string>>;
+
+/** The chips whose name holds the searched text, ignoring case and the text's own padding; all of them for none. */
+function searched(chips: FilterTagChip[], search: string): FilterTagChip[] {
+  const needle = search.trim().toLowerCase();
+  return needle ? chips.filter((chip) => chip.name.toLowerCase().includes(needle)) : chips;
 }
 
 export function containsIgnoringCase(list: readonly string[], value: string): boolean {
@@ -206,10 +235,6 @@ function dateRangeDraft(range: FilterDateRange | null): DateRangeDraft {
   return { choice: range, fromText: "", toText: "" };
 }
 
-function yearText(year: number | null): string {
-  return year === null ? "" : String(year);
-}
-
 export function generalDraftFromFilter(filter: FilterState, sources: readonly FilterSource[]): GeneralDraft {
   return {
     favoritesOn: filter.favoritesMode !== "off",
@@ -228,8 +253,7 @@ export function generalDraftFromFilter(filter: FilterState, sources: readonly Fi
     maxText: filter.maxDurationSeconds != null ? formatDurationForDisplay(filter.maxDurationSeconds) : "",
     added: dateRangeDraft(filter.addedRange),
     created: dateRangeDraft(filter.createdRange),
-    yearFromText: yearText(filter.yearRange?.from ?? null),
-    yearToText: yearText(filter.yearRange?.to ?? null),
+    released: dateRangeDraft(filter.releasedRange),
     sourceChecked: sourcesChecked(filter.includedSourceIds, sources),
     startSourceIds: [...filter.includedSourceIds]
   };
@@ -287,39 +311,17 @@ function draftDateRangeOrKept(range: DateRangeDraft, kept: FilterDateRange | nul
   return read === "invalid" ? kept : read;
 }
 
-/** The Year fields' From and To, each null while empty, or "invalid" while its text isn't a year. */
-function typedYears(draft: GeneralDraft): [number | null | "invalid", number | null | "invalid"] {
-  return [readTypedYear(draft.yearFromText), readTypedYear(draft.yearToText)];
-}
-
-/** Whether a To ends the range before its From starts it, which matches nothing. */
-function yearsReversed(from: number | null | "invalid", to: number | null | "invalid"): boolean {
-  return typeof from === "number" && typeof to === "number" && to < from;
-}
-
-/** The year range as the Year fields read, empty as an open end, or "invalid" while either field has a problem. */
-function draftYearRange(draft: GeneralDraft): FilterYearRange | null | "invalid" {
-  const [from, to] = typedYears(draft);
-  return from === "invalid" || to === "invalid" || yearsReversed(from, to) ? "invalid" : yearRangeOf(from, to);
-}
-
-/**
- * The year range as the Year fields read, or the working filter's range while either field has a problem. The preset
- * the dialog is named for follows the working filter, so a year that is not valid doesn't change it, and the problem
- * holds the actions that would use the range.
- */
-function draftYearRangeOrKept(draft: GeneralDraft, kept: FilterYearRange | null): FilterYearRange | null {
-  const read = draftYearRange(draft);
-  return read === "invalid" ? kept : read;
-}
-
 /**
  * The General tab's fields after Apply: a date filter not on Custom range drops the dates its fields kept, as the
  * applied filter has none.
  */
 export function generalDraftAfterApply(draft: GeneralDraft): GeneralDraft {
-  const cleared = (range: DateRangeDraft): DateRangeDraft => (range.choice === "custom" ? range : { ...range, fromText: "", toText: "" });
-  return { ...draft, added: cleared(draft.added), created: cleared(draft.created) };
+  const after = { ...draft };
+  for (const { range } of DATE_FILTERS) {
+    const kept = draft[range];
+    after[range] = kept.choice === "custom" ? kept : { ...kept, fromText: "", toText: "" };
+  }
+  return after;
 }
 
 /**
@@ -355,9 +357,9 @@ export function filterWithGeneralDraft(
   next.audioFilter = draft.audioFilter;
   next.minDurationSeconds = draftDurationOrKept(draft.minText, next.minDurationSeconds);
   next.maxDurationSeconds = draftDurationOrKept(draft.maxText, next.maxDurationSeconds);
-  next.addedRange = draftDateRangeOrKept(draft.added, next.addedRange);
-  next.createdRange = draftDateRangeOrKept(draft.created, next.createdRange);
-  next.yearRange = draftYearRangeOrKept(draft, next.yearRange);
+  for (const { range, field } of DATE_FILTERS) {
+    next[field] = draftDateRangeOrKept(draft[range], next[field]);
+  }
   if (noEnabledSourceChecked(draft, sources)) {
     return next;
   }
@@ -372,42 +374,31 @@ export function filterWithGeneralDraft(
 }
 
 /**
- * The filter with each duration, date range, and year as its General fields read, so a duration or year still being
- * typed, which typing doesn't read into the working filter, counts as it shows: empty text is no limit. Null while a
- * duration's text isn't valid, a custom range or the year range has a problem, or no enabled source is checked, which
- * differs from every filter.
+ * The filter with each duration and date range as its General fields read, so a duration still being typed, which
+ * typing doesn't read into the working filter, counts as it shows: empty text is no limit. Null while a duration's text
+ * isn't valid, a custom range has a problem, or no enabled source is checked, which differs from every filter.
  */
 export function filterAsFieldsRead(filter: FilterState, draft: GeneralDraft, sources: readonly FilterSource[]): FilterState | null {
   const min = parseTypedDuration(draft.minText);
   const max = parseTypedDuration(draft.maxText);
-  const added = draftDateRange(draft.added);
-  const created = draftDateRange(draft.created);
-  const years = draftYearRange(draft);
-  if (
-    min === "invalid" ||
-    max === "invalid" ||
-    added === "invalid" ||
-    created === "invalid" ||
-    years === "invalid" ||
-    noEnabledSourceChecked(draft, sources)
-  ) {
+  if (min === "invalid" || max === "invalid" || noEnabledSourceChecked(draft, sources)) {
     return null;
   }
-  return {
-    ...cloneFilterState(filter),
-    minDurationSeconds: min,
-    maxDurationSeconds: max,
-    addedRange: added,
-    createdRange: created,
-    yearRange: years
-  };
+  const read: FilterState = { ...cloneFilterState(filter), minDurationSeconds: min, maxDurationSeconds: max };
+  for (const { range, field } of DATE_FILTERS) {
+    const dates = draftDateRange(draft[range]);
+    if (dates === "invalid") {
+      return null;
+    }
+    read[field] = dates;
+  }
+  return read;
 }
 
 /**
  * The filter dialog's fields that can hold a value that is not valid. The flag modes are the Favorites and Blacklisted
  * filters, and the rating filters are Only unrated and Min Rating, each checked as a pair. The sources are the enabled
- * sources' checkboxes, checked together. The date fields are each date filter's From and To, and the year fields the
- * year range's.
+ * sources' checkboxes, checked together. The date fields are each date filter's From and To.
  */
 export type FilterField =
   | "flagModes"
@@ -419,8 +410,8 @@ export type FilterField =
   | "addedTo"
   | "createdFrom"
   | "createdTo"
-  | "yearFrom"
-  | "yearTo"
+  | "releasedFrom"
+  | "releasedTo"
   | "newPresetName";
 
 /** The General fields, in their order on screen. */
@@ -434,8 +425,8 @@ const GENERAL_FIELDS = [
   "addedTo",
   "createdFrom",
   "createdTo",
-  "yearFrom",
-  "yearTo"
+  "releasedFrom",
+  "releasedTo"
 ] as const;
 
 /** The filter dialog's actions that use those fields. */
@@ -474,9 +465,6 @@ export const DATE_START_PROBLEM = "Choose a start date.";
 export const DATE_END_PROBLEM = "Choose an end date.";
 export const DATE_ORDER_PROBLEM = "Choose an end date on or after the start date.";
 export const DATE_YEARS_PROBLEM = `Choose a date from ${EARLIEST_DAY.slice(0, 4)} to ${LATEST_DAY.slice(0, 4)}.`;
-
-/** A year range's ends are years, as an item's are, and a To before its From matches nothing. The same year in both is allowed. */
-export const YEAR_ORDER_PROBLEM = "Use an end year at or after the start year.";
 
 /**
  * Why Add Preset and Update are disabled while the filter is the profile's default one or the built-in one, which no
@@ -544,19 +532,7 @@ function dateRangeProblems(range: DateRangeDraft): { from: FieldProblem | null; 
 }
 
 /**
- * The problems of the year range's From and To: a year that isn't valid, and on To, after its own, a To before its
- * From. An empty end is open.
- */
-function yearRangeProblems(draft: GeneralDraft): { from: FieldProblem | null; to: FieldProblem | null } {
-  const [from, to] = typedYears(draft);
-  return {
-    from: from === "invalid" ? { message: YEAR_PROBLEM } : null,
-    to: to === "invalid" ? { message: YEAR_PROBLEM } : yearsReversed(from, to) ? { message: YEAR_ORDER_PROBLEM } : null
-  };
-}
-
-/**
- * Each field's problem, or null while its value is valid. An empty duration or year is valid: it means no limit. An
+ * Each field's problem, or null while its value is valid. An empty duration is valid: it means no limit. An
  * empty date of a custom range is flagged. The sources, which the draft's checkboxes follow, say which sources count.
  * The new preset name is checked against every preset, `shown` saying which ones the active profile shows.
  */
@@ -569,21 +545,23 @@ export function filterFieldProblems(
 ): Record<FilterField, FieldProblem | null> {
   const bothOnly =
     draft.favoritesOn && draft.favoritesChoice === "only" && draft.blacklistedOn && draft.blacklistedChoice === "only";
-  const added = dateRangeProblems(draft.added);
-  const created = dateRangeProblems(draft.created);
-  const years = yearRangeProblems(draft);
+  // DATE_FILTERS holds every date filter, which the typecheck checks, so this has each one's From and To.
+  const dates = Object.fromEntries(
+    DATE_FILTERS.flatMap(({ range }) => {
+      const { from, to } = dateRangeProblems(draft[range]);
+      return [
+        [`${range}From`, from],
+        [`${range}To`, to]
+      ];
+    })
+  ) as Record<`${DateFilterName}${"From" | "To"}`, FieldProblem | null>;
   return {
     flagModes: bothOnly ? { message: FLAG_MODES_PROBLEM } : null,
     ratingFilters: draft.onlyUnrated && draft.minRating !== null ? { message: RATING_FILTERS_PROBLEM } : null,
     sources: noEnabledSourceChecked(draft, sources) ? { message: SOURCES_PROBLEM } : null,
     minDuration: durationProblem(draft.minText),
     maxDuration: maxDurationProblem(draft.minText, draft.maxText),
-    addedFrom: added.from,
-    addedTo: added.to,
-    createdFrom: created.from,
-    createdTo: created.to,
-    yearFrom: years.from,
-    yearTo: years.to,
+    ...dates,
     newPresetName: newPresetNameProblem(newPresetName, presets, shown)
   };
 }
@@ -602,9 +580,6 @@ export function filterHeldReason(action: FilterAction, field: GeneralField): str
   }
   if (field === "sources") {
     return `Check at least one source ${ending}.`;
-  }
-  if (field === "yearFrom" || field === "yearTo") {
-    return `Correct the years ${ending}.`;
   }
   const date = DATE_FILTERS.find(({ range }) => field === `${range}From` || field === `${range}To`);
   if (date) {
@@ -630,14 +605,16 @@ export function toggleFilterTag(filter: FilterState, tag: string, action: TagChi
  * The Tags tab's categories by sort order and then name, each with its tags by name; categories without tags
  * are left out. Filter tags the catalog does not have come last, in an Uncategorized row. In a profile, the categories
  * and tags it hides, `hidden`, are left out, and a filter's tag the catalog has but the profile hides isn't one the
- * catalog doesn't have.
+ * catalog doesn't have. Each shows only the tags that hold its searched text, `searches`, ignoring case, while its counts
+ * cover all of them.
  */
 export function filterTagCategories(
   model: TagCatalogSnapshot | null,
   filter: FilterState,
   expanded: ReadonlySet<string>,
   applied: FilterState = filter,
-  hidden: ProfileHidden | null = null
+  hidden: ProfileHidden | null = null,
+  searches: FilterSearches = {}
 ): FilterTagCategory[] {
   const chip = (name: string): FilterTagChip => ({
     name,
@@ -648,10 +625,12 @@ export function filterTagCategories(
     const now = chip(name);
     return now.included !== containsIgnoringCase(applied.selectedTags, name) || now.excluded !== containsIgnoringCase(applied.excludedTags, name);
   };
-  const counts = (names: readonly string[]) => {
+  const counts = (collapseKey: string, names: readonly string[]) => {
     const chips = names.map(chip);
+    const search = searches[collapseKey] ?? "";
     return {
-      chips,
+      search,
+      chips: searched(chips, search),
       inUse: chips.filter((entry) => entry.included || entry.excluded).length,
       unsaved: names.some(changed)
     };
@@ -671,7 +650,7 @@ export function filterTagCategories(
       collapseKey,
       collapsed: !expanded.has(collapseKey),
       localMode: filter.categoryLocalMatchModes?.[category.id] ?? TAG_MATCH_MODE.And,
-      ...counts(names)
+      ...counts(collapseKey, names)
     });
   }
 
@@ -685,7 +664,7 @@ export function filterTagCategories(
       collapseKey: UNCATEGORIZED_COLLAPSE_KEY,
       collapsed: !expanded.has(UNCATEGORIZED_COLLAPSE_KEY),
       localMode: filter.categoryLocalMatchModes?.[""] ?? TAG_MATCH_MODE.And,
-      ...counts(missing)
+      ...counts(UNCATEGORIZED_COLLAPSE_KEY, missing)
     });
   }
   return blocks;

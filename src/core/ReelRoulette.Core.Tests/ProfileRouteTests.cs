@@ -178,7 +178,7 @@ public sealed class ProfileRouteTests : IDisposable
         var presets = new LibraryPresetService(_state, _host);
 
         var night = Assert.IsType<PresetResponse>(Value(ServerHostComposition.AddPreset(
-            Request<AddPresetRequest>($$"""{"kind":"settings","name":"Night","values":{{added}},"clientId":"page-1"}"""), presets, _profiles))).Id;
+            Request<AddPresetRequest>($$"""{"kind":"settings","name":"Night","values":{{added}},"clientId":"page-1"}"""), presets))).Id;
         foreach (var profile in new[] { main, kids })
         {
             AssertDone(ServerHostComposition.SaveProfileValues(

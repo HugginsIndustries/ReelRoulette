@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
 
 namespace ReelRoulette.Core.Tests;
@@ -206,12 +207,12 @@ internal static class CatalogSeed
                                    (schemaVersion >= 4 ? ", loudness_analysis_version" : string.Empty) +
                                    (schemaVersion >= 7 ? ", rating" : string.Empty) +
                                    (schemaVersion >= 9 ? ", date_added_utc" : string.Empty) +
-                                   (schemaVersion >= 14 ? ", title, title_fold, year, genre, creator, album, comment" : string.Empty);
+                                   (schemaVersion >= 14 ? ", title, title_fold, release_date" : string.Empty);
                 var laterValues = (schemaVersion >= 3 ? ", $nameKey" : string.Empty) +
                                   (schemaVersion >= 4 ? ", $loudnessVersion" : string.Empty) +
                                   (schemaVersion >= 7 ? ", $rating" : string.Empty) +
                                   (schemaVersion >= 9 ? ", $added" : string.Empty) +
-                                  (schemaVersion >= 14 ? ", $title, $titleFold, $year, $genre, $creator, $album, $comment" : string.Empty);
+                                  (schemaVersion >= 14 ? ", $title, $titleFold, $releaseDate" : string.Empty);
                 var title = schemaVersion >= 14 ? item.Metadata.Title : null;
                 Execute(
                     connection,
@@ -265,11 +266,7 @@ internal static class CatalogSeed
                     ("$added", item.DateAddedUtc?.ToUniversalTime().Ticks),
                     ("$title", title),
                     ("$titleFold", title == null ? null : Fold(title)),
-                    ("$year", item.Metadata.Year),
-                    ("$genre", item.Metadata.Genre),
-                    ("$creator", item.Metadata.Creator),
-                    ("$album", item.Metadata.Album),
-                    ("$comment", item.Metadata.Comment));
+                    ("$releaseDate", item.Metadata.ReleaseDate is { } releaseDate ? FilterDateRange.DayText(releaseDate) : null));
 
                 foreach (var (name, tagPosition) in item.Tags.Select((row, index) => (row, index)))
                 {
@@ -684,20 +681,16 @@ internal static class CatalogSeed
 
     /// <summary>
     /// Schema version 14 renamed the name sort key, which every sort index names, and added each item's metadata, as the
-    /// last columns of its row, and the year sort's indexes.
+    /// last columns of its row, and the release date sort's indexes.
     /// </summary>
     private const string Schema14 = Schema13 + "\n" +
         """
         ALTER TABLE items RENAME COLUMN file_name_sort_key TO name_sort_key;
         ALTER TABLE items ADD COLUMN title TEXT NULL;
         ALTER TABLE items ADD COLUMN title_fold TEXT NULL;
-        ALTER TABLE items ADD COLUMN year INTEGER NULL;
-        ALTER TABLE items ADD COLUMN genre TEXT NULL;
-        ALTER TABLE items ADD COLUMN creator TEXT NULL;
-        ALTER TABLE items ADD COLUMN album TEXT NULL;
-        ALTER TABLE items ADD COLUMN comment TEXT NULL;
-        CREATE INDEX idx_items_year_asc ON items(COALESCE(year, 0), name_sort_key);
-        CREATE INDEX idx_items_year_desc ON items(COALESCE(year, 0) DESC, name_sort_key);
+        ALTER TABLE items ADD COLUMN release_date TEXT NULL;
+        CREATE INDEX idx_items_release_date_asc ON items(COALESCE(release_date, ''), name_sort_key);
+        CREATE INDEX idx_items_release_date_desc ON items(COALESCE(release_date, '') DESC, name_sort_key);
         """;
 
     private const string ProfileStateSchema =

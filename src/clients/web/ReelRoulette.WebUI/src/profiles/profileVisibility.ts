@@ -13,7 +13,7 @@ export type SetVisibilityRequest = components["schemas"]["SetVisibilityRequest"]
 /** One of its changes: whether new profiles show a tag, category, or preset, and which profiles do. */
 export type VisibilityChange = components["schemas"]["VisibilityChange"];
 
-/** What Show in and the creation question choose for: a tag, by name, or a category or preset, by id. */
+/** What Show in chooses for: a tag, by name, or a category or preset, by id. */
 export type VisibilityKind = VisibilityChange["kind"];
 
 /** A tag in the catalog, with the id of its category, empty for none. */
@@ -211,17 +211,6 @@ export function showInChoiceOf(kind: VisibilityKind, id: string, profiles: reado
 }
 
 /**
- * Show in's choice for one created with the creation question's answer: "Only this profile", `onlyProfileId`, shows it
- * in that profile, besides the default one, and "All profiles", null, in every profile, those added later included.
- */
-export function creationShowIn(onlyProfileId: string | null, profiles: readonly Profile[]): ShowInChoice {
-  const others = profiles.filter((profile) => !profile.isDefault).map((profile) => profile.id);
-  return onlyProfileId === null
-    ? { showsInNewProfiles: true, profileIds: others }
-    : { showsInNewProfiles: false, profileIds: others.filter((id) => id === onlyProfileId) };
-}
-
-/**
  * Whether a Show in choice shows it in `profile`, the active one: the default profile shows everything, and so does no
  * profile before the list has loaded.
  */
@@ -239,16 +228,18 @@ export function shownWithHeld(held: ShowInChoice | undefined, profile: Profile |
 
 /**
  * The Show in choice a tag, category, or preset has without one held for it: a saved one's, as the profile list has
- * it, or for one not saved yet, the one its creation question's answer, `onlyProfileId`, gives.
+ * it, or for one not saved yet, every profile, those added later included, since something new shows everywhere.
  */
 export function startingShowIn(
   kind: VisibilityKind,
   saved: { id: string } | null,
-  onlyProfileId: string | null,
   profiles: readonly Profile[],
   newProfiles: NewProfiles | null
 ): ShowInChoice {
-  return saved ? showInChoiceOf(kind, saved.id, profiles, newProfiles) : creationShowIn(onlyProfileId, profiles);
+  if (saved) {
+    return showInChoiceOf(kind, saved.id, profiles, newProfiles);
+  }
+  return { showsInNewProfiles: true, profileIds: profiles.filter((profile) => !profile.isDefault).map((profile) => profile.id) };
 }
 
 /** Whether two Show in choices are the same, the profiles in any order. */

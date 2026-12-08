@@ -12,8 +12,8 @@ public static class FilterStateComparison
     /// <summary>
     /// Tags compare as sets ignoring case, and source ids as sets with case counting, so a list naming every source
     /// differs from all sources. An unset global match mode is AND, a category's AND match mode counts as no entry,
-    /// durations compare in whole seconds, a date range compares by its choice, so Last 30 days differs from a
-    /// custom range of the same days, and a year range by its two ends.
+    /// durations compare in whole seconds, and a date range compares by its choice, so Last 30 days differs from a
+    /// custom range of the same days.
     /// </summary>
     public static bool SameFilter(FilterStateModel left, FilterStateModel right)
     {
@@ -54,7 +54,7 @@ public static class FilterStateComparison
             MaxDuration = WholeSeconds(filter.MaxDuration),
             AddedRange = filter.AddedRange?.ComparisonKey,
             CreatedRange = filter.CreatedRange?.ComparisonKey,
-            YearRange = filter.YearRange is { } years ? new[] { years.From, years.To } : null
+            ReleasedRange = filter.ReleasedRange?.ComparisonKey
         });
     }
 

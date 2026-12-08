@@ -13,7 +13,6 @@ import { copyNameItem, type CopyText } from "../ui/copyText";
 import type { MenuGroups } from "../ui/menuModel";
 import { loadedOrNotice, type ProfileLoader } from "./profileLoader";
 import { DEFAULT_PROFILE_KEPT_REASON, type Profile } from "./profileModel";
-import type { VisibilityKind } from "./profileVisibility";
 
 type Schemas = components["schemas"];
 
@@ -35,20 +34,11 @@ export interface ProfileFields {
   hiddenPresetIds: string[] | null;
 }
 
-/** The creation question's answer: the profile "Only this profile" names, or null for "All profiles". */
-export interface CreationChoice {
-  onlyProfileId: string | null;
-}
-
 /** Why a tab's Apply and Discard changes, and the picker's profiles, are disabled while a tab's Apply is saving. */
 export const APPLYING_REASON = "Saving changes…";
 
 /** Why a tab's Apply is disabled while a profile switch waits for the new profile's values. */
 export const SWITCHING_REASON = "Switching profile…";
-
-/** The creation question's buttons. */
-export const ONLY_THIS_PROFILE = "Only this profile";
-export const ALL_PROFILES = "All profiles";
 
 /**
  * The profiles the header's button and picker show and switch between, and Add Profile and Edit Profile, which write
@@ -87,28 +77,6 @@ export interface Profiles {
   confirmDelete(id: string): Promise<boolean>;
   /** A picker row's menu: Edit…, Copy name, and Delete…, which the default profile has disabled, saying why. */
   rowGroups(profile: Profile): MenuGroups;
-}
-
-/**
- * The creation question, once a second profile exists: which profiles show the new tag, category, or preset `name`.
- * "Only this profile" names the active profile, the default one included, which then keeps it out of the others, and
- * "All profiles" shows it in every profile. With one profile it answers "All profiles" without asking. Null when
- * Android's back gesture or a press outside cancels the creation.
- */
-export async function askWhichProfiles(
-  store: Pick<AppStore, "profiles" | "activeProfile">,
-  dialogs: Pick<Dialogs, "choose">,
-  kind: VisibilityKind,
-  name: string
-): Promise<CreationChoice | null> {
-  if ((store.profiles.peek()?.length ?? 0) < 2) {
-    return { onlyProfileId: null };
-  }
-  const answer = await dialogs.choose({ message: `Which profiles show the new ${kind} "${name}"?`, choices: [ONLY_THIS_PROFILE, ALL_PROFILES] });
-  if (answer === null) {
-    return null;
-  }
-  return { onlyProfileId: answer === ONLY_THIS_PROFILE ? (store.activeProfile.peek()?.id ?? null) : null };
 }
 
 export interface ProfilesOptions {

@@ -34,7 +34,7 @@ public sealed class TagEditorRouteTests : IDisposable
     [Fact]
     public void UpsertTag_RefusesATagAlreadyInThatCategory()
     {
-        var result = ServerHostComposition.UpsertTag(new UpsertTagRequest { Name = " Bob ", CategoryId = "people" }, _state, _operations, _profiles);
+        var result = ServerHostComposition.UpsertTag(new UpsertTagRequest { Name = " Bob ", CategoryId = "people" }, _state, _operations);
 
         AssertRefused(result, "A tag named \"Bob\" already exists.");
     }

@@ -491,9 +491,7 @@ html.theme-light .app-dialog {
 .btn-line, .ctl-line { height: var(--library-line-height); min-height: 0; padding-top: 0; padding-bottom: 0; }
 /* A dropdown kept wide enough for its longest choice, such as the popups' Position. */
 .ctl-wide { min-width: 12rem; }
-input.ctl::placeholder, textarea.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
-/* A text field of several lines, such as the metadata's Comment, which the user can make taller. */
-.ctl-multiline { display: block; width: 100%; min-height: 5.6em; padding: 8px 10px; line-height: 1.4; resize: vertical; }
+input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
 /* A field whose value a save for several items would change, in the orange the app gives unsaved changes. */
 .ctl.is-changed { border-color: var(--huggins-orange); }
 
@@ -1541,21 +1539,15 @@ html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
 /* A section's head: its heading, and Edit at its right for Current file and Selected file. */
 .info-section-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .info-section-head h3 { flex: 1 1 auto; min-width: 0; margin: 0; }
-/* The metadata editor in a section: each label just above its field, Year beside Genre, and Discard changes and Save,
-   icon buttons, at the right.
+/* The metadata editor in a section: each label just above its field, and Discard changes and Save, icon buttons, at
+   the right.
    Several items' fields each have their X or undo after them. */
 .info-edit { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 0; }
 .info-edit-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.92rem; }
-.info-edit-field .vfield, .info-edit-field > .ctl { width: 100%; }
-.info-edit-pair { display: flex; gap: 8px; }
-.info-edit-pair > .info-edit-year { flex: 0 0 7.5rem; }
-.info-edit-pair > .info-edit-field:not(.info-edit-year) { flex: 1 1 auto; }
+.info-edit-field .vfield { width: 100%; }
 .info-edit-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.info-edit-row > .vfield, .info-edit-row > .ctl { flex: 1 1 auto; }
+.info-edit-row > .vfield { flex: 1 1 auto; }
 .info-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
-/* The file's comment, under the table, as written, with its label above it. */
-.info-comment { margin: 8px 0 0; font-size: 0.92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.info-comment-label { display: block; color: var(--muted-fg); }
 /* The file's tags, in a row of their own below the table, with no label. */
 .info-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 8px; }
 .info-tag { padding: 2px 8px; border-radius: 999px; background: var(--violet); color: #fff; font-size: 0.8rem; font-weight: 600; }
@@ -1688,6 +1680,8 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .unsaved-dot.category-dot { position: static; flex: 0 0 auto; box-shadow: none; }
 .tag-grid { display: flex; flex-wrap: wrap; gap: 10px; }
 .tag-grid[hidden] { display: none; }
+/* A tag category's Search field in the Filter tab, on a row of its own above its tags. */
+.filter-category-search { flex-basis: 100%; }
 .tag-chip {
   display: inline-flex;
   align-items: center;
@@ -1752,13 +1746,13 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .filter-row.choose-preset-row { flex-wrap: nowrap; }
 .choose-preset-row > .ctl { flex: 1 1 0; min-width: 0; }
 .duration-field { width: 14rem; max-width: 100%; }
-/* Date Filter: Added and Created, each a label and its choice, and while Custom range is chosen, From and To on rows of
-   their own below it, as Duration Filter has Min and Max, then Year, with its From and To always below it. The labels
-   share a width, so the fields line up, and From and To sit indented under their choice. */
+/* Date Filter: Added, Created, and Released, each a label and its choice, and while Custom range is chosen, From and To
+   on rows of their own below it, as Duration Filter has Min and Max. The labels share a width, so the fields line up,
+   and From and To sit indented under their choice. */
 .date-label { flex: 0 0 4.5rem; }
 .date-range { display: flex; flex-direction: column; gap: 10px; }
 .date-range .date-label { padding-left: 1rem; }
-.date-choice, .date-field, .year-field { width: 12rem; max-width: 100%; }
+.date-choice, .date-field { width: 12rem; max-width: 100%; }
 /* iOS centers a date field's text; the app's fields start theirs at the left. */
 .date-field::-webkit-date-and-time-value { text-align: left; }
 .new-preset-field { flex: 1 1 180px; }
@@ -2031,7 +2025,8 @@ body.sorting * {
   color: var(--huggins-orange);
   opacity: 0.8;
 }
-/* Names, each item's title or else its file's name, show on tiles only with the Settings tab's option; the tile's tooltip names it either way. */
+/* Names, each item's title or else its file's name without the extension, show on tiles only with the Settings tab's
+   option; the tile's tooltip names it either way. */
 .library-overlay.show-tile-names .library-grid-tile-name { display: block; }
 .library-grid-tile-name {
   display: none;

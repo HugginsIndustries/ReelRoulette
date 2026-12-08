@@ -33,7 +33,7 @@ public sealed class PresetRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(rename), "RenamePresetRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(delete), "DeletePresetRequest");
 
-        var created = Written(ServerHostComposition.AddPreset(create, presets, Profiles()));
+        var created = Written(ServerHostComposition.AddPreset(create, presets));
         Assert.DoesNotContain(created.Id, ids);
         Assert.Equal(("Photos", """{"mediaTypeFilter":2}"""), (created.Name, Compact(created.FilterState)));
         var updated = Written(ServerHostComposition.UpdatePreset(ids[1], update, presets, Profiles()));
@@ -67,8 +67,8 @@ public sealed class PresetRouteTests : IDisposable
             $$$"""{"kind":"{{{kind}}}","name":"{{{name}}}","values":{{{values}}},"filterState":{"onlyUnrated":true}}""");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Add("Night", "{}")), "AddPresetRequest");
 
-        var night = Written(ServerHostComposition.AddPreset(Add("Night", """{"a":1}"""), presets, Profiles()));
-        var day = Written(ServerHostComposition.AddPreset(Add("Day", """{"a":2}"""), presets, Profiles()));
+        var night = Written(ServerHostComposition.AddPreset(Add("Night", """{"a":1}"""), presets));
+        var day = Written(ServerHostComposition.AddPreset(Add("Day", """{"a":2}"""), presets));
         var updated = Written(ServerHostComposition.UpdatePreset(
             day.Id,
             Request<UpdatePresetRequest>("""{"values":{"b":3},"filterState":{"onlyUnrated":true},"profileId":"gone"}"""),
@@ -98,7 +98,7 @@ public sealed class PresetRouteTests : IDisposable
         var add = Request<AddPresetRequest>($$$"""{"kind":{{{kind}}},"name":"Other","filterState":{"onlyUnrated":true},"values":{}}""");
         var reorder = Request<ReorderPresetsRequest>($$"""{"kind":{{kind}},"presetIds":{{JsonSerializer.Serialize(ids)}}}""");
 
-        Assert.Equal((400, "kind must be filter, settings, or randomization"), Refusal(ServerHostComposition.AddPreset(add, presets, Profiles())));
+        Assert.Equal((400, "kind must be filter, settings, or randomization"), Refusal(ServerHostComposition.AddPreset(add, presets)));
         Assert.Equal((400, "kind must be filter, settings, or randomization"), Refusal(ServerHostComposition.ReorderPresets(reorder, presets)));
         Assert.Equal(3, presets.GetPresets().Count);
     }
@@ -240,8 +240,7 @@ public sealed class PresetRouteTests : IDisposable
     {
         return ServerHostComposition.AddPreset(
             Request<AddPresetRequest>(JsonSerializer.Serialize(new { kind = "filter", name, filterState = JsonSerializer.Deserialize<JsonElement>(filterState) })),
-            presets,
-            Profiles());
+            presets);
     }
 
     private IResult Update(LibraryPresetService presets, string presetId, string filterState)

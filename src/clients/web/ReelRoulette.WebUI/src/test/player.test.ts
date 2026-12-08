@@ -1577,10 +1577,10 @@ describe("createPlayer", () => {
     await page.player.toggleFavorite();
     expect(page.notices).toEqual(["Favorite update failed.", `Favorite update failed: ${FILE_NOT_IN_LIBRARY}`]);
     expect(page.player.blacklisted.value).toBe(true);
-    // Each change it made pops up as Your actions, with the file name, and replaces the one before.
+    // Each change it made pops up as Your actions, with the file's name without the extension, and replaces the one before.
     expect(page.notified).toEqual([
-      { kind: "actions", text: "Added to favorites", detail: "clip.mp4", key: "flag" },
-      { kind: "actions", text: "Blacklisted", detail: "clip.mp4", key: "flag" }
+      { kind: "actions", text: "Added to favorites", detail: "clip", key: "flag" },
+      { kind: "actions", text: "Blacklisted", detail: "clip", key: "flag" }
     ]);
   });
 
@@ -1598,8 +1598,8 @@ describe("createPlayer", () => {
     answer(flagAnswer({ itemId: "item-other", isBlacklisted: false }));
     await removing;
     expect(page.notified).toEqual([
-      { kind: "actions", text: "Removed from favorites", detail: "clip.mp4", key: "flag" },
-      { kind: "actions", text: "Removed from blacklist", detail: "other.mp4", key: "flag" }
+      { kind: "actions", text: "Removed from favorites", detail: "clip", key: "flag" },
+      { kind: "actions", text: "Removed from blacklist", detail: "other", key: "flag" }
     ]);
   });
 
@@ -1622,7 +1622,7 @@ describe("createPlayer", () => {
     page.replies.set("/api/play/item-video", () => json({ ...VIDEO, isFavorite: true }));
     page.player.previous();
     await vi.waitFor(() => expect([page.store.current.value?.itemId, page.player.favorite.value]).toEqual(["item-video", true]));
-    expect(page.notified).toEqual([{ kind: "actions", text: "Added to favorites", detail: "clip.mp4", key: "flag" }]);
+    expect(page.notified).toEqual([{ kind: "actions", text: "Added to favorites", detail: "clip", key: "flag" }]);
   });
 
   it("reads the playing item again on a resync, and shows the favorite and blacklist the server reads", async () => {
@@ -1676,10 +1676,10 @@ describe("createPlayer", () => {
     page.emit("itemStateChanged", { itemId: "item-video", path: "/media/clip.mp4", isFavorite: false, isBlacklisted: true });
     expect(page.player.blacklisted.value).toBe(false);
 
-    // The file name shows on the second line, which the log leaves out, as it does every popup's.
+    // The file's name without the extension shows on the second line, which the log leaves out, as it does every popup's.
     expect(page.notified).toEqual([
-      { kind: "devices", text: "Added to favorites on another device", detail: "clip.mp4", key: "sync:item-video" },
-      { kind: "devices", text: "Blacklisted on another device", detail: "clip.mp4", key: "sync:item-video" }
+      { kind: "devices", text: "Added to favorites on another device", detail: "clip", key: "sync:item-video" },
+      { kind: "devices", text: "Blacklisted on another device", detail: "clip", key: "sync:item-video" }
     ]);
   });
 
@@ -1713,9 +1713,9 @@ describe("createPlayer", () => {
     // An event that doesn't say reads as leaving the favorites, as before.
     change({});
     expect(page.notified.map((request) => [request.text, request.detail])).toEqual([
-      ["Removed from blacklist on another device", "clip.mp4"],
-      ["Removed from favorites on another device", "clip.mp4"],
-      ["Removed from favorites on another device", "clip.mp4"]
+      ["Removed from blacklist on another device", "clip"],
+      ["Removed from favorites on another device", "clip"],
+      ["Removed from favorites on another device", "clip"]
     ]);
   });
 

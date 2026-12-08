@@ -307,9 +307,8 @@ export interface paths {
         put?: never;
         /**
          * Add a preset after every other one of its kind
-         * @description Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. With
-         *     `onlyProfileId`, for "Only this profile", it shows only in that profile and the default one, and the route
-         *     publishes `profilesChanged` too.
+         * @description Gives the preset a new id and publishes `presetCatalogChanged` with it and the request's `clientId`. A new
+         *     preset shows in every profile.
          */
         post: operations["postPresetAdd"];
         delete?: never;
@@ -1366,8 +1365,7 @@ export interface paths {
         put?: never;
         /**
          * Create or update category metadata
-         * @description A new category shows in every profile, or with `onlyProfileId`, for "Only this profile", only in that profile
-         *     and the default one, and the route then publishes `profilesChanged` too.
+         * @description A new category shows in every profile.
          */
         post: operations["postTagEditorUpsertCategory"];
         delete?: never;
@@ -1387,8 +1385,7 @@ export interface paths {
         put?: never;
         /**
          * Create or update tag metadata
-         * @description A new tag shows in every profile, or with `onlyProfileId`, for "Only this profile", only in that profile and
-         *     the default one, and the route then publishes `profilesChanged` too.
+         * @description A new tag shows in every profile.
          */
         post: operations["postTagEditorUpsertTag"];
         delete?: never;
@@ -2022,8 +2019,9 @@ export interface components {
              * @description The days an item's date added, when its file came into the library, must fall in: a preset, which rolls
              *     with the clock, or a custom range. The server resolves it in its own time zone, to whole days:
              *     `last7Days` is today and the 6 days before it, `last30Days` and `last90Days` likewise, `thisYear` is
-             *     1 January to 31 December, and a custom range covers its first and last days. Items without a date
-             *     added are left out. Another value, such as an unknown preset, a date that isn't one, or a range that
+             *     1 January to 31 December, `lastYear` is the year before's, `last5Years` and `last10Years` run from the
+             *     same day 5 or 10 years ago to today, and a custom range covers its first and last days. Items without a
+             *     date added are left out. Another value, such as an unknown preset, a date that isn't one, or a range that
              *     ends before it starts, counts as missing, which is no limit. Defaults to no limit.
              */
             addedRange?: components["schemas"]["FilterDateRangePreset"] | components["schemas"]["FilterCustomDateRange"] | null;
@@ -2033,31 +2031,17 @@ export interface components {
              */
             createdRange?: components["schemas"]["FilterDateRangePreset"] | components["schemas"]["FilterCustomDateRange"] | null;
             /**
-             * @description The years an item's year must fall in, each end included, with either end open. Items without a year
-             *     are left out. Another value, such as an end that isn't a whole number, a range with neither end, or one
-             *     that ends before it starts, counts as missing, which is no limit. Defaults to no limit.
+             * @description The days an item's release date must fall in, written and read as `addedRange` is. Items without a
+             *     release date are left out. Defaults to no limit.
              */
-            yearRange?: components["schemas"]["FilterYearRange"] | null;
-        };
-        /** @description A filter's `yearRange`, from its first year to its last, either of which may be left out or null. */
-        FilterYearRange: {
-            /**
-             * Format: int32
-             * @description The first year the range keeps.
-             */
-            from?: number | null;
-            /**
-             * Format: int32
-             * @description The last year the range keeps, on or after `from`.
-             */
-            to?: number | null;
+            releasedRange?: components["schemas"]["FilterDateRangePreset"] | components["schemas"]["FilterCustomDateRange"] | null;
         };
         /**
-         * @description A date range that rolls with the clock, as a filter's `addedRange` or `createdRange`, matched in any case.
+         * @description A date range that rolls with the clock, as a filter's `addedRange`, `createdRange`, or `releasedRange`, matched in any case.
          * @enum {string}
          */
-        FilterDateRangePreset: "last7Days" | "last30Days" | "last90Days" | "thisYear";
-        /** @description A custom range of whole days, as a filter's `addedRange` or `createdRange`. */
+        FilterDateRangePreset: "last7Days" | "last30Days" | "last90Days" | "thisYear" | "lastYear" | "last5Years" | "last10Years";
+        /** @description A custom range of whole days, as a filter's `addedRange`, `createdRange`, or `releasedRange`. */
         FilterCustomDateRange: {
             /**
              * Format: date
@@ -2232,12 +2216,8 @@ export interface components {
             dateCreatedUtc: components["schemas"]["SharedDateTimeValue"];
             rating: components["schemas"]["SharedNumberValue"];
             hasAudio: components["schemas"]["SharedBooleanValue"];
-            year: components["schemas"]["SharedIntegerValue"];
+            releaseDate: components["schemas"]["SharedDateValue"];
             title: components["schemas"]["SharedTextValue"];
-            genre: components["schemas"]["SharedTextValue"];
-            creator: components["schemas"]["SharedTextValue"];
-            album: components["schemas"]["SharedTextValue"];
-            comment: components["schemas"]["SharedTextValue"];
             /** @description The tags every one of them has, by name. */
             tags: string[];
         };
@@ -2258,11 +2238,11 @@ export interface components {
             mixed: boolean;
             value: boolean | null;
         };
-        /** @description A whole number every item shares, as `LibraryItemSummaryDetails` describes a shared field. */
-        SharedIntegerValue: {
+        /** @description A day every item shares, written YYYY-MM-DD, as `LibraryItemSummaryDetails` describes a shared field. */
+        SharedDateValue: {
             mixed: boolean;
-            /** Format: int32 */
-            value: number | null;
+            /** Format: date */
+            value: string | null;
         };
         /** @description Text every item shares, as `LibraryItemSummaryDetails` describes a shared field. */
         SharedTextValue: {
@@ -2282,12 +2262,12 @@ export interface components {
              */
             search?: string | null;
             /**
-             * @description `Name` sorts by the item's title, or else its file's name, ignoring case. `Year` sorts items without a
-             *     year first ascending and last descending, as the other sorts treat a missing value.
+             * @description `Name` sorts by the item's title, or else its file's name, ignoring case. `ReleaseDate` sorts items
+             *     without a release date first ascending and last descending, as the other sorts treat a missing value.
              * @default Name
              * @enum {string|null}
              */
-            sortMode: "Name" | "LastPlayed" | "PlayCount" | "Duration" | "DateAdded" | "DateCreated" | "Rating" | "Year" | null;
+            sortMode: "Name" | "LastPlayed" | "PlayCount" | "Duration" | "DateAdded" | "DateCreated" | "Rating" | "ReleaseDate" | null;
             /**
              * @description Direction of the primary sort key only. Filename and item id tie-breaks stay ascending.
              * @default false
@@ -2350,18 +2330,10 @@ export interface components {
             /** @description The item's title, present only once set. An item without one shows, sorts, and searches by its file's name. */
             title?: string;
             /**
-             * Format: int32
-             * @description The item's year, from 1 to 9999, present only once set.
+             * Format: date
+             * @description The item's release date, a day from 0001-01-01 to 9999-12-31, present only once set.
              */
-            year?: number;
-            /** @description The item's genre, present only once set. */
-            genre?: string;
-            /** @description The item's creator or artist, present only once set. */
-            creator?: string;
-            /** @description The item's album or series, present only once set. */
-            album?: string;
-            /** @description The item's comment, present only once set. */
-            comment?: string;
+            releaseDate?: string;
             /** @description Present once the loudness scan has looked at a video. False for a file without an audio track or one whose track the scan measured as digital silence, and true otherwise. */
             hasAudio?: boolean;
             /** @description Duration as `hh:mm:ss`, in whole seconds, present when the catalog has it. */
@@ -2529,7 +2501,7 @@ export interface components {
             itemId: string;
             /** @description The file's name, which copying it and a message about a file that couldn't play use. */
             fileName: string;
-            /** @description The item's title, present only once set. An item without one shows its file's name. */
+            /** @description The item's title, present only once set. An item without one shows its file's name without the extension. */
             title?: string;
             /** @enum {string} */
             mediaType: "video" | "photo";
@@ -2637,28 +2609,16 @@ export interface components {
             /** @description The title. Clearing it shows, sorts, and searches the item by its file's name again. */
             title?: string | null;
             /**
-             * Format: int32
-             * @description The year, a whole number from 1 to 9999.
+             * @description The release date, a day written YYYY-MM-DD from 0001-01-01 to 9999-12-31, read after trimming its padding.
+             *     Null or blank text clears it.
              */
-            year?: number | null;
-            genre?: string | null;
-            /** @description The creator or artist. */
-            creator?: string | null;
-            /** @description The album or series. */
-            album?: string | null;
-            comment?: string | null;
+            releaseDate?: string | null;
         };
         /** @description An item's metadata, each field null when it isn't set. */
         ItemMetadataSnapshot: {
             title: string | null;
-            /** Format: int32 */
-            year: number | null;
-            genre: string | null;
-            /** @description The creator or artist. */
-            creator: string | null;
-            /** @description The album or series. */
-            album: string | null;
-            comment: string | null;
+            /** Format: date */
+            releaseDate: string | null;
         };
         ItemMetadataRequest: {
             /** @description Catalog item id. */
@@ -2923,8 +2883,6 @@ export interface components {
             filterState?: components["schemas"]["FilterState"] | null;
             /** @description A settings or randomization preset's values, which must be an object, stored as posted. Ignored for a filter preset. */
             values?: components["schemas"]["ProfileValues"] | null;
-            /** @description For "Only this profile": the profile that shows the new preset, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
-            onlyProfileId?: string | null;
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
         };
@@ -3143,14 +3101,10 @@ export interface components {
             name: string;
             /** Format: int32 */
             sortOrder?: number | null;
-            /** @description For "Only this profile": the profile that shows a new category, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
-            onlyProfileId?: string | null;
         };
         UpsertTagRequest: {
             name: string;
             categoryId?: string;
-            /** @description For "Only this profile": the profile that shows a new tag, with the default profile. The default profile's id, or one the library doesn't have, shows it only in the default profile. Omitted or null shows it in every profile. */
-            onlyProfileId?: string | null;
         };
         RenameTagRequest: {
             oldName: string;
@@ -6592,7 +6546,7 @@ export interface operations {
                     "application/json": components["schemas"]["ItemMetadataResponse"];
                 };
             };
-            /** @description Missing item id, `metadata` that isn't an object, a field of the wrong kind, or a year outside 1 to 9999 */
+            /** @description Missing item id, `metadata` that isn't an object, a field of the wrong kind, or a release date that isn't a day */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6644,7 +6598,7 @@ export interface operations {
                     "application/json": components["schemas"]["BulkChangeResponse"];
                 };
             };
-            /** @description No item ids, `metadata` that isn't an object, a field of the wrong kind, or a year outside 1 to 9999 */
+            /** @description No item ids, `metadata` that isn't an object, a field of the wrong kind, or a release date that isn't a day */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -4,6 +4,23 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14c1 - Title and Release Date
+
+- Item metadata narrows to a title and a release date: Genre, Creator or artist, Album or series, and Comment leave the catalog, the server, the contract, and the Info tab, since genres, creators, series, and editions are kept as tags.
+- The year becomes a release date, a whole day written YYYY-MM-DD and typed as text, read by one rule in C# and the WebUI locked to a shared fixture, and the Library's Year sort becomes Release date.
+- Schema 14's upgrade step from 13 is rewritten in place rather than followed by another version, since schema 14 never shipped and the developer's catalog was still at 13 (the developer's: "technically if i don't start my real server before title and release date we could just redo the schema 14 migration and save a schema version, yeah?"). The rewritten step took 138 to 145 ms on copies of the developer's 49,319-item catalog, and a fresh copy still read schema 13 before landing (measured, 2026-12-08).
+- Released is a date filter like Added and Created, with This year, Last year, Last 5 years, and Last 10 years, in place of the range of years (the developer's: "would prefer if the release date filter was the same as the "Added" and "Created" filters"), and every date filter's custom range reaches back to 1800, so older films can be filtered.
+- An untitled item shows its file's name without the extension, and the editor starts its Title there, storing nothing unless it's changed (the developer's: "title should automatically be set to the filename instead of null", then "prefill works", and on finding the stem couldn't be saved, "Show the stem").
+- Copy title, the shown name, sits beside Copy name, the whole file name, in every menu that names an item (the developer's: "should add a "Copy title" option then"), the Library tile's included (the developer's: "add both to the library tile menu too").
+- Each tag category in the Filter tab has a Search… field, ported from the dropped Genre and Creator Values branch's saved patches.
+- The developer's retest of the group on a copy of their data passed ("Test passed").
+
+### M14c2 - No Profile Question
+
+- Creating a tag, a category, or a preset asks nothing about profiles, and what's new shows in every profile, profiles added later included, while Show in in the edit dialogs still hides it from chosen profiles (the developer's: "we can keep those because it's already built and not annoying like the popup after adding").
+- `onlyProfileId` leaves the three create requests, the create routes no longer publish `profilesChanged`, and the in-app dialogs lose the two-answer choice, which only the question used.
+- The developer's test passed with M14c1's, on the same testing branch ("Test passed").
+
 ### Docs: Point Title and Release Date's tag search at the saved patches
 
 - The dropped Genre and Creator Values branch's commits and its uncommitted Filter by this tag fix are saved as patches in its scratch folder, and Title and Release Date's Tag search slice points there, so the branch and its worktree could go (the developer's: "what about the two other nested sessions? they can be cleaned up, yeah?").

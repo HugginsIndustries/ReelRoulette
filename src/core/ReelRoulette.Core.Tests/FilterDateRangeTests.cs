@@ -31,6 +31,30 @@ public sealed class FilterDateRangeTests
         Assert.Equal(LocalMidnight(new DateOnly(2031, 1, 1)), to);
     }
 
+    [Theory]
+    [InlineData(FilterDateRangePreset.LastYear, "2029-01-01", "2029-12-31")]
+    [InlineData(FilterDateRangePreset.Last5Years, "2025-10-21", "2030-10-21")]
+    [InlineData(FilterDateRangePreset.Last10Years, "2020-10-21", "2030-10-21")]
+    public void Days_TheYearPresets_AreLastYearOrRunFromTheSameDayYearsAgo_InTheClocksZone(FilterDateRangePreset preset, string firstDay, string lastDay)
+    {
+        var range = FilterDateRange.Of(preset);
+
+        Assert.Equal((FilterDateRange.ParseDay(firstDay), FilterDateRange.ParseDay(lastDay)), range.Days(LateEvening));
+        var (from, to) = range.Resolve(LateEvening);
+        Assert.Equal(LocalMidnight(FilterDateRange.ParseDay(firstDay)), from);
+        Assert.Equal(LocalMidnight(FilterDateRange.ParseDay(lastDay).AddDays(1)), to);
+    }
+
+    // 5 and 10 years before a leap day fall in years without one, so the range starts on 28 February.
+    [Fact]
+    public void Days_TheYearPresetsOnALeapDay_StartOn28February()
+    {
+        var leapDay = new FilterClock(new DateTimeOffset(2028, 2, 29, 12, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc);
+
+        Assert.Equal((new DateOnly(2023, 2, 28), new DateOnly(2028, 2, 29)), FilterDateRange.Of(FilterDateRangePreset.Last5Years).Days(leapDay));
+        Assert.Equal((new DateOnly(2018, 2, 28), new DateOnly(2028, 2, 29)), FilterDateRange.Of(FilterDateRangePreset.Last10Years).Days(leapDay));
+    }
+
     [Fact]
     public void Resolve_ACustomRange_CoversItsFirstAndLastDays()
     {
@@ -72,7 +96,7 @@ public sealed class FilterDateRangeTests
     public void PresetNames_AreTheFilterStatesNames_ReadInAnyCase()
     {
         Assert.Equal(
-            ["last7Days", "last30Days", "last90Days", "thisYear"],
+            ["last7Days", "last30Days", "last90Days", "thisYear", "lastYear", "last5Years", "last10Years"],
             Enum.GetValues<FilterDateRangePreset>().Select(FilterDateRange.PresetName));
         Assert.True(FilterDateRange.TryParsePreset("THISYEAR", out var preset));
         Assert.Equal(FilterDateRangePreset.ThisYear, preset);

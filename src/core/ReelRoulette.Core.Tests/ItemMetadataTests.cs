@@ -1,9 +1,11 @@
+using System.Text.Json;
+using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
 using Xunit;
 
 namespace ReelRoulette.Core.Tests;
 
-/// <summary>Writing items' metadata, and how a title changes the name sort and search.</summary>
+/// <summary>Reading a release date, writing items' metadata, and how a title changes the name sort and search.</summary>
 public sealed class ItemMetadataTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-item-metadata-tests", Guid.NewGuid().ToString("N"));
@@ -12,7 +14,7 @@ public sealed class ItemMetadataTests : IDisposable
     public void SetItemsMetadata_ChangesOnlyTheNamedFields_TrimsText_AndClearsANullOrBlankField()
     {
         var session = Seed("a", "b");
-        var all = new ItemMetadata { Title = "  Night Drive ", Year = 1986, Genre = "Synth", Creator = "Kai", Album = "Roads", Comment = "Live take" };
+        var all = new ItemMetadata { Title = "  Night Drive ", ReleaseDate = new DateOnly(1986, 3, 7) };
 
         var set = Assert.Single(session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.All, all)));
 
@@ -24,10 +26,15 @@ public sealed class ItemMetadataTests : IDisposable
 
         var cleared = Assert.Single(session.SetItemsMetadata(
             ["a"],
-            new ItemMetadataUpdate(ItemMetadataFields.Genre | ItemMetadataFields.Comment | ItemMetadataFields.Year, new ItemMetadata { Genre = "   ", Comment = null })));
+            new ItemMetadataUpdate(ItemMetadataFields.ReleaseDate, new ItemMetadata { Title = "Not named", ReleaseDate = null })));
 
-        Assert.Equal(stored with { Genre = null, Comment = null, Year = null }, cleared.Metadata);
-        Assert.Equal(stored with { Genre = null, Comment = null, Year = null }, Read(session, "a"));
+        Assert.Equal(stored with { ReleaseDate = null }, cleared.Metadata);
+        Assert.Equal(stored with { ReleaseDate = null }, Read(session, "a"));
+
+        var blank = Assert.Single(session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = "   " })));
+
+        Assert.Equal(ItemMetadata.None, blank.Metadata);
+        Assert.Equal(ItemMetadata.None, Read(session, "a"));
         Assert.Equal(ItemMetadata.None, Read(session, "b"));
     }
 
@@ -35,35 +42,39 @@ public sealed class ItemMetadataTests : IDisposable
     public void SetItemsMetadata_SetsTheSameFieldsOnSeveralItems_KeepingEachOnesOthers_AndSkipsAnUnknownId()
     {
         var session = Seed("a", "b", "c");
-        session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = "Alpha" }));
-        session.SetItemsMetadata(["b"], new ItemMetadataUpdate(ItemMetadataFields.Genre, new ItemMetadata { Genre = "Jazz" }));
+        session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.ReleaseDate, new ItemMetadata { ReleaseDate = new DateOnly(1, 1, 1) }));
+        session.SetItemsMetadata(["b"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = "Beta" }));
         var revision = session.Revision;
 
-        var changes = session.SetItemsMetadata(["b", "missing", "a"], new ItemMetadataUpdate(ItemMetadataFields.Genre | ItemMetadataFields.Year, new ItemMetadata { Genre = "Jazz", Year = 1959 }));
+        var changes = session.SetItemsMetadata(["b", "missing", "a"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = "Jazz" }));
 
         Assert.Equal(["b", "a"], changes.Select(change => change.Id));
         Assert.All(changes, change => Assert.True(change.Changed));
-        Assert.Equal(new ItemMetadata { Title = "Alpha", Genre = "Jazz", Year = 1959 }, Read(session, "a"));
-        Assert.Equal(new ItemMetadata { Genre = "Jazz", Year = 1959 }, Read(session, "b"));
+        Assert.Equal(new ItemMetadata { Title = "Jazz", ReleaseDate = new DateOnly(1, 1, 1) }, Read(session, "a"));
+        Assert.Equal(new ItemMetadata { Title = "Jazz" }, Read(session, "b"));
         Assert.Equal(ItemMetadata.None, Read(session, "c"));
         Assert.Equal(revision + 1, session.Revision);
 
-        var again = session.SetItemsMetadata(["a", "b"], new ItemMetadataUpdate(ItemMetadataFields.Genre, new ItemMetadata { Genre = " Jazz" }));
+        var again = session.SetItemsMetadata(["a", "b"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = " Jazz" }));
 
         Assert.All(again, change => Assert.False(change.Changed));
         Assert.Equal(revision + 1, session.Revision);
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(10000)]
-    public void SetItemsMetadata_RefusesAYearOutsideTheRange(int year)
+    [Fact]
+    public void TryReadReleaseDate_ReadsText_AsTheSharedFixtureSays()
     {
-        var session = Seed("a");
-
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.Year, new ItemMetadata { Year = year })));
-        Assert.Equal(ItemMetadata.None, Read(session, "a"));
+        using var fixture = JsonDocument.Parse(File.ReadAllText(OpenApiSpec.RepoPath("shared", "fixtures", "release-date-text.json")));
+        var cases = fixture.RootElement.EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        foreach (var testCase in cases)
+        {
+            var name = testCase.GetProperty("name").GetString();
+            var read = ItemMetadata.TryReadReleaseDate(testCase.GetProperty("text").GetString(), out var releaseDate)
+                ? releaseDate is { } day ? FilterDateRange.DayText(day) : null
+                : "invalid";
+            Assert.True(testCase.GetProperty("releaseDate").GetString() == read, $"{name}: read {read ?? "none"}.");
+        }
     }
 
     [Fact]
@@ -73,8 +84,8 @@ public sealed class ItemMetadataTests : IDisposable
         var paths = new[] { "a", "b" }.Select(id => Path.Combine(_tempDir, id + ".mp4")).ToArray();
         var before = paths.Select(path => (Bytes: File.ReadAllBytes(path), Written: File.GetLastWriteTimeUtc(path))).ToArray();
 
-        session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.All, new ItemMetadata { Title = "One", Year = 2001, Comment = "Note" }));
-        session.SetItemsMetadata(["a", "b"], new ItemMetadataUpdate(ItemMetadataFields.Genre, new ItemMetadata { Genre = "Drama" }));
+        session.SetItemsMetadata(["a"], new ItemMetadataUpdate(ItemMetadataFields.All, new ItemMetadata { Title = "One", ReleaseDate = new DateOnly(2001, 9, 1) }));
+        session.SetItemsMetadata(["a", "b"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = "Drama" }));
 
         for (var i = 0; i < paths.Length; i++)
         {
@@ -107,7 +118,6 @@ public sealed class ItemMetadataTests : IDisposable
     {
         var session = Seed("clip-1", "clip-2", "sunset");
         session.SetItemsMetadata(["clip-1"], new ItemMetadataUpdate(ItemMetadataFields.Title, new ItemMetadata { Title = "Sunrise over the Bay" }));
-        session.SetItemsMetadata(["clip-2"], new ItemMetadataUpdate(ItemMetadataFields.Genre, new ItemMetadata { Genre = "Sunrise" }));
 
         Assert.Equal(["clip-1"], Search(session, "SUNRISE"));
         Assert.Equal(["clip-1", "sunset"], Search(session, "sun"));

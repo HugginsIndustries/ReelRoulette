@@ -53,7 +53,7 @@ interface Unchecked {
 
 /**
  * The Tags and Presets checks as they start: the profile's own lists for Edit Profile, and for Add Profile what a
- * profile added later would hide, so only the "All profiles" ones start checked.
+ * profile added later would hide, so what Show in leaves out of profiles added later starts unchecked.
  */
 function startingUnchecked(lists: NewProfiles | null): Unchecked {
   return {

@@ -28,7 +28,7 @@ export interface StatsCard {
 /** What the Info tab shows of a file, the playing one or the selected one. */
 export interface InfoFileView {
   itemId: string;
-  /** Its title, or else its file's name, the section's heading. */
+  /** Its title, or else its file's name without the extension, the section's heading. */
   name: string;
   /** The file's name, which its menu's Copy name copies. */
   fileName: string;
@@ -40,8 +40,6 @@ export interface InfoFileView {
   rating: number | null;
   /** Its tags in the tag catalog's order, in a row of their own below the rows. */
   tags: string[];
-  /** Its comment, as written, under the rows, or null without one. */
-  comment: string | null;
   /** Why its info doesn't show, which is why its Edit can't open, or null while it shows. */
   infoReason: string | null;
 }
@@ -64,13 +62,11 @@ export interface InfoSeveralView {
   count: number;
   /** Each row's shared value, "Mixed", or a total, or null until the summary loads. */
   rows: InfoRow[] | null;
-  /** The comment every file shares, "Mixed" when they differ, or null when none has one. */
-  comment: string | null;
   /** The tags every file has, in the tag catalog's order. */
   tags: string[];
 }
 
-/** A row's value, and the comment, where the selected files differ. */
+/** A row's value where the selected files differ. */
 export const MIXED = "Mixed";
 
 /** What the Info tab shows of the library: its cards, a message in their place, or nothing yet. */
@@ -88,11 +84,8 @@ export interface InfoView {
 
 const yesNo = (value: boolean): string => (value ? "Yes" : "No");
 
-/** The metadata a file's rows show: all but the title, its heading, and the comment, which shows under the rows. */
-const METADATA_ROWS = METADATA_FIELDS.filter(({ field }) => field !== "title" && field !== "comment");
-
-/** The metadata several files' rows show together: the title too, since they have no one heading. */
-const METADATA_ROWS_TOGETHER = METADATA_FIELDS.filter(({ field }) => field !== "comment");
+/** The metadata a file's rows show: all but the title, its heading. Several files' rows show the title too. */
+const METADATA_ROWS = METADATA_FIELDS.filter(({ field }) => field !== "title");
 
 /**
  * How long ago `utcMs` was: Just now, then minutes, hours, and days, then months once a whole calendar month has
@@ -162,10 +155,10 @@ export function adjustmentText(adjustment: NormalizationAdjustment, enhanced: bo
 }
 
 /**
- * A file's rows: its year, genre, creator, and album, each only while it's set, then plays, when it was last played,
- * added, and created, favorite, and blacklisted, then for a video its duration and audio, with the adjustment
- * normalization applies to it, left out while null. The three times say how long ago, or with `exactTimes` the time
- * itself. The rating comes before them, and the comment and the tags after, in the tab.
+ * A file's rows: its release date as it's stored, only while it's set, then plays, when it was last played, added, and
+ * created, favorite, and blacklisted, then for a video its duration and audio, with the adjustment normalization
+ * applies to it, left out while null. The three times say how long ago, or with `exactTimes` the time itself. The
+ * rating comes before them, and the tags after, in the tab.
  */
 export function fileRows(
   item: LibraryProjectionItem,
@@ -205,10 +198,10 @@ export function fileRows(
 }
 
 /**
- * Several files' rows together: Title, Year, Genre, Creator or artist, Album or series, and Rating, Added, Created,
- * Favorite, and Blacklisted, each the value every file shares or "Mixed", the metadata left out while none has one;
- * Plays added up and Last played the latest; and with videos among them, their Duration added up and Has audio as
- * they share it. The times say how long ago, or with `exactTimes` the time itself.
+ * Several files' rows together: Title, Release date, Rating, Added, Created, Favorite, and Blacklisted, each the value
+ * every file shares or "Mixed", the metadata left out while none has one, and the release date as it's stored; Plays
+ * added up and Last played the latest; and with videos among them, their Duration added up and Has audio as they share
+ * it. The times say how long ago, or with `exactTimes` the time itself.
  */
 export function summaryRows(summary: ItemSummary, nowMs: number, exactTimes: boolean): InfoRow[] {
   const { details, count } = summary;
@@ -222,9 +215,9 @@ export function summaryRows(summary: ItemSummary, nowMs: number, exactTimes: boo
   const shared = <T>(field: { mixed: boolean; value?: T | null }, text: (value: T) => string, none: string) =>
     field.mixed ? MIXED : field.value === null || field.value === undefined ? none : text(field.value);
   const flag = (flagged: number) => (flagged === count ? yesNo(true) : flagged === 0 ? yesNo(false) : MIXED);
-  const metadata = METADATA_ROWS_TOGETHER.flatMap(({ field, label }) => {
+  const metadata = METADATA_FIELDS.flatMap(({ field, label }) => {
     const value = details[field];
-    return value.mixed || value.value !== null ? [{ label, value: shared<string | number>(value, String, "") }] : [];
+    return value.mixed || value.value !== null ? [{ label, value: shared<string>(value, (text) => text, "") }] : [];
   });
   const rows: InfoRow[] = [
     ...metadata,
@@ -243,12 +236,6 @@ export function summaryRows(summary: ItemSummary, nowMs: number, exactTimes: boo
     );
   }
   return rows;
-}
-
-/** The comment several files show together: the one they share, "Mixed", or null when none has one. */
-export function summaryComment(summary: ItemSummary): string | null {
-  const { comment } = summary.details;
-  return comment.mixed ? MIXED : (comment.value ?? null);
 }
 
 /** The library's cards, in the order they show. */

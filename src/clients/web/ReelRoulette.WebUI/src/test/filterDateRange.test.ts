@@ -22,8 +22,8 @@ describe("date filter days", () => {
   });
 
   it.each([
-    ["1969-12-31", false],
-    ["1970-01-01", true],
+    ["1799-12-31", false],
+    ["1800-01-01", true],
     ["2099-12-31", true],
     ["2100-01-01", false]
   ])("takes %s within the years a custom range may hold: %s", (day, within) => {

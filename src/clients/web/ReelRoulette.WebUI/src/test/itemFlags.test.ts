@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import { describe, expect, it } from "vitest";
 import { ServerUnreachableError } from "../api/serverRequest";
+import { fileNameStem } from "../library/itemMetadata";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createItemFlags } from "../rating/itemFlags";
 import type { PlayingItem } from "../state/appStore";
@@ -66,10 +67,10 @@ describe("a toggle", () => {
     await flags[toggle]();
     expect(requests).toEqual([[path, { itemId: playing.itemId, ...change, clientId: "client-1" }]]);
     expect(shown()).toEqual(shows);
-    expect(notified).toEqual([{ kind: "actions", text, detail: playing.fileName, key: "flag" }]);
+    expect(notified).toEqual([{ kind: "actions", text, detail: fileNameStem(playing.fileName), key: "flag" }]);
   });
 
-  it("names the item by its title, or else its file's name", async () => {
+  it("names the item by its title, or else its file's name without the extension", async () => {
     const { flags, notified } = setup({ ...CLIP, title: "Rooftop at sunset" });
     await flags.toggleFavorite();
     expect(notified.map(({ detail }) => detail)).toEqual(["Rooftop at sunset"]);
@@ -83,7 +84,7 @@ describe("a toggle", () => {
     current.value = { ...OTHER, isFavorite: false };
     answer({ itemId: "clip", isFavorite: true, isBlacklisted: false });
     await toggling;
-    expect([shown(), notified.map(({ detail }) => detail)]).toEqual([[false, false], ["clip.mp4"]]);
+    expect([shown(), notified.map(({ detail }) => detail)]).toEqual([[false, false], ["clip"]]);
   });
 
   it("the server doesn't take shows its notice alone, and nothing is sent with nothing playing", async () => {
@@ -115,14 +116,14 @@ describe("another device's change", () => {
     listeners.itemStateChanged!({ ...change, ...flags, clientId: "client-1" });
     expect([shown(), notified]).toEqual([["isFavorite" in flags, "isBlacklisted" in flags], []]);
     listeners.itemStateChanged!({ ...change, ...flags });
-    expect(notified).toEqual([{ kind: "devices", text, detail: "clip.mp4", key: "sync:clip" }]);
+    expect(notified).toEqual([{ kind: "devices", text, detail: "clip", key: "sync:clip" }]);
   });
 
-  it("names the item by the title the event carries, or else by its path's file name", () => {
+  it("names the item by the title the event carries, or else by its path's file name without the extension", () => {
     const { listeners, notified } = setup(null);
     listeners.itemStateChanged!({ ...change, isFavorite: true, title: "Rooftop at sunset" });
     listeners.itemStateChanged!({ ...change, itemId: "other", path: "/media/other.mp4", isFavorite: true });
-    expect(notified.map(({ detail }) => detail)).toEqual(["Rooftop at sunset", "other.mp4"]);
+    expect(notified.map(({ detail }) => detail)).toEqual(["Rooftop at sunset", "other"]);
   });
 
   it.each([

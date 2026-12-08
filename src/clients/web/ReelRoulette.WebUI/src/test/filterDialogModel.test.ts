@@ -5,7 +5,6 @@ import {
   DATE_END_PROBLEM,
   DATE_FILTERS,
   DATE_ORDER_PROBLEM,
-  DATE_RANGE_CHOICES,
   DATE_START_PROBLEM,
   DATE_YEARS_PROBLEM,
   DURATION_ORDER_PROBLEM,
@@ -17,7 +16,7 @@ import {
   ONLY_UNRATED_LABEL,
   RATING_FILTERS_PROBLEM,
   SOURCES_PROBLEM,
-  YEAR_ORDER_PROBLEM,
+  dateRangeChoices,
   filterFieldProblems,
   filterAsFieldsRead,
   filterHeldReason,
@@ -34,7 +33,6 @@ import {
   type GeneralDraft,
   type GeneralField
 } from "../filter/filterDialogModel";
-import { YEAR_PROBLEM } from "../library/itemMetadata";
 import { HIDDEN_PRESET_NAME_PROBLEM, PRESET_NAME_PROBLEM, editPresetNameProblem } from "../presets/presetNames";
 import { TAG_MATCH_MODE, createDefaultFilterState, type FilterState, type FlagFilterMode } from "../filter/filterStateModel";
 import type { ProfileHidden } from "../profiles/profileVisibility";
@@ -101,24 +99,21 @@ describe("generalDraftFromFilter", () => {
   });
 
   it("shows each date range as its choice, with a custom range's dates and no dates otherwise", () => {
-    const shown = generalDraftFromFilter(filter({ addedRange: "last30Days", createdRange: { from: "2026-01-03", to: "2026-03-31" } }), SOURCES);
+    const shown = generalDraftFromFilter(
+      filter({ addedRange: "last30Days", createdRange: { from: "2026-01-03", to: "2026-03-31" }, releasedRange: "last5Years" }),
+      SOURCES
+    );
     expect(shown.added).toEqual({ choice: "last30Days", fromText: "", toText: "" });
     expect(shown.created).toEqual(custom("2026-01-03", "2026-03-31"));
+    expect(shown.released).toEqual({ choice: "last5Years", fromText: "", toText: "" });
+    expect(generalDraftFromFilter(filter({ releasedRange: { from: "1927-01-01", to: "1969-12-31" } }), SOURCES).released).toEqual(
+      custom("1927-01-01", "1969-12-31")
+    );
     expect(generalDraftFromFilter(filter(), SOURCES)).toMatchObject({
       added: { choice: null, fromText: "", toText: "" },
-      created: { choice: null, fromText: "", toText: "" }
+      created: { choice: null, fromText: "", toText: "" },
+      released: { choice: null, fromText: "", toText: "" }
     });
-  });
-
-  it("shows the year range's ends as years, and an open end as an empty field", () => {
-    const years = (yearRange: FilterState["yearRange"]) => {
-      const { yearFromText, yearToText } = generalDraftFromFilter(filter({ yearRange }), SOURCES);
-      return [yearFromText, yearToText];
-    };
-    expect(years({ from: 1990, to: 1999 })).toEqual(["1990", "1999"]);
-    expect(years({ from: 2010, to: null })).toEqual(["2010", ""]);
-    expect(years({ from: null, to: 1979 })).toEqual(["", "1979"]);
-    expect(years(null)).toEqual(["", ""]);
   });
 });
 
@@ -207,7 +202,7 @@ describe("filterWithGeneralDraft", () => {
       addedRange: null,
       createdRange: null
     });
-    expect(read(custom("", "2026-03-31"), custom("1969-12-31", "2026-03-31"))).toEqual({ addedRange: null, createdRange: null });
+    expect(read(custom("", "2026-03-31"), custom("1799-12-31", "2026-03-31"))).toEqual({ addedRange: null, createdRange: null });
     const ranged = filter({ addedRange: { from: "2026-01-03", to: "2026-03-31" }, createdRange: "last7Days" });
     expect(read(custom("", "2026-03-31"), custom("2026-03-31", "2026-01-03"), ranged)).toEqual({
       addedRange: { from: "2026-01-03", to: "2026-03-31" },
@@ -219,21 +214,13 @@ describe("filterWithGeneralDraft", () => {
     });
   });
 
-  it("stores the year range as its fields read, an empty field as an open end, and keeps the filter's range while a year has a problem", () => {
-    const read = (yearFromText: string, yearToText: string, from = filter()) =>
-      filterWithGeneralDraft(from, draft({ yearFromText, yearToText }), SOURCES).yearRange;
-    expect(read("1990", "1999")).toEqual({ from: 1990, to: 1999 });
-    expect(read(" 2001 ", "2001")).toEqual({ from: 2001, to: 2001 });
-    expect(read("2010", "")).toEqual({ from: 2010, to: null });
-    expect(read("", "1979")).toEqual({ from: null, to: 1979 });
-    expect(read("", "")).toBeNull();
-    expect(read("1", "9999")).toEqual({ from: 1, to: 9999 });
-    const ranged = filter({ yearRange: { from: 1990, to: 1999 } });
-    expect(read("", "", ranged)).toBeNull();
-    for (const [from, to] of [["19x0", "1999"], ["1990", "0"], ["10000", ""], ["1990.5", ""], ["1999", "1990"]]) {
-      expect(read(from!, to!), `${from} to ${to}`).toBeNull();
-      expect(read(from!, to!, ranged), `${from} to ${to}`).toEqual({ from: 1990, to: 1999 });
-    }
+  it("stores the released range as Added's and Created's are, reaching days long before any file's", () => {
+    const read = (released: DateRangeDraft, from = filter()) => filterWithGeneralDraft(from, draft({ released }), SOURCES).releasedRange;
+    expect(read({ choice: "last10Years", fromText: "", toText: "" })).toBe("last10Years");
+    expect(read(custom("1927-01-01", "1969-12-31"))).toEqual({ from: "1927-01-01", to: "1969-12-31" });
+    expect(read({ choice: null, fromText: "1927-01-01", toText: "1969-12-31" })).toBeNull();
+    const ranged = filter({ releasedRange: "lastYear" });
+    expect(read(custom("1969-12-31", "1927-01-01"), ranged)).toBe("lastYear");
   });
 
   it("stores the checked sources, and none once all are checked", () => {
@@ -323,15 +310,13 @@ describe("filterAsFieldsRead", () => {
     });
   });
 
-  it("reads the year range as its fields, and nothing while a year has a problem", () => {
-    const applied = filter({ yearRange: { from: 1990, to: 1999 } });
-    expect(filterAsFieldsRead(applied, draft({ yearFromText: "2010", yearToText: "" }), SOURCES)).toMatchObject({
-      yearRange: { from: 2010, to: null }
+  it("reads the released range as its fields, and nothing while its custom range has a problem", () => {
+    const applied = filter({ releasedRange: "thisYear" });
+    expect(filterAsFieldsRead(applied, draft({ released: custom("1927-01-01", "1969-12-31") }), SOURCES)).toMatchObject({
+      releasedRange: { from: "1927-01-01", to: "1969-12-31" }
     });
-    expect(filterAsFieldsRead(applied, draft({ yearFromText: "", yearToText: "" }), SOURCES)).toMatchObject({ yearRange: null });
-    expect(filterAsFieldsRead(applied, draft({ yearFromText: "abc" }), SOURCES)).toBeNull();
-    expect(filterAsFieldsRead(applied, draft({ yearFromText: "1999", yearToText: "1990" }), SOURCES)).toBeNull();
-    expect(applied.yearRange).toEqual({ from: 1990, to: 1999 });
+    expect(filterAsFieldsRead(applied, draft({ released: custom("1969-12-31", "1927-01-01") }), SOURCES)).toBeNull();
+    expect(applied.releasedRange).toBe("thisYear");
   });
 
   it("reads nothing while no enabled source is checked", () => {
@@ -343,23 +328,25 @@ describe("filterAsFieldsRead", () => {
 describe("generalDraftAfterApply", () => {
   it("drops the dates a date filter not on Custom range kept, and keeps a custom range's", () => {
     const after = generalDraftAfterApply(
-      draft({ added: { choice: "last7Days", fromText: "2026-01-03", toText: "2026-03-31" }, created: custom("2026-01-03", "2026-03-31") })
+      draft({
+        added: { choice: "last7Days", fromText: "2026-01-03", toText: "2026-03-31" },
+        created: custom("2026-01-03", "2026-03-31"),
+        released: { choice: "lastYear", fromText: "1927-01-01", toText: "1969-12-31" }
+      })
     );
     expect(after.added).toEqual({ choice: "last7Days", fromText: "", toText: "" });
     expect(after.created).toEqual(custom("2026-01-03", "2026-03-31"));
+    expect(after.released).toEqual({ choice: "lastYear", fromText: "", toText: "" });
   });
 });
 
-describe("DATE_RANGE_CHOICES", () => {
-  it("offers Any time, the presets, and Custom range, in that order", () => {
-    expect(DATE_RANGE_CHOICES).toEqual([
-      { value: null, label: "Any time" },
-      { value: "last7Days", label: "Last 7 days" },
-      { value: "last30Days", label: "Last 30 days" },
-      { value: "last90Days", label: "Last 90 days" },
-      { value: "thisYear", label: "This year" },
-      { value: "custom", label: "Custom range" }
-    ]);
+describe("dateRangeChoices", () => {
+  it("offers Any time, the filter's presets, and Custom range, in that order: the recent days for a file's dates, and years for a release date", () => {
+    const choices = (range: string) => dateRangeChoices(DATE_FILTERS.find((filter) => filter.range === range)!).map(({ value }) => value);
+    const fileDates = [null, "last7Days", "last30Days", "last90Days", "thisYear", "custom"];
+    expect(choices("added")).toEqual(fileDates);
+    expect(choices("created")).toEqual(fileDates);
+    expect(choices("released")).toEqual([null, "thisYear", "lastYear", "last5Years", "last10Years", "custom"]);
   });
 });
 
@@ -377,8 +364,8 @@ describe("filterFieldProblems", () => {
       addedTo: null,
       createdFrom: null,
       createdTo: null,
-      yearFrom: null,
-      yearTo: null,
+      releasedFrom: null,
+      releasedTo: null,
       newPresetName: null
     });
     for (const text of ["1:7x", "12abc", "1:75"]) {
@@ -419,7 +406,7 @@ describe("filterFieldProblems", () => {
     expect(SOURCES_PROBLEM).toBe("Check at least one source.");
   });
 
-  it("flags a custom range's empty date, a date outside 1970 to 2099, and a To before its From", () => {
+  it("flags a custom range's empty date, a date outside the days a custom range may hold, and a To before its From", () => {
     const problems = (added: DateRangeDraft) => {
       const { addedFrom, addedTo } = filterFieldProblems(draft({ added }), SOURCES, "Mine", PRESETS);
       return { addedFrom, addedTo };
@@ -427,17 +414,18 @@ describe("filterFieldProblems", () => {
     expect(problems(custom("2026-01-03", "2026-03-31"))).toEqual({ addedFrom: null, addedTo: null });
     expect(problems(custom("2026-01-03", "2026-01-03"))).toEqual({ addedFrom: null, addedTo: null });
     expect(problems(custom("", ""))).toEqual({ addedFrom: { message: DATE_START_PROBLEM }, addedTo: { message: DATE_END_PROBLEM } });
-    expect(problems(custom("1969-12-31", "2100-01-01"))).toEqual({
+    expect(problems(custom("1799-12-31", "2100-01-01"))).toEqual({
       addedFrom: { message: DATE_YEARS_PROBLEM },
       addedTo: { message: DATE_YEARS_PROBLEM }
     });
-    expect(problems(custom("1970-01-01", "2099-12-31"))).toEqual({ addedFrom: null, addedTo: null });
+    expect(problems(custom("1800-01-01", "2099-12-31"))).toEqual({ addedFrom: null, addedTo: null });
     expect(problems(custom("2026-03-31", "2026-01-03"))).toEqual({ addedFrom: null, addedTo: { message: DATE_ORDER_PROBLEM } });
     expect(problems(custom("", "2026-01-03"))).toEqual({ addedFrom: { message: DATE_START_PROBLEM }, addedTo: null });
     expect(isFlagged(problems(custom("", "")).addedFrom)).toBe(true);
-    expect(DATE_YEARS_PROBLEM).toBe("Choose a date from 1970 to 2099.");
     const created = filterFieldProblems(draft({ created: custom("2026-03-31", "") }), SOURCES, "Mine", PRESETS);
     expect(created).toMatchObject({ createdFrom: null, createdTo: { message: DATE_END_PROBLEM }, addedFrom: null, addedTo: null });
+    const released = filterFieldProblems(draft({ released: custom("1969-12-31", "1927-01-01") }), SOURCES, "Mine", PRESETS);
+    expect(released).toMatchObject({ releasedFrom: null, releasedTo: { message: DATE_ORDER_PROBLEM }, addedFrom: null, createdTo: null });
   });
 
   it("finds no date problem unless the choice is Custom range, whatever dates its fields kept", () => {
@@ -445,26 +433,6 @@ describe("filterFieldProblems", () => {
       const { addedFrom, addedTo } = filterFieldProblems(draft({ added: { choice, fromText: "", toText: "" } }), SOURCES, "Mine", PRESETS);
       expect({ addedFrom, addedTo }, String(choice)).toEqual({ addedFrom: null, addedTo: null });
     }
-  });
-
-  it("flags a year that isn't a whole number from 1 to 9999, and a To before its From on To, and not an empty end or the same year in both", () => {
-    const problems = (yearFromText: string, yearToText: string) => {
-      const { yearFrom, yearTo } = filterFieldProblems(draft({ yearFromText, yearToText }), SOURCES, "Mine", PRESETS);
-      return { yearFrom, yearTo };
-    };
-    const none = { yearFrom: null, yearTo: null };
-    for (const [from, to] of [["1990", "1999"], ["2001", "2001"], ["2010", ""], ["", "1979"], ["", ""], ["  ", ""], ["1", "9999"], ["0990", ""]]) {
-      expect(problems(from!, to!), `${from} to ${to}`).toEqual(none);
-    }
-    for (const text of ["0", "10000", "1990.5", "-5", "19x0", "1,990", "1e3"]) {
-      expect(problems(text, ""), text).toEqual({ yearFrom: { message: YEAR_PROBLEM }, yearTo: null });
-      expect(problems("", text), text).toEqual({ yearFrom: null, yearTo: { message: YEAR_PROBLEM } });
-    }
-    expect(problems("1999", "1990")).toEqual({ yearFrom: null, yearTo: { message: YEAR_ORDER_PROBLEM } });
-    // A To that isn't a year says so before the order.
-    expect(problems("1999", "abc")).toEqual({ yearFrom: null, yearTo: { message: YEAR_PROBLEM } });
-    expect(problems("abc", "1990")).toEqual({ yearFrom: { message: YEAR_PROBLEM }, yearTo: null });
-    expect(isFlagged(problems("abc", "").yearFrom)).toBe(true);
   });
 
   it("finds an empty new preset name required, without a flag, and flags a saved preset's name ignoring case", () => {
@@ -553,12 +521,12 @@ describe("filterHeldReason", () => {
     // Both ends of a range share one reason.
     expect(reason("addedTo")).toBe(reason("addedFrom"));
     expect(reason("createdTo")).toBe(reason("createdFrom"));
-    expect(reason("yearTo")).toBe(reason("yearFrom"));
+    expect(reason("releasedTo")).toBe(reason("releasedFrom"));
     // Every other field has its own.
-    const own = ["flagModes", "ratingFilters", "sources", "minDuration", "maxDuration", "addedFrom", "createdFrom", "yearFrom"] as const;
+    const own = ["flagModes", "ratingFilters", "sources", "minDuration", "maxDuration", "addedFrom", "createdFrom", "releasedFrom"] as const;
     expect(new Set(own.map((field) => reason(field))).size).toBe(own.length);
     // Add Preset and Update share their wording, and Apply has its own, for every field.
-    for (const field of [...own, "addedTo", "createdTo", "yearTo"] as const) {
+    for (const field of [...own, "addedTo", "createdTo", "releasedTo"] as const) {
       expect(reason(field, "updatePreset"), field).toBe(reason(field, "addPreset"));
       expect(reason(field, "addPreset"), field).not.toBe(reason(field));
     }
@@ -581,8 +549,8 @@ describe("filterHeldReason", () => {
       "addedTo",
       "createdFrom",
       "createdTo",
-      "yearFrom",
-      "yearTo"
+      "releasedFrom",
+      "releasedTo"
     ];
     expect(FILTER_ACTION_FIELDS).toEqual({ apply: general, addPreset: ["newPresetName", ...general], updatePreset: general });
     expect(FILTER_ACTION_BESIDE).toEqual({ apply: [], addPreset: ["newPresetName"], updatePreset: [] });
@@ -658,6 +626,19 @@ describe("filterTagCategories", () => {
     expect(filterTagCategories(model, working, new Set()).some((block) => block.unsaved)).toBe(false);
   });
 
+  it("shows only the tags that hold a category's searched text, ignoring case and padding, while counting every tag it uses", () => {
+    const working = filter({ selectedTags: ["Bob"], excludedTags: ["alice"] });
+    const blocks = filterTagCategories(model, working, new Set(), filter(), null, { people: "  LI ", places: "" });
+    expect(blocks[2]).toMatchObject({ search: "  LI ", inUse: 2, unsaved: true });
+    expect(blocks[2]!.chips.map((chip) => chip.name)).toEqual(["alice"]);
+    expect(blocks[0]!.chips.map((chip) => chip.name)).toEqual(["Beach"]);
+    expect(blocks[1]).toMatchObject({ search: "" });
+    // Only Bob, which the search hides, differs from the applied filter, and People still holds unsaved changes.
+    const hiddenChange = filterTagCategories(model, filter({ selectedTags: ["Bob"] }), new Set(), filter(), null, { people: "li" });
+    expect(hiddenChange[2]).toMatchObject({ inUse: 1, unsaved: true });
+    expect(hiddenChange[2]!.chips.map((chip) => chip.name)).toEqual(["alice"]);
+  });
+
   it("puts filter tags the catalog does not have last, in an Uncategorized row", () => {
     const blocks = filterTagCategories(
       model,
@@ -670,6 +651,7 @@ describe("filterTagCategories", () => {
       collapseKey: UNCATEGORIZED_COLLAPSE_KEY,
       collapsed: false,
       localMode: TAG_MATCH_MODE.Or,
+      search: "",
       chips: [
         { name: "Alps", included: false, excluded: true },
         { name: "Ghost", included: true, excluded: true }

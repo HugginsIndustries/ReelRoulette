@@ -155,7 +155,7 @@ export function PresetsSection(props: PresetsSectionProps) {
               <input {...control} type="text" id={`${prefix}-new-preset-name`} class="ctl" aria-label="New preset name" placeholder="Enter preset name" autocomplete="off" value={props.presets.newPresetName} onInput={(event) => actions.typeNewPresetName(event.currentTarget.value)} />
             )}
           </ValidatedField>
-          <HeldButton id={`${prefix}-add-preset-btn`} class="icon-btn" label="Add preset" heldDot {...blockedBy(block, props.add)} onClick={() => void actions.addPreset()}>
+          <HeldButton id={`${prefix}-add-preset-btn`} class="icon-btn" label="Add preset" heldDot {...blockedBy(block, props.add)} onClick={() => actions.addPreset()}>
             <span class="material-symbol-icon">add</span>
           </HeldButton>
         </div>

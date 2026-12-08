@@ -314,8 +314,8 @@ public static class LibraryCatalogStore
         CREATE INDEX idx_items_date_created_desc ON items(COALESCE(last_write_time_utc, 0) DESC, name_sort_key);
         CREATE INDEX idx_items_date_added_asc ON items(COALESCE(date_added_utc, 0), name_sort_key);
         CREATE INDEX idx_items_date_added_desc ON items(COALESCE(date_added_utc, 0) DESC, name_sort_key);
-        CREATE INDEX idx_items_year_asc ON items(COALESCE(year, 0), name_sort_key);
-        CREATE INDEX idx_items_year_desc ON items(COALESCE(year, 0) DESC, name_sort_key);
+        CREATE INDEX idx_items_release_date_asc ON items(COALESCE(release_date, ''), name_sort_key);
+        CREATE INDEX idx_items_release_date_desc ON items(COALESCE(release_date, '') DESC, name_sort_key);
         """;
 
     /// <summary>
@@ -353,19 +353,15 @@ public static class LibraryCatalogStore
         """;
 
     /// <summary>
-    /// The metadata columns and the year sort's indexes, one per direction, as the 13 to 14 step adds them, after it
-    /// renames the name key.
+    /// The metadata columns, a title with its folded form and a release date, and the release date sort's indexes, one
+    /// per direction, as the 13 to 14 step adds them, after it renames the name key.
     /// </summary>
     private const string Schema14MetadataSql = """
         ALTER TABLE items ADD COLUMN title TEXT NULL;
         ALTER TABLE items ADD COLUMN title_fold TEXT NULL;
-        ALTER TABLE items ADD COLUMN year INTEGER NULL;
-        ALTER TABLE items ADD COLUMN genre TEXT NULL;
-        ALTER TABLE items ADD COLUMN creator TEXT NULL;
-        ALTER TABLE items ADD COLUMN album TEXT NULL;
-        ALTER TABLE items ADD COLUMN comment TEXT NULL;
-        CREATE INDEX idx_items_year_asc ON items(COALESCE(year, 0), name_sort_key);
-        CREATE INDEX idx_items_year_desc ON items(COALESCE(year, 0) DESC, name_sort_key);
+        ALTER TABLE items ADD COLUMN release_date TEXT NULL;
+        CREATE INDEX idx_items_release_date_asc ON items(COALESCE(release_date, ''), name_sort_key);
+        CREATE INDEX idx_items_release_date_desc ON items(COALESCE(release_date, '') DESC, name_sort_key);
         """;
 
     /// <summary>
@@ -483,11 +479,7 @@ public static class LibraryCatalogStore
         "name_sort_key",
         "title",
         "title_fold",
-        "year",
-        "genre",
-        "creator",
-        "album",
-        "comment"
+        "release_date"
     ];
 
     /// <summary>The tables and <c>items</c> columns a catalog at one schema version must have.</summary>
@@ -828,10 +820,11 @@ public static class LibraryCatalogStore
 
     /// <summary>
     /// Schema version 13 to 14: renames the name sort key to <c>name_sort_key</c>, since it now holds the key of the
-    /// item's title, or else its file's name, and adds each item's metadata (see <see cref="ItemMetadata"/>), none for
-    /// every item, with the year sort's indexes (see <see cref="Schema14MetadataSql"/>). With no title yet, every stored
-    /// key is already the file name's, and the rename carries the indexes on it along: SQLite renames a column within
-    /// every index that names it (https://www.sqlite.org/lang_altertable.html#alter_table_rename_column).
+    /// item's title, or else its file's name, and adds each item's metadata, a title and a release date (see
+    /// <see cref="ItemMetadata"/>), none for every item, with the release date sort's indexes (see
+    /// <see cref="Schema14MetadataSql"/>). With no title yet, every stored key is already the file name's, and the rename
+    /// carries the indexes on it along: SQLite renames a column within every index that names it
+    /// (https://www.sqlite.org/lang_altertable.html#alter_table_rename_column).
     /// </summary>
     private static void UpgradeSchema13To14(SqliteConnection connection, SqliteTransaction transaction)
     {
@@ -1368,11 +1361,7 @@ public static class LibraryCatalogStore
                 date_added_utc INTEGER NULL,
                 title TEXT NULL,
                 title_fold TEXT NULL,
-                year INTEGER NULL,
-                genre TEXT NULL,
-                creator TEXT NULL,
-                album TEXT NULL,
-                comment TEXT NULL
+                release_date TEXT NULL
             );
             CREATE TABLE categories (
                 id TEXT PRIMARY KEY,

@@ -10,8 +10,8 @@ namespace ReelRoulette.Core.Tests;
 
 /// <summary>
 /// Which profiles show each tag, category, and preset: kept as whether new profiles show it and which profiles differ,
-/// written by the creation choice, a visibility write, and a profile's hidden lists, kept through renames and deletes,
-/// and published as <c>profilesChanged</c> whenever what a profile hides changes.
+/// written by a visibility write and a profile's hidden lists, kept through renames and deletes, and published as
+/// <c>profilesChanged</c> whenever what a profile hides changes.
 /// </summary>
 public sealed class LibraryProfileVisibilityTests : IDisposable
 {
@@ -44,28 +44,15 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     }
 
     [Fact]
-    public void Creating_OnlyInThisProfile_ShowsItThereAndInTheDefaultProfile()
+    public void Creating_ShowsItInEveryProfile_ThoseAddedLaterIncluded()
     {
-        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people", OnlyProfileId = _kids }));
-        Assert.True(_operations.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets", OnlyProfileId = _kids }));
-        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Kids only", Filter("""{"onlyUnrated":true}"""), null, _kids).Status);
+        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people" }));
+        Assert.True(_operations.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets" }));
+        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Everyone", Filter("""{"onlyUnrated":true}"""), null).Status);
 
         Assert.Empty(Hides(_kids));
-        Assert.Equal(["category pets", "preset Kids only", "tag Cid"], Hides(_travel));
-        Assert.Equal(["category pets", "preset Kids only", "tag Cid"], NewProfilesHide());
-        Assert.Empty(Hides(LibraryCatalogStore.DefaultProfileId));
-    }
-
-    [Fact]
-    public void Creating_OnlyInTheDefaultProfile_OrAnUnknownOne_ShowsItOnlyInTheDefaultProfile_AndWithoutOneEverywhere()
-    {
-        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Cid", OnlyProfileId = LibraryCatalogStore.DefaultProfileId }));
-        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Dee", OnlyProfileId = "gone" }));
-        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Eve" }));
-
-        Assert.Equal(["tag Cid", "tag Dee"], Hides(_kids));
-        Assert.Equal(["tag Cid", "tag Dee"], Hides(_travel));
-        Assert.Empty(Hides(LibraryCatalogStore.DefaultProfileId));
+        Assert.Empty(Hides(_travel));
+        Assert.Empty(NewProfilesHide());
     }
 
     [Fact]

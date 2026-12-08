@@ -299,7 +299,7 @@ describe("another profile chosen before any values have been read", () => {
       fake.on("POST", "/api/tag-editor/model", () => json(CATALOG));
     });
 
-  it("drops the Tags tab's changes, which its question asked about, and loads the Info tab's totals again", async () => {
+  it("drops the Tags tab's changes, which the switch asked about, and loads the Info tab's totals again", async () => {
     const server = unread();
     await mount(server);
     await openTab("Info");
@@ -308,7 +308,6 @@ describe("another profile chosen before any values have been read", () => {
     fireEvent.input(newTag, { target: { value: "Shore" } });
     await settle();
     await click(within(panelPage("Tags")).getByRole("button", { name: "Add tag" }));
-    await click(buttonIn(dialogWith('Which profiles show the new tag "Shore"?'), "All profiles"));
     expect(panelPage("Tags").textContent).toContain("Shore");
     await openTab("Info");
     const loads = () => server.requests("GET", "/api/library/stats").map((call) => new URL(call.url).searchParams.get("profileId"));

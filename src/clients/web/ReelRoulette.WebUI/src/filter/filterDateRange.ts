@@ -2,7 +2,7 @@ import type { components } from "../types/openapi.generated";
 
 type Schemas = components["schemas"];
 
-/** A date range that rolls with the clock: the last 7, 30, or 90 days, or this year. */
+/** A date range that rolls with the clock, such as the last 30 days, this year, or the last 5 years. */
 export type FilterDateRangePreset = Schemas["FilterDateRangePreset"];
 
 /** A custom range of whole days, each written YYYY-MM-DD. */
@@ -16,27 +16,27 @@ export type FilterCustomDateRange = Schemas["FilterCustomDateRange"];
 export type FilterDateRange = FilterDateRangePreset | FilterCustomDateRange;
 
 /**
- * Each preset's label and how the Filters line names it after Added or Created, keyed by the contract's presets, so the
- * typecheck fails until a new preset has its wording.
+ * Each preset's label in a date filter's dropdown and how the Filters line names it after the filter's label, keyed by
+ * the contract's presets, so the typecheck fails until a new preset has its wording.
  */
-const PRESET_WORDING: Readonly<Record<FilterDateRangePreset, { label: string; phrase: string }>> = {
+export const DATE_RANGE_PRESET_WORDING: Readonly<Record<FilterDateRangePreset, { label: string; phrase: string }>> = {
   last7Days: { label: "Last 7 days", phrase: "in last 7 days" },
   last30Days: { label: "Last 30 days", phrase: "in last 30 days" },
   last90Days: { label: "Last 90 days", phrase: "in last 90 days" },
-  thisYear: { label: "This year", phrase: "this year" }
+  thisYear: { label: "This year", phrase: "this year" },
+  lastYear: { label: "Last year", phrase: "last year" },
+  last5Years: { label: "Last 5 years", phrase: "in last 5 years" },
+  last10Years: { label: "Last 10 years", phrase: "in last 10 years" }
 };
 
-/** The presets in the order the Filter tab offers them, each with its label and its Filters line wording. */
-export const DATE_RANGE_PRESETS = (Object.keys(PRESET_WORDING) as FilterDateRangePreset[]).map((value) => ({
-  value,
-  ...PRESET_WORDING[value]
-}));
+const PRESETS = Object.keys(DATE_RANGE_PRESET_WORDING) as FilterDateRangePreset[];
 
 /**
- * The first and last day a custom range may hold. The server can't resolve a range that touches either end of the
- * calendar, and no file's dates come near these.
+ * The first and last day a custom range may hold, the same for every date filter. The server can't resolve a range of
+ * dates added or created that touches either end of the calendar, and these reach back before the first films and
+ * recordings, for release dates.
  */
-export const EARLIEST_DAY = "1970-01-01";
+export const EARLIEST_DAY = "1800-01-01";
 export const LATEST_DAY = "2099-12-31";
 
 const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -68,14 +68,14 @@ export function isDayWithinLimits(day: string): boolean {
 }
 
 /**
- * A stored date filter's range, read as the server's list filter parser reads it: a preset's name in any case, or a
+ * A stored date filter's range, read as the server's list filter parser reads it: any preset's name in any case, or a
  * custom range whose days are real and in order. Anything else, null included, is no limit. Locked to
  * shared/fixtures/filter-date-ranges.json.
  */
 export function readDateRange(value: unknown): FilterDateRange | null {
   if (typeof value === "string") {
     const name = value.toLowerCase();
-    return DATE_RANGE_PRESETS.find((preset) => preset.value.toLowerCase() === name)?.value ?? null;
+    return PRESETS.find((preset) => preset.toLowerCase() === name) ?? null;
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;

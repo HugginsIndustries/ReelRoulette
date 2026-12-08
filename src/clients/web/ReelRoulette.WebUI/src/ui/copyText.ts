@@ -77,6 +77,11 @@ export function copyNameItem(copyText: CopyText, name: string, key?: string): Me
   return copyItem(copyText, "name", name, { detail: name, key });
 }
 
+/** Copy title, for an item: `title` is the name the app shows for it, which the popup's second line is too. */
+export function copyTitleItem(copyText: CopyText, title: string, key?: string): MenuItem {
+  return copyItem(copyText, "title", title, { detail: title, key });
+}
+
 /** Copy path, whose popup's second line is `name`, the name of what is at the path. */
 export function copyPathItem(copyText: CopyText, path: string, name: string, key?: string): MenuItem {
   return copyItem(copyText, "path", path, { detail: name, key });

@@ -823,7 +823,7 @@ public sealed class LibraryListQueryTests
             Assert.True(operations.QueryLibrary(new LibraryQueryRequest { Limit = 10_000 }).Accepted);
             var unknownSort = operations.QueryLibrary(new LibraryQueryRequest { SortMode = "Size" });
             Assert.False(unknownSort.Accepted);
-            Assert.Equal("sortMode must be Name, LastPlayed, PlayCount, Duration, DateAdded, DateCreated, Rating, or Year", unknownSort.Error);
+            Assert.Equal("sortMode must be Name, LastPlayed, PlayCount, Duration, DateAdded, DateCreated, Rating, or ReleaseDate", unknownSort.Error);
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest
             {
                 FilterState = JsonSerializer.SerializeToElement(new[] { 1 })
@@ -1226,35 +1226,42 @@ public sealed class LibraryListQueryTests
         }
     }
 
-    // The name sort and each direction of the year sort read their own index, and a year range reads the year's index
-    // rather than scanning the library, since both are written on the index's expression.
+    // The name sort and each direction of the release date sort read their own index, and a released range reads the
+    // release date's index rather than scanning the library, since both are written on the index's expression. The
+    // release date sort orders by the whole day, and an item without one sorts first ascending and last descending.
     [Fact]
-    public void NameAndYearSortsAndTheYearRange_ReadTheirIndexes()
+    public void NameAndReleaseDateSortsAndTheReleasedRange_ReadTheirIndexes()
     {
         using var dir = new TempDirectory();
         var session = Open(dir);
         session.InsertSource("on", "/media", "On", true);
-        foreach (var (id, year) in new[] { ("a", 1990), ("b", 1995), ("c", 2000) })
+        foreach (var (id, releaseDate) in new (string Id, DateOnly? ReleaseDate)[]
+                 {
+                     ("a", new DateOnly(1990, 5, 25)), ("b", new DateOnly(1990, 12, 1)), ("c", new DateOnly(2000, 1, 1)), ("d", null)
+                 })
         {
             Add(session, id, "on", id + ".mp4", id + ".mp4");
-            session.SetItemsMetadata([id], new ItemMetadataUpdate(ItemMetadataFields.Year | ItemMetadataFields.Title, new ItemMetadata { Year = year, Title = "Title " + id }));
+            session.SetItemsMetadata([id], new ItemMetadataUpdate(ItemMetadataFields.All, new ItemMetadata { ReleaseDate = releaseDate, Title = "Title " + id }));
         }
 
         foreach (var descending in new[] { false, true })
         {
             var name = QueryPlans(session, new FilterStateModel(), LibraryListSort.Name, descending);
             Assert.Contains(name, line => line.StartsWith("page: ", StringComparison.Ordinal) && line.Contains("USING INDEX idx_items_name_sort", StringComparison.Ordinal));
-            var year = QueryPlans(session, new FilterStateModel(), LibraryListSort.Year, descending);
-            var index = descending ? "idx_items_year_desc" : "idx_items_year_asc";
-            Assert.Contains(year, line => line.StartsWith("page: ", StringComparison.Ordinal) && line.Contains($"USING INDEX {index}", StringComparison.Ordinal));
+            var releaseDate = QueryPlans(session, new FilterStateModel(), LibraryListSort.ReleaseDate, descending);
+            var index = descending ? "idx_items_release_date_desc" : "idx_items_release_date_asc";
+            Assert.Contains(releaseDate, line => line.StartsWith("page: ", StringComparison.Ordinal) && line.Contains($"USING INDEX {index}", StringComparison.Ordinal));
+            var order = session.QueryList(new LibraryListRequest { Sort = LibraryListSort.ReleaseDate, SortDescending = descending, Limit = 10 })
+                .Items.Select(item => item.Id);
+            Assert.Equal(descending ? ["c", "b", "a", "d"] : ["d", "a", "b", "c"], order);
         }
 
-        foreach (var range in new[] { FilterYearRange.Of(1990, 1995), FilterYearRange.Of(1995, null), FilterYearRange.Of(null, 1995) })
+        foreach (var range in new[] { FilterDateRange.Custom(new DateOnly(1990, 1, 1), new DateOnly(1995, 12, 31)), FilterDateRange.Of(FilterDateRangePreset.Last10Years) })
         {
-            var plans = QueryPlans(session, new FilterStateModel { YearRange = range });
+            var plans = QueryPlans(session, new FilterStateModel { ReleasedRange = range });
             foreach (var query in new[] { "count: ", "candidates: " })
             {
-                Assert.Contains(plans, line => line.StartsWith(query, StringComparison.Ordinal) && line.Contains("USING INDEX idx_items_year_", StringComparison.Ordinal));
+                Assert.Contains(plans, line => line.StartsWith(query, StringComparison.Ordinal) && line.Contains("USING INDEX idx_items_release_date_", StringComparison.Ordinal));
             }
         }
     }

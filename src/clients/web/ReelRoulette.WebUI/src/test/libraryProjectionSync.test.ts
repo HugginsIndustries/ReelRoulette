@@ -71,10 +71,10 @@ describe("libraryProjectionSync", () => {
     expect(items.map((entry) => entry.playCount)).toEqual([0, 3]);
   });
 
-  it("applyItemMetadataChanged puts all six fields on the tile, saying whether any changed", () => {
+  it("applyItemMetadataChanged puts both fields on the tile, saying whether any changed", () => {
     const items = [item(), item({ id: "i2" })];
     const index = indexProjectionItems(items);
-    const metadata = { ...NO_METADATA, title: "Rooftop at sunset", year: 2019 };
+    const metadata = { ...NO_METADATA, title: "Rooftop at sunset", releaseDate: "2019-06-01" };
     expect(applyItemMetadataChanged(index, { itemId: "i1", metadata })).toBe(true);
     expect(items.map((entry) => entry.metadata)).toEqual([metadata, NO_METADATA]);
     expect(applyItemMetadataChanged(index, { itemId: "i1", metadata: { ...metadata } })).toBe(false);

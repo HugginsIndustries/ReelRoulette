@@ -589,9 +589,9 @@ public sealed class BulkActionRouteTests : IDisposable
         var host = CatalogOpen.Host(_dataDir);
         var operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
         var state = new ServerStateService();
-        host.Session.SetItemsMetadata([ids[0]], new ItemMetadataUpdate(ItemMetadataFields.Title | ItemMetadataFields.Genre, new ItemMetadata { Title = "First", Genre = "Jazz" }));
-        host.Session.SetItemsMetadata([ids[1]], new ItemMetadataUpdate(ItemMetadataFields.Genre, new ItemMetadata { Genre = "Blues" }));
-        var json = $$"""{"itemIds":["{{ids[0]}}","missing","{{ids[1]}}"],"metadata":{"genre":"Jazz","year":1959},"clientId":"client-a"}""";
+        host.Session.SetItemsMetadata([ids[0]], new ItemMetadataUpdate(ItemMetadataFields.All, new ItemMetadata { Title = "First", ReleaseDate = new DateOnly(1980, 1, 2) }));
+        host.Session.SetItemsMetadata([ids[1]], new ItemMetadataUpdate(ItemMetadataFields.ReleaseDate, new ItemMetadata { ReleaseDate = new DateOnly(2001, 3, 4) }));
+        var json = $$"""{"itemIds":["{{ids[0]}}","missing","{{ids[1]}}"],"metadata":{"releaseDate":" 1959-05-25 "},"clientId":"client-a"}""";
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Request<BulkItemMetadataRequest>(json)), "BulkItemMetadataRequest");
 
         var result = ServerHostComposition.SetBulkMetadata(Request<BulkItemMetadataRequest>(json), state, operations);
@@ -600,12 +600,14 @@ public sealed class BulkActionRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Assert.IsType<BulkChangeResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value)), "BulkChangeResponse");
         var payload = Assert.IsType<ItemMetadataChangedPayload>(Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType == "itemMetadataChanged").Payload);
         Assert.Equal(
-            [(ids[0], "First", 1959, "Jazz"), (ids[1], null, 1959, "Jazz")],
-            payload.Items.Select(item => (item.ItemId, item.Metadata.Title, item.Metadata.Year, item.Metadata.Genre)));
+            [(ids[0], "First", new DateOnly(1959, 5, 25)), (ids[1], null, new DateOnly(1959, 5, 25))],
+            payload.Items.Select(item => (item.ItemId, item.Metadata.Title, item.Metadata.ReleaseDate)));
         Assert.Equal("client-a", payload.ClientId);
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "ItemMetadataChangedPayload");
+        var sent = OpenApiSpec.SerializeAsServer(payload);
+        OpenApiSpec.AssertMatchesSchema(sent, "ItemMetadataChangedPayload");
+        Assert.All(sent.GetProperty("items").EnumerateArray(), item => Assert.Equal("1959-05-25", item.GetProperty("metadata").GetProperty("releaseDate").GetString()));
         Assert.Equal(ItemMetadata.None, host.Session.ReadListedItem(ids[2])!.Metadata);
-        Assert.Contains(LogLines(), line => line.Contains("Bulk metadata fields=Year, Genre count=2 changed=2", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.Contains("Bulk metadata fields=ReleaseDate count=2 changed=2", StringComparison.Ordinal));
 
         // A write that changes no item publishes nothing.
         ServerHostComposition.SetBulkMetadata(Request<BulkItemMetadataRequest>(json), state, operations);
@@ -613,9 +615,9 @@ public sealed class BulkActionRouteTests : IDisposable
     }
 
     [Theory]
-    [InlineData(null, """{"genre":"Jazz"}""", "itemIds is required")]
+    [InlineData(null, """{"title":"Jazz"}""", "itemIds is required")]
     [InlineData("item-0000", """ "Jazz" """, "metadata must be an object")]
-    [InlineData("item-0000", """{"year":0}""", "The year must be a whole number from 1 to 9999.")]
+    [InlineData("item-0000", """{"releaseDate":"1977-02-29"}""", ItemMetadataEdit.ReleaseDateRefused)]
     public void BulkMetadata_RefusesNoIdsOrMetadataTheSingleRouteRefuses(string? itemId, string metadata, string error)
     {
         SeedItems(1);
@@ -636,7 +638,7 @@ public sealed class BulkActionRouteTests : IDisposable
     {
         var ids = SeedItems(changed);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
-        var request = Request<BulkItemMetadataRequest>("""{"metadata":{"album":"Box set"}}""");
+        var request = Request<BulkItemMetadataRequest>("""{"metadata":{"title":"Box set"}}""");
         request.ItemIds = ids;
 
         var result = ServerHostComposition.SetBulkMetadata(request, state, CreateOperations());
@@ -955,7 +957,7 @@ public sealed class BulkActionRouteTests : IDisposable
                     Duration = TimeSpan.FromSeconds(30),
                     HasAudio = true,
                     Tags = ["Beach"],
-                    Metadata = new ItemMetadata { Title = "Rooftop", Year = 2019, Genre = "Travel" }
+                    Metadata = new ItemMetadata { Title = "Rooftop", ReleaseDate = new DateOnly(1, 1, 1) }
                 },
                 new SeedItem("second", "/media/second.mp4")
                 {
@@ -964,7 +966,7 @@ public sealed class BulkActionRouteTests : IDisposable
                     Duration = TimeSpan.FromSeconds(15),
                     HasAudio = true,
                     Tags = ["Beach", "Sunset"],
-                    Metadata = new ItemMetadata { Title = "Encore", Year = 2019 }
+                    Metadata = new ItemMetadata { Title = "Encore", ReleaseDate = new DateOnly(1, 1, 1) }
                 }
             ]);
         var operations = CreateOperations();
@@ -974,16 +976,17 @@ public sealed class BulkActionRouteTests : IDisposable
 
         var details = Assert.IsType<LibraryItemSummaryDetails>(response.Details);
         Assert.Equal((3L, 2, 45.0), (details.PlayCount, details.VideoCount, details.DurationSeconds));
-        Assert.Equal((false, (int?)2019), (details.Year.Mixed, details.Year.Value));
+        Assert.Equal((false, (DateOnly?)new DateOnly(1, 1, 1)), (details.ReleaseDate.Mixed, details.ReleaseDate.Value));
         Assert.Equal((true, (string?)null), (details.Title.Mixed, details.Title.Value));
-        Assert.Equal((true, (string?)null), (details.Genre.Mixed, details.Genre.Value));
         Assert.Equal((false, (bool?)true), (details.HasAudio.Mixed, details.HasAudio.Value));
         Assert.Equal((false, (double?)null), (details.Rating.Mixed, details.Rating.Value));
         Assert.Equal(["Beach"], details.Tags);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "LibraryItemSummaryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "LibraryItemSummaryResponse");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details), "LibraryItemSummaryDetails");
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Year), "SharedIntegerValue");
+        var releaseDate = OpenApiSpec.SerializeAsServer(details.ReleaseDate);
+        OpenApiSpec.AssertMatchesSchema(releaseDate, "SharedDateValue");
+        Assert.Equal("0001-01-01", releaseDate.GetProperty("value").GetString());
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Title), "SharedTextValue");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.DateAddedUtc), "SharedDateTimeValue");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Rating), "SharedNumberValue");

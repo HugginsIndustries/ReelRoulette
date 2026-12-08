@@ -219,23 +219,25 @@ reel.example.com {
 - The **heart** adds what's playing to your favorites, and the **thumbs-down** adds it to the blacklist. Each turns orange while it's on.
 - Blacklisted files are left out of Random and the Library from the start, and **Clear all filters** keeps them out. The Filter tab can show only them instead.
 - Filters can also show only favorites, or ask for a minimum rating.
-- The Info tab shows each file's rating, plays, metadata such as its year and genre, and other details, and lets you change its rating and edit its metadata.
+- The Info tab shows each file's rating, plays, its title and release date, and other details, and lets you change its rating and edit its metadata.
   - With several files chosen through **Show info** or **Edit metadata…**, its **Selected files** shows them together: each detail they share, **Mixed** where they differ, and their plays and durations added up.
 
 ### Titles and other metadata
 
-- Each file can have a title, a year, a genre, a creator or artist, an album or series, and a comment. ReelRoulette keeps them in its library and never changes the files.
+- Each file can have a title and a release date, written like 1977-05-25. ReelRoulette keeps them in its library and never changes the files.
 - In the Info tab, the pencil, **Edit metadata**, beside Current file or Selected file turns them into fields. The floppy disk, **Save**, keeps your changes, and the curved arrow, **Discard changes**, drops them.
 - **Edit metadata…** in a tile's menu, the selection's menu, or the player's menu opens the Info tab ready to edit.
 - With several files, every field starts at **Keep current**. A field you type in changes on every file, its **X** clears it on every file, and the curved arrow puts it back to Keep current.
-- A file with a title shows it in place of its file name. Clear the title to show the file name again.
+- A file with a title shows it in place of its file name, and a file without one shows its file name without the extension. Clear the title to show that name again.
+- A file without a title starts its **Title** field at the name it shows, ready to change. Leave it as it is, or empty it, and the file keeps showing that name.
+- **Copy title** copies the name a file shows, and **Copy name** its whole file name, in the menus of a tile, the player, the playing file's name, and the Info tab.
 
 ### Browsing the library
 
 - The **Library** tab shows your library as a grid of thumbnails, with how many are shown out of the total.
 - Tap a tile to play it.
 - **Search…** finds files whose title, name, or folder contains the text.
-- The sort menu orders the grid by **Name**, **Last played**, **Play count**, **Duration**, **Date added**, **Date created**, **Rating**, or **Year**, and the button beside it turns the order around.
+- The sort menu orders the grid by **Name**, **Last played**, **Play count**, **Duration**, **Date added**, **Date created**, **Rating**, or **Release date**, and the button beside it turns the order around.
 - Hold Ctrl and scroll, or pinch with two fingers, to make the thumbnails bigger or smaller.
 - The **Filters:** and **Random:** lines sum up the filters and randomization options in use. Tap one to open its tab.
 - The **Preset:** menu applies a saved filter preset at once.
@@ -253,7 +255,7 @@ reel.example.com {
   - **Show info** opens the Info tab on them, showing them together.
   - **Clear playback stats…** forgets their plays.
   - **Delete files…** deletes them from disk for good, after asking you. From another device it first asks for the control token.
-- Right-clicking or long-pressing one tile gives the same actions for that file, plus **Copy path** and **Show in File Manager**.
+- Right-clicking or long-pressing one tile gives the same actions for that file, plus **Copy title**, **Copy name**, **Copy path**, and **Show in File Manager**.
   - **Show in File Manager** opens the file's folder on the server computer, so it appears only when you use ReelRoulette on the server computer itself.
 
 ### Tags
@@ -282,8 +284,8 @@ reel.example.com {
   - Only videos with known duration, only videos with known loudness, and only files this browser can play.
 - **Media Type:** videos and photos, videos only, or photos only.
 - **Sources:** which of your folders to include.
-- **Audio Filter**, **Duration Filter**, and **Date Filter** narrow it by whether a video has sound, by length, by when a file was added or created, and by its year, from a first year to a last, either left open.
-- The **Tags** section filters by tag: each tag's **+** includes it and its **−** excludes it. Each category's **Match mode** asks for all its chosen tags (AND) or any of them (OR), and **Combine categories using** asks for every category to match (AND) or any one (OR).
+- **Audio Filter**, **Duration Filter**, and **Date Filter** narrow it by whether a video has sound, by length, and by when a file was added, created, or released: the last 7, 30, or 90 days or this year for added and created, this year, last year, or the last 5 or 10 years for released, or a custom range of days.
+- The **Tags** section filters by tag: each tag's **+** includes it and its **−** excludes it. Each category's **Match mode** asks for all its chosen tags (AND) or any of them (OR), and **Combine categories using** asks for every category to match (AND) or any one (OR). Each category's **Search…** field narrows its tags to those holding what you type.
 - Press **Apply** to use the changes. **Clear all filters**, the funnel with a line through it, starts over, still leaving blacklisted files out.
 - A combination that can't match anything, such as favorites only together with blacklisted only, is marked, and **Apply** waits until you fix it.
 

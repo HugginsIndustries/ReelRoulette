@@ -141,17 +141,20 @@ describe("filterStateModel", () => {
   });
 
   it("cloneFilterState copies a custom range, so the copy shares none with the filter", () => {
-    const a: FilterState = { ...createDefaultFilterState(), addedRange: { from: "2026-01-03", to: "2026-03-31" }, createdRange: "thisYear" };
+    const a: FilterState = {
+      ...createDefaultFilterState(),
+      addedRange: { from: "2026-01-03", to: "2026-03-31" },
+      createdRange: "thisYear",
+      releasedRange: { from: "1927-01-01", to: "1969-12-31" }
+    };
     const b = cloneFilterState(a);
-    expect(b).toMatchObject({ addedRange: { from: "2026-01-03", to: "2026-03-31" }, createdRange: "thisYear" });
+    expect(b).toMatchObject({
+      addedRange: { from: "2026-01-03", to: "2026-03-31" },
+      createdRange: "thisYear",
+      releasedRange: { from: "1927-01-01", to: "1969-12-31" }
+    });
     expect(b.addedRange).not.toBe(a.addedRange);
-  });
-
-  it("cloneFilterState copies the year range, so the copy shares none with the filter", () => {
-    const a: FilterState = { ...createDefaultFilterState(), yearRange: { from: 1990, to: null } };
-    const b = cloneFilterState(a);
-    expect(b.yearRange).toEqual({ from: 1990, to: null });
-    expect(b.yearRange).not.toBe(a.yearRange);
+    expect(b.releasedRange).not.toBe(a.releasedRange);
   });
 
   it("filterStatesEqualForPresetMatch matches serialized payload", () => {
@@ -353,64 +356,38 @@ interface DateRangesCase {
   filter: ApiFilterState;
   addedRange: ApiFilterState["addedRange"];
   createdRange: ApiFilterState["createdRange"];
+  releasedRange: ApiFilterState["releasedRange"];
 }
 
 // Core reads the same fixture.
 const dateRangeCases = readFixture<DateRangesCase[]>("filter-date-ranges.json");
 
 describe("date ranges shared fixture", () => {
-  it.each(dateRangeCases)("$name", ({ filter, addedRange, createdRange }) => {
+  it.each(dateRangeCases)("$name", ({ filter, addedRange, createdRange, releasedRange }) => {
     const read = filterStateFromApiObject(filter);
     expect(read.addedRange).toEqual(addedRange);
     expect(read.createdRange).toEqual(createdRange);
+    expect(read.releasedRange).toEqual(releasedRange);
   });
 });
 
 describe("date ranges", () => {
   it("are written only when set, a custom range as from then to, and read back", () => {
+    expect(serializeFilterStateForApi(createDefaultFilterState())).not.toHaveProperty("releasedRange");
     const written = serializeFilterStateForApi({
       ...createDefaultFilterState(),
       addedRange: "last30Days",
-      createdRange: { to: "2026-03-31", from: "2026-01-03" } as unknown as FilterState["createdRange"]
+      createdRange: { to: "2026-03-31", from: "2026-01-03" } as unknown as FilterState["createdRange"],
+      releasedRange: { to: "1969-12-31", from: "1927-01-01" } as unknown as FilterState["releasedRange"]
     });
     expect(written.addedRange).toBe("last30Days");
     expect(Object.keys(written.createdRange as object)).toEqual(["from", "to"]);
+    expect(Object.keys(written.releasedRange as object)).toEqual(["from", "to"]);
     expect(filterStateFromApiObject(written)).toMatchObject({
       addedRange: "last30Days",
-      createdRange: { from: "2026-01-03", to: "2026-03-31" }
+      createdRange: { from: "2026-01-03", to: "2026-03-31" },
+      releasedRange: { from: "1927-01-01", to: "1969-12-31" }
     });
-  });
-});
-
-interface YearRangeCase {
-  name: string;
-  filter: ApiFilterState;
-  yearRange: FilterState["yearRange"];
-}
-
-// Core reads the same fixture.
-const yearRangeCases = readFixture<YearRangeCase[]>("filter-year-range.json");
-
-describe("year range shared fixture", () => {
-  it.each(yearRangeCases)("$name", ({ filter, yearRange }) => {
-    expect(filterStateFromApiObject(filter).yearRange).toEqual(yearRange);
-  });
-});
-
-describe("year range", () => {
-  it("is written only when set, as from then to with an open end as null, and read back", () => {
-    expect(serializeFilterStateForApi(createDefaultFilterState())).not.toHaveProperty("yearRange");
-    for (const yearRange of [{ from: 1990, to: 1999 }, { from: 2010, to: null }, { from: null, to: 1979 }]) {
-      const written = serializeFilterStateForApi({ ...createDefaultFilterState(), yearRange });
-      expect(written.yearRange).toEqual(yearRange);
-      expect(Object.keys(written.yearRange as object)).toEqual(["from", "to"]);
-      expect(filterStateFromApiObject(written).yearRange).toEqual(yearRange);
-    }
-    const reordered = serializeFilterStateForApi({
-      ...createDefaultFilterState(),
-      yearRange: { to: 1999, from: 1990 } as FilterState["yearRange"]
-    });
-    expect(Object.keys(reordered.yearRange as object)).toEqual(["from", "to"]);
   });
 });
 
@@ -463,7 +440,7 @@ function writtenFixtureFilter(): FilterState {
     minRating: 3.5,
     addedRange: "last30Days",
     createdRange: { from: "2026-01-03", to: "2026-03-31" },
-    yearRange: { from: 2010, to: null }
+    releasedRange: "last10Years"
   };
 }
 

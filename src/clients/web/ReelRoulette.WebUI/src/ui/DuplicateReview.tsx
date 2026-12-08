@@ -84,7 +84,7 @@ function ReviewFileCard({ file, group, index, name }: { file: DuplicateFile; gro
   const keep = () => admin.duplicates.keep(index, file.itemId);
   useMenuSurface(card, () => [
     [{ label: "Keep this one", icon: "check_circle", onPick: keep }],
-    fileLocation.menuItems({ itemId: file.itemId, path: file.fullPath, name: fileName }, { withName: false })
+    fileLocation.menuItems({ itemId: file.itemId, path: file.fullPath, name: fileName })
   ]);
   const where = file.fileSizeBytes != null ? `${folderOfPath(file.fullPath)} · ${fileSizeText(file.fileSizeBytes)}` : folderOfPath(file.fullPath);
   return (

@@ -386,7 +386,7 @@ describe("overlay", () => {
 
     await click(screen.getByRole("button", { name: "Open panel" }));
     expect(isOpen()).toBe(true);
-    expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 1", "clip 2", "clip 3"]);
     await closeLibrary();
     expect(isOpen()).toBe(false);
   });
@@ -426,7 +426,7 @@ describe("without a library", () => {
     page.stream().open();
     await waitFor(() => expect(library.queries()).toHaveLength(1));
     await flush();
-    expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 1", "clip 2", "clip 3"]);
     expect([searchBox().disabled, sortSelect().disabled, directionButton().disabled]).toEqual([false, false, false]);
   });
 });
@@ -448,7 +448,7 @@ describe("first page", () => {
     expect(summary().hidden).toBe(false);
     expect(countLine()).toBe("3 / 3 shown");
     expect(controlsShown()).toBe(true);
-    expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 1", "clip 2", "clip 3"]);
     expect(library.queries()).toHaveLength(1);
   });
 
@@ -464,7 +464,7 @@ describe("first page", () => {
 
     await library.release();
     expect(within(overlay()).queryByText("Loading library…")).toBeNull();
-    expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4"]);
+    expect(tileNames()).toEqual(["clip 1", "clip 2"]);
     expect(countLine()).toBe("2 / 2 shown");
     expect(controlsShown()).toBe(true);
   });
@@ -478,7 +478,7 @@ describe("first page", () => {
     await openLibrary();
     await waitFor(() => expect(library.queries()).toHaveLength(2));
     await flush();
-    expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4"]);
+    expect(tileNames()).toEqual(["clip 1", "clip 2"]);
   });
 
   it("shows the load error, keeping the controls", async () => {
@@ -555,7 +555,7 @@ describe("first page", () => {
     server.on("POST", "/api/pair", () => json({ paired: true }));
     fireEvent.input(screen.getByLabelText("Pairing token"), { target: { value: "token-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Pair" }));
-    await waitFor(() => expect(tileNames()).toEqual(["clip 1.mp4", "clip 2.mp4"]));
+    await waitFor(() => expect(tileNames()).toEqual(["clip 1", "clip 2"]));
     await settle();
     expect(library.queries()).toHaveLength(queries + 1);
     expect(library.queries().at(-1).sortMode).toBe("PlayCount");
@@ -678,7 +678,7 @@ describe("search and sort", () => {
         ["DateAdded", "Date added"],
         ["DateCreated", "Date created"],
         ["Rating", "Rating"],
-        ["Year", "Year"]
+        ["ReleaseDate", "Release date"]
       ])
     );
 
@@ -692,17 +692,17 @@ describe("search and sort", () => {
     expect(directionButton().textContent).toBe("Lowest → Highest");
   });
 
-  it("the Year sort starts on Newest → Oldest, and the direction button reverses it", async () => {
+  it("the release date sort starts on Newest → Oldest, and the direction button reverses it", async () => {
     const { library } = await mountLibrary(libraryItems(3));
     await openLibrary();
 
-    fireEvent.change(sortSelect(), { target: { value: "Year" } });
+    fireEvent.change(sortSelect(), { target: { value: "ReleaseDate" } });
     await flush();
-    expect(library.queries()[1]).toMatchObject({ sortMode: "Year", sortDescending: true, offset: 0 });
+    expect(library.queries()[1]).toMatchObject({ sortMode: "ReleaseDate", sortDescending: true, offset: 0 });
     expect(directionButton().textContent).toBe("Newest → Oldest");
 
     await click(directionButton());
-    expect(library.queries()[2]).toMatchObject({ sortMode: "Year", sortDescending: false, offset: 0 });
+    expect(library.queries()[2]).toMatchObject({ sortMode: "ReleaseDate", sortDescending: false, offset: 0 });
     expect(directionButton().textContent).toBe("Oldest → Newest");
   });
 
@@ -849,7 +849,7 @@ describe("fill on scroll", () => {
     await flush();
 
     await openLibrary();
-    expect(tileNames()).toEqual(["renamed.mp4", "renamed.mp4", "renamed.mp4"]);
+    expect(tileNames()).toEqual(["renamed", "renamed", "renamed"]);
   });
 
   it("a reload while tiles show keeps the same grid and scroll position and never shows a message in between", async () => {
@@ -916,7 +916,7 @@ describe("starting over", () => {
     await pickPreset("preset-favorites");
     expect(library.queries()[1]).toMatchObject({ filterState: { favoritesMode: "only" }, offset: 0, limit: 200 });
     expect(countLine()).toBe("1 / 3 shown");
-    expect(tileNames()).toEqual(["clip 2.mp4"]);
+    expect(tileNames()).toEqual(["clip 2"]);
   });
 
   it("applying the Filter tab starts over from the first page with the new filter", async () => {
@@ -991,7 +991,7 @@ describe("live updates", () => {
     expect(library.queries()).toHaveLength(3);
     await gathered();
     expect(library.queries()).toHaveLength(3);
-    expect(tileNames()).toEqual(["clip 2.mp4", "clip 3.mp4", "clip 4.mp4"]);
+    expect(tileNames()).toEqual(["clip 2", "clip 3", "clip 4"]);
   });
 
   it("a favorite event updates a loaded tile's badge without reloading, shown or hidden", async () => {
@@ -1030,7 +1030,7 @@ describe("live updates", () => {
 
     expect(library.queries()).toHaveLength(3);
     expect(library.queries()[2]).toMatchObject({ filterState: { favoritesMode: "only" }, offset: 0, limit: 3 });
-    expect(tileNames()).toEqual(["clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 2", "clip 3"]);
     expect(countLine()).toBe("2 / 2 shown");
   });
 
@@ -1051,10 +1051,10 @@ describe("live updates", () => {
     expect(library.queries()[2]).toMatchObject({ sortMode: "PlayCount", offset: 0, limit: 3 });
   });
 
-  it("names each tile by its title, or else its file's name, and another device's title change reloads the loaded window under any sort, though a year change patches it", async () => {
+  it("names each tile by its title, or else its file's name without the extension, and another device's title change reloads the loaded window under any sort, though a release date change patches it", async () => {
     const { page, library } = await mountLibrary([libraryItem(1, { title: "Rooftop at sunset" }), libraryItem(2), libraryItem(3)]);
     await openLibrary();
-    expect(tileNames()).toEqual(["Rooftop at sunset", "clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["Rooftop at sunset", "clip 2", "clip 3"]);
     expect(tile("item-1")!.title).toBe("Rooftop at sunset");
 
     fireEvent.change(sortSelect(), { target: { value: "DateAdded" } });
@@ -1064,8 +1064,8 @@ describe("live updates", () => {
       items: [{ itemId, sourceId: "source-1", metadata: { ...NO_METADATA, ...metadata } }],
       clientId: "another-client"
     });
-    // A year alone moves no tile under Date added, so the loaded tile takes it in place.
-    page.stream().emit("itemMetadataChanged", 2, changed("item-1", { title: "Rooftop at sunset", year: 2019 }));
+    // A release date alone moves no tile under Date added, so the loaded tile takes it in place.
+    page.stream().emit("itemMetadataChanged", 2, changed("item-1", { title: "Rooftop at sunset", releaseDate: "2019-06-01" }));
     await flush();
     expect(library.queries()).toHaveLength(queries);
 
@@ -1075,7 +1075,7 @@ describe("live updates", () => {
     await flush();
     expect(library.queries()).toHaveLength(queries + 1);
     expect(library.queries().at(-1)).toMatchObject({ sortMode: "DateAdded", offset: 0 });
-    expect(tileNames()).toEqual(["Rooftop at sunset", "Encore", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["Rooftop at sunset", "Encore", "clip 3"]);
     expect(tile("item-2")!.title).toBe("Encore");
 
     // Clearing a title names the file again.
@@ -1083,7 +1083,7 @@ describe("live updates", () => {
     page.stream().emit("itemMetadataChanged", 4, changed("item-1", {}));
     await flush();
     expect(library.queries()).toHaveLength(queries + 2);
-    expect(tileNames()).toEqual(["clip 1.mp4", "Encore", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 1", "Encore", "clip 3"]);
   });
 
   it("a rating event leaves the window as it is with no rating filter or sort, and under Only unrated reloads it when a loaded tile gets a rating", async () => {
@@ -1103,7 +1103,7 @@ describe("live updates", () => {
 
     expect(library.queries()).toHaveLength(3);
     expect(library.queries()[2]).toMatchObject({ filterState: { onlyUnrated: true }, offset: 0, limit: 3 });
-    expect(tileNames()).toEqual(["clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 2", "clip 3"]);
   });
 
   it("under Favorites only, a batch unfavoriting several loaded tiles reloads the loaded window in one request", async () => {
@@ -1133,7 +1133,7 @@ describe("live updates", () => {
 
     expect(library.queries()).toHaveLength(3);
     expect(library.queries()[2]).toMatchObject({ filterState: { favoritesMode: "only" }, offset: 0, limit: 5 });
-    expect(tileNames()).toEqual(["clip 4.mp4", "clip 5.mp4"]);
+    expect(tileNames()).toEqual(["clip 4", "clip 5"]);
     expect(countLine()).toBe("2 / 2 shown");
   });
 
@@ -1187,7 +1187,7 @@ describe("live updates", () => {
 
     expect(library.queries()).toHaveLength(3);
     expect(library.queries()[2]).toMatchObject({ filterState: { onlyUnrated: true }, offset: 0, limit: 3 });
-    expect(tileNames()).toEqual(["clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 3"]);
   });
 
   it("removed items reload the loaded window in one request", async () => {
@@ -1201,7 +1201,7 @@ describe("live updates", () => {
 
     expect(library.queries()).toHaveLength(2);
     expect(library.queries()[1]).toMatchObject({ offset: 0, limit: 4 });
-    expect(tileNames()).toEqual(["clip 2.mp4", "clip 4.mp4"]);
+    expect(tileNames()).toEqual(["clip 2", "clip 4"]);
     expect(countLine()).toBe("2 / 2 shown");
   });
 
@@ -1223,7 +1223,7 @@ describe("live updates", () => {
 
     expect(library.queries()).toHaveLength(3);
     expect(library.queries()[2]).toMatchObject({ filterState: { selectedTags: ["Beach"] }, offset: 0, limit: 3 });
-    expect(tileNames()).toEqual(["clip 2.mp4", "clip 3.mp4"]);
+    expect(tileNames()).toEqual(["clip 2", "clip 3"]);
   });
 });
 
@@ -1472,7 +1472,7 @@ describe("playing a tile", () => {
 });
 
 describe("tiles", () => {
-  it("show file names as text, thumbnails at their version, and favorite and blacklist badges", async () => {
+  it("show their names as text, thumbnails at their version, and favorite and blacklist badges", async () => {
     await mountLibrary([
       libraryItem(1, { fileName: "<b>bold</b> clip.mp4" }),
       libraryItem(2, { hasThumbnail: true, thumbnailVersion: "v7" }),
@@ -1480,7 +1480,7 @@ describe("tiles", () => {
     ]);
     await openLibrary();
 
-    expect(within(overlay()).getByText("<b>bold</b> clip.mp4")).toBeTruthy();
+    expect(within(overlay()).getByText("<b>bold</b> clip")).toBeTruthy();
     expect(body().querySelector("b")).toBeNull();
     expect(tile("item-1")?.querySelector("img")).toBeNull();
     expect(tile("item-2")?.querySelector("img")?.getAttribute("src")).toBe(`${API_BASE_URL}/api/thumbnail/item-2?v=v7`);
@@ -2005,11 +2005,11 @@ describe("tile icons and tooltip", () => {
     expect(playingShown()).toEqual(["item-2"]);
   });
 
-  it("show the file name as the tile's tooltip, and on the tile", async () => {
+  it("show the file's name without the extension as the tile's tooltip, and on the tile", async () => {
     await mountLibrary(libraryItems(2));
     await openLibrary();
-    expect(tile("item-1")!.title).toBe("clip 1.mp4");
-    expect(tile("item-1")!.querySelector(".library-grid-tile-name")!.textContent).toBe("clip 1.mp4");
+    expect(tile("item-1")!.title).toBe("clip 1");
+    expect(tile("item-1")!.querySelector(".library-grid-tile-name")!.textContent).toBe("clip 1");
   });
 });
 
@@ -2448,12 +2448,8 @@ function summaryAnswer(
           dateCreatedUtc: none,
           rating: none,
           hasAudio: none,
-          year: none,
+          releaseDate: none,
           title: none,
-          genre: none,
-          creator: none,
-          album: none,
-          comment: none,
           tags: [],
           ...details
         }
@@ -2525,15 +2521,15 @@ describe("bulk actions", () => {
     }
     expect([save().disabled, save().title]).toEqual([true, NO_METADATA_CHANGE_REASON]);
 
-    fireEvent.input(field("Genre"), { target: { value: "Holiday" } });
-    await flush();
-    expect(field("Genre").classList.contains("is-changed")).toBe(true);
-    expect(within(selectedFiles()).getByRole("button", { name: `${KEEP_CURRENT}: Genre`, hidden: true })).toBeTruthy();
-    await click(within(selectedFiles()).getByRole("button", { name: "Clear on every item: Comment", hidden: true }));
-    expect([field("Comment").placeholder, field("Comment").classList.contains("is-changed")]).toEqual([CLEARED, true]);
     await click(within(selectedFiles()).getByRole("button", { name: "Clear on every item: Title", hidden: true }));
     await click(within(selectedFiles()).getByRole("button", { name: `${KEEP_CURRENT}: Title`, hidden: true }));
     expect([field("Title").placeholder, field("Title").classList.contains("is-changed")]).toEqual([KEEP_CURRENT, false]);
+    fireEvent.input(field("Title"), { target: { value: "Holiday" } });
+    await flush();
+    expect(field("Title").classList.contains("is-changed")).toBe(true);
+    expect(within(selectedFiles()).getByRole("button", { name: `${KEEP_CURRENT}: Title`, hidden: true })).toBeTruthy();
+    await click(within(selectedFiles()).getByRole("button", { name: "Clear on every item: Release date", hidden: true }));
+    expect([field("Release date").placeholder, field("Release date").classList.contains("is-changed")]).toEqual([CLEARED, true]);
 
     // A tile added to the selection joins what the editor saves.
     fireEvent.click(document.getElementById("panel-tab-library")!);
@@ -2545,7 +2541,7 @@ describe("bulk actions", () => {
     await click(save());
     await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).toBeNull());
     expect(server.requests("POST", "/api/bulk/metadata").map((call) => call.body)).toEqual([
-      { itemIds: ["item-1", "item-2", "item-3"], metadata: { genre: "Holiday", comment: null }, clientId: page.clientId() }
+      { itemIds: ["item-1", "item-2", "item-3"], metadata: { title: "Holiday", releaseDate: null }, clientId: page.clientId() }
     ]);
     await waitFor(() => expect(popupsShown()).toHaveLength(1));
   });
@@ -2565,10 +2561,8 @@ describe("bulk actions", () => {
             durationSeconds: 120,
             rating: { mixed: true, value: null },
             hasAudio: { mixed: false, value: true },
-            year: { mixed: false, value: 2019 },
+            releaseDate: { mixed: false, value: "2019-06-01" },
             title: { mixed: true, value: null },
-            genre: { mixed: false, value: "Travel" },
-            comment: { mixed: false, value: "Roof" },
             tags: ["Beach"]
           },
           { favoriteCount: 1, playedCount: count }
@@ -2579,11 +2573,10 @@ describe("bulk actions", () => {
     await click(check("item-1"));
     await click(tile("item-2")!);
     await pickAction("Show info");
-    await waitFor(() => expect(selectedFilesRows().Genre).toBe("Travel"));
+    await waitFor(() => expect(selectedFilesRows()["Release date"]).toBe("2019-06-01"));
 
     expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
-    expect(selectedFilesRows()).toMatchObject({ Title: MIXED, Year: "2019", Rating: MIXED, Plays: "14", Favorite: MIXED, "Has audio": "Yes" });
-    expect(selectedFiles().querySelector(".info-comment")!.lastChild!.textContent).toBe("Roof");
+    expect(selectedFilesRows()).toMatchObject({ Title: MIXED, "Release date": "2019-06-01", Rating: MIXED, Plays: "14", Favorite: MIXED, "Has audio": "Yes" });
     expect([...selectedFiles().querySelectorAll(".info-tag")].map((chip) => chip.textContent)).toEqual(["Beach"]);
     expect(summaries.at(-1)).toEqual({ itemIds: ["item-1", "item-2"], details: true });
 
@@ -2620,13 +2613,13 @@ describe("bulk actions", () => {
 
   it("Show info on the selection, from Selection actions or a selected tile's menu, shows it in Selected files without opening the editor", async () => {
     await mountLibrary(libraryItems(3), (server) => {
-      server.on("POST", "/api/library/item-summary", (call) => summaryAnswer(call.body as SummaryRequest, { genre: { mixed: false, value: "Travel" } }));
+      server.on("POST", "/api/library/item-summary", (call) => summaryAnswer(call.body as SummaryRequest, { releaseDate: { mixed: false, value: "2019-06-01" } }));
     });
     await openLibrary();
     await click(check("item-1"));
     await click(tile("item-2")!);
     await pickAction("Show info");
-    await waitFor(() => expect(selectedFilesRows().Genre).toBe("Travel"));
+    await waitFor(() => expect(selectedFilesRows()["Release date"]).toBe("2019-06-01"));
     expect(infoTabShown()).toBe(true);
     expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
     expect(selectedFiles().querySelector(".info-edit")).toBeNull();
@@ -2647,12 +2640,12 @@ describe("bulk actions", () => {
     await mountLibrary(libraryItems(4), (server) => {
       server.on("POST", "/api/library/item-summary", (call) => {
         const body = call.body as SummaryRequest;
-        const answer = summaryAnswer(body, { genre: { mixed: false, value: body.itemIds.includes("item-1") ? "First" : "Second" } });
+        const answer = summaryAnswer(body, { releaseDate: { mixed: false, value: body.itemIds.includes("item-1") ? "2001-01-01" : "2002-02-02" } });
         return new Promise<Response>((resolve) => held.push({ itemIds: body.itemIds, answer: () => resolve(answer) }));
       });
     });
     await openLibrary();
-    const genre = () => selectedFilesRows().Genre ?? null;
+    const releaseDate = () => selectedFilesRows()["Release date"] ?? null;
     const showSelection = async (first: string, second: string) => {
       await click(check(first));
       await click(tile(second)!);
@@ -2668,10 +2661,10 @@ describe("bulk actions", () => {
     await showSelection("item-3", "item-4");
     held[0]!.answer();
     await waitFor(() => expect(held.map((call) => call.itemIds)).toEqual([["item-1", "item-2"], ["item-3", "item-4"]]));
-    expect(genre()).toBeNull();
+    expect(releaseDate()).toBeNull();
 
     held[1]!.answer();
-    await waitFor(() => expect(genre()).toBe("Second"));
+    await waitFor(() => expect(releaseDate()).toBe("2002-02-02"));
   });
 
   it("Edit metadata… on a new selection, once the last one ended, asks to discard what was typed for the last one, and saves to the new one", async () => {
@@ -2684,7 +2677,7 @@ describe("bulk actions", () => {
     await click(tile("item-2")!);
     await pickAction("Edit metadata…");
     await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).not.toBeNull());
-    fireEvent.input(field("Genre"), { target: { value: "Holiday" } });
+    fireEvent.input(field("Title"), { target: { value: "Holiday" } });
     await flush();
 
     // The selection ends, and a new one starts.
@@ -2694,15 +2687,15 @@ describe("bulk actions", () => {
     await click(tile("item-4")!);
     await pickAction("Edit metadata…");
     await click(buttonIn(dialogWith(DISCARD_CHANGES.message), DISCARD_CHANGES.confirmLabel));
-    await waitFor(() => expect(field("Genre").value).toBe(""));
+    await waitFor(() => expect(field("Title").value).toBe(""));
     expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
 
-    fireEvent.input(field("Album or series"), { target: { value: "Summer" } });
+    fireEvent.input(field("Release date"), { target: { value: "2019-06-01" } });
     await flush();
     await click(within(selectedFiles()).getByRole("button", { name: "Save", hidden: true }));
     await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).toBeNull());
     expect(server.requests("POST", "/api/bulk/metadata").map((call) => call.body)).toEqual([
-      { itemIds: ["item-3", "item-4"], metadata: { album: "Summer" }, clientId: page.clientId() }
+      { itemIds: ["item-3", "item-4"], metadata: { releaseDate: "2019-06-01" }, clientId: page.clientId() }
     ]);
   });
 
@@ -3445,7 +3438,7 @@ describe("a tile's menu", () => {
     expect([currentStyle(host).position, currentStyle(host).zIndex]).toEqual(["fixed", "1500"]);
     expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 120, top: 140 });
     expect(menuLabels(menu)).toEqual(
-      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"])
+      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy title", "Copy name", "Copy path", "Delete file…"])
     );
     expect([menuItemIn(menu, "Clear playback stats…").disabled, menuItemIn(menu, "Clear playback stats…").title]).toEqual([true, "No playback stats to clear"]);
     expect(ringed("item-1")).toBe(true);
@@ -3521,7 +3514,7 @@ describe("a tile's menu", () => {
     await click(menuItemIn(contextMenuShown()!, "Edit tags…"));
     await waitFor(() => expect(tagsTabShown()).toBe(true));
     await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model").map((call) => call.body)).toContainEqual({ itemIds: ["item-2"] }));
-    expect([tagTargetLine().hidden, tagTargetLine().textContent, tagTargetLine().title]).toEqual([false, "Editing tags for clip 2.mp4", "clip 2.mp4"]);
+    expect([tagTargetLine().hidden, tagTargetLine().textContent, tagTargetLine().title]).toEqual([false, "Editing tags for clip 2", "clip 2"]);
     await waitFor(() => expect(tagChip("Calm").classList.contains("state-all")).toBe(true));
     expect([tagChipButtons("Calm"), tagChipButtons("Sunset")]).toEqual([["Remove from item"], ["Add to item"]]);
     expect(document.querySelector("#tag-editor .category-count")?.getAttribute("title")).toBe("2 tags on this item");
@@ -3642,29 +3635,29 @@ describe("a menu on one item's file", () => {
 
   /** Which of the file items a menu's `labels` include. */
   function fileItems(labels: Set<string>): string[] {
-    return ["Copy path", "Show in File Manager", "Delete file…", "Delete files…"].filter((label) => labels.has(label));
+    return ["Copy title", "Copy name", "Copy path", "Show in File Manager", "Delete file…", "Delete files…"].filter((label) => labels.has(label));
   }
 
-  it("a tile's menu on that tile alone has Copy path, and Show in File Manager while the server lists it", async () => {
+  it("a tile's menu on that tile alone has Copy title, Copy name, and Copy path, and Show in File Manager while the server lists it", async () => {
     await mountLibrary(libraryItems(3));
     await openLibrary();
     rightClick(tile("item-2")!);
     await flush();
-    expect(fileItems(menuLabels(contextMenuShown()!))).toEqual(["Copy path", "Delete file…"]);
+    expect(fileItems(menuLabels(contextMenuShown()!))).toEqual(["Copy title", "Copy name", "Copy path", "Delete file…"]);
 
     resetPage();
     await mountLibrary(libraryItems(3), offerFileManager);
     await openLibrary();
     rightClick(tile("item-2")!);
     await flush();
-    expect(fileItems(menuLabels(contextMenuShown()!))).toEqual(["Copy path", "Show in File Manager", "Delete file…"]);
+    expect(fileItems(menuLabels(contextMenuShown()!))).toEqual(["Copy title", "Copy name", "Copy path", "Show in File Manager", "Delete file…"]);
   });
 
   it("Selection actions on one selected item has them too, and neither menu has them on several", async () => {
     await mountLibrary(libraryItems(3), offerFileManager);
     await openLibrary();
     await click(check("item-2"));
-    expect(fileItems(await selectionActions())).toEqual(["Copy path", "Show in File Manager", "Delete file…"]);
+    expect(fileItems(await selectionActions())).toEqual(["Copy title", "Copy name", "Copy path", "Show in File Manager", "Delete file…"]);
     await pressOutside();
 
     await click(tile("item-3")!);
@@ -3676,8 +3669,10 @@ describe("a menu on one item's file", () => {
     expect(fileItems(menuLabels(contextMenuShown()!))).toEqual(["Delete files…"]);
   });
 
-  it("Selection actions on one selected item whose tile isn't loaded reads that item, and has them", async () => {
-    const { server, library } = await mountLibrary(libraryItems(MATCHING), (fake, served) => {
+  it("Selection actions on one selected item whose tile isn't loaded reads that item, and has them, Copy title copying the title read", async () => {
+    const writeText = stubClipboard();
+    const items = [libraryItem(1, { title: "Rooftop at sunset" }), ...libraryItems(MATCHING).slice(1)];
+    const { server, library } = await mountLibrary(items, (fake, served) => {
       offerFileManager(fake);
       fake.on("POST", "/api/library/item", (call) => json(served.items.find((item) => item.id === call.body?.id)));
     });
@@ -3689,9 +3684,11 @@ describe("a menu on one item's file", () => {
     await waitFor(() => expect(tile(`item-${MATCHING}`)).not.toBeNull());
     expect([tile("item-1"), selectedCountText()]).toEqual([null, `1 / ${grouped(MATCHING)} selected`]);
 
-    expect(fileItems(await selectionActions())).toEqual(["Copy path", "Show in File Manager", "Delete file…"]);
+    expect(fileItems(await selectionActions())).toEqual(["Copy title", "Copy name", "Copy path", "Show in File Manager", "Delete file…"]);
     expect(server.requests("POST", "/api/library/item").map((call) => call.body)).toEqual([{ id: "item-1" }]);
     expect(server.requests("POST", "/api/library/item-summary")).toEqual([]);
+    await click(menuItemIn(selectionMenu(), "Copy title"));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([["Rooftop at sunset"]]));
   });
 
   it("Selection actions on one selected item whose read fails has every add and remove and no file items, and logs it", async () => {
@@ -3744,6 +3741,25 @@ describe("a menu on one item's file", () => {
     await click(menuItemIn(contextMenuShown()!, "Show in File Manager"));
     await waitFor(() => expect(popupsShown()).toEqual(["Opened in the file manager. | clip 2.mp4"]));
     expect(server.requests("POST", "/api/show-in-file-manager/item-2")).toHaveLength(1);
+  });
+
+  it("Copy title copies a tile's title, or else its file's name without the extension, and Copy name its whole file name", async () => {
+    const writeText = stubClipboard();
+    await mountLibrary([libraryItem(1, { title: "Rooftop at sunset" }), libraryItem(2), libraryItem(3)]);
+    await openLibrary();
+    const copied = async (itemId: string, label: string) => {
+      rightClick(tile(itemId)!);
+      await flush();
+      const before = writeText.mock.calls.length;
+      await click(menuItemIn(contextMenuShown()!, label));
+      await waitFor(() => expect(writeText.mock.calls).toHaveLength(before + 1));
+      return writeText.mock.calls.at(-1)![0];
+    };
+
+    expect(await copied("item-1", "Copy title")).toBe("Rooftop at sunset");
+    expect(await copied("item-1", "Copy name")).toBe("clip 1.mp4");
+    expect(await copied("item-2", "Copy title")).toBe("clip 2");
+    expect(await copied("item-2", "Copy name")).toBe("clip 2.mp4");
   });
 
   it("Rate… on one rated item opens the Rate dialog at its rating, ready to Rate", async () => {

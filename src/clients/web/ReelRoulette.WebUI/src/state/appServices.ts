@@ -130,7 +130,10 @@ export interface AppServices {
   contextMenu: ContextMenu;
   /** Copies text from a menu item and says so in a popup, as the menus' Copy items do. */
   copyText: CopyText;
-  /** A file's Copy name, Copy path, and Show in File Manager menu items, as the library's menus and duplicate review use them. */
+  /**
+   * A file's Copy title, Copy name, Copy path, and Show in File Manager menu items, as the library's menus and duplicate
+   * review use them.
+   */
   fileLocation: FileLocation;
   /** The menus on the playing item, such as the player's picture's, which close when another item plays. */
   playingMenus: PlayingItemMenus;
@@ -190,7 +193,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   });
   const controlAccess = createControlAccess({ api, dialogs });
   const copyText = createCopyText({ dialogs, notifications });
-  // Copy name, Copy path, and Show in File Manager, in the menus that act on a file.
+  // Copy title, Copy name, Copy path, and Show in File Manager, in the menus that act on a file.
   const fileLocation = createFileLocation({ api, dialogs, notifications, copyText, capabilities: store.serverCapabilities });
   const connection = createServerConnection({
     sseUrl: config.sseUrl,

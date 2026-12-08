@@ -7,17 +7,19 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
-- **Year sort:** the Library tab can sort by year, newest or oldest first.
-- **Year filter:** the Filter tab's Date Filter can keep only files from a range of years, from a first year to a last, either left open, and filter presets keep it.
-- **Metadata:** each file can have a title, year, genre, creator or artist, album or series, and comment, which the Info tab shows and edits, for the playing file, the selected one, or a selection of files at once, where each field you change or clear changes on every file. **Edit metadata…** in the Library's and the player's menus opens it there. ReelRoulette keeps metadata in its library and never changes the files.
+- **Release date sort:** the Library tab can sort by release date, newest or oldest first.
+- **Released filter:** the Filter tab's Date Filter can keep only files released this year, last year, or in the last 5 or 10 years, or in a custom range of days, and filter presets keep it.
+- **Metadata:** each file can have a title and a release date, written like 1977-05-25, which the Info tab shows and edits, for the playing file, the selected one, or a selection of files at once, where each field you change or clear changes on every file. **Edit metadata…** in the Library's and the player's menus opens it there. ReelRoulette keeps metadata in its library and never changes the files.
 - **Selected files:** several files chosen with Show info or Edit metadata… show together in the Info tab: each detail they share, Mixed where they differ, and their plays and durations added up, worked out quickly even for the whole library.
-- **Titles:** a file with a title shows it in place of its file name in the Library, the header, the Info tab, the Tags tab, and popups, and Search finds files by their titles. Copying a file's name still copies its file name.
+- **Titles:** a file with a title shows it in place of its file name in the Library, the header, the Info tab, the Tags tab, and popups, a file without one shows its file name without the extension there, and Search finds files by their titles. Copy title copies the name a file shows and Copy name its whole file name, in the menus of a Library tile, the player, the playing file's name, and the Info tab. Editing a file without a title starts its Title at the name it shows, which stays unsaved unless you change it.
+- **Tag search:** each tag category in the Filter tab has a Search field at its top, which narrows its tags to those holding what you type, so a long category stays quick to use. **Filter by this tag** clears the search of the categories it opens, so the tag shows.
 - **Two side panels:** on a window 1,200 px wide or more, the tabs can sit in two panels, one on each side of the player, each with its own button. Drag a tab's icon to reorder a panel's tabs or to move a tab to the other side, and drag a panel by the bar along its top to move it to the other side. On a narrower window the two merge into one panel, and widening the window brings both back. Each device keeps its own layout, starting with every tab in one panel on the right, as before.
 
 ### Changed
 
 - **Show names on tiles:** Settings' Show file names on tiles is now Show names on tiles, since a tile shows a file's title when it has one.
 - **Info tab:** its rows and its library's cards alternate shades, so a line reads across at a glance.
+- **New tags and presets:** adding a tag, a tag category, or a preset no longer asks which profiles show it. It shows in every profile, and its edit dialog's **Show in** can hide it from chosen profiles afterwards.
 
 ### Deprecated
 

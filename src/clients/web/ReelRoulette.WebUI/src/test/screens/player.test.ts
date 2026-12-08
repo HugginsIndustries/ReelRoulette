@@ -628,7 +628,7 @@ describe("transport", () => {
     await click(button("Next"));
     expect(randomPicks(server)).toBe(3);
     expect(photo().src).toBe(PHOTO_URL);
-    expect(document.getElementById("now-playing-name")!.textContent).toBe("beach.jpg");
+    expect(document.getElementById("now-playing-name")!.textContent).toBe("beach");
   });
 });
 
@@ -773,7 +773,7 @@ describe("favorite and blacklist", () => {
     await click(button("Blacklist"));
     await click(button("Blacklist"));
     expect(isLit("Blacklist")).toBe(false);
-    // Each pops up as Your actions and relays its text, without the file name.
+    // Each pops up as Your actions and relays its text, without the item's name.
     await waitFor(() =>
       expect(server.logLines()).toEqual(
         expect.arrayContaining(
@@ -904,7 +904,7 @@ describe("favorite and blacklist", () => {
     });
     await flush();
     expect(isLit("Blacklist")).toBe(false);
-    // Each relays its text, leaving the file name out.
+    // Each relays its text, leaving the item's name out.
     await waitFor(() =>
       expect(server.logLines()).toEqual(
         expect.arrayContaining([
@@ -3935,7 +3935,7 @@ describe("the player's rating", () => {
     await tapStars(popoverStars(), xFor(3), "mouse");
     expect(ratingPopover().hidden).toBe(true);
     expect(starShows()).toEqual(["Rating, 3 stars", true, "3"]);
-    await waitFor(() => expect(popups()).toEqual([{ text: "Rated 3 stars", detail: "holiday clip.mp4" }]));
+    await waitFor(() => expect(popups()).toEqual([{ text: "Rated 3 stars", detail: "holiday clip" }]));
 
     await pressStar();
     expect(starsShown(popoverStars())).toBe(3);
@@ -3957,7 +3957,7 @@ describe("the player's rating", () => {
     await tapStars(popoverStars(), CLEAR_EDGE_X, "mouse");
     expect(ratingPopover().hidden).toBe(true);
     expect(starShows()).toEqual(["Rating", false, null]);
-    await waitFor(() => expect(popups()).toEqual([{ text: "Rating cleared", detail: "holiday clip.mp4" }]));
+    await waitFor(() => expect(popups()).toEqual([{ text: "Rating cleared", detail: "holiday clip" }]));
 
     // A release on the rating it has closes it too, and sends nothing.
     await pressStar();
@@ -4224,6 +4224,7 @@ describe("the player's menu", () => {
     "Edit metadata…",
     "Show info",
     "Clear playback stats…",
+    "Copy title",
     "Copy name",
     "Copy path",
     "Delete file…"
@@ -4474,17 +4475,17 @@ describe("the player's menu", () => {
     expect(contextMenuShown()).toBeNull();
     expect(server.requests("POST", "/api/favorite").map((call) => call.body)).toEqual([{ itemId: "item-video", isFavorite: true, clientId: page.clientId() }]);
     expect(isLit("Favorite")).toBe(true);
-    expect(popups()).toEqual([{ text: "Added to favorites", detail: "holiday clip.mp4" }]);
+    expect(popups()).toEqual([{ text: "Added to favorites", detail: "holiday clip" }]);
     expect(flagItems(await openMenu())).toEqual(["Remove from favorites", "Add to blacklist"]);
     await pick("Remove from favorites");
     expect(server.requests("POST", "/api/favorite")[1]!.body).toEqual({ itemId: "item-video", isFavorite: false, clientId: page.clientId() });
-    expect(popups()).toEqual([{ text: "Removed from favorites", detail: "holiday clip.mp4" }]);
+    expect(popups()).toEqual([{ text: "Removed from favorites", detail: "holiday clip" }]);
 
     await openMenu();
     await pick("Add to blacklist");
     expect(server.requests("POST", "/api/blacklist").map((call) => call.body)).toEqual([{ itemId: "item-video", isBlacklisted: true, clientId: page.clientId() }]);
     expect(isLit("Blacklist")).toBe(true);
-    expect(popups()).toEqual([{ text: "Blacklisted", detail: "holiday clip.mp4" }]);
+    expect(popups()).toEqual([{ text: "Blacklisted", detail: "holiday clip" }]);
     expect(flagItems(await openMenu())).toEqual(["Add to favorites", "Remove from blacklist"]);
     await pick("Remove from blacklist");
     expect(server.requests("POST", "/api/blacklist")[1]!.body).toEqual({ itemId: "item-video", isBlacklisted: false, clientId: page.clientId() });
@@ -4510,7 +4511,7 @@ describe("the player's menu", () => {
   });
 
   it("Edit metadata… opens the Info tab with Current file ready to edit, at the playing item's values", async () => {
-    const server = menuServer({ title: "Holiday in Rome", year: 2019 });
+    const server = menuServer({ title: "Holiday in Rome", releaseDate: "2019-06-01" });
     await mountAndPlay(server);
 
     await openMenu();
@@ -4518,9 +4519,9 @@ describe("the player's menu", () => {
     await waitFor(() => expect([panel().hidden, document.getElementById("panel-page-info")!.hidden]).toEqual([false, false]));
     const editor = () => document.getElementById("info-edit-current");
     await waitFor(() => expect(editor()).not.toBeNull());
-    expect([(document.getElementById("info-edit-current-title") as HTMLInputElement).value, (document.getElementById("info-edit-current-year") as HTMLInputElement).value]).toEqual([
+    expect([(document.getElementById("info-edit-current-title") as HTMLInputElement).value, (document.getElementById("info-edit-current-releaseDate") as HTMLInputElement).value]).toEqual([
       "Holiday in Rome",
-      "2019"
+      "2019-06-01"
     ]);
   });
 
@@ -4563,7 +4564,7 @@ describe("the player's menu", () => {
     expect(randomPicks(server)).toBe(2);
   });
 
-  it("Copy name and Copy path copy the playing item's name and path, and say so with its name", async () => {
+  it("Copy title, Copy name, and Copy path copy the playing item's shown name, file name, and path, and say so with its name", async () => {
     const writeText = stubClipboard();
     await mountAndPlay(menuServer());
 
@@ -4576,6 +4577,12 @@ describe("the player's menu", () => {
     await pick("Copy name");
     expect(writeText.mock.calls.at(-1)).toEqual(["holiday clip.mp4"]);
     await waitFor(() => expect(popups()).toEqual([{ text: "Name copied.", detail: "holiday clip.mp4" }]));
+
+    // An untitled item's shown name is its file's name without the extension.
+    await openMenu();
+    await pick("Copy title");
+    expect(writeText.mock.calls.at(-1)).toEqual(["holiday clip"]);
+    await waitFor(() => expect(popups().map(({ detail }) => detail)).toEqual(["holiday clip"]));
   });
 
   it("Show in File Manager shows while the server lists it, and opens the server's file manager at the playing item", async () => {

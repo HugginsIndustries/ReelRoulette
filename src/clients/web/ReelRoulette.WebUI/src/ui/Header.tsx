@@ -56,8 +56,8 @@ function PairingPrompt() {
 }
 
 /**
- * The playing item's title, or else its file's name, and its duration. A click on the name opens the panel on the Info
- * tab, and a right-click or a long press opens its menu.
+ * The playing item's title, or else its file's name without the extension, and its duration. A click on the name opens
+ * the panel on the Info tab, and a right-click or a long press opens its menu.
  */
 function NowPlaying() {
   const { panel, store, playingMenus, playingTitle } = useApp();

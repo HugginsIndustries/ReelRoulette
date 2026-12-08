@@ -1053,9 +1053,9 @@ describe("following the playing item", () => {
     await playNext(server, OTHER_ITEM);
     expect(tags.modelRequests()).toHaveLength(1);
     expect(targetLine().hidden).toBe(false);
-    expect(targetLine().textContent).toBe("Editing tags for holiday clip.mp4");
-    expect(targetLine().querySelector("b")?.textContent).toBe("holiday clip.mp4");
-    expect(targetLine().title).toBe("holiday clip.mp4");
+    expect(targetLine().textContent).toBe("Editing tags for holiday clip");
+    expect(targetLine().querySelector("b")?.textContent).toBe("holiday clip");
+    expect(targetLine().title).toBe("holiday clip");
     expect(chipState("Beach").has).toBe("all");
     expect(chipState("Calm").pending).toBe("add");
 
@@ -2767,32 +2767,6 @@ describe("profiles", () => {
   const count = (title: string) => category(title).querySelector<HTMLElement>(".category-count")!;
   const dot = (title: string) => category(title).querySelector<HTMLElement>(".category-dot")!;
 
-  /** The creation question on top, or null while it isn't asked. */
-  function findQuestion(): HTMLDialogElement | null {
-    const top = appDialogs().at(-1);
-    return top && top.getAttribute("role") === "alertdialog" && within(top).queryByRole("button", { name: "All profiles" }) ? top : null;
-  }
-
-  function question(): HTMLDialogElement {
-    const found = findQuestion();
-    if (!found) {
-      throw new Error("The creation question isn't asked.");
-    }
-    return found;
-  }
-
-  function questionMessage(): string {
-    return document.getElementById(question().getAttribute("aria-labelledby")!)?.textContent ?? "";
-  }
-
-  async function answerQuestion(label: "Only this profile" | "All profiles"): Promise<void> {
-    await press(dialogButton(question(), label));
-  }
-
-  async function cancelQuestion(): Promise<void> {
-    await backGesture(question());
-  }
-
   /** A Show in checkbox in the dialog: a profile's, by its name, or "Profiles added later". */
   function showIn(dialog: HTMLElement, name: string): HTMLInputElement {
     return within(dialog).getByRole("checkbox", { name: new RegExp(`${name}$`) }) as HTMLInputElement;
@@ -2899,114 +2873,44 @@ describe("profiles", () => {
     expect(fieldProblem(nameField("Edit Category"))).toBe("Use a name no other category has. A category this profile hides has it.");
   });
 
-  it("Add tag asks nothing while the default profile is the only one", async () => {
-    const { tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE]);
-    await addTag("Sunset", "cat-people");
-    expect(findQuestion()).toBeNull();
-    expect(chipNames("People")).toEqual(["Alice", "Bob", "Sunset"]);
-    await newCategory();
-    await typeInto(nameField("New Category"), "Food");
-    await press(dialogButton(nameDialog("New Category"), "Save"));
-    expect(appDialogs()).toEqual([]);
-    expect(categoryTitles()).toContain("Food");
-    await save();
-    expect(tags.saves().map((call) => call.body.onlyProfileId)).toEqual([undefined, undefined]);
-  });
-
-  it("Add tag asks which profiles show the new tag, and Save creates it as the answer says", async () => {
+  it("Add tag, New tag in this category, and New Category ask nothing in another profile, and Save creates them for every profile", async () => {
     const { tags } = await mountIn(KIDS);
     await addTag("Sunset", "cat-people");
-    expect(questionMessage()).toBe('Which profiles show the new tag "Sunset"?');
-    expect(chipNames("People")).toEqual(["Alice"]);
-    await answerQuestion("Only this profile");
-    expect(findQuestion()).toBeNull();
+    expect(appDialogs()).toEqual([]);
     expect(chipNames("People")).toEqual(["Alice", "Sunset"]);
     expect(newTagField().value).toBe("");
 
-    await typeInto(newTagField(), "Dusk");
-    await pressEnter(newTagField());
-    expect(questionMessage()).toBe('Which profiles show the new tag "Dusk"?');
-    await answerQuestion("All profiles");
-    expect(chipNames("People")).toEqual(["Alice", "Dusk", "Sunset"]);
-
-    await save();
-    expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: KIDS.id } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } }
-    ]);
-  });
-
-  it("cancelling the creation question, as Android's back gesture does, adds nothing and keeps the name in its field", async () => {
-    const { tags } = await mountIn(KIDS);
-    await addTag("Sunset", "cat-people");
-    await cancelQuestion();
-    expect(findQuestion()).toBeNull();
-    expect(chipNames("People")).toEqual(["Alice"]);
-    expect(newTagField().value).toBe("Sunset");
-    expect(savePending()).toBe(false);
-
-    await newCategory();
-    await typeInto(nameField("New Category"), "Food");
-    await press(dialogButton(nameDialog("New Category"), "Save"));
-    await cancelQuestion();
-    expect(appDialogs()).toEqual([]);
-    expect(categoryTitles()).toEqual(["Places", "People"]);
-    expect(savePending()).toBe(false);
-    expect(tags.saves()).toEqual([]);
-  });
-
-  it("Only this profile in the default profile creates the tag for the default profile alone", async () => {
-    const { tags } = await mountIn(MAIN_PROFILE);
-    await addTag("Sunset", "cat-people");
-    await answerQuestion("Only this profile");
-    await save();
-    expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: MAIN_PROFILE.id } }
-    ]);
-  });
-
-  it("a category's New tag in this category asks too, for its category", async () => {
-    const { tags } = await mountIn(KIDS);
     await openCategoryMenu("People");
     await pick("New tag in this category");
-    await typeInto(newTagField(), "Sunset");
+    await typeInto(newTagField(), "Dusk");
     await click(addTagButton());
-    expect(questionMessage()).toBe('Which profiles show the new tag "Sunset"?');
-    await answerQuestion("Only this profile");
-    expect(chipNames("People")).toEqual(["Alice", "Sunset"]);
-    await save();
-    expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: KIDS.id } }
-    ]);
-  });
+    expect(appDialogs()).toEqual([]);
+    expect(chipNames("People")).toEqual(["Alice", "Dusk", "Sunset"]);
 
-  it("New Category asks once its dialog closes, and Save creates it as the answer says", async () => {
-    const { tags } = await mountIn(KIDS);
     await newCategory();
     await typeInto(nameField("New Category"), "Food");
     await press(dialogButton(nameDialog("New Category"), "Save"));
-    expect(findNameDialog("New Category")).toBeNull();
-    expect(questionMessage()).toBe('Which profiles show the new category "Food"?');
-    await answerQuestion("Only this profile");
+    expect(appDialogs()).toEqual([]);
     expect(categoryTitles()).toEqual(["Places", "People", "Food"]);
 
     await save();
     // Its place counts Mood, which Kids hides.
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-category", body: { id: expect.any(String), name: "Food", sortOrder: 3, onlyProfileId: KIDS.id } }
+      { path: "/api/tag-editor/upsert-category", body: { id: expect.any(String), name: "Food", sortOrder: 3 } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } }
     ]);
   });
 
   it.each([
     ["the default profile", MAIN_PROFILE],
     ["another profile", KIDS]
-  ])("saves a new category and two new tags in it, each only in this profile, in %s, deleting nothing for a category or tag deleted before Save", async (_where, active) => {
+  ])("saves a new category and two new tags in it in %s, deleting nothing for a category or tag deleted before Save", async (_where, active) => {
     const { tags } = await mountIn(active, [MAIN_PROFILE, KIDS]);
     const createCategory = async (name: string) => {
       await newCategory();
       await typeInto(nameField("New Category"), name);
       await press(dialogButton(nameDialog("New Category"), "Save"));
-      await answerQuestion("Only this profile");
     };
     // A category made by mistake, deleted again before Save.
     await createCategory("Snacks");
@@ -3017,7 +2921,6 @@ describe("profiles", () => {
     const food = Array.from(footerCategory().options).find((option) => option.textContent === "Food")!.value;
     for (const name of ["Pizza", "Pasta", "Pastry"]) {
       await addTag(name, food);
-      await answerQuestion("Only this profile");
     }
     // A tag made by mistake, deleted again before Save.
     await openTagMenu("Pastry");
@@ -3025,13 +2928,13 @@ describe("profiles", () => {
     await answer("Delete");
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-category", body: { id: food, name: "Food", sortOrder: 3, onlyProfileId: active.id } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Pizza", categoryId: food, onlyProfileId: active.id } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Pasta", categoryId: food, onlyProfileId: active.id } }
+      { path: "/api/tag-editor/upsert-category", body: { id: food, name: "Food", sortOrder: 3 } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Pizza", categoryId: food } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Pasta", categoryId: food } }
     ]);
   });
 
-  it("Edit Tag and Edit Category show Show in only once a second profile exists, as the creation question asks", async () => {
+  it("Edit Tag and Edit Category show Show in only once a second profile exists", async () => {
     await mountIn(MAIN_PROFILE, [MAIN_PROFILE]);
     await editTag("Beach");
     expect(within(modal()).queryByText("Show in")).toBeNull();
@@ -3113,28 +3016,26 @@ describe("profiles", () => {
     ]);
   });
 
-  it("a new tag starts Show in from its creation answer, and a changed one sends the create, then its Show in", async () => {
+  it("a new tag starts Show in at every profile, and a changed one sends the create, then its Show in", async () => {
     const { page, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS, TRAVEL_PROFILE]);
     await addTag("Sunset", "cat-people");
-    await answerQuestion("Only this profile");
     await addTag("Dusk", "cat-people");
-    await answerQuestion("All profiles");
 
     await editTag("Dusk");
     expect(showInChecked(modal())).toEqual({ Kids: true, Travel: true, "Profiles added later": true });
     await click(modalButton("Save"));
     await editTag("Sunset");
-    expect(showInChecked(modal())).toEqual({ Kids: false, Travel: false, "Profiles added later": false });
+    expect(showInChecked(modal())).toEqual({ Kids: true, Travel: true, "Profiles added later": true });
     await toggleShowIn(modal(), "Travel");
     await click(modalButton("Save"));
 
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people", onlyProfileId: MAIN_PROFILE.id } },
+      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people" } },
       { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } },
       {
         path: "/api/profiles/visibility",
-        body: { changes: [{ kind: "tag", id: "Sunset", showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] }], clientId: page.clientId() }
+        body: { changes: [{ kind: "tag", id: "Sunset", showsInNewProfiles: true, profileIds: [KIDS.id] }], clientId: page.clientId() }
       }
     ]);
   });
