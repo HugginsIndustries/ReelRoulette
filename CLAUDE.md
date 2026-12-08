@@ -93,6 +93,7 @@ What to know while testing:
 - **Logging:** add `last.log`-based logging where appropriate.
 - **Names:** "WebUI" is an internal name, for code, comments, logs, developer docs, and commit messages. Text users see says "ReelRoulette", the changelog and release notes included.
 - **Styling:** controls take the shared classes in the WebUI's `styles.css`, such as `.btn`, `.icon-btn`, and `.ctl`, and their shared variants.
+  - A new button is an icon button (`.icon-btn`) with a tooltip, as the tabs' Discard changes and Apply are, unless its design says otherwise.
 - **Failures:** a failure users see is worded with `requestFailure` and the helpers beside it in `api/serverRequest.ts`. Status codes go only to `last.log`. The server's `error` reasons that a user can meet are full sentences written for users.
 - **Blocked settings:** settings that can't work together use the validation pattern, as Favorites only with Blacklisted only does.
 

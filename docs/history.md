@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-07
 
+### Docs: New buttons are icon buttons unless their design says otherwise
+
+- `CLAUDE.md`'s Styling rule makes a new button an icon button with a tooltip, as the tabs' Discard changes and Apply are (the developer's: "the edit cancel and save should be icon buttons matching the other tabs. this should be the default for new buttons going forward, unless otherwise specified").
+
 ### Docs: Group the planned milestones that can be built in parallel, and renumber them in build order
 
 - Milestones that can be built at the same time in separate sessions now share a letter as a group, each numbered within it, so a round can run up to three at once (the developer's: "go through the milestones doc and get any milestones that can run together grouped").
