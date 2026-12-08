@@ -4,7 +4,7 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.16.0 — Extended Metadata & Panels
 
-Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. Lay the tabs out in two side panels.
+Give each item a title, year, genre, creator, album or series, and comment, to edit and filter by in the app, then sync them with the files. Lay the tabs out in two side panels.
 
 ### M14b1 - Two Side Panels
 
@@ -171,10 +171,241 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - Long-press tips on the tab icons, which is WebUI Cleanup and Tooltips.
 - The Info tab following a tile that's only selected or clicked for its menu.
 
-### M14b2 - File Metadata Sync
+### M14b2 - Genre and Creator Values
+
+- **Status**: ⏳ Planned
+- **Goal**: Genre and creator each hold several values, which the Filter tab filters the library by, with an include list and an exclude list for each, and which the Info tab edits as the Tags tab edits tags.
+- **Design**: **Genre and creator hold several values**, **Genre and creator filter by include and exclude lists**, and **Genre and creator are edited as values**, in `docs/design.md`.
+
+#### Decisions
+
+- Core splits a field into its values and joins them back as **Genre and creator hold several values** says, and folds them with `LibraryCatalogStore.Fold`.
+- The splitting and joining are locked to `shared/fixtures/metadata-values.json`, which the WebUI's splitting of typed values reads too.
+- The filter's lists are `includedGenres`, `excludedGenres`, `includedCreators`, and `excludedCreators`, each a list of values matched ignoring case, as `selectedTags` and `excludedTags` are.
+- Presets compare the four lists as sets ignoring case, as they compare tags.
+- `GET /api/library/metadata-values?profileId=` answers `{ genres, creators }`: the values the profile's enabled sources hold, each once, in tag name order.
+- A value's spelling is the one **Genre and creator hold several values** gives, and a tie between spellings goes to the ordinal-first.
+- A metadata write's `metadata` adds and removes values with `addGenres`, `removeGenres`, `addCreators`, and `removeCreators`, each a list of values matched ignoring case, while `genre` and `creator` still set or clear the field whole.
+- `POST /api/library/item-summary`'s details gain `genreValues` and `creatorValues`: each value the items hold, with how many of them hold it, as `POST /api/tag-editor/model` counts tags across items.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Filter server | ⏳ Planned | The values' rules with their shared fixture, each item's folded values in the next schema step, kept by every metadata write, the four lists in the filter, its SQL, and preset comparison, and a read of the values a profile's sources hold. |
+| Filter contract | ⏳ Planned | The four lists in the FilterState schema and its parser, the values read's route, the generated WebUI types, and `docs/api.md`. |
+| Filter WebUI | ⏳ Planned | Genre and Creator in the Filter tab with their include and exclude lists, presets matching them, the Filters line, the values kept current, and the Library reloading for a genre or creator change under them. |
+| Editing server | ⏳ Planned | Adding and removing genre and creator values in a metadata write, keeping each item's other values, and the item summary's details counting each value across the items. |
+| Editing contract | ⏳ Planned | The value lists in a metadata write, the value counts in the item summary's details, the generated WebUI types, and `docs/api.md`. |
+| Editing WebUI | ⏳ Planned | Genre and Creator in the Info tab's editor as chips with Add and Remove, for one item and for a selection, with typing suggesting the values the library holds. |
+
+#### Filter server slice
+
+**Scope**
+
+- `ItemMetadataValues` in `src/core/ReelRoulette.Core/Library/` splits, folds, and joins as Decisions says, with Core tests reading `shared/fixtures/metadata-values.json`.
+- Two columns on `items`, `genre_value_folds` and `creator_value_folds`, as the catalog moves to the next schema version, with its own upgrade step from the version before that fills them from `genre` and `creator` (`LibraryCatalogStore.cs`):
+  - each is null while its field holds no value;
+  - otherwise it holds the field's folded values between semicolons, such as `;science fiction;horror;`.
+- `SetItemsMetadata` and `InsertItem` set the columns in the same statement as the text (`LibraryCatalogSession.cs`).
+- `FilterStateModel` gains `IncludedGenres`, `ExcludedGenres`, `IncludedCreators`, and `ExcludedCreators` (`FilteringContracts.cs`).
+- `AppendFilter` keeps an item holding any value on a non-empty include list, and leaves out an item holding any value on an exclude list, by `instr` on the field's column (`LibraryCatalogListQuery.cs`).
+- `FilterStateComparison` compares the four lists as sets ignoring case.
+- `LibraryCatalogSession` reads the values the profile's enabled sources hold by reading `genre` and `creator` and splitting them, with each value's spelling as Decisions says, and `LibraryOperationsService` serves the read.
+
+**Traps**
+
+- The catalog was at schema version 14.
+- A side table of values like `item_tags` measured worse than the columns in every case, on a synthetic 49,000-item catalog where every item held a genre and a creator (measured):
+  - its upgrade took 1.3–1.4 s and grew the catalog by 30 MB (+43%), against 0.36 s and 4.9 MB for the columns;
+  - its counts took 24–42 ms, against 16–21 ms;
+  - a bulk genre write to 1,000 items took 77 ms, against 4–5 ms for the text alone.
+- The tag filter's `+items.id IN (...)` keeps the page on the sort index, which checks each item, so a set of item ids gains nothing over checking a column (measured: its query plan).
+- With the columns, a count took 12–21 ms against 11 ms with no filter, and the first page took under 1.1 ms for common values (measured).
+- A combined filter matching 170 items took 32 ms for its first page, which walks most of the name index, as any selective filter does (measured).
+- `instr` on a null column is null, so an exclude list needs `COALESCE`, or it leaves out every item without values (measured).
+- A value can't hold a comma or semicolon, which split it, so a semicolon can delimit the column.
+- `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
+- `RequirementsBySchemaVersion`, `UpgradeSteps`, and `CatalogSeed`'s schema arms each need the next version, as schema 14's did.
+- The step took 21 ms on a synthetic 49,000-item catalog with no genre or creator, and 278 ms with 40% holding a genre and 30% a creator (measured).
+- `SetItemsMetadata` holds the only `UPDATE` of `genre` and `creator`, and `InsertItem` the only insert.
+- No path changes an item's id, and catalog transfer and backups copy the whole file.
+- Every filtered read goes through `LibraryCatalogListSql.BuildWhere`: the page, both counts, select-all, and random selection's candidates.
+- Counts are cached by the catalog's revision, which every committed write raises.
+- The tag lists aren't scoped to the profile's sources: the tag-editor model returns the whole catalog, and the WebUI drops what the profile hides (`ServerHostComposition.cs`, `tags/tagCatalog.ts`).
+- Reading and splitting the values took 47–66 ms with every item holding them, and 28–35 ms with 40% holding a genre and 30% a creator; the same read from a side table joined to items took 425–506 ms (measured).
+- `LibraryCatalogStore.Fold` doesn't trim.
+- `preset-filter-equality.json` is shared with the WebUI's comparison, so its cases for the lists come with the Filter WebUI slice, and Core's comparison is tested on its own until then, as the year range's was.
+
+**Acceptance**
+
+- Splitting, folding, and joining follow the shared fixture, in Core tests of the values.
+- A catalog at the version before opens and imports upgraded through the new step, with each item's columns filled from its genre and creator, in the upgrade chain's catalog upgrade tests.
+- Writes to one item and to several, and a new item, keep the columns matching the text, in server tests of the writes.
+- Include and exclude lists filter the list query, its counts, select-all, and random selection, matching values ignoring case, in server tests of the genre and creator filters.
+- An item without the field matches no include list and stays through every exclude list, in server tests of the genre and creator filters.
+- Preset comparison tells filters apart by the four lists, as sets ignoring case, in `FilterStateTests`.
+- The values read lists each value of the profile's enabled sources once, in its spelling and in tag name order, in server tests of the read.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Filter contract slice
+
+**Scope**
+
+- `includedGenres`, `excludedGenres`, `includedCreators`, and `excludedCreators` in the FilterState schema, read by `LibraryListFilterParser` (`shared/api/openapi.yaml`, `LibraryListFilterParser.cs`).
+- `GET /api/library/metadata-values` and its response, in OpenAPI and `ServerHostComposition.cs`.
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` documents the lists beside the year filter, and the read beside the library's other reads.
+
+**Traps**
+
+- `OpenApiRouteContractTests.FilterStateSchema_NamesEveryFieldTheParserReads` matches the schema's fields to the parser's `(element, "name"` reads, in both directions, so the parser's lists land with this slice.
+- The parser's `Strings` keeps non-blank strings without trimming (`LibraryListFilterParser.cs`).
+- `npm run verify` fails while the generated types are stale.
+- Source Access Policy lists every route that reads items, this read among them.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the four lists and the read, in contract tests.
+- The parser reads the four lists, in `OpenApiRouteContractTests` and `FilterStateTests`' parser tests.
+- The read answers a profile's values, checked against its schema, in route tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Filter WebUI slice
+
+**Scope**
+
+- The four lists in the filter's model: their default, copy, writing, lenient reading, and preset comparison as sets ignoring case, with their cases in `preset-filter-equality.json` (`filter/filterStateModel.ts`).
+- Genre and Creator sections in the Filter tab after Tags, each collapsible as a tag category is, with a field narrowing its chips (`filter/filterDialogModel.ts`, `ui/FilterDialog.tsx`):
+  - every value the read returns shows as a chip with Include and Exclude buttons, as a tag chip has;
+  - a chosen value the read doesn't return still shows, so it can be removed.
+- The tag chips' toggle, which adds a value to one list, takes it off the other, and clears it on a second tap, works on any pair of lists, and the tags and both new sections use it.
+- The values load when the Filter tab shows, and reload once for a burst of `itemMetadataChanged`, `resyncRequired`, source events, or a profile switch.
+- The Library's Filters line counts included and excluded genres and creators, as it counts tags (`filter/filterSummaryModel.ts`).
+- The Library reloads for a genre or creator change while a list of that field holds a value, with its cases in `library-tile-effect.json` (`library/libraryQuerySession.ts`).
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the filter, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Traps**
+
+- The tag filter has no counts and no search, and nothing in the WebUI searches within a list or suggests values.
+- A synthetic 49,000-item library held 3,000 creators, so a chip list without a narrowing field gets long (measured: the harness's values). The developer's own count is unknown.
+- `toggleFilterTag` names `selectedTags` and `excludedTags` (`filter/filterDialogModel.ts`).
+- A chosen tag the catalog no longer has shows in the last Uncategorized row (`filterTagCategories` in `filter/filterDialogModel.ts`).
+- The Filter tab reloads its tags once per burst of `tagCatalogChanged`, source events, and `resyncRequired` (`filter/filterDialog.ts`).
+- The year range added to `filterStateModel.ts`, `filterDialogModel.ts`, `filterDialog.ts`, `ui/FilterDialog.tsx`, `filterSummaryModel.ts`, `libraryQuerySession.ts`, `preset-filter-equality.json`, and `test/fixtures/filter-state-written.json`, and their tests.
+- The Library's reload rule for `itemMetadataChanged`, `metadataChangeReloads`, records only whether the title and the year changed, and counts an item that isn't loaded as changed (`library/libraryQuerySession.ts`).
+- Two Side Panels, built at the same time, changes the panel's ids and the page harness's helpers that the Filter screen tests use (inferred).
+
+**Acceptance**
+
+- The lists are written, read, and compared in preset matching as the shared fixture's cases say, in filter model tests and `presetFilterEquality.test.ts`.
+- Include and Exclude on a genre or creator chip add, move, and clear it, in Filter screen tests.
+- The narrowing field narrows the chips, and a chosen value the library no longer holds still shows, in Filter screen tests.
+- Applying the filter sends the lists, in Filter screen tests.
+- The values reload for a metadata change, a resync, and a profile switch, in Filter screen tests.
+- The Filters line counts the lists, in filter summary tests.
+- The Library reloads for a genre or creator change under a list and patches otherwise, in the reload rule's tests and `library-tile-effect.json`.
+- The Genre and Creator sections look right beside Tags, checked in the spot check.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
+
+#### Editing server slice
+
+**Scope**
+
+- `ItemMetadataUpdate` gains values to add to Genre and to Creator and values to remove from them, which it applies to each item's own field (`ItemMetadata.cs`, `ItemMetadataValues.cs`):
+  - it removes every value matching one to remove, ignoring case;
+  - it adds each value to add that the field doesn't hold, after the values it keeps, which stay in their order;
+  - it joins the values as Decisions says, and clears the field when none is left;
+  - an item whose values come out as they were keeps its text as it was, and counts as unchanged.
+- `SetItemsMetadata` applies them to each item in its one write, setting the folded columns with the text, as the Filter server slice's writes do (`LibraryCatalogSession.cs`).
+- `SummarizeItemsWithDetails` counts the items holding each genre and creator value, with each value in the spelling most of them use, and `LibraryOperationsService` answers the counts in the details.
+
+**Traps**
+
+- `SetItemsMetadata` already reads each named item's metadata in its write and applies the change to each item's own.
+- A write publishes `itemMetadataChanged` only for the items it changed, and nothing when it changes none.
+- A bulk write's `last.log` line names the fields it changes, never their values (`LibraryOperationsService.cs`).
+- The summary reads its figures chunk by chunk with aggregates, and the tags' counts with a `GROUP BY`, so the values need each item's fields read and split.
+- The Info tab reads the details for every selection it shows, so the values' cost lands on each of those reads (inferred).
+- Select all can name every item the search and filters match, loaded or not, so the write and the summary can cover the whole library.
+- Reading and splitting every item's values took 47–66 ms on a synthetic 49,000-item catalog where every item held them (measured).
+- A bulk write of a text field to 1,000 items took 4–5 ms with the folded columns (measured).
+
+**Acceptance**
+
+- Adding and removing values keeps each item's other values in their order, matches values ignoring case, adds a value once, and clears a field left without values, in Core tests of the values.
+- Writes to one item and to several add and remove values, keep the folded columns matching the text, and leave an item whose values come out as they were unchanged, publishing nothing for it, in server tests of the writes.
+- The item summary's details count each value across the items, in its spelling, in server tests of the item summary.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Editing contract slice
+
+**Scope**
+
+- `addGenres`, `removeGenres`, `addCreators`, and `removeCreators` in `ItemMetadataEdit`, for `POST /api/metadata` and `POST /api/bulk/metadata`, in OpenAPI and the server's reading of them (`shared/api/openapi.yaml`, `ApiContracts.cs`, `ItemMetadataEdit.cs`).
+- `genreValues` and `creatorValues` in `LibraryItemSummaryDetails`, in OpenAPI and `ApiContracts.cs`.
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` documents the value lists beside the metadata writes, and the counts beside the item summary's other details.
+
+**Traps**
+
+- A field of the wrong kind refuses the whole write (`ItemMetadataEdit.cs`).
+- The server needs no refusal for a write that names `genre` and adds or removes genres too, which the WebUI never sends.
+- `npm run verify` fails while the generated types are stale.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the value lists and the counts, in contract tests.
+- The writes add and remove values, and refuse a value list of the wrong kind, checked against their schemas, in route tests.
+- The item summary answers the items' value counts, checked against its schema, in route tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Editing WebUI slice
+
+**Scope**
+
+- The Info tab's editor shows Genre and Creator as chips, for one item and for a selection, from the item summary's value counts, read when it opens (`info/metadataEditor.ts`, `info/metadataEdit.ts`, `ui/MetadataFields.tsx`):
+  - a value every edited item holds offers Remove, and one only some of them hold offers Add and Remove, as a tag chip does;
+  - a press holds the change for Save, and a second press undoes it, as on a tag chip;
+  - a field after the chips adds a value: typing suggests the values the profile's sources hold, from `GET /api/library/metadata-values`, and a comma or semicolon ends a value;
+  - a typed value matching one the library holds, ignoring case, takes the library's spelling;
+  - for a selection, X clears the field on every item, as the other fields' X does.
+- Save sends the held adds and removes with the other fields it changes, and the orange dot and Save's state count them.
+- The WebUI's splitting of typed values, with its tests reading `shared/fixtures/metadata-values.json`.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the editing, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Traps**
+
+- The tag chips' states across a selection, their Add and Remove, and held changes are in `tags/tagEditorModel.ts` (`chipState`, `tagCategoryRows`) and `ui/TagEditor.tsx`, and name tags.
+- The editor for several items starts every field at Keep current and saves only the fields typed in or cleared, and the editor for one item saves only the fields changed, so a field another device changed meanwhile keeps that change (`info/metadataEdit.ts`).
+- Nothing in the WebUI suggests values as the user types.
+- A synthetic 49,000-item library held 3,000 creators, so suggestions narrow to what's typed (measured: the harness's values).
+- Two Side Panels, built at the same time, changes the panel's ids and the page harness's helpers that the Info screen tests use (inferred).
+
+**Acceptance**
+
+- Splitting typed values follows the shared fixture, in WebUI tests of the values.
+- The editor shows one item's values and a selection's, with Add and Remove as the counts say, in Info screen tests.
+- Add, Remove, a second press, and a typed or suggested value hold and undo changes, and Save sends them, in metadata edit tests and Info screen tests.
+- Typing suggests the library's values, a comma or semicolon ends a value, and a typed value takes a matching value's spelling, in Info screen tests.
+- X clears the field on every item of a selection, in Info screen tests.
+- The chips look right in the Info tab, checked in the spot check.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
+
+#### Not included
+
+- Counts in the Filter tab of the items holding each value.
+- Renaming a value across the items that hold it.
+- Moving existing genre and creator tags into the metadata.
+- Reading genres and creators from files, which is File Metadata Sync.
+
+### M14c - File Metadata Sync
 
 - **Status**: ⏳ Planned
 - **Goal**: Import tags and metadata from media files and write them back, through the server. It may be dropped rather than built.
+- **Depends on**: Genre and Creator Values, whose rules join a file's several genres or creators into one field and split them back.
 
 #### Scope
 
@@ -184,6 +415,7 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
   - an explicit, configurable merge policy.
 - Metadata sync settings through server settings: auto-import, auto-export, merge strategy, and write confirmation.
 - Import and export cover Extended Metadata's fields: title, year, genre, creator or artist, album or series, and comment.
+- A file's several genres or creators import joined into one field, and export split back into several values where the format holds several, by Genre and Creator Values' rules.
 - The rating is Item Ratings' rating, not a new column:
   - Import fills an unrated item's rating from the file's, and the merge policy decides whether a file's rating replaces one already set.
   - A file's rating of 0, XMP's unrated, or −1, XMP's rejected, reads as no rating, and a rejected file isn't blacklisted.
@@ -198,6 +430,8 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - No metadata library is referenced today.
 - Extended Metadata stores a title only when it is edited, and an item without one shows its file's name.
 - Item Ratings stores a rating as 1 to 10 half stars, with no value for unrated.
+- A file's genre or creator holding a comma or semicolon splits into several values once imported, since **Genre and creator hold several values** splits on them.
+- ID3v2.4 and Vorbis comments can hold several values of one field, while other formats hold one string (inferred).
 - XMP's `xmp:Rating` is a real number from −1 to 5, where 0 is unrated and −1 rejected; Matroska's RATING tag allows decimals from 0 to 5; and Windows' Rating property is a 1–99 percentage that it shows as whole stars (inferred).
 
 #### Acceptance
@@ -944,7 +1178,7 @@ Require an account PIN from other devices, with per-user source access and each 
 #### Scope
 
 - One policy takes the request's session context and returns the sources it may see.
-- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, and `GET /api/sources`.
+- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the genre and creator values read, and `GET /api/sources`.
 - The default policy allows every enabled source, so behavior does not change.
 - A request's sources are those the policy allows and its profile shows, so a profile can only narrow what the policy allows.
 

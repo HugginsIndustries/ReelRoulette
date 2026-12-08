@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Plan Genre and Creator Values in v0.16.0 beside Two Side Panels, and record their design
+
+- Genre and Creator Values joins v0.16.0 in group M14b beside Two Side Panels, filtering by genre and creator and editing them as values, since tags stood in for them (the developer's: "there needs to be a way to filter by Genre & Creator. i currently have to use tags for this, but it'd be much better to filter the metadata"); File Metadata Sync moved after it, as M14c.
+- Genre and Creator each hold several values, split on commas and semicolons (the developer's: "split both fields on commas and semicolons"), with an include list and an exclude list for each in the Filter tab (the developer's: "i'd implement it as two filter lists, both an include and exclude list").
+- They're edited as values, like tags, across a selection too, while the field stays plain text joined with ", " (the developer's: "values, like tags. but it should probably still be stored in plain text so it can be synced easily to the files").
+- The report measured, on a synthetic 49,000-item catalog, two folded value columns on items at 0.36 s and 4.9 MB to upgrade, with filtered counts in 12 to 21 ms, against 1.3 to 1.4 s and 30 MB for a table of values.
+
 ### Bugfix: Keep the Log Viewer's most-rows test well inside its time limit in CI
 
 - The admin screen test of the Log Viewer's most held rows timed out in CI on two pushes in a row after drifting up (4,298 and 3,499 ms on green runs, then 5,223 and 5,052 ms against the 5-second limit), since it drew 5,000 rows and CI runs it about twice as slowly as the desktop.
