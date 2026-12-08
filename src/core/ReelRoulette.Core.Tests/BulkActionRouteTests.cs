@@ -935,8 +935,60 @@ public sealed class BulkActionRouteTests : IDisposable
 
         var logLines = LogLines().Where(line => line.Contains("Library item summary", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, logLines.Count);
-        Assert.Contains("requested=6 count=4 favorites=1 blacklisted=1 played=1 elapsedMs=", logLines[0]);
-        Assert.Contains("requested=0 count=0 favorites=0 blacklisted=0 played=0 elapsedMs=", logLines[1]);
+        Assert.Contains("requested=6 count=4 favorites=1 blacklisted=1 played=1 details=false elapsedMs=", logLines[0]);
+        Assert.Contains("requested=0 count=0 favorites=0 blacklisted=0 played=0 details=false elapsedMs=", logLines[1]);
+        Assert.Null(response.Details);
+    }
+
+    [Fact]
+    public void ItemSummary_WithDetails_AnswersTheItemsFiguresTogether_MatchingTheirSchemas()
+    {
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("s1", "/media")],
+            items:
+            [
+                new SeedItem("first", "/media/first.mp4")
+                {
+                    SourceId = "s1",
+                    PlayCount = 2,
+                    Duration = TimeSpan.FromSeconds(30),
+                    HasAudio = true,
+                    Tags = ["Beach"],
+                    Metadata = new ItemMetadata { Title = "Rooftop", Year = 2019, Genre = "Travel" }
+                },
+                new SeedItem("second", "/media/second.mp4")
+                {
+                    SourceId = "s1",
+                    PlayCount = 1,
+                    Duration = TimeSpan.FromSeconds(15),
+                    HasAudio = true,
+                    Tags = ["Beach", "Sunset"],
+                    Metadata = new ItemMetadata { Title = "Encore", Year = 2019 }
+                }
+            ]);
+        var operations = CreateOperations();
+        var request = new LibraryItemSummaryRequest { ItemIds = ["first", "second"], Details = true };
+
+        var response = Assert.IsType<LibraryItemSummaryResponse>(Value(ServerHostComposition.SummarizeItems(request, operations)));
+
+        var details = Assert.IsType<LibraryItemSummaryDetails>(response.Details);
+        Assert.Equal((3L, 2, 45.0), (details.PlayCount, details.VideoCount, details.DurationSeconds));
+        Assert.Equal((false, (int?)2019), (details.Year.Mixed, details.Year.Value));
+        Assert.Equal((true, (string?)null), (details.Title.Mixed, details.Title.Value));
+        Assert.Equal((true, (string?)null), (details.Genre.Mixed, details.Genre.Value));
+        Assert.Equal((false, (bool?)true), (details.HasAudio.Mixed, details.HasAudio.Value));
+        Assert.Equal((false, (double?)null), (details.Rating.Mixed, details.Rating.Value));
+        Assert.Equal(["Beach"], details.Tags);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "LibraryItemSummaryRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "LibraryItemSummaryResponse");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details), "LibraryItemSummaryDetails");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Year), "SharedIntegerValue");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Title), "SharedTextValue");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.DateAddedUtc), "SharedDateTimeValue");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Rating), "SharedNumberValue");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.HasAudio), "SharedBooleanValue");
+        Assert.Contains(LogLines(), line => line.Contains("requested=2 count=2 favorites=0 blacklisted=0 played=2 details=true elapsedMs=", StringComparison.Ordinal));
     }
 
     /// <summary>

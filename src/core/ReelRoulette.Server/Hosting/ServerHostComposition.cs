@@ -896,6 +896,7 @@ public static class ServerHostComposition
             {
                 ItemId = change.Id,
                 Path = change.FullPath,
+                Title = change.Title,
                 SourceId = change.SourceId,
                 Rating = rating,
                 PreviousRating = ItemRating.ToStars(change.PreviousRatingHalfStars),
@@ -1521,6 +1522,7 @@ public static class ServerHostComposition
         {
             ItemId = change.Id,
             Path = change.FullPath,
+            Title = change.Title,
             SourceId = change.SourceId,
             IsFavorite = change.IsFavorite,
             IsBlacklisted = change.IsBlacklisted,

@@ -52,6 +52,8 @@ export interface ServerConnectionEvents {
   itemRatingChanged: EventListener<"itemRatingChanged">;
   /** Several items were rated, or had their rating cleared, at once, on this device or another. */
   bulkItemRatingChanged: EventListener<"bulkItemRatingChanged">;
+  /** Items' metadata changed, one item's or several at once, on this device or another, with each one's fields after it. */
+  itemMetadataChanged: EventListener<"itemMetadataChanged">;
   /** Items were removed from the library and their files deleted. */
   itemsRemoved: EventListener<"itemsRemoved">;
   /** An item's play was recorded, on this device or another. */
@@ -153,6 +155,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     bulkItemStateChanged: [],
     itemRatingChanged: [],
     bulkItemRatingChanged: [],
+    itemMetadataChanged: [],
     itemsRemoved: [],
     playbackRecorded: [],
     itemTagsChanged: [],
@@ -523,6 +526,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         bulkItemRatingChanged(payload) {
           emit("bulkItemRatingChanged", payload);
+        },
+        itemMetadataChanged(payload) {
+          emit("itemMetadataChanged", payload);
         },
         itemsRemoved(payload) {
           emit("itemsRemoved", payload);

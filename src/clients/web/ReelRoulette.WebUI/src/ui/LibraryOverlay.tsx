@@ -50,7 +50,7 @@ export function LibraryOverlay() {
   const body = library.body.value;
   // Nothing loads while the server runs without a library, so search and sort have nothing to change.
   const blocked = store.noLibrary.value;
-  // The tiles show their file names only with the Settings tab's option, and their check icons while selecting, which
+  // The tiles show their names only with the Settings tab's option, and their check icons while selecting, which
   // the stylesheet reads from these classes, so the grid's tiles aren't rendered again.
   const classes = ["library-overlay", settings.tileNames.value ? "show-tile-names" : null, selecting ? "is-selecting" : null];
   return (

@@ -256,7 +256,7 @@ describe("createAppStore", () => {
     const item = (itemId: string): PlayingItem => ({
       id: `/media/${itemId}.mp4`,
       itemId,
-      displayName: `${itemId}.mp4`,
+      fileName: `${itemId}.mp4`,
       mediaType: "video",
       mediaUrl: `/api/media/${itemId}`,
       isFavorite: false,
@@ -286,7 +286,7 @@ describe("createAppStore", () => {
     const item = (itemId: string): PlayingItem => ({
       id: `/media/${itemId}.mp4`,
       itemId,
-      displayName: `${itemId}.mp4`,
+      fileName: `${itemId}.mp4`,
       mediaType: "video",
       mediaUrl: `/api/media/${itemId}`,
       isFavorite: false,

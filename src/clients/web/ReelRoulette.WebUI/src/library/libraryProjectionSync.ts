@@ -1,4 +1,5 @@
-import type { ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
+import type { ItemMetadataChange, ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
+import { METADATA_FIELDS, type ItemMetadata } from "./itemMetadata";
 import { parseUtcMs, type LibraryProjectionItem } from "./libraryProjectionModel";
 
 export type PlaybackRecordedPayload = ServerEventPayloads["playbackRecorded"];
@@ -41,6 +42,20 @@ export function applyItemRatingChanged(index: ProjectionItemIndex, payload: Item
   }
   item.rating = payload.rating;
   return true;
+}
+
+/** Puts the event's metadata, all six fields, on the loaded tile with its id, saying whether any changed. */
+export function applyItemMetadataChanged(index: ProjectionItemIndex, payload: ItemMetadataChange): boolean {
+  const item = findProjectionItem(index, payload.itemId);
+  if (!item || sameMetadata(item.metadata, payload.metadata)) {
+    return false;
+  }
+  item.metadata = { ...payload.metadata };
+  return true;
+}
+
+function sameMetadata(a: ItemMetadata, b: ItemMetadata): boolean {
+  return METADATA_FIELDS.every(({ field }) => a[field] === b[field]);
 }
 
 /** Puts the event's play count and last played time on the loaded tile with its id, saying whether they changed. */

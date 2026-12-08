@@ -701,5 +701,117 @@
     "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "selectedTags": [], "excludedTags": [] },
     "sortMode": "Name",
     "expected": "patch"
+  },
+  {
+    "name": "a title change on a loaded tile under the Name sort reloads",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": true,
+    "yearChanged": false,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "Name",
+    "expected": "reload"
+  },
+  {
+    "name": "a metadata change on a loaded tile that keeps its title and year patches under the Name sort",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": false,
+    "yearChanged": false,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "Name",
+    "expected": "patch"
+  },
+  {
+    "name": "a metadata change to an item that isn't loaded under the Name sort reloads",
+    "event": "metadata",
+    "loaded": false,
+    "titleChanged": true,
+    "yearChanged": true,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "Name",
+    "expected": "reload"
+  },
+  {
+    "name": "a metadata change to an item that isn't loaded reloads under another sort, which breaks ties by name",
+    "event": "metadata",
+    "loaded": false,
+    "titleChanged": true,
+    "yearChanged": true,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "DateAdded",
+    "expected": "reload"
+  },
+  {
+    "name": "a title change on a loaded tile under a search reloads",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": true,
+    "yearChanged": false,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "DateAdded",
+    "search": "rome",
+    "expected": "reload"
+  },
+  {
+    "name": "a year change on a loaded tile under a search patches",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": false,
+    "yearChanged": true,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "DateAdded",
+    "search": "rome",
+    "expected": "patch"
+  },
+  {
+    "name": "a year change on a loaded tile under the Year sort reloads",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": false,
+    "yearChanged": true,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "Year",
+    "expected": "reload"
+  },
+  {
+    "name": "a title change on a loaded tile under the Year sort reloads, since it breaks ties by name",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": true,
+    "yearChanged": false,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "Year",
+    "expected": "reload"
+  },
+  {
+    "name": "a year change on a loaded tile under a year range reloads",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": false,
+    "yearChanged": true,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [], "yearRange": { "from": 1990, "to": 1999 } },
+    "sortMode": "DateAdded",
+    "expected": "reload"
+  },
+  {
+    "name": "a metadata change to an item that isn't loaded under a year range reloads",
+    "event": "metadata",
+    "loaded": false,
+    "titleChanged": true,
+    "yearChanged": true,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [], "yearRange": { "from": 2010, "to": null } },
+    "sortMode": "DateAdded",
+    "expected": "reload"
+  },
+  {
+    "name": "a title change on a loaded tile under Date added reloads, since it breaks ties by name",
+    "event": "metadata",
+    "loaded": true,
+    "titleChanged": true,
+    "yearChanged": false,
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "sortMode": "DateAdded",
+    "expected": "reload"
   }
 ]

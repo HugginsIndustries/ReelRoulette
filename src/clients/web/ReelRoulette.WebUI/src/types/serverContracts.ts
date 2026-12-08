@@ -17,6 +17,8 @@ export type ItemStateChange = Pick<
 >;
 /** One item's rating and the one before, in stars, as `itemRatingChanged` and each item of `bulkItemRatingChanged` carry them. */
 export type ItemRatingChange = Pick<Schemas["ItemRatingChangedPayload"], "itemId" | "rating" | "previousRating">;
+/** One item's metadata after a change, as each item of `itemMetadataChanged` carries it, all six fields at once. */
+export type ItemMetadataChange = Pick<Schemas["ItemMetadataChangedItem"], "itemId" | "metadata">;
 
 /** Each event the server sends on `/api/events`, by name, with its payload schema's name in the contract. */
 interface ServerEventSchemas {

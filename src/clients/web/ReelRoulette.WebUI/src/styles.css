@@ -38,6 +38,8 @@
   --tile-selected-bg: #333333;
   --tile-check-disc: #000000;
   --icon: #ffffff;
+  /* Every other row of a list of rows, such as the Info tab's, so a line reads across at a glance. */
+  --row-shade: rgba(255, 255, 255, 0.06);
   /* The developer style, for what the Settings tab's Developer section shows over the app, such as Counts disabled:
      magenta, on a dashed border. */
   --dev: #e040fb;
@@ -76,6 +78,7 @@ html.theme-light {
   --tile-selected-bg: #e0e3e8;
   --tile-check-disc: #ffffff;
   --icon: #333333;
+  --row-shade: rgba(0, 0, 0, 0.05);
   --dev: #a000b8;
   --dev-bg: rgba(255, 240, 255, 0.96);
 }
@@ -488,7 +491,11 @@ html.theme-light .app-dialog {
 .btn-line, .ctl-line { height: var(--library-line-height); min-height: 0; padding-top: 0; padding-bottom: 0; }
 /* A dropdown kept wide enough for its longest choice, such as the popups' Position. */
 .ctl-wide { min-width: 12rem; }
-input.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
+input.ctl::placeholder, textarea.ctl::placeholder { color: var(--muted-fg); opacity: 0.9; }
+/* A text field of several lines, such as the metadata's Comment, which the user can make taller. */
+.ctl-multiline { display: block; width: 100%; min-height: 5.6em; padding: 8px 10px; line-height: 1.4; resize: vertical; }
+/* A field whose value a save for several items would change, in the orange the app gives unsaved changes. */
+.ctl.is-changed { border-color: var(--huggins-orange); }
 
 .icon-glyph-base {
   background: transparent;
@@ -1521,9 +1528,31 @@ html.theme-light .page-overlay { background: rgba(248, 249, 252, 0.98); }
 .rating-star.is-full .rating-fill, .rating-star.is-half .rating-fill { visibility: visible; }
 .rating-star.is-half .rating-fill { clip-path: inset(0 50% 0 0); }
 .rating-star.is-full .rating-outline { visibility: hidden; }
-.info-table { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 0.92rem; }
-.info-table dt { color: var(--muted-fg); }
-.info-table dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.info-table { display: flex; flex-direction: column; margin: 0; font-size: 0.92rem; }
+.info-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 6px; border-radius: 4px; }
+.info-table dt { flex: 0 0 auto; color: var(--muted-fg); }
+.info-table dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* A list of rows or cards whose every other one is shaded, in both themes, such as the Info tab's rows and its
+   library's cards. */
+.shaded-rows > :nth-child(odd) { background: var(--row-shade); }
+/* A section's head: its heading, and Edit at its right for Current file and Selected file. */
+.info-section-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.info-section-head h3 { flex: 1 1 auto; min-width: 0; margin: 0; }
+/* The metadata editor in a section: each label just above its field, Year beside Genre, and Discard changes and Save,
+   icon buttons, at the right.
+   Several items' fields each have their X or undo after them. */
+.info-edit { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 0; }
+.info-edit-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.92rem; }
+.info-edit-field .vfield, .info-edit-field > .ctl { width: 100%; }
+.info-edit-pair { display: flex; gap: 8px; }
+.info-edit-pair > .info-edit-year { flex: 0 0 7.5rem; }
+.info-edit-pair > .info-edit-field:not(.info-edit-year) { flex: 1 1 auto; }
+.info-edit-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.info-edit-row > .vfield, .info-edit-row > .ctl { flex: 1 1 auto; }
+.info-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+/* The file's comment, under the table, as written, with its label above it. */
+.info-comment { margin: 8px 0 0; font-size: 0.92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.info-comment-label { display: block; color: var(--muted-fg); }
 /* The file's tags, in a row of their own below the table, with no label. */
 .info-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 8px; }
 .info-tag { padding: 2px 8px; border-radius: 999px; background: var(--violet); color: #fff; font-size: 0.8rem; font-weight: 600; }
@@ -1721,12 +1750,12 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .choose-preset-row > .ctl { flex: 1 1 0; min-width: 0; }
 .duration-field { width: 14rem; max-width: 100%; }
 /* Date Filter: Added and Created, each a label and its choice, and while Custom range is chosen, From and To on rows of
-   their own below it, as Duration Filter has Min and Max. The labels share a width, so the fields line up, and From
-   and To sit indented under their choice. */
+   their own below it, as Duration Filter has Min and Max, then Year, with its From and To always below it. The labels
+   share a width, so the fields line up, and From and To sit indented under their choice. */
 .date-label { flex: 0 0 4.5rem; }
 .date-range { display: flex; flex-direction: column; gap: 10px; }
 .date-range .date-label { padding-left: 1rem; }
-.date-choice, .date-field { width: 12rem; max-width: 100%; }
+.date-choice, .date-field, .year-field { width: 12rem; max-width: 100%; }
 /* iOS centers a date field's text; the app's fields start theirs at the left. */
 .date-field::-webkit-date-and-time-value { text-align: left; }
 .new-preset-field { flex: 1 1 180px; }
@@ -1999,9 +2028,9 @@ body.sorting * {
   color: var(--huggins-orange);
   opacity: 0.8;
 }
-/* File names show on tiles only with the Settings tab's option; the tile's tooltip names it either way. */
-.library-overlay.show-tile-names .library-grid-tile-filename { display: block; }
-.library-grid-tile-filename {
+/* Names, each item's title or else its file's name, show on tiles only with the Settings tab's option; the tile's tooltip names it either way. */
+.library-overlay.show-tile-names .library-grid-tile-name { display: block; }
+.library-grid-tile-name {
   display: none;
   position: absolute;
   left: 0;
@@ -2303,8 +2332,8 @@ html.theme-light .panel {
   align-items: center;
   gap: 4px;
 }
-/* A dot marks the Filter and Tags tabs, the player's panel button, the Filter tab's Apply, and the Tags tab's Save while
-   they hold unsaved changes. */
+/* A dot marks the Filter, Tags, and Info tabs, the player's panel button, the Filter tab's Apply, the Tags tab's Save,
+   and the Info tab's metadata editor's Save while they hold unsaved changes. */
 .unsaved-dot {
   position: absolute;
   top: 6px;

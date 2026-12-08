@@ -156,7 +156,7 @@ describe("createServerConnection", () => {
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
 
-  it("passes item, bulk item, removal, playback, tag, tag catalog, and source events on, and a finished refresh once per run", async () => {
+  it("passes item, bulk item, metadata, removal, playback, tag, tag catalog, and source events on, and a finished refresh once per run", async () => {
     const { connection, sources } = setup();
     const received: Array<[string, unknown]> = [];
     connection.on("itemStateChanged", (payload) => received.push(["itemStateChanged", payload]));
@@ -171,6 +171,7 @@ describe("createServerConnection", () => {
     connection.on("sourceAdded", (payload) => received.push(["sourceAdded", payload]));
     connection.on("sourceUpdated", (payload) => received.push(["sourceUpdated", payload]));
     connection.on("sourceRemoved", (payload) => received.push(["sourceRemoved", payload]));
+    connection.on("itemMetadataChanged", (payload) => received.push(["itemMetadataChanged", payload]));
     connection.start();
     await settle();
 
@@ -193,6 +194,8 @@ describe("createServerConnection", () => {
     stream.emit("sourceAdded", 11, added);
     stream.emit("sourceUpdated", 12, renamed);
     stream.emit("sourceRemoved", 13, { sourceId: "source-2" });
+    const metadata = { items: [{ itemId: "e", sourceId: "source-1", metadata: { title: "Rooftop", year: 2019, genre: null, creator: null, album: null, comment: null } }], clientId: null };
+    stream.emit("itemMetadataChanged", 14, metadata);
 
     expect(received).toEqual([
       ["itemStateChanged", { itemId: "a" }],
@@ -206,7 +209,8 @@ describe("createServerConnection", () => {
       ["itemsRemoved", { itemIds: ["d"] }],
       ["sourceAdded", added],
       ["sourceUpdated", renamed],
-      ["sourceRemoved", { sourceId: "source-2" }]
+      ["sourceRemoved", { sourceId: "source-2" }],
+      ["itemMetadataChanged", metadata]
     ]);
   });
 

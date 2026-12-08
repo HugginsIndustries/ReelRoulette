@@ -100,8 +100,8 @@ export function Panel() {
 function PanelTabs() {
   const { panel, unsaved } = useApp();
   const shown = panel.tab.value;
-  // The Library and Info tabs hold no changes, so they have no dot.
-  const dots: Record<PanelTab, boolean | null> = { library: null, info: null, ...unsaved.value };
+  // The Library tab holds no changes, so it has no dot.
+  const dots: Record<PanelTab, boolean | null> = { library: null, ...unsaved.value };
   return (
     <div class="panel-tabs">
       <div class="panel-tablist" role="tablist" aria-label="Panel tabs">

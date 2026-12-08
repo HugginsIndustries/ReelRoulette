@@ -99,7 +99,7 @@ interface FilterDialogState extends PresetDraftState<PresetRow> {
 export interface FilterDialogView extends FilterDialogState, Omit<PresetDraftView<PresetRow>, "newPresetNameProblem" | "loop"> {
   /**
    * The working filter's preset, as the preset dropdown will name it once applied, starred while the filter, with each
-   * duration and date range as its fields read, differs from that preset's.
+   * duration, date range, and year as its fields read, differs from that preset's.
    */
   heading: string;
   /**
@@ -116,7 +116,7 @@ export interface FilterDialogView extends FilterDialogState, Omit<PresetDraftVie
   /**
    * The working filter, as its General fields read, is the tab's default filter by the preset comparison, which
    * disables Clear all filters, the actions that save it as a preset, and Update on Default. A duration whose text
-   * isn't valid isn't, nor is a custom range with a problem.
+   * isn't valid isn't, nor is a custom range or a year range with a problem.
    */
   filterIsDefault: boolean;
   /**
@@ -192,7 +192,7 @@ export interface FilterDialog extends PresetActions {
   discardChanges(): void;
   /** Goes back to the default filter and the saved presets, which Apply then applies. */
   clearAll(): void;
-  /** Takes General tab fields the user changed. An empty duration means no limit. */
+  /** Takes General tab fields the user changed. An empty duration or year means no limit. */
   changeGeneral(change: Partial<Omit<GeneralDraft, "sourceChecked" | "startSourceIds" | "added" | "created">>): void;
   checkSource(index: number, checked: boolean): void;
   /**
@@ -202,6 +202,8 @@ export interface FilterDialog extends PresetActions {
   onlySource(index: number): void;
   /** Takes a duration's text while it is typed. The working filter takes it when the field changes. */
   typeDuration(which: "min" | "max", text: string): void;
+  /** Takes the year range's From or To while it is typed. The working filter takes it when the field changes. */
+  typeYear(end: "from" | "to", text: string): void;
   /**
    * Chooses a date filter's range. Custom range fills an empty From or To with today on this device, so the range is
    * valid at once; another choice keeps the dates in their fields until Apply.
@@ -298,10 +300,10 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
    * Works out the heading, the unsaved changes, whether the filter is the default one, and the fields' and actions'
    * problems. The heading's preset follows the working filter: Default for the default filter, a saved preset with the
    * same filter, or else the last preset. The heading stars it while the filter, as its General fields read, differs
-   * from its filter, as while a duration's text isn't valid, a custom range has a problem, or no enabled source is
-   * checked. The chosen preset stays where it was put, or Default once the list no longer has it. Presets go by id. In
-   * a profile, the heading and Choose Preset name only the presets it shows, and filters compare as it sees them,
-   * without the conditions on the tags and sources it hides.
+   * from its filter, as while a duration's text isn't valid, a custom range or the year range has a problem, or no
+   * enabled source is checked. The chosen preset stays where it was put, or Default once the list no longer has it.
+   * Presets go by id. In a profile, the heading and Choose Preset name only the presets it shows, and filters compare
+   * as it sees them, without the conditions on the tags and sources it hides.
    */
   function settled(state: FilterDialogState): FilterDialogView {
     const seen = store.filterView.peek();
@@ -310,8 +312,8 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     const { shownPresets, presetsChanged } = presetView;
     const problems = filterFieldProblems(state.general, state.sources, state.newPresetName, state.presets, shown);
     const applied = store.shownApplied.peek();
-    // A duration still being typed isn't in the working filter yet, so it counts as its field reads. Text that isn't
-    // valid, a custom range with a problem, or no enabled source checked differs from every filter.
+    // A duration or year still being typed isn't in the working filter yet, so it counts as its field reads. Text that
+    // isn't valid, a custom range or year range with a problem, or no enabled source checked differs from every filter.
     const typed = filterAsFieldsRead(state.working, state.general, state.sources);
     // The preset follows the working filter, so text passed through while typing, such as an emptied field, doesn't
     // change it; only the heading's star follows the text.
@@ -843,6 +845,14 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       const current = view.peek();
       if (current) {
         const general = which === "min" ? { ...current.general, minText: text } : { ...current.general, maxText: text };
+        update({ general });
+      }
+    },
+
+    typeYear(end, text) {
+      const current = view.peek();
+      if (current) {
+        const general = end === "from" ? { ...current.general, yearFromText: text } : { ...current.general, yearToText: text };
         update({ general });
       }
     },

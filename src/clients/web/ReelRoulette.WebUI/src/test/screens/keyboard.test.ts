@@ -31,7 +31,7 @@ import { testItemResponse } from "../contractFixtures";
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -43,7 +43,7 @@ const SECOND_VIDEO = {
   ...VIDEO_ITEM,
   id: "C:\\media\\sunset.mp4",
   itemId: "item-video-2",
-  displayName: "sunset.mp4",
+  fileName: "sunset.mp4",
   mediaUrl: "/api/media/item-video-2?token=t"
 };
 
@@ -51,14 +51,14 @@ const THIRD_VIDEO = {
   ...VIDEO_ITEM,
   id: "C:\\media\\harbor.mp4",
   itemId: "item-video-3",
-  displayName: "harbor.mp4",
+  fileName: "harbor.mp4",
   mediaUrl: "/api/media/item-video-3?token=t"
 };
 
 const PHOTO_ITEM = {
   id: "C:\\media\\beach.jpg",
   itemId: "item-photo",
-  displayName: "beach.jpg",
+  fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
   mediaUrl: "/api/media/item-photo?token=t",

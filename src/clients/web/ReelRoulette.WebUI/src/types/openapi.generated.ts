@@ -754,14 +754,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Count the named library items and their states
+         * Count the named library items and their states, and summarize them together
          * @description How many of the named items are in the library, and how many of those are favorites, are blacklisted, and have
          *     playback stats to clear, which is a play count or a last played time, as `POST /api/playback/clear-stats`
          *     counts them. The library menus ask it when they act on several items, some of which the client hasn't loaded,
          *     to offer only the actions that would change something; a menu on one item reads it with
-         *     `POST /api/library/item` instead. Ids match exactly and each counts once; an id no item has isn't
-         *     counted, and no ids count none. It is a read and publishes no event. Each request writes one `last.log` line
-         *     with how many ids it named, the counts, and the elapsed time.
+         *     `POST /api/library/item` instead. With `details`, it also answers the items' figures together, which the
+         *     WebUI's Info tab shows for a selection: totals, the latest play, the tags every one has, and each compared
+         *     field's shared value. Ids match exactly and each counts once; an id no item has isn't counted, and no ids count
+         *     none. It is a read and publishes no event. Each request writes one `last.log` line with how many ids it named,
+         *     the counts, whether it read the details, and the elapsed time.
          */
         post: operations["postLibraryItemSummary"];
         delete?: never;
@@ -2174,6 +2176,11 @@ export interface components {
         LibraryItemSummaryRequest: {
             /** @description Catalog item ids. Ids match exactly, each counts once, and an id no item has isn't counted. */
             itemIds: string[];
+            /**
+             * @description Also answer `details`, the items' figures together.
+             * @default false
+             */
+            details: boolean;
         };
         LibraryItemSummaryResponse: {
             /**
@@ -2196,6 +2203,71 @@ export interface components {
              * @description How many of them have playback stats to clear, a play count or a last played time.
              */
             playedCount: number;
+            /** @description The items' figures together, when the request asked for `details`, or null. */
+            details: components["schemas"]["LibraryItemSummaryDetails"] | null;
+        };
+        /** @description The named items' figures together. Each shared field holds the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included. */
+        LibraryItemSummaryDetails: {
+            /**
+             * Format: int64
+             * @description Their plays added up.
+             */
+            playCount: number;
+            /**
+             * Format: date-time
+             * @description The latest play among them, or null when none has been played.
+             */
+            lastPlayedUtc: string | null;
+            /**
+             * Format: int32
+             * @description How many of them are videos, which `durationSeconds` and `hasAudio` count.
+             */
+            videoCount: number;
+            /**
+             * Format: double
+             * @description The videos' known durations added up.
+             */
+            durationSeconds: number;
+            dateAddedUtc: components["schemas"]["SharedDateTimeValue"];
+            dateCreatedUtc: components["schemas"]["SharedDateTimeValue"];
+            rating: components["schemas"]["SharedNumberValue"];
+            hasAudio: components["schemas"]["SharedBooleanValue"];
+            year: components["schemas"]["SharedIntegerValue"];
+            title: components["schemas"]["SharedTextValue"];
+            genre: components["schemas"]["SharedTextValue"];
+            creator: components["schemas"]["SharedTextValue"];
+            album: components["schemas"]["SharedTextValue"];
+            comment: components["schemas"]["SharedTextValue"];
+            /** @description The tags every one of them has, by name. */
+            tags: string[];
+        };
+        /** @description A time every item shares, as `LibraryItemSummaryDetails` describes a shared field. */
+        SharedDateTimeValue: {
+            mixed: boolean;
+            /** Format: date-time */
+            value: string | null;
+        };
+        /** @description A number every item shares, as `LibraryItemSummaryDetails` describes a shared field. A rating is in stars. */
+        SharedNumberValue: {
+            mixed: boolean;
+            /** Format: double */
+            value: number | null;
+        };
+        /** @description A yes or no every item shares, as `LibraryItemSummaryDetails` describes a shared field. Has audio counts the videos only. */
+        SharedBooleanValue: {
+            mixed: boolean;
+            value: boolean | null;
+        };
+        /** @description A whole number every item shares, as `LibraryItemSummaryDetails` describes a shared field. */
+        SharedIntegerValue: {
+            mixed: boolean;
+            /** Format: int32 */
+            value: number | null;
+        };
+        /** @description Text every item shares, as `LibraryItemSummaryDetails` describes a shared field. */
+        SharedTextValue: {
+            mixed: boolean;
+            value: string | null;
         };
         LibraryQueryRequest: {
             /**
@@ -2455,7 +2527,10 @@ export interface components {
             id: string;
             /** @description Catalog item id. */
             itemId: string;
-            displayName: string;
+            /** @description The file's name, which copying it and a message about a file that couldn't play use. */
+            fileName: string;
+            /** @description The item's title, present only once set. An item without one shows its file's name. */
+            title?: string;
             /** @enum {string} */
             mediaType: "video" | "photo";
             /** Format: double */
@@ -2654,6 +2729,8 @@ export interface components {
         ItemStateChangedPayload: {
             itemId: string;
             path: string;
+            /** @description The item's title, present only once set, so a client names the item as it shows it. */
+            title?: string;
             isFavorite: boolean;
             isBlacklisted: boolean;
             /** @description Favorite before this change. */
@@ -2748,6 +2825,8 @@ export interface components {
         ItemRatingChangedPayload: {
             itemId: string;
             path: string;
+            /** @description The item's title, present only once set, so a client names the item as it shows it. */
+            title?: string;
             /** @description The source the item is in, so a client can leave out a change to an item its profile hides. */
             sourceId: string;
             /**

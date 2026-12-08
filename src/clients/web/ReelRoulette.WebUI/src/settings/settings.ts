@@ -10,7 +10,7 @@ import type { FieldProblem } from "../validation/fieldValidation";
 import { DEFAULT_THEME_CHOICE, isThemeChoice, STARTUP_THEME_KEY, THEME_KEY, type ThemeChoice } from "./theme";
 
 /**
- * The names the profile keeps the Auto-Pause mode, Show file names on tiles, Show seconds, the seek step, and Show
+ * The names the profile keeps the Auto-Pause mode, Show names on tiles, Show seconds, the seek step, and Show
  * layout measurements under.
  */
 export const AUTO_PAUSE_KEY = "panel.autoPause";

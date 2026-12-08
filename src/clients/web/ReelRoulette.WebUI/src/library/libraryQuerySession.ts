@@ -2,7 +2,7 @@ import { requestFailure } from "../api/serverRequest";
 import type { FilterState, FlagFilterMode } from "../filter/filterStateModel";
 import { cloneFilterState, createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
 import type { components } from "../types/openapi.generated";
-import type { ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
+import type { ItemMetadataChange, ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
 import {
   createDefaultBrowseControls,
   formatBrowseResultSummary,
@@ -12,6 +12,7 @@ import {
 import { DEFAULT_GRID_OVERSCAN_PX } from "./libraryGridVirtualizer";
 import type { LibraryProjectionItem, LibraryQueryPage } from "./libraryProjectionModel";
 import {
+  applyItemMetadataChanged,
   applyItemRatingChanged,
   applyItemStateChanged,
   applyPlaybackRecorded,
@@ -26,7 +27,7 @@ export const LIBRARY_QUERY_RELOAD_LIMIT = 10_000;
 export const LIBRARY_QUERY_SEARCH_DEBOUNCE_MS = 300;
 
 export type LibraryQueryKind = "reset" | "reload" | "append";
-export type LibraryQueryTileEvent = "favorite" | "playback" | "tags" | "rating";
+export type LibraryQueryTileEvent = "favorite" | "playback" | "tags" | "rating" | "metadata";
 export type LibraryQueryTileEffect = "patch" | "reload";
 export type LibraryWindowPhase = "idle" | "loading" | "ready" | "empty" | "error";
 
@@ -113,12 +114,21 @@ export interface LibraryTileChange {
   previousRating?: number | null;
   /** A play's count after it, which every playback change carries. */
   playCount?: number;
+  /**
+   * Whether a metadata change may have changed the title and the year: for a loaded tile, whether they differ from its
+   * own, and for an item that isn't loaded, whose values before the event doesn't carry, true.
+   */
+  titleChanged?: boolean;
+  yearChanged?: boolean;
 }
 
 export type LibraryTileEffectFilter = Pick<
   FilterState,
-  "favoritesMode" | "blacklistedMode" | "onlyNeverPlayed" | "onlyUnrated" | "minRating" | "selectedTags" | "excludedTags"
+  "favoritesMode" | "blacklistedMode" | "onlyNeverPlayed" | "onlyUnrated" | "minRating" | "selectedTags" | "excludedTags" | "yearRange"
 >;
+
+/** The sort and the search a tile change's effect depends on. */
+export type LibraryTileEffectControls = Pick<LibraryBrowseControls, "sortMode" | "searchQuery">;
 
 export type LibraryQueryFn = (request: LibraryQueryRequest, signal: AbortSignal) => Promise<LibraryQueryPage>;
 
@@ -143,6 +153,8 @@ export interface LibraryQuerySession {
   applyTags(payload: ItemTagsChange): Promise<void>;
   /** Applies one event's rating changes, one item's or a batch's, as `applyFavorites` does. */
   applyRatings(changes: readonly ItemRatingChange[]): Promise<void>;
+  /** Applies one event's metadata changes, one item's or a batch's, as `applyFavorites` does. */
+  applyMetadata(changes: readonly ItemMetadataChange[]): Promise<void>;
   writeTags(updates: readonly { itemId: string; tags: readonly string[] }[]): void;
   reviseStoredFilter(revise: (selected: string[], excluded: string[]) => void): void;
   reloadLoaded(): Promise<void>;
@@ -197,8 +209,9 @@ export function libraryQueryReloadWindows(loadedCount: number): Array<{ offset: 
 export function libraryQueryTileEffect(
   change: LibraryTileChange,
   filter: LibraryTileEffectFilter,
-  sortMode: string
+  controls: LibraryTileEffectControls
 ): LibraryQueryTileEffect {
+  const { sortMode } = controls;
   let reload = false;
   switch (change.kind) {
     case "favorite":
@@ -215,6 +228,9 @@ export function libraryQueryTileEffect(
       break;
     case "rating":
       reload = sortMode === "Rating" || ratingChangeReloads(change, filter);
+      break;
+    case "metadata":
+      reload = metadataChangeReloads(change, filter, controls);
       break;
   }
   return reload ? "reload" : "patch";
@@ -279,6 +295,16 @@ function ratingChangeReloads(change: LibraryTileChange, filter: LibraryTileEffec
   const matches = (rating: number | null) => (!onlyUnrated || rating === null) && (minRating === null || (rating ?? 0) >= minRating);
   const matchedBefore = change.loaded || matches(change.previousRating ?? null);
   return matchedBefore !== matches(change.rating ?? null);
+}
+
+/**
+ * A title can move an item under every sort, since the others break their ties by the title or else the file's name,
+ * and can bring it into a search's results or take it out, since search matches titles. A year moves an item under the
+ * Year sort and can bring it into a year range or take it out.
+ */
+function metadataChangeReloads(change: LibraryTileChange, filter: LibraryTileEffectFilter, controls: LibraryTileEffectControls): boolean {
+  const yearCounts = controls.sortMode === "Year" || filter.yearRange !== null;
+  return change.titleChanged === true || (yearCounts && change.yearChanged === true);
 }
 
 /** An in-flight reset stays a reset. Any other open query, or a reload effect, reads the loaded window again. */
@@ -396,7 +422,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
 
   /** One event's changes reload the window, once, when any of them would alone. */
   function batchEffect(changes: readonly LibraryTileChange[]): LibraryQueryTileEffect {
-    return changes.some((change) => libraryQueryTileEffect(change, filterState, controls.sortMode) === "reload")
+    return changes.some((change) => libraryQueryTileEffect(change, filterState, controls) === "reload")
       ? "reload"
       : "patch";
   }
@@ -610,7 +636,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         loaded: findProjectionItem(index, payload.itemId) != null,
         playCount: payload.playCount
       };
-      const replay = libraryQueryReplayKind(inFlight, libraryQueryTileEffect(change, filterState, controls.sortMode));
+      const replay = libraryQueryReplayKind(inFlight, libraryQueryTileEffect(change, filterState, controls));
       if (replay) {
         await run(replay);
         return;
@@ -702,6 +728,35 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
       let changed = false;
       for (const payload of changes) {
         changed = applyItemRatingChanged(index, payload) || changed;
+      }
+      if (changed) {
+        notify({ scroll: "keep", statusMessage: null });
+      }
+    },
+    async applyMetadata(changes) {
+      if (changes.length === 0 || (!hasResult && !inFlight)) {
+        return;
+      }
+      const index = indexProjectionItems(items);
+      const effect = batchEffect(
+        changes.map((payload): LibraryTileChange => {
+          const loaded = findProjectionItem(index, payload.itemId);
+          return {
+            kind: "metadata",
+            loaded: loaded != null,
+            titleChanged: !loaded || loaded.metadata.title !== payload.metadata.title,
+            yearChanged: !loaded || loaded.metadata.year !== payload.metadata.year
+          };
+        })
+      );
+      const replay = libraryQueryReplayKind(inFlight, effect);
+      if (replay) {
+        await run(replay);
+        return;
+      }
+      let changed = false;
+      for (const payload of changes) {
+        changed = applyItemMetadataChanged(index, payload) || changed;
       }
       if (changed) {
         notify({ scroll: "keep", statusMessage: null });

@@ -202,30 +202,66 @@ public sealed class LibraryOperationsService
 
     /// <summary>
     /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, and have
-    /// playback stats to clear, for the library menus. It writes one <c>last.log</c> line with the counts and the
-    /// elapsed time.
+    /// playback stats to clear, for the library menus, and with <see cref="LibraryItemSummaryRequest.Details"/> their
+    /// figures together, for the Info tab. It writes one <c>last.log</c> line with the counts, whether it read the
+    /// details, and the elapsed time.
     /// </summary>
     public LibraryItemSummaryResponse SummarizeItems(LibraryItemSummaryRequest? request)
     {
         var stopwatch = Stopwatch.StartNew();
         var itemIds = request?.ItemIds ?? [];
+        var withDetails = request?.Details == true;
         CatalogItemSummary summary;
+        CatalogItemDetails? details = null;
         lock (_lock)
         {
-            summary = _catalog.Session.SummarizeItems(itemIds);
+            if (withDetails)
+            {
+                (summary, details) = _catalog.Session.SummarizeItemsWithDetails(itemIds);
+            }
+            else
+            {
+                summary = _catalog.Session.SummarizeItems(itemIds);
+            }
         }
 
         _serverLog.Append(
             ServerLogLevel.Info,
-            $"Library item summary requested={itemIds.Distinct(StringComparer.Ordinal).Count()} count={summary.Count} favorites={summary.FavoriteCount} blacklisted={summary.BlacklistedCount} played={summary.PlayedCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+            $"Library item summary requested={itemIds.Distinct(StringComparer.Ordinal).Count()} count={summary.Count} favorites={summary.FavoriteCount} blacklisted={summary.BlacklistedCount} played={summary.PlayedCount} details={(withDetails ? "true" : "false")} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return new LibraryItemSummaryResponse
         {
             Count = summary.Count,
             FavoriteCount = summary.FavoriteCount,
             BlacklistedCount = summary.BlacklistedCount,
-            PlayedCount = summary.PlayedCount
+            PlayedCount = summary.PlayedCount,
+            Details = details == null ? null : DetailsResponse(details)
         };
     }
+
+    private static LibraryItemSummaryDetails DetailsResponse(CatalogItemDetails details) => new()
+    {
+        PlayCount = details.PlayCount,
+        LastPlayedUtc = details.LastPlayedUtc,
+        VideoCount = details.VideoCount,
+        DurationSeconds = TimeSpan.FromTicks(details.DurationTicks).TotalSeconds,
+        DateAddedUtc = Shared(details.DateAddedUtc, ticks => new DateTime(ticks, DateTimeKind.Utc)),
+        DateCreatedUtc = Shared(details.DateCreatedUtc, ticks => new DateTime(ticks, DateTimeKind.Utc)),
+        Rating = Shared(details.RatingHalfStars, halfStars => ItemRating.ToStars((int)halfStars)),
+        HasAudio = Shared(details.HasAudio, hasAudio => hasAudio != 0),
+        Year = Shared(details.Year, year => (int)year),
+        Title = Shared(details.Title),
+        Genre = Shared(details.Genre),
+        Creator = Shared(details.Creator),
+        Album = Shared(details.Album),
+        Comment = Shared(details.Comment),
+        Tags = [.. details.SharedTags]
+    };
+
+    /// <summary>A shared number field as the contract carries it, its value converted when there is one.</summary>
+    private static SharedValue<T> Shared<T>(CatalogSharedNumber shared, Func<long, T> convert)
+        where T : struct => new() { Mixed = shared.Mixed, Value = shared.Value is { } value ? convert(value) : null };
+
+    private static SharedTextValue Shared(CatalogSharedText shared) => new() { Mixed = shared.Mixed, Value = shared.Value };
 
     /// <summary>
     /// The library's stats: totals over the enabled sources of the profile (<paramref name="profile"/>, null for every

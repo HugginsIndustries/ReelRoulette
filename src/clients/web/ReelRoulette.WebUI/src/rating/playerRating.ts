@@ -1,6 +1,6 @@
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
 import type { AudioStage } from "../playback/audioStage";
-import { playingFileName } from "../playback/nowPlaying";
+import { playingName } from "../playback/nowPlaying";
 import type { AppStore } from "../state/appStore";
 import type { ItemRatings } from "./itemRatings";
 import { stepRating } from "./rating";
@@ -39,13 +39,13 @@ export function createPlayerRating(options: PlayerRatingOptions): PlayerRating {
     return playing?.itemId ? ratings.shown(playing.itemId, playing.rating ?? null) : null;
   });
 
-  /** The playing item's id and file name while it can be rated, or null. */
-  function rateable(): { itemId: string; fileName: string } | null {
+  /** The playing item's id and name while it can be rated, or null. */
+  function rateable(): { itemId: string; name: string } | null {
     const playing = store.current.peek();
     if (!playing?.itemId || store.pairingRequired.peek()) {
       return null;
     }
-    return { itemId: playing.itemId, fileName: playingFileName(playing) };
+    return { itemId: playing.itemId, name: playingName(playing) };
   }
 
   function closePopover(): void {

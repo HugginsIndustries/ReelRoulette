@@ -141,7 +141,8 @@ public sealed class PlayItemOrchestrationTests : IDisposable
         CatalogSeed.Write(
             _appData,
             sources: [new SeedSource("s1", _appData)],
-            items: [new SeedItem("orch-item", mediaPath) { SourceId = "s1", FileName = "clip.mp4" }]);
+            // A title, so the answer carries every field its schema names.
+            items: [new SeedItem("orch-item", mediaPath) { SourceId = "s1", FileName = "clip.mp4", Metadata = new ItemMetadata { Title = "Clip" } }]);
         var host = CatalogOpen.Host(_appData);
         return (
             host,

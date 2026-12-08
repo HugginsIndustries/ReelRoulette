@@ -2,7 +2,7 @@ import { signal, type ReadonlySignal } from "@preact/signals";
 import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
-import { basenameFromPath, playingFileName } from "../playback/nowPlaying";
+import { changedItemName, playingName } from "../playback/nowPlaying";
 import { showsSource, shownChangeCount } from "../profiles/profileModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, PlayingItem } from "../state/appStore";
@@ -77,7 +77,7 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
     if (!item?.itemId) return;
     const nextValue = !item[flag];
     // The item the request acts on, named as the now-playing line names it, though another may play by the answer.
-    const fileName = playingFileName(item);
+    const name = playingName(item);
     const route = isFavorite ? "/api/favorite" : "/api/blacklist";
     const answer = await readWithNotice(dialogs, `${isFavorite ? "Favorite" : "Blacklist"} update failed`, () =>
       // The client id comes back on the change's event, so this device can tell its own change from another's.
@@ -92,7 +92,7 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
       : nextValue
         ? "Blacklisted"
         : "Removed from blacklist";
-    notifications.notify({ kind: "actions", text, detail: fileName, key: "flag" });
+    notifications.notify({ kind: "actions", text, detail: name, key: "flag" });
   }
 
   store.current.subscribe(show);
@@ -114,7 +114,7 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
           ? "Removed from blacklist on another device"
           : "Removed from favorites on another device";
     // The log leaves the file name out.
-    notifications.notify({ kind: "devices", text, detail: basenameFromPath(payload.path), key: `sync:${itemId}` });
+    notifications.notify({ kind: "devices", text, detail: changedItemName(payload), key: `sync:${itemId}` });
   });
 
   connection.on("bulkItemStateChanged", (payload) => {

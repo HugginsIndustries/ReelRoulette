@@ -356,31 +356,61 @@ public sealed class LibraryCatalogSession
     /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, and have
     /// playback stats to clear, from one read. Ids match exactly, and each counts once; no ids counts none.
     /// </summary>
-    public CatalogItemSummary SummarizeItems(IReadOnlyCollection<string>? itemIds)
+    public CatalogItemSummary SummarizeItems(IReadOnlyCollection<string>? itemIds) => Summarize(itemIds, withDetails: false).Summary;
+
+    /// <summary>
+    /// <see cref="SummarizeItems"/>'s counts, and the figures the Info tab shows of the named items together: their plays
+    /// and their videos' known durations added up, their latest play, the tags every one has, and for each field it
+    /// compares, the value every one shares, or that they differ.
+    /// </summary>
+    public (CatalogItemSummary Summary, CatalogItemDetails Details) SummarizeItemsWithDetails(IReadOnlyCollection<string>? itemIds)
+    {
+        var (summary, details) = Summarize(itemIds, withDetails: true);
+        return (summary, details ?? CatalogItemDetails.None);
+    }
+
+    /// <summary>The figures each chunk of ids reads for <see cref="Summarize"/>, its counts first.</summary>
+    private const string ItemCountsSql = $"COUNT(*), COALESCE(SUM(is_favorite != 0), 0), COALESCE(SUM(is_blacklisted != 0), 0), COALESCE(SUM({HasPlaybackStatsSql}), 0)";
+
+    /// <summary>A video, as the Info tab counts one: an item that isn't a photo.</summary>
+    private const string IsVideoSql = "media_type != 1";
+
+    private const string ItemDetailsSql = $$"""
+        COALESCE(SUM(play_count), 0), MAX(last_played_utc),
+        COALESCE(SUM({{IsVideoSql}}), 0), COALESCE(SUM(CASE WHEN {{IsVideoSql}} THEN duration_ticks END), 0),
+        MIN(date_added_utc), MAX(date_added_utc), COUNT(date_added_utc),
+        MIN(last_write_time_utc), MAX(last_write_time_utc), COUNT(last_write_time_utc),
+        MIN(rating), MAX(rating), COUNT(rating),
+        MIN(CASE WHEN {{IsVideoSql}} THEN has_audio END), MAX(CASE WHEN {{IsVideoSql}} THEN has_audio END), COUNT(CASE WHEN {{IsVideoSql}} THEN has_audio END),
+        MIN(year), MAX(year), COUNT(year),
+        MIN(title), MAX(title), COUNT(title),
+        MIN(genre), MAX(genre), COUNT(genre),
+        MIN(creator), MAX(creator), COUNT(creator),
+        MIN(album), MAX(album), COUNT(album),
+        MIN(comment), MAX(comment), COUNT(comment)
+        """;
+
+    private (CatalogItemSummary Summary, CatalogItemDetails? Details) Summarize(IReadOnlyCollection<string>? itemIds, bool withDetails)
     {
         var requested = DistinctIds(itemIds);
         if (requested.Count == 0)
         {
-            return default;
+            return (default, withDetails ? CatalogItemDetails.None : null);
         }
 
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var transaction = connection.BeginTransaction(deferred: true);
 
-        // Ids are distinct, so each chunk counts its own items and the chunks' counts add up.
+        // Ids are distinct, so each chunk reads its own items, and the chunks' figures add up: counts and sums add,
+        // the latest play is the latest of theirs, and a field is shared when every chunk holds one value, the same in
+        // every chunk, and every item has it.
         var summary = default(CatalogItemSummary);
+        var details = withDetails ? new ItemDetailsReader() : null;
         ForEachIdChunk(
             connection,
             transaction,
             requested,
-            $$"""
-            SELECT COUNT(*),
-              COALESCE(SUM(is_favorite != 0), 0),
-              COALESCE(SUM(is_blacklisted != 0), 0),
-              COALESCE(SUM({{HasPlaybackStatsSql}}), 0)
-            FROM items
-            WHERE id IN ({0});
-            """,
+            withDetails ? $"SELECT {ItemCountsSql}, {ItemDetailsSql} FROM items WHERE id IN ({{0}});" : $"SELECT {ItemCountsSql} FROM items WHERE id IN ({{0}});",
             command =>
             {
                 using var reader = command.ExecuteReader();
@@ -390,10 +420,158 @@ public sealed class LibraryCatalogSession
                     summary.FavoriteCount + reader.GetInt32(1),
                     summary.BlacklistedCount + reader.GetInt32(2),
                     summary.PlayedCount + reader.GetInt32(3));
+                details?.Read(reader, 4);
             });
+        if (details != null)
+        {
+            ForEachIdChunk(
+                connection,
+                transaction,
+                requested,
+                "SELECT name_fold, MIN(name), COUNT(DISTINCT item_id) FROM item_tags WHERE item_id IN ({0}) GROUP BY name_fold;",
+                command =>
+                {
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        details.ReadTag(reader.GetString(0), reader.GetString(1), reader.GetInt32(2));
+                    }
+                });
+        }
 
         transaction.Commit();
-        return summary;
+        return (summary, details?.Details(summary.Count));
+    }
+
+    /// <summary>Adds up <see cref="ItemDetailsSql"/>'s figures chunk by chunk, and the tags' counts.</summary>
+    private sealed class ItemDetailsReader
+    {
+        private long _playCount;
+        private long? _lastPlayedTicks;
+        private int _videoCount;
+        private long _durationTicks;
+        private readonly SharedField<long> _dateAdded = new();
+        private readonly SharedField<long> _dateCreated = new();
+        private readonly SharedField<long> _rating = new();
+        private readonly SharedField<long> _hasAudio = new();
+        private readonly SharedField<long> _year = new();
+        private readonly SharedField<string> _title = new();
+        private readonly SharedField<string> _genre = new();
+        private readonly SharedField<string> _creator = new();
+        private readonly SharedField<string> _album = new();
+        private readonly SharedField<string> _comment = new();
+        private readonly Dictionary<string, (string Name, int Count)> _tags = new(StringComparer.Ordinal);
+
+        public void Read(SqliteDataReader reader, int first)
+        {
+            _playCount += reader.GetInt64(first);
+            if (!reader.IsDBNull(first + 1))
+            {
+                var played = reader.GetInt64(first + 1);
+                _lastPlayedTicks = _lastPlayedTicks is { } latest && latest > played ? latest : played;
+            }
+
+            _videoCount += reader.GetInt32(first + 2);
+            _durationTicks += reader.GetInt64(first + 3);
+            var column = first + 4;
+            foreach (var field in new[] { _dateAdded, _dateCreated, _rating, _hasAudio, _year })
+            {
+                field.Read(reader, column, reader.GetInt64);
+                column += 3;
+            }
+
+            foreach (var field in new[] { _title, _genre, _creator, _album, _comment })
+            {
+                field.Read(reader, column, reader.GetString);
+                column += 3;
+            }
+        }
+
+        public void ReadTag(string fold, string name, int count)
+        {
+            var (shown, seen) = _tags.GetValueOrDefault(fold, (name, 0));
+            _tags[fold] = (string.CompareOrdinal(name, shown) < 0 ? name : shown, seen + count);
+        }
+
+        /// <summary>The figures for <paramref name="count"/> items, which every shared field and shared tag is checked against.</summary>
+        public CatalogItemDetails Details(int count) => new()
+        {
+            PlayCount = _playCount,
+            LastPlayedUtc = _lastPlayedTicks is { } ticks ? new DateTime(ticks, DateTimeKind.Utc) : null,
+            VideoCount = _videoCount,
+            DurationTicks = _durationTicks,
+            DateAddedUtc = Number(_dateAdded, count),
+            DateCreatedUtc = Number(_dateCreated, count),
+            RatingHalfStars = Number(_rating, count),
+            // Only videos have audio, so the videos are what it's shared among.
+            HasAudio = Number(_hasAudio, _videoCount),
+            Year = Number(_year, count),
+            Title = Text(_title, count),
+            Genre = Text(_genre, count),
+            Creator = Text(_creator, count),
+            Album = Text(_album, count),
+            Comment = Text(_comment, count),
+            SharedTags = [.. _tags.Values.Where(tag => tag.Count == count).Select(tag => tag.Name).Order(StringComparer.Ordinal)]
+        };
+    }
+
+    private static CatalogSharedNumber Number(SharedField<long> field, int total)
+    {
+        var (mixed, shared, value) = field.Across(total);
+        return new CatalogSharedNumber(mixed, shared ? value : null);
+    }
+
+    private static CatalogSharedText Text(SharedField<string> field, int total)
+    {
+        var (mixed, shared, value) = field.Across(total);
+        return new CatalogSharedText(mixed, shared ? value : null);
+    }
+
+    /// <summary>
+    /// Whether one field's values agree across chunks, read three columns at a time: a chunk's smallest and largest value,
+    /// in SQLite's order, and how many of its items have one. A chunk whose two differ holds two values, and one whose
+    /// value isn't the one kept so far disagrees with an earlier chunk; values are compared exactly, never ordered, so
+    /// SQLite's order and .NET's never meet.
+    /// </summary>
+    private sealed class SharedField<T> where T : notnull
+    {
+        private T? _value;
+        private bool _any;
+        private bool _differ;
+        private int _count;
+
+        public void Read(SqliteDataReader reader, int column, Func<int, T> read)
+        {
+            var count = reader.GetInt32(column + 2);
+            if (count == 0)
+            {
+                return;
+            }
+
+            var min = read(column);
+            var max = read(column + 1);
+            if (!EqualityComparer<T>.Default.Equals(min, max) || (_any && !EqualityComparer<T>.Default.Equals(min, _value)))
+            {
+                _differ = true;
+            }
+
+            _value = min;
+            _any = true;
+            _count += count;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="total"/> items differ, and the value every one of them has, when none has one, none.
+        /// </summary>
+        public (bool Mixed, bool Shared, T? Value) Across(int total)
+        {
+            if (!_any)
+            {
+                return (false, false, default);
+            }
+
+            return !_differ && _count == total ? (false, true, _value) : (true, false, default);
+        }
     }
 
     /// <summary>
@@ -2058,8 +2236,9 @@ public sealed class LibraryCatalogSession
         Commit((connection, transaction) =>
         {
             changes.Clear();
-            var rows = ReadItemRows(connection, transaction, ids, "id, full_path, is_favorite, is_blacklisted, source_id", reader =>
-                (FullPath: reader.GetString(1), IsFavorite: reader.GetInt32(2) != 0, IsBlacklisted: reader.GetInt32(3) != 0, SourceId: reader.GetString(4)));
+            var rows = ReadItemRows(connection, transaction, ids, "id, full_path, is_favorite, is_blacklisted, source_id, title", reader =>
+                (FullPath: reader.GetString(1), IsFavorite: reader.GetInt32(2) != 0, IsBlacklisted: reader.GetInt32(3) != 0, SourceId: reader.GetString(4),
+                    Title: reader.IsDBNull(5) ? null : reader.GetString(5)));
             using var update = connection.CreateCommand();
             update.Transaction = transaction;
             update.CommandText = "UPDATE items SET is_favorite = $favorite, is_blacklisted = $blacklisted WHERE id = $id;";
@@ -2081,6 +2260,7 @@ public sealed class LibraryCatalogSession
                     Id = id,
                     FullPath = before.FullPath,
                     SourceId = before.SourceId,
+                    Title = before.Title,
                     IsFavorite = isFavorite,
                     IsBlacklisted = isBlacklisted,
                     PreviousIsFavorite = before.IsFavorite,
@@ -2125,8 +2305,9 @@ public sealed class LibraryCatalogSession
         Commit((connection, transaction) =>
         {
             changes.Clear();
-            var rows = ReadItemRows(connection, transaction, ids, "id, full_path, rating, source_id", reader =>
-                (FullPath: reader.GetString(1), RatingHalfStars: reader.IsDBNull(2) ? (int?)null : reader.GetInt32(2), SourceId: reader.GetString(3)));
+            var rows = ReadItemRows(connection, transaction, ids, "id, full_path, rating, source_id, title", reader =>
+                (FullPath: reader.GetString(1), RatingHalfStars: reader.IsDBNull(2) ? (int?)null : reader.GetInt32(2), SourceId: reader.GetString(3),
+                    Title: reader.IsDBNull(4) ? null : reader.GetString(4)));
             using var update = connection.CreateCommand();
             update.Transaction = transaction;
             update.CommandText = "UPDATE items SET rating = $rating WHERE id = $id;";
@@ -2145,6 +2326,7 @@ public sealed class LibraryCatalogSession
                     Id = id,
                     FullPath = before.FullPath,
                     SourceId = before.SourceId,
+                    Title = before.Title,
                     RatingHalfStars = halfStars,
                     PreviousRatingHalfStars = before.RatingHalfStars
                 };
@@ -2379,7 +2561,7 @@ public sealed class LibraryCatalogSession
         command.CommandText = """
             SELECT items.id, items.full_path, items.file_name, items.media_type, items.duration_ticks,
                    items.is_favorite, items.is_blacklisted, sources.is_enabled,
-                   items.integrated_loudness, items.peak_db, items.rating
+                   items.integrated_loudness, items.peak_db, items.rating, items.title
             FROM items
             LEFT JOIN sources ON sources.id = items.source_id
             WHERE items.id = $id
@@ -2404,7 +2586,8 @@ public sealed class LibraryCatalogSession
             IsSourceEnabled = reader.IsDBNull(7) || reader.GetInt32(7) != 0,
             IntegratedLoudness = reader.IsDBNull(8) ? null : reader.GetDouble(8),
             PeakDb = reader.IsDBNull(9) ? null : reader.GetDouble(9),
-            RatingHalfStars = reader.IsDBNull(10) ? null : reader.GetInt32(10)
+            RatingHalfStars = reader.IsDBNull(10) ? null : reader.GetInt32(10),
+            Title = reader.IsDBNull(11) ? null : reader.GetString(11)
         };
     }
 
@@ -4035,6 +4218,45 @@ public readonly record struct CatalogPlaybackStatsClear(int Count, int Changed);
 /// </summary>
 public readonly record struct CatalogItemSummary(int Count, int FavoriteCount, int BlacklistedCount, int PlayedCount);
 
+/// <summary>
+/// A number field across several items: the value every one of them has, null when none has one, or, with
+/// <see cref="Mixed"/>, null because they differ, some having one and some not included.
+/// </summary>
+public readonly record struct CatalogSharedNumber(bool Mixed, long? Value);
+
+/// <summary>A text field across several items, as <see cref="CatalogSharedNumber"/> is a number field.</summary>
+public readonly record struct CatalogSharedText(bool Mixed, string? Value);
+
+/// <summary>
+/// The figures the Info tab shows of several items together. Times are UTC ticks as the catalog stores them, the
+/// rating is in half stars, and has audio is 1 or 0 among the videos.
+/// </summary>
+public sealed class CatalogItemDetails
+{
+    public static CatalogItemDetails None { get; } = new();
+
+    public long PlayCount { get; init; }
+    public DateTime? LastPlayedUtc { get; init; }
+    public int VideoCount { get; init; }
+
+    /// <summary>The videos' known durations added up.</summary>
+    public long DurationTicks { get; init; }
+
+    public CatalogSharedNumber DateAddedUtc { get; init; }
+    public CatalogSharedNumber DateCreatedUtc { get; init; }
+    public CatalogSharedNumber RatingHalfStars { get; init; }
+    public CatalogSharedNumber HasAudio { get; init; }
+    public CatalogSharedNumber Year { get; init; }
+    public CatalogSharedText Title { get; init; }
+    public CatalogSharedText Genre { get; init; }
+    public CatalogSharedText Creator { get; init; }
+    public CatalogSharedText Album { get; init; }
+    public CatalogSharedText Comment { get; init; }
+
+    /// <summary>The tags every one of the items has, by name.</summary>
+    public IReadOnlyList<string> SharedTags { get; init; } = [];
+}
+
 /// <summary>The flag a bulk change sets or clears.</summary>
 public enum CatalogItemFlag
 {
@@ -4047,6 +4269,9 @@ public sealed class CatalogItemFlagChange
 {
     public string Id { get; init; } = string.Empty;
     public string FullPath { get; init; } = string.Empty;
+
+    /// <summary>The item's title, or null without one, so the change can name the item as the app does.</summary>
+    public string? Title { get; init; }
 
     /// <summary>The source the item is in, so a profile that hides it can leave the change out.</summary>
     public string SourceId { get; init; } = string.Empty;
@@ -4080,6 +4305,9 @@ public sealed class CatalogItemRatingChange
     public string Id { get; init; } = string.Empty;
     public string FullPath { get; init; } = string.Empty;
 
+    /// <summary>The item's title, or null without one, so the change can name the item as the app does.</summary>
+    public string? Title { get; init; }
+
     /// <summary>The source the item is in, so a profile that hides it can leave the change out.</summary>
     public string SourceId { get; init; } = string.Empty;
 
@@ -4102,6 +4330,9 @@ public sealed class CatalogPlaybackItem
     public double? IntegratedLoudness { get; init; }
     public double? PeakDb { get; init; }
     public int? RatingHalfStars { get; init; }
+
+    /// <summary>The item's title, or null without one.</summary>
+    public string? Title { get; init; }
 }
 
 public enum CatalogAutoTagScanScope

@@ -22,7 +22,8 @@ export const TILE_CHECK_CLASS = "library-grid-tile-check";
 export interface GridTileView {
   tileWidth: number;
   tileHeight: number;
-  fileName: string;
+  /** The item's title, or else its file's name, in its name bar and its tooltip. */
+  name: string;
   /** Null for an item without a thumbnail. */
   thumbnailUrl: string | null;
   isFavorite: boolean;
@@ -81,7 +82,7 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
   const scrim = block("library-grid-tile-scrim");
   const playingIcon = block("library-grid-tile-playing");
   playingIcon.append(filledIcon("play_circle"));
-  const nameBar = block("library-grid-tile-filename");
+  const nameBar = block("library-grid-tile-name");
   media.append(scrim, playingIcon, nameBar);
   const check = document.createElement("span");
   check.className = TILE_CHECK_CLASS;
@@ -134,9 +135,9 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
     if (shown?.tileHeight !== next.tileHeight) {
       element.style.height = `${next.tileHeight}px`;
     }
-    if (shown?.fileName !== next.fileName) {
-      element.title = next.fileName;
-      nameBar.textContent = next.fileName;
+    if (shown?.name !== next.name) {
+      element.title = next.name;
+      nameBar.textContent = next.name;
     }
     if (shown?.thumbnailUrl !== next.thumbnailUrl) {
       showThumbnail(next.thumbnailUrl);

@@ -98,13 +98,57 @@ describe("header logo", () => {
   });
 });
 
+describe("the now-playing name with a title", () => {
+  const ITEM = {
+    id: "C:\\media\\IMG_4021.MOV",
+    itemId: "item-video",
+    fileName: "IMG_4021.MOV",
+    title: "Rooftop at sunset",
+    mediaType: "video",
+    durationSeconds: 65,
+    mediaUrl: "/api/media/item-video?token=t",
+    isFavorite: false,
+    isBlacklisted: false
+  };
+
+  function name(): HTMLElement {
+    return document.getElementById("now-playing-name") as HTMLElement;
+  }
+
+  it("shows the title, which Copy name leaves for the file's name, and follows another device's change to it", async () => {
+    const writeText = stubClipboard();
+    const server = new FakeServer();
+    server.on("POST", "/api/random", () => randomAnswer(ITEM));
+    const page = mountPage({ server });
+    await pageReady(server);
+    fireEvent.click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
+    await waitFor(() => expect(name().textContent).toBe("Rooftop at sunset"));
+    expect(name().title.split("\n")[0]).toBe("Rooftop at sunset");
+
+    rightClick(name());
+    await settle();
+    fireEvent.click(menuItemIn(contextMenuShown()!, "Copy name"));
+    await flush();
+    expect(writeText.mock.calls).toEqual([["IMG_4021.MOV"]]);
+
+    const changed = (title: string | null) => ({
+      items: [{ itemId: "item-video", sourceId: "source-1", metadata: { title, year: null, genre: null, creator: null, album: null, comment: null } }],
+      clientId: "another-client"
+    });
+    page.stream().emit("itemMetadataChanged", 2, changed(null));
+    await waitFor(() => expect(name().textContent).toBe("IMG_4021.MOV"));
+    page.stream().emit("itemMetadataChanged", 3, changed("Encore"));
+    await waitFor(() => expect(name().textContent).toBe("Encore"));
+  });
+});
+
 describe("the now-playing name's menu", () => {
   /** A name longer than the header has room for, which only the stylesheet's ellipsis cuts. */
   const LONG_NAME = "a holiday clip whose name runs well past what the header shows.mp4";
   const ITEM = {
     id: `C:\\media\\${LONG_NAME}`,
     itemId: "item-video",
-    displayName: LONG_NAME,
+    fileName: LONG_NAME,
     mediaType: "video",
     durationSeconds: 65,
     mediaUrl: "/api/media/item-video?token=t",
@@ -162,7 +206,7 @@ describe("the now-playing name's menu", () => {
     await settle();
     expect(contextMenuShown()).not.toBeNull();
 
-    const second = { ...ITEM, id: "C:\\media\\second.mp4", itemId: "item-second", displayName: "second.mp4", mediaUrl: "/api/media/item-second?token=t" };
+    const second = { ...ITEM, id: "C:\\media\\second.mp4", itemId: "item-second", fileName: "second.mp4", mediaUrl: "/api/media/item-second?token=t" };
     server.on("POST", "/api/random", () => randomAnswer(second));
     // A click alone, with no press before it to close the menu.
     fireEvent.click(screen.getByRole("button", { name: "Next", hidden: true }));

@@ -50,7 +50,7 @@ import { FADE_MS } from "../../ui/FieldValidation";
 const VIDEO_ITEM = {
   id: "C:\\media\\clip 1.mp4",
   itemId: "item-1",
-  displayName: "clip 1.mp4",
+  fileName: "clip 1.mp4",
   mediaType: "video",
   durationSeconds: 60,
   mediaUrl: "/api/media/item-1?token=t",
@@ -61,7 +61,7 @@ const VIDEO_ITEM = {
 const PHOTO_ITEM = {
   id: "C:\\media\\beach.jpg",
   itemId: "item-photo",
-  displayName: "beach.jpg",
+  fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
   mediaUrl: "/api/media/item-photo?token=t",
@@ -1492,7 +1492,7 @@ const DARK = { classes: ["theme-dark"], color: THEME_META.dark.color, statusBar:
 const LIGHT = { classes: ["theme-light"], color: THEME_META.light.color, statusBar: "default" };
 
 function tileNamesBox(): HTMLInputElement {
-  return within(settingsPage()).getByRole("checkbox", { name: "Show file names on tiles", hidden: true }) as HTMLInputElement;
+  return within(settingsPage()).getByRole("checkbox", { name: "Show names on tiles", hidden: true }) as HTMLInputElement;
 }
 
 const LIBRARY_ITEM = {
@@ -1742,7 +1742,7 @@ describe("Ambient mode", () => {
   });
 });
 
-describe("Show file names on tiles", () => {
+describe("Show names on tiles", () => {
   it("starts off, and shows each tile's name on it once turned on, while the tile's tooltip names it either way", async () => {
     useStylesheet();
     stubLayoutSize();
@@ -1755,7 +1755,7 @@ describe("Show file names on tiles", () => {
       expect(found).not.toBeNull();
       return found!;
     });
-    const name = tile.querySelector(".library-grid-tile-filename")!;
+    const name = tile.querySelector(".library-grid-tile-name")!;
     expect(name.textContent).toBe("clip 1.mp4");
     expect(tile.title).toBe("clip 1.mp4");
     expect(currentStyle(name).display).toBe("none");
@@ -2000,7 +2000,7 @@ describe("kept in the profile", () => {
     expect(radio("3 seconds").checked).toBe(true);
   });
 
-  it("keeps the theme and Show file names on tiles after a page refresh", async () => {
+  it("keeps the theme and Show names on tiles after a page refresh", async () => {
     const page = await mount();
     await openSettings();
     await click(themeRadio("Light"));

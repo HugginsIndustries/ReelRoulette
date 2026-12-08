@@ -295,7 +295,14 @@ public sealed class PlaybackItemResponse
     /// <summary>Full path of the file, which the WebUI's Info tab shows.</summary>
     public string Id { get; set; } = string.Empty;
     public string ItemId { get; set; } = string.Empty;
-    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>The file's name, which copying it and a message about a file that couldn't play use.</summary>
+    public string FileName { get; set; } = string.Empty;
+
+    /// <summary>The item's title, left out while it has none, so the item shows its file's name.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
+
     public string MediaType { get; set; } = "video";
     public double? DurationSeconds { get; set; }
     public double? IntegratedLoudness { get; set; }
@@ -1078,6 +1085,10 @@ public sealed class ItemStateChangedPayload
     public string ItemId { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
 
+    /// <summary>The item's title, left out while it has none, so a client names the item as it shows it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
+
     /// <summary>The source the item is in, so a profile that hides it can leave the change out.</summary>
     public string SourceId { get; set; } = string.Empty;
     public bool IsFavorite { get; set; }
@@ -1175,6 +1186,10 @@ public sealed class ItemRatingChangedPayload
 {
     public string ItemId { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
+
+    /// <summary>The item's title, left out while it has none, so a client names the item as it shows it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
 
     /// <summary>The source the item is in, so a profile that hides it can leave the change out.</summary>
     public string SourceId { get; set; } = string.Empty;
@@ -1462,6 +1477,9 @@ public sealed class LibraryIdsQueryResponse
 public sealed class LibraryItemSummaryRequest
 {
     public List<string>? ItemIds { get; set; }
+
+    /// <summary>Also answer <see cref="LibraryItemSummaryResponse.Details"/>, as the Info tab's Selected files needs.</summary>
+    public bool Details { get; set; }
 }
 
 /// <summary>How many of the named items are in the library, and how many of those are in each state.</summary>
@@ -1473,4 +1491,62 @@ public sealed class LibraryItemSummaryResponse
 
     /// <summary>How many have playback stats to clear: a play count or a last played time.</summary>
     public int PlayedCount { get; set; }
+
+    /// <summary>The items' figures together, when the request asked for them, or null.</summary>
+    public LibraryItemSummaryDetails? Details { get; set; }
+}
+
+/// <summary>
+/// The named items' figures together, as the Info tab shows a selection: totals, the latest play, the tags every one
+/// has, and each compared field's shared value.
+/// </summary>
+public sealed class LibraryItemSummaryDetails
+{
+    /// <summary>Their plays added up.</summary>
+    public long PlayCount { get; set; }
+
+    /// <summary>The latest play among them, or null when none has been played.</summary>
+    public DateTime? LastPlayedUtc { get; set; }
+
+    /// <summary>How many of them are videos, which Duration and Has audio count.</summary>
+    public int VideoCount { get; set; }
+
+    /// <summary>The videos' known durations added up.</summary>
+    public double DurationSeconds { get; set; }
+
+    public SharedValue<DateTime> DateAddedUtc { get; set; } = new();
+    public SharedValue<DateTime> DateCreatedUtc { get; set; } = new();
+
+    /// <summary>The rating in stars.</summary>
+    public SharedValue<double> Rating { get; set; } = new();
+
+    /// <summary>Among the videos only.</summary>
+    public SharedValue<bool> HasAudio { get; set; } = new();
+
+    public SharedValue<int> Year { get; set; } = new();
+    public SharedTextValue Title { get; set; } = new();
+    public SharedTextValue Genre { get; set; } = new();
+    public SharedTextValue Creator { get; set; } = new();
+    public SharedTextValue Album { get; set; } = new();
+    public SharedTextValue Comment { get; set; } = new();
+
+    /// <summary>The tags every one of them has, by name.</summary>
+    public List<string> Tags { get; set; } = [];
+}
+
+/// <summary>
+/// A field across several items: its <see cref="Value"/> when every one has the same, null when none has one, and
+/// <see cref="Mixed"/> with a null value when they differ, some having one and some not included.
+/// </summary>
+public sealed class SharedValue<T> where T : struct
+{
+    public bool Mixed { get; set; }
+    public T? Value { get; set; }
+}
+
+/// <summary>A text field across several items, as <see cref="SharedValue{T}"/> is.</summary>
+public sealed class SharedTextValue
+{
+    public bool Mixed { get; set; }
+    public string? Value { get; set; }
 }

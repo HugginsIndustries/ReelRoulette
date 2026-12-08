@@ -39,7 +39,7 @@ import {
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",

@@ -4,6 +4,7 @@ import { unauthorizedLogText, type RequestFailure } from "../api/serverRequest";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createAudioStage, type AudioStage } from "../playback/audioStage";
 import { COMPRESSION_PRESETS } from "../playback/compression";
+import { mediaFailureMessage } from "../playback/mediaFailure";
 import { createPlayer, type PlayerElements, type PlayOrigin } from "../playback/player";
 import { SEEK_INDICATOR_MS } from "../playback/seekIndicator";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
@@ -22,7 +23,7 @@ import { testItemResponse } from "./contractFixtures";
 const VIDEO: PlayingItem = {
   id: "/media/clip.mp4",
   itemId: "item-video",
-  displayName: "clip.mp4",
+  fileName: "clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -31,13 +32,13 @@ const VIDEO: PlayingItem = {
   rating: null
 };
 
-const SECOND_VIDEO: PlayingItem = { ...VIDEO, id: "/media/other.mp4", itemId: "item-other", displayName: "other.mp4", mediaUrl: "/api/media/item-other?token=t" };
+const SECOND_VIDEO: PlayingItem = { ...VIDEO, id: "/media/other.mp4", itemId: "item-other", fileName: "other.mp4", mediaUrl: "/api/media/item-other?token=t" };
 
 const PHOTO: PlayingItem = {
   ...VIDEO,
   id: "/media/beach.jpg",
   itemId: "item-photo",
-  displayName: "beach.jpg",
+  fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
   mediaUrl: "/api/media/item-photo?token=t"
@@ -285,7 +286,8 @@ function setup(
     activation: new EventTarget()
   });
   const ratings = { takeRead: () => {} };
-  const player = createPlayer({ store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, frames });
+  const playingTitle = { take: () => {} };
+  const player = createPlayer({ store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, playingTitle, frames });
   const elements = {
     video: options.frameTimings ? withFrameTimings(fakeVideo()) : fakeVideo(),
     photo: fakePhoto(),
@@ -1627,7 +1629,7 @@ describe("createPlayer", () => {
     const page = setup();
     page.play(VIDEO);
     page.replies.set("/api/library/item", () =>
-      json(testItemResponse({ id: VIDEO.id, fileName: VIDEO.displayName, isBlacklisted: true }))
+      json(testItemResponse({ id: VIDEO.id, fileName: VIDEO.fileName, isBlacklisted: true }))
     );
     page.emit("resyncRequired", {});
     expect(page.requests("/api/library/item").map((request) => request.body)).toEqual([{ id: "item-video" }]);
@@ -2590,7 +2592,7 @@ const MKV: PlayingItem = {
   ...VIDEO,
   id: "/media/Holiday.MKV",
   itemId: "item-mkv",
-  displayName: "Holiday.MKV",
+  fileName: "Holiday.MKV",
   mediaUrl: "/api/media/item-mkv?token=t"
 };
 
@@ -2598,7 +2600,7 @@ const HEIC: PlayingItem = {
   ...PHOTO,
   id: "/media/IMG_1.HEIC",
   itemId: "item-heic",
-  displayName: "IMG_1.HEIC",
+  fileName: "IMG_1.HEIC",
   mediaUrl: "/api/media/item-heic?token=t"
 };
 
@@ -2692,6 +2694,15 @@ describe("a file that fails to load", () => {
     expect(page.player.mediaFailed.value).toBe(true);
     expect(page.relayed).toContain(`playback=media-probe attempt=1 hasCurrent=true mediaType=${item.mediaType} ${logged}`);
     expect(leakedLines(page)).toEqual([]);
+  });
+
+  it("reads the format from the file's name, not a title", async () => {
+    const page = setup();
+    const titled = { ...MKV, title: "Holiday in Rome" };
+    answerProbe(page, titled, () => media(200));
+    page.play(titled, "library");
+    failMedia(page);
+    await vi.waitFor(() => expect(page.notices).toEqual([mediaFailureMessage("video", "format", "Holiday.MKV")]));
   });
 
   it.each([

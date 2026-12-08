@@ -15,7 +15,7 @@ import { randomAnswer } from "./randomAnswer";
 const VIDEO: PlayingItem = {
   id: "/media/clip.mp4",
   itemId: "item-video",
-  displayName: "clip.mp4",
+  fileName: "clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -28,7 +28,7 @@ const PHOTO: PlayingItem = {
   ...VIDEO,
   id: "/media/beach.jpg",
   itemId: "item-photo",
-  displayName: "beach.jpg",
+  fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
   mediaUrl: "/api/media/item-photo?token=t"
@@ -131,6 +131,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO) {
     dialogs: { notice: () => Promise.resolve() },
     notifications: { notify() {} },
     ratings: { takeRead() {} },
+    playingTitle: { take() {} },
     // No animation frames outside a browser; the bar's own tests run them.
     frames: { request: () => 0, cancel: () => {} }
   });

@@ -4,8 +4,16 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DISCARD_CHANGES } from "../../dialogs/dialogs";
+import { MIXED } from "../../info/infoModel";
+import { NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
+import { METADATA_FIELDS, NO_METADATA } from "../../library/itemMetadata";
+import { countText } from "../../text/countText";
+import { SELECTED_FILES_HEADING } from "../../ui/InfoTab";
+import { CLEARED, KEEP_CURRENT } from "../../ui/MetadataFields";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
+import type { components } from "../../types/openapi.generated";
 import type { RefreshKeptSource } from "../../types/serverContracts";
 import { refreshStatus } from "../refreshStatus";
 import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
@@ -122,7 +130,7 @@ function playResponse(index: number) {
   return {
     id: `C:\\media\\clip ${index}.mp4`,
     itemId: `item-${index}`,
-    displayName: `clip ${index}.mp4`,
+    fileName: `clip ${index}.mp4`,
     mediaType: "video",
     durationSeconds: 60,
     mediaUrl: `/api/media/item-${index}?token=t`,
@@ -304,7 +312,7 @@ function tile(itemId: string): HTMLElement | null {
 }
 
 function tileNames(): string[] {
-  return Array.from(overlay().querySelectorAll(".library-grid-tile-filename")).map((node) => node.textContent ?? "");
+  return Array.from(overlay().querySelectorAll(".library-grid-tile-name")).map((node) => node.textContent ?? "");
 }
 
 function gridScroll(): HTMLElement {
@@ -1043,6 +1051,41 @@ describe("live updates", () => {
     await flush();
     expect(library.queries()).toHaveLength(3);
     expect(library.queries()[2]).toMatchObject({ sortMode: "PlayCount", offset: 0, limit: 3 });
+  });
+
+  it("names each tile by its title, or else its file's name, and another device's title change reloads the loaded window under any sort, though a year change patches it", async () => {
+    const { page, library } = await mountLibrary([libraryItem(1, { title: "Rooftop at sunset" }), libraryItem(2), libraryItem(3)]);
+    await openLibrary();
+    expect(tileNames()).toEqual(["Rooftop at sunset", "clip 2.mp4", "clip 3.mp4"]);
+    expect(tile("item-1")!.title).toBe("Rooftop at sunset");
+
+    fireEvent.change(sortSelect(), { target: { value: "DateAdded" } });
+    await flush();
+    const queries = library.queries().length;
+    const changed = (itemId: string, metadata: Partial<typeof NO_METADATA>) => ({
+      items: [{ itemId, sourceId: "source-1", metadata: { ...NO_METADATA, ...metadata } }],
+      clientId: "another-client"
+    });
+    // A year alone moves no tile under Date added, so the loaded tile takes it in place.
+    page.stream().emit("itemMetadataChanged", 2, changed("item-1", { title: "Rooftop at sunset", year: 2019 }));
+    await flush();
+    expect(library.queries()).toHaveLength(queries);
+
+    // Date added breaks its ties by name, so a title can move a tile, and the loaded window reloads.
+    library.items[1] = libraryItem(2, { title: "Encore" });
+    page.stream().emit("itemMetadataChanged", 3, changed("item-2", { title: "Encore" }));
+    await flush();
+    expect(library.queries()).toHaveLength(queries + 1);
+    expect(library.queries().at(-1)).toMatchObject({ sortMode: "DateAdded", offset: 0 });
+    expect(tileNames()).toEqual(["Rooftop at sunset", "Encore", "clip 3.mp4"]);
+    expect(tile("item-2")!.title).toBe("Encore");
+
+    // Clearing a title names the file again.
+    library.items[0] = libraryItem(1);
+    page.stream().emit("itemMetadataChanged", 4, changed("item-1", {}));
+    await flush();
+    expect(library.queries()).toHaveLength(queries + 2);
+    expect(tileNames()).toEqual(["clip 1.mp4", "Encore", "clip 3.mp4"]);
   });
 
   it("a rating event leaves the window as it is with no rating filter or sort, and under Only unrated reloads it when a loaded tile gets a rating", async () => {
@@ -1968,7 +2011,7 @@ describe("tile icons and tooltip", () => {
     await mountLibrary(libraryItems(2));
     await openLibrary();
     expect(tile("item-1")!.title).toBe("clip 1.mp4");
-    expect(tile("item-1")!.querySelector(".library-grid-tile-filename")!.textContent).toBe("clip 1.mp4");
+    expect(tile("item-1")!.querySelector(".library-grid-tile-name")!.textContent).toBe("clip 1.mp4");
   });
 });
 
@@ -2425,6 +2468,63 @@ async function pickAction(label: string): Promise<void> {
   await click(menuItem(label));
 }
 
+type SummaryRequest = components["schemas"]["LibraryItemSummaryRequest"];
+type SummaryDetails = components["schemas"]["LibraryItemSummaryDetails"];
+
+/**
+ * The server's summary of the items `request` names: none a favorite, blacklisted, or played, and with its details when
+ * asked, sharing no value but those `details` gives.
+ */
+function summaryAnswer(
+  request: SummaryRequest,
+  details: Partial<SummaryDetails> = {},
+  counts: { favoriteCount?: number; playedCount?: number } = {}
+): Response {
+  const none = { mixed: false, value: null };
+  return json({
+    count: request.itemIds.length,
+    favoriteCount: 0,
+    blacklistedCount: 0,
+    playedCount: 0,
+    ...counts,
+    details: request.details
+      ? {
+          playCount: 0,
+          lastPlayedUtc: null,
+          videoCount: 0,
+          durationSeconds: 0,
+          dateAddedUtc: none,
+          dateCreatedUtc: none,
+          rating: none,
+          hasAudio: none,
+          year: none,
+          title: none,
+          genre: none,
+          creator: none,
+          album: none,
+          comment: none,
+          tags: [],
+          ...details
+        }
+      : null
+  });
+}
+
+/** The Info tab's Selected files section, while it shows several items. */
+function selectedFiles(): HTMLElement {
+  return [...document.querySelectorAll<HTMLElement>(".info-section")].find((part) => part.querySelector("h3")?.textContent === SELECTED_FILES_HEADING)!;
+}
+
+/** Selected files' rows, each label's value. */
+function selectedFilesRows(): Record<string, string> {
+  return Object.fromEntries([...selectedFiles().querySelectorAll("dt")].map((dt) => [dt.textContent ?? "", dt.nextElementSibling?.textContent ?? ""]));
+}
+
+/** The Info tab shows. */
+function infoTabShown(): boolean {
+  return !panel().hidden && !(document.getElementById("panel-page-info") as HTMLElement).hidden;
+}
+
 /** The popups of other devices' changes showing. */
 function otherDevicePopups(): string[] {
   return popupsShown().filter((text) => text.includes("another device"));
@@ -2449,10 +2549,189 @@ describe("bulk actions", () => {
         "Remove from blacklist",
         "Rate…",
         "Edit tags…",
+        "Edit metadata…",
+        "Show info",
         "Clear playback stats…",
         "Delete files…"
       ])
     );
+  });
+
+  it("Edit metadata… opens the Info tab's Selected file on the selection, following it, and Save sends only the fields typed in or cleared, for every selected item", async () => {
+    const { page, server } = await mountLibrary(libraryItems(3), (server) => {
+      server.on("POST", "/api/bulk/metadata", (call) => json({ count: (call.body as { itemIds: string[] }).itemIds.length }));
+    });
+    await openLibrary();
+    await click(check("item-1"));
+    await click(tile("item-2")!);
+    await pickAction("Edit metadata…");
+    await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).not.toBeNull());
+    const field = (label: string) => within(selectedFiles()).getByLabelText(label) as HTMLInputElement;
+    const save = () => within(selectedFiles()).getByRole("button", { name: "Save", hidden: true }) as HTMLButtonElement;
+    expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
+    for (const { label } of METADATA_FIELDS) {
+      expect([field(label).value, field(label).placeholder], label).toEqual(["", KEEP_CURRENT]);
+    }
+    expect([save().disabled, save().title]).toEqual([true, NO_METADATA_CHANGE_REASON]);
+
+    fireEvent.input(field("Genre"), { target: { value: "Holiday" } });
+    await flush();
+    expect(field("Genre").classList.contains("is-changed")).toBe(true);
+    expect(within(selectedFiles()).getByRole("button", { name: `${KEEP_CURRENT}: Genre`, hidden: true })).toBeTruthy();
+    await click(within(selectedFiles()).getByRole("button", { name: "Clear on every item: Comment", hidden: true }));
+    expect([field("Comment").placeholder, field("Comment").classList.contains("is-changed")]).toEqual([CLEARED, true]);
+    await click(within(selectedFiles()).getByRole("button", { name: "Clear on every item: Title", hidden: true }));
+    await click(within(selectedFiles()).getByRole("button", { name: `${KEEP_CURRENT}: Title`, hidden: true }));
+    expect([field("Title").placeholder, field("Title").classList.contains("is-changed")]).toEqual([KEEP_CURRENT, false]);
+
+    // A tile added to the selection joins what the editor saves.
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    await click(tile("item-3")!);
+    fireEvent.click(document.getElementById("panel-tab-info")!);
+    await flush();
+    expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(3, "item"));
+
+    await click(save());
+    await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).toBeNull());
+    expect(server.requests("POST", "/api/bulk/metadata").map((call) => call.body)).toEqual([
+      { itemIds: ["item-1", "item-2", "item-3"], metadata: { genre: "Holiday", comment: null }, clientId: page.clientId() }
+    ]);
+    await waitFor(() => expect(popupsShown()).toHaveLength(1));
+  });
+
+  it("Selected files shows the selection together, as the server sums it up, and asks again as the selection changes", async () => {
+    const summaries: SummaryRequest[] = [];
+    const { server } = await mountLibrary(libraryItems(3), (server) => {
+      server.on("POST", "/api/library/item-summary", (call) => {
+        const body = call.body as SummaryRequest;
+        summaries.push(body);
+        const count = body.itemIds.length;
+        return summaryAnswer(
+          body,
+          {
+            playCount: 7 * count,
+            videoCount: count,
+            durationSeconds: 120,
+            rating: { mixed: true, value: null },
+            hasAudio: { mixed: false, value: true },
+            year: { mixed: false, value: 2019 },
+            title: { mixed: true, value: null },
+            genre: { mixed: false, value: "Travel" },
+            comment: { mixed: false, value: "Roof" },
+            tags: ["Beach"]
+          },
+          { favoriteCount: 1, playedCount: count }
+        );
+      });
+    });
+    await openLibrary();
+    await click(check("item-1"));
+    await click(tile("item-2")!);
+    await pickAction("Show info");
+    await waitFor(() => expect(selectedFilesRows().Genre).toBe("Travel"));
+
+    expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
+    expect(selectedFilesRows()).toMatchObject({ Title: MIXED, Year: "2019", Rating: MIXED, Plays: "14", Favorite: MIXED, "Has audio": "Yes" });
+    expect(selectedFiles().querySelector(".info-comment")!.lastChild!.textContent).toBe("Roof");
+    expect([...selectedFiles().querySelectorAll(".info-tag")].map((chip) => chip.textContent)).toEqual(["Beach"]);
+    expect(summaries.at(-1)).toEqual({ itemIds: ["item-1", "item-2"], details: true });
+
+    // A tile added to the selection sums it up again.
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    await click(tile("item-3")!);
+    fireEvent.click(document.getElementById("panel-tab-info")!);
+    await waitFor(() => expect(selectedFilesRows().Plays).toBe("21"));
+    expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(3, "item"));
+    expect(summaries.at(-1)).toEqual({ itemIds: ["item-1", "item-2", "item-3"], details: true });
+    expect(server.requests("POST", "/api/library/item-summary").length).toBe(summaries.length);
+  });
+
+  it("Show info on the selection, from Selection actions or a selected tile's menu, shows it in Selected files without opening the editor", async () => {
+    await mountLibrary(libraryItems(3), (server) => {
+      server.on("POST", "/api/library/item-summary", (call) => summaryAnswer(call.body as SummaryRequest, { genre: { mixed: false, value: "Travel" } }));
+    });
+    await openLibrary();
+    await click(check("item-1"));
+    await click(tile("item-2")!);
+    await pickAction("Show info");
+    await waitFor(() => expect(selectedFilesRows().Genre).toBe("Travel"));
+    expect(infoTabShown()).toBe(true);
+    expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
+    expect(selectedFiles().querySelector(".info-edit")).toBeNull();
+
+    // A selected tile's menu shows the selection as it is now.
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    await click(tile("item-3")!);
+    rightClick(tile("item-3")!);
+    await flush();
+    await click(menuItemIn(contextMenuShown()!, "Show info"));
+    await waitFor(() => expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(3, "item")));
+    expect(infoTabShown()).toBe(true);
+    expect(selectedFiles().querySelector(".info-edit")).toBeNull();
+  });
+
+  it("Selected files never shows the last selection's summary for a new one, though it lands after the new one is chosen", async () => {
+    const held: Array<{ itemIds: string[]; answer: () => void }> = [];
+    await mountLibrary(libraryItems(4), (server) => {
+      server.on("POST", "/api/library/item-summary", (call) => {
+        const body = call.body as SummaryRequest;
+        const answer = summaryAnswer(body, { genre: { mixed: false, value: body.itemIds.includes("item-1") ? "First" : "Second" } });
+        return new Promise<Response>((resolve) => held.push({ itemIds: body.itemIds, answer: () => resolve(answer) }));
+      });
+    });
+    await openLibrary();
+    const genre = () => selectedFilesRows().Genre ?? null;
+    const showSelection = async (first: string, second: string) => {
+      await click(check(first));
+      await click(tile(second)!);
+      await pickAction("Show info");
+      await waitFor(() => expect(selectedFiles()).toBeTruthy());
+    };
+    await showSelection("item-1", "item-2");
+    await waitFor(() => expect(held.map((call) => call.itemIds)).toEqual([["item-1", "item-2"]]));
+
+    // A new selection is chosen while the first one's summary is on its way.
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    await click(barButton("Clear selection"));
+    await showSelection("item-3", "item-4");
+    held[0]!.answer();
+    await waitFor(() => expect(held.map((call) => call.itemIds)).toEqual([["item-1", "item-2"], ["item-3", "item-4"]]));
+    expect(genre()).toBeNull();
+
+    held[1]!.answer();
+    await waitFor(() => expect(genre()).toBe("Second"));
+  });
+
+  it("Edit metadata… on a new selection, once the last one ended, asks to discard what was typed for the last one, and saves to the new one", async () => {
+    const { page, server } = await mountLibrary(libraryItems(4), (server) => {
+      server.on("POST", "/api/bulk/metadata", (call) => json({ count: (call.body as { itemIds: string[] }).itemIds.length }));
+    });
+    await openLibrary();
+    const field = (label: string) => within(selectedFiles()).getByLabelText(label) as HTMLInputElement;
+    await click(check("item-1"));
+    await click(tile("item-2")!);
+    await pickAction("Edit metadata…");
+    await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).not.toBeNull());
+    fireEvent.input(field("Genre"), { target: { value: "Holiday" } });
+    await flush();
+
+    // The selection ends, and a new one starts.
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    await click(barButton("Clear selection"));
+    await click(check("item-3"));
+    await click(tile("item-4")!);
+    await pickAction("Edit metadata…");
+    await click(buttonIn(dialogWith(DISCARD_CHANGES.message), DISCARD_CHANGES.confirmLabel));
+    await waitFor(() => expect(field("Genre").value).toBe(""));
+    expect(selectedFiles().querySelector(".info-file-name")!.textContent).toBe(countText(2, "item"));
+
+    fireEvent.input(field("Album or series"), { target: { value: "Summer" } });
+    await flush();
+    await click(within(selectedFiles()).getByRole("button", { name: "Save", hidden: true }));
+    await waitFor(() => expect(selectedFiles().querySelector(".info-edit")).toBeNull());
+    expect(server.requests("POST", "/api/bulk/metadata").map((call) => call.body)).toEqual([
+      { itemIds: ["item-3", "item-4"], metadata: { album: "Summer" }, clientId: page.clientId() }
+    ]);
   });
 
   it("Edit tags… opens the Tags tab on every selected item, loaded or not, and Save applies a change to all of them in one request", async () => {
@@ -3194,7 +3473,7 @@ describe("a tile's menu", () => {
     expect([currentStyle(host).position, currentStyle(host).zIndex]).toEqual(["fixed", "1500"]);
     expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 120, top: 140 });
     expect(menuLabels(menu)).toEqual(
-      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"])
+      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"])
     );
     expect([menuItemIn(menu, "Clear playback stats…").disabled, menuItemIn(menu, "Clear playback stats…").title]).toEqual([true, "No playback stats to clear"]);
     expect(ringed("item-1")).toBe(true);
@@ -3371,7 +3650,7 @@ describe("a tile's menu", () => {
     await flush();
     expect(server.requests("POST", "/api/library/item-summary").map((call) => call.body)).toEqual([{ itemIds: ids }]);
     expect(menuLabels(contextMenuShown()!)).toEqual(
-      new Set(["Add to favorites", "Add to blacklist", "Rate…", "Edit tags…", "Clear playback stats…", "Delete files…"])
+      new Set(["Add to favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Delete files…"])
     );
     expect(menuItemIn(contextMenuShown()!, "Clear playback stats…").title).toBe("No playback stats to clear");
   });
@@ -3463,6 +3742,8 @@ describe("a menu on one item's file", () => {
         "Remove from blacklist",
         "Rate…",
         "Edit tags…",
+        "Edit metadata…",
+        "Show info",
         "Clear playback stats…",
         "Delete file…"
       ])

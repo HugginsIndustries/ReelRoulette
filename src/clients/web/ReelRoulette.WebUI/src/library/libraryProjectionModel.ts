@@ -1,4 +1,5 @@
 import type { components } from "../types/openapi.generated";
+import { metadataOf, type ItemMetadata } from "./itemMetadata";
 
 export type LibraryMediaType = "video" | "photo";
 
@@ -25,6 +26,8 @@ export interface LibraryProjectionItem {
   /** The rating in stars, from 0.5 to 5 in half-star steps, or null for an unrated item. */
   rating: number | null;
   tags: string[];
+  /** Its title, year, genre, creator, album, and comment, each null while it isn't set. */
+  metadata: ItemMetadata;
   hasThumbnail: boolean;
   /** Changes whenever the thumbnail is written again; part of the thumbnail URL so it can be cached. */
   thumbnailVersion: string | null;
@@ -73,6 +76,7 @@ export function projectionItemOf(row: ItemResponse): LibraryProjectionItem {
     peakDb: row.peakDb ?? null,
     rating: row.rating ?? null,
     tags: row.tags,
+    metadata: metadataOf(row),
     hasThumbnail: row.hasThumbnail ?? false,
     thumbnailVersion: row.thumbnailVersion || null,
     thumbnailWidth: row.thumbnailWidth ?? null,

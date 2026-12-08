@@ -30,7 +30,7 @@ public sealed class ItemIdContractTests : IDisposable
         CatalogSeed.Write(
             _tempDir,
             sources: [new SeedSource("s1", _tempDir)],
-            items: [new SeedItem("item-1", mediaPath) { SourceId = "s1", FileName = "clip.mp4" }]);
+            items: [new SeedItem("item-1", mediaPath) { SourceId = "s1", FileName = "clip.mp4", Metadata = new ItemMetadata { Title = "Clip title" } }]);
         var playback = CreatePlayback(CatalogOpen.Host(_tempDir));
 
         Assert.True(playback.TrySelectRandom(
@@ -46,6 +46,7 @@ public sealed class ItemIdContractTests : IDisposable
         {
             Assert.Equal("item-1", response.ItemId);
             Assert.Equal(mediaPath, response.Id);
+            Assert.Equal(("clip.mp4", "Clip title"), (response.FileName, response.Title));
             OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "PlaybackItemResponse");
         }
     }
@@ -152,7 +153,7 @@ public sealed class ItemIdContractTests : IDisposable
     public void FavoriteAndBlacklist_PublishThePreviousFavoriteAndBlacklist_AndTheClientThatMadeTheChange()
     {
         var path = Path.Combine(_tempDir, "clip.mp4");
-        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", path) { IsBlacklisted = true }]);
+        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", path) { IsBlacklisted = true, Metadata = new ItemMetadata { Title = "Clip title" } }]);
         var operations = CreateOperations(CatalogOpen.Host(_tempDir));
         var state = new ServerStateService();
 
@@ -168,7 +169,7 @@ public sealed class ItemIdContractTests : IDisposable
         Assert.Equal(4, events.Count);
         Assert.Equal(["client-a", "client-b", null, null], events.Select(change => change.ClientId));
         var favorite = events[0];
-        Assert.Equal(("item-1", path), (favorite.ItemId, favorite.Path));
+        Assert.Equal(("item-1", path, "Clip title"), (favorite.ItemId, favorite.Path, favorite.Title));
         Assert.Equal((true, false), (favorite.IsFavorite, favorite.IsBlacklisted));
         Assert.Equal((false, true), (favorite.PreviousIsFavorite, favorite.PreviousIsBlacklisted));
         var blacklist = events[1];
@@ -182,7 +183,7 @@ public sealed class ItemIdContractTests : IDisposable
     public void Rating_SetsChangesAndClearsIt_AndPublishesEachChangeWithThePreviousRatingAndTheClient()
     {
         var path = Path.Combine(_tempDir, "clip.mp4");
-        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", path) { IsFavorite = true }]);
+        CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", path) { IsFavorite = true, Metadata = new ItemMetadata { Title = "Clip title" } }]);
         var host = CatalogOpen.Host(_tempDir);
         var operations = CreateOperations(host);
         var state = new ServerStateService();
@@ -197,7 +198,7 @@ public sealed class ItemIdContractTests : IDisposable
         var events = state.GetReplayAfter(0).Events;
         Assert.Equal(["itemRatingChanged", "itemRatingChanged", "itemRatingChanged"], events.Select(envelope => envelope.EventType));
         var changes = events.Select(envelope => Assert.IsType<ItemRatingChangedPayload>(envelope.Payload)).ToList();
-        Assert.All(changes, change => Assert.Equal(("item-1", path), (change.ItemId, change.Path)));
+        Assert.All(changes, change => Assert.Equal(("item-1", path, "Clip title"), (change.ItemId, change.Path, change.Title)));
         Assert.Equal([(3.5, null), (5.0, 3.5), (null, 5.0)], changes.Select(change => (change.Rating, change.PreviousRating)));
         Assert.Equal(["client-a", "client-b", null], changes.Select(change => change.ClientId));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(changes[0]), "ItemRatingChangedPayload");

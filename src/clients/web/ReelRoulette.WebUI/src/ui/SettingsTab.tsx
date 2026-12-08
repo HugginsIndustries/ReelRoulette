@@ -601,7 +601,7 @@ function AppearanceSettings() {
       <AmbientMode />
       <Checkbox
         id="settings-tile-names"
-        label="Show file names on tiles"
+        label="Show names on tiles"
         hint="Hovering a tile shows its name either way."
         checked={settings.tileNames.value}
         onChange={settings.setTileNames}

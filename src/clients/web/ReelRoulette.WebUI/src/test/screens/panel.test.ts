@@ -29,7 +29,7 @@ import {
 const VIDEO_ITEM = {
   id: "C:\\media\\clip 1.mp4",
   itemId: "item-1",
-  displayName: "clip 1.mp4",
+  fileName: "clip 1.mp4",
   mediaType: "video",
   durationSeconds: 60,
   mediaUrl: "/api/media/item-1?token=t",
@@ -731,7 +731,7 @@ describe("unsaved changes", () => {
   });
 
   it.each([
-    ["Settings", "Show file names on tiles"],
+    ["Settings", "Show names on tiles"],
     ["Randomization", "Newly added"]
   ] as const)("mark the %s tab and the panel button with a dot, kept while it hides, until Apply or Discard changes", async (name, label) => {
     await mount();

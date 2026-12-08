@@ -1,14 +1,17 @@
+import { shownName } from "../library/itemMetadata";
 import { splitDuration, twoDigits } from "../time/timeText";
 
 /** The playing item as the header's now-playing line needs it. */
 export interface NowPlayingItem {
   id?: string | null;
-  displayName?: string | null;
+  fileName?: string | null;
+  /** The item's title, left out while it has none. */
+  title?: string | null;
   durationSeconds?: number | null;
 }
 
 export interface NowPlayingView {
-  /** The file name, whole, which the header's ellipsis cuts where it doesn't fit, and its tooltip shows. */
+  /** The item's title, or else its file name, whole, which the header's ellipsis cuts where it doesn't fit, and its tooltip shows. */
   name: string;
   /** The duration as m:ss, or h:mm:ss from an hour, or empty when it is not known. */
   duration: string;
@@ -54,9 +57,19 @@ export function basenameFromPath(path: string | null | undefined): string {
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }
 
-/** The playing item's file name: the last segment of its display name, or of its path while it has none. */
-export function playingFileName(item: Pick<NowPlayingItem, "id" | "displayName">): string {
-  return basenameFromPath(item.displayName || item.id);
+/** The playing item's file name: the last segment of its file name, or of its path while it has none. */
+export function playingFileName(item: Pick<NowPlayingItem, "id" | "fileName">): string {
+  return basenameFromPath(item.fileName || item.id);
+}
+
+/** The name the app shows for the playing item: its title, or else its file name. */
+export function playingName(item: Pick<NowPlayingItem, "id" | "fileName" | "title">): string {
+  return shownName(item.title, playingFileName(item));
+}
+
+/** The name the app shows for an item a favorite, blacklist, or rating event names: its title, or else its file name. */
+export function changedItemName(item: { title?: string | null; path: string }): string {
+  return shownName(item.title, basenameFromPath(item.path));
 }
 
 /** What the now-playing line shows for an item, or null before anything has played. */
@@ -65,7 +78,7 @@ export function nowPlayingView(item: NowPlayingItem | null | undefined): NowPlay
     return null;
   }
   return {
-    name: playingFileName(item),
+    name: playingName(item),
     duration: item.durationSeconds != null ? formatPlaybackTime(item.durationSeconds) : ""
   };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChoiceRequest, ConfirmRequest } from "../dialogs/dialogs";
 import { createDefaultFilterState } from "../filter/filterStateModel";
 import { createRetargetFilters } from "../filter/retargetFilters";
+import { NO_METADATA } from "../library/itemMetadata";
 import { createLibrarySelection } from "../library/librarySelection";
 import type { NotifyRequest } from "../notifications/notifications";
 import { statusLogLine } from "../logging/relayLogLines";
@@ -49,8 +50,8 @@ function countedModel(catalog: Pick<TagEditorModel, "categories" | "tags">, item
   return { ...catalog, tagCounts: [...counts.values()], itemCount: named.length };
 }
 
-const ITEM = { itemId: "item-1", id: "C:\\clip.mp4", displayName: "clip.mp4", mediaType: "video" } as PlayingItem;
-const OTHER = { itemId: "item-2", id: "C:\\other.mp4", displayName: "other.mp4", mediaType: "video" } as PlayingItem;
+const ITEM = { itemId: "item-1", id: "C:\\clip.mp4", fileName: "clip.mp4", mediaType: "video" } as PlayingItem;
+const OTHER = { itemId: "item-2", id: "C:\\other.mp4", fileName: "other.mp4", mediaType: "video" } as PlayingItem;
 
 const BEACH_PRESET: ApiPreset = {
   id: "preset-beach",
@@ -173,7 +174,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     }
   };
 
-  const tiles = [{ id: "item-1", fileName: "clip.mp4", tags: ["Beach"] }];
+  const tiles = [{ id: "item-1", fileName: "clip.mp4", tags: ["Beach"], metadata: NO_METADATA }];
   const storedFilter = { selectedTags: [] as string[], excludedTags: [] as string[] };
   const session = {
     snapshot: () => ({ items: tiles.map((tile) => ({ ...tile, tags: tile.tags.slice() })), inFlight: null }),
@@ -704,7 +705,7 @@ describe("following the playing item", () => {
 });
 
 describe("Edit tags…", () => {
-  const THIRD = { itemId: "item-3", id: "C:\\third.mp4", displayName: "third.mp4", mediaType: "video" } as PlayingItem;
+  const THIRD = { itemId: "item-3", id: "C:\\third.mp4", fileName: "third.mp4", mediaType: "video" } as PlayingItem;
 
   /** The editor shown on the playing item, with item-2 holding Beach and Bob and item-3 holding Bob. */
   async function withItems(playing: PlayingItem = ITEM) {
@@ -797,6 +798,24 @@ describe("Edit tags…", () => {
     expect(context.view()).toMatchObject({ itemIds: ["item-2"], editingFor: null });
   });
 
+  it("on a tile alone names it by its title, or else its file's name, as a metadata change gives it", async () => {
+    const context = await withItems(OTHER);
+    context.tiles[0]!.metadata = { ...NO_METADATA, title: "Rooftop at sunset" };
+    await editTags(context, { kind: "item", itemId: "item-1" });
+    expect(context.view()).toMatchObject({ editingFor: "Rooftop at sunset", editingForTitle: "Rooftop at sunset" });
+
+    const changed = (itemId: string, title: string | null) => ({ items: [{ itemId, sourceId: "s1", metadata: { ...NO_METADATA, title } }], clientId: null });
+    context.listeners.itemMetadataChanged!(changed("item-2", "Elsewhere"));
+    await settle();
+    expect(context.view().editingFor).toBe("Rooftop at sunset");
+    context.listeners.itemMetadataChanged!(changed("item-1", null));
+    await settle();
+    expect(context.view().editingFor).toBe("clip.mp4");
+    context.listeners.itemMetadataChanged!(changed("item-1", "Encore"));
+    await settle();
+    expect(context.view().editingFor).toBe("Encore");
+  });
+
   it("on a tile alone names it, stays through an undo, leaves for a new playing item without adds or removes, and stays with them", async () => {
     const context = await withItems(OTHER);
     expect(await editTags(context, { kind: "item", itemId: "item-1" })).toBe(true);
@@ -864,7 +883,7 @@ describe("Edit tags…", () => {
     expect(context.view()).toMatchObject({ target: { kind: "playing" }, itemIds: ["item-2"] });
 
     // A save of the playing item's tags is on its way when Edit tags… chooses item-3's tile.
-    context.tiles.push({ id: "item-3", fileName: "third.mp4", tags: ["Bob"] });
+    context.tiles.push({ id: "item-3", fileName: "third.mp4", tags: ["Bob"], metadata: NO_METADATA });
     const replies: Array<() => void> = [];
     context.server.held.set("/api/tag-editor/apply-item-tags", replies);
     context.editor.toggleTag("Beach", "remove");
@@ -879,7 +898,7 @@ describe("Edit tags…", () => {
 
   it("shows no tag on the new items' chips, with no Add or Remove, until their counts load after a save on its way", async () => {
     const context = await withItems();
-    context.tiles.push({ id: "item-3", fileName: "third.mp4", tags: ["Bob"] });
+    context.tiles.push({ id: "item-3", fileName: "third.mp4", tags: ["Bob"], metadata: NO_METADATA });
     // The playing item-1 has Beach, and a save adding Bob to it is on its way when Edit tags… chooses item-3's tile.
     const replies: Array<() => void> = [];
     context.server.held.set("/api/tag-editor/apply-item-tags", replies);

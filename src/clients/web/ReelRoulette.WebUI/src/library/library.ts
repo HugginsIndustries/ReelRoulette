@@ -31,7 +31,7 @@ import type { RuntimeConfig } from "../types/runtimeConfig";
 import type { RefreshKeptSource } from "../types/serverContracts";
 import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
-import { createBulkActions, summarizeLoaded, type BulkActions, type BulkSummary, type BulkTarget, type MenuFacts } from "./bulkActions";
+import { createBulkActions, summarizeLoaded, type BulkActions, type BulkSummary, type BulkTarget, type MenuFacts, type InfoTarget } from "./bulkActions";
 import type { FileLocation } from "./fileLocation";
 import { KEPT_SOURCES_LOG_TEXT, keptSourcesMessage, type KeptSourceFolder } from "./keptSources";
 import {
@@ -249,8 +249,10 @@ export interface LibraryOptions {
    * says whether it did, so the Tags tab shows.
    */
   editTags: (target: BulkTarget) => Promise<boolean>;
-  /** Show info in the menus, once the Info tab shows: makes the item its selected file. */
-  showInfo: (item: LibraryProjectionItem) => void;
+  /** Show info in the menus, once the Info tab shows: makes the items its selected file. */
+  showInfo: (target: InfoTarget) => void;
+  /** Edit metadata… in the menus, once the Info tab shows: makes the items its selected file, ready to edit. */
+  editMetadata: (target: InfoTarget) => Promise<void>;
   /** Defaults to the grid controller. */
   createGrid?: CreateLibraryGrid;
   /** Defaults to `requestAnimationFrame`. */
@@ -305,9 +307,13 @@ export function createLibrary(options: LibraryOptions): Library {
         await panel.showTab("tags");
       }
     },
-    async showInfo(item) {
+    async showInfo(target) {
       await panel.showTab("info");
-      options.showInfo(item);
+      options.showInfo(target);
+    },
+    async editMetadata(target) {
+      await panel.showTab("info");
+      await options.editMetadata(target);
     }
   });
   /** Select all's request under way, which a selection ending aborts. */
@@ -979,6 +985,11 @@ export function createLibrary(options: LibraryOptions): Library {
   });
   connection.on("bulkItemRatingChanged", (payload) => {
     void session.applyRatings(shown(payload.items));
+  });
+  // A title change can move a tile under every sort, which all break ties by name, and bring an item into a search or
+  // take one out, and under the Year sort or a year range, a year change can.
+  connection.on("itemMetadataChanged", (payload) => {
+    void session.applyMetadata(shown(payload.items));
   });
   // Server events reload the loaded window keeping its scroll, one reload at a time, a burst of them sharing one, as a
   // source's removal sends its items' removal and the source's together.

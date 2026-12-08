@@ -17,7 +17,7 @@ describe("requestPlayItem", () => {
   it("returns success with PlaybackItemResponse for playable item", async () => {
     const payload = {
       id: "/media/a.mp4",
-      displayName: "a.mp4",
+      fileName: "a.mp4",
       mediaType: "video",
       mediaUrl: "/api/media/token-1",
       isFavorite: false,

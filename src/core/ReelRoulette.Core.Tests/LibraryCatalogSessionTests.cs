@@ -682,6 +682,78 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
+    public void SummarizeItemsWithDetails_AddsUpTotals_AndSharesEachFieldOnlyWhenEveryItemHasOneValue_AcrossChunks()
+    {
+        using var dir = new TempDirectory();
+        var added = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        var latestPlay = new DateTime(2026, 5, 6, 7, 8, 9, DateTimeKind.Utc);
+
+        // 501 videos, so the last is in a chunk of its own with a photo, which has no duration or audio. They share a
+        // genre, an added date, and a tag. The second chunk's year, which both its items have, differs from the first's,
+        // and its album, "Punk", sorts between the first chunk's "Rock" and "pop" in one order and outside them in
+        // SQLite's, so only comparing each chunk's values exactly finds they differ. Only some have a title.
+        var items = Enumerable.Range(0, 501)
+            .Select(index => new SeedItem($"item-{index:D3}", $"/media/item-{index:D3}.mp4")
+            {
+                Duration = TimeSpan.FromSeconds(10),
+                HasAudio = true,
+                PlayCount = index == 500 ? 4 : 1,
+                LastPlayedUtc = index == 500 ? latestPlay : added,
+                DateAddedUtc = added,
+                RatingHalfStars = 7,
+                Tags = index % 2 == 0 ? ["Beach", "Sunset"] : ["beach"],
+                Metadata = new ItemMetadata
+                {
+                    Genre = "Travel",
+                    Year = index == 500 ? 2020 : 2019,
+                    Title = index < 10 ? "Rooftop" : null,
+                    Album = index == 500 ? "Punk" : index % 2 == 0 ? "Rock" : "pop",
+                    Comment = "Same note"
+                }
+            })
+            .ToList();
+        items.Add(new SeedItem("photo", "/media/photo.jpg")
+        {
+            MediaType = 1,
+            DateAddedUtc = added,
+            RatingHalfStars = 7,
+            Tags = ["Beach"],
+            Metadata = new ItemMetadata { Genre = "Travel", Year = 2020, Album = "Punk", Comment = "Same note" }
+        });
+        CatalogSeed.Write(dir.Path, items: items);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var named = Enumerable.Range(0, 501).Select(index => $"item-{index:D3}").Append("photo").Append("missing").ToList();
+
+        var (summary, details) = session.SummarizeItemsWithDetails(named);
+
+        Assert.Equal(new CatalogItemSummary(502, 0, 0, 501), summary);
+        Assert.Equal((504L, latestPlay, 501, TimeSpan.FromSeconds(5010).Ticks), (details.PlayCount, details.LastPlayedUtc, details.VideoCount, details.DurationTicks));
+        Assert.Equal(new CatalogSharedNumber(false, added.Ticks), details.DateAddedUtc);
+        Assert.Equal(new CatalogSharedNumber(false, 7), details.RatingHalfStars);
+        // Has audio is shared among the videos; the photo has none.
+        Assert.Equal(new CatalogSharedNumber(false, 1), details.HasAudio);
+        Assert.Equal(new CatalogSharedText(false, "Travel"), details.Genre);
+        Assert.Equal(new CatalogSharedText(false, "Same note"), details.Comment);
+        // The chunks' years and albums differ, only some have a title, and none has a creator or a date created.
+        Assert.Equal(new CatalogSharedNumber(true, null), details.Year);
+        Assert.Equal(new CatalogSharedText(true, null), details.Album);
+        Assert.Equal(new CatalogSharedText(true, null), details.Title);
+        Assert.Equal(new CatalogSharedText(false, null), details.Creator);
+        Assert.Equal(new CatalogSharedNumber(false, null), details.DateCreatedUtc);
+        // A tag in any casing is one tag, which every item has; Sunset only the even ones.
+        Assert.Equal(["Beach"], details.SharedTags);
+
+        var (one, itsDetails) = session.SummarizeItemsWithDetails(["item-500"]);
+        Assert.Equal(1, one.Count);
+        Assert.Equal((new CatalogSharedNumber(false, 2020), new CatalogSharedText(false, null)), (itsDetails.Year, itsDetails.Title));
+        Assert.Equal(["Beach", "Sunset"], itsDetails.SharedTags);
+
+        var (none, noDetails) = session.SummarizeItemsWithDetails([]);
+        Assert.Equal(default, none);
+        Assert.Same(CatalogItemDetails.None, noDetails);
+    }
+
+    [Fact]
     public void SetRating_StoresChangesAndClearsIt_AndReportsOnlyARealChange()
     {
         using var dir = new TempDirectory();

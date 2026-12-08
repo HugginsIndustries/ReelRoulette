@@ -425,7 +425,8 @@ public sealed class LibraryPlaybackService
         return ApiContractMapper.MapPlaybackItem(
             id: item.FullPath,
             itemId: item.Id,
-            displayName: string.IsNullOrWhiteSpace(item.FileName) ? Path.GetFileName(item.FullPath) : item.FileName,
+            fileName: string.IsNullOrWhiteSpace(item.FileName) ? Path.GetFileName(item.FullPath) : item.FileName,
+            title: item.Title,
             mediaType: MediaTypeName(item.MediaType),
             durationSeconds: DurationSeconds(item.DurationTicks),
             integratedLoudness: item.IntegratedLoudness,

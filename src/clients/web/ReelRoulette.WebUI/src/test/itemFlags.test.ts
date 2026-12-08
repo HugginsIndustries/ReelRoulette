@@ -5,8 +5,8 @@ import type { NotifyRequest } from "../notifications/notifications";
 import { createItemFlags } from "../rating/itemFlags";
 import type { PlayingItem } from "../state/appStore";
 
-const CLIP = { id: "/media/clip.mp4", itemId: "clip", displayName: "clip.mp4", isFavorite: false, isBlacklisted: true } as PlayingItem;
-const OTHER = { ...CLIP, id: "/media/other.mp4", itemId: "other", displayName: "other.mp4", isFavorite: true, isBlacklisted: false };
+const CLIP = { id: "/media/clip.mp4", itemId: "clip", fileName: "clip.mp4", isFavorite: false, isBlacklisted: true } as PlayingItem;
+const OTHER = { ...CLIP, id: "/media/other.mp4", itemId: "other", fileName: "other.mp4", isFavorite: true, isBlacklisted: false };
 
 /** The flags with `playing` playing, in a profile that shows every source, or only the one with the id "videos". */
 function setup(playing: PlayingItem | null = null, onlyVideos = false) {
@@ -66,7 +66,13 @@ describe("a toggle", () => {
     await flags[toggle]();
     expect(requests).toEqual([[path, { itemId: playing.itemId, ...change, clientId: "client-1" }]]);
     expect(shown()).toEqual(shows);
-    expect(notified).toEqual([{ kind: "actions", text, detail: playing.displayName, key: "flag" }]);
+    expect(notified).toEqual([{ kind: "actions", text, detail: playing.fileName, key: "flag" }]);
+  });
+
+  it("names the item by its title, or else its file's name", async () => {
+    const { flags, notified } = setup({ ...CLIP, title: "Rooftop at sunset" });
+    await flags.toggleFavorite();
+    expect(notified.map(({ detail }) => detail)).toEqual(["Rooftop at sunset"]);
   });
 
   it("whose answer comes once another item plays leaves that item as it is, and names the one it was for", async () => {
@@ -110,6 +116,13 @@ describe("another device's change", () => {
     expect([shown(), notified]).toEqual([["isFavorite" in flags, "isBlacklisted" in flags], []]);
     listeners.itemStateChanged!({ ...change, ...flags });
     expect(notified).toEqual([{ kind: "devices", text, detail: "clip.mp4", key: "sync:clip" }]);
+  });
+
+  it("names the item by the title the event carries, or else by its path's file name", () => {
+    const { listeners, notified } = setup(null);
+    listeners.itemStateChanged!({ ...change, isFavorite: true, title: "Rooftop at sunset" });
+    listeners.itemStateChanged!({ ...change, itemId: "other", path: "/media/other.mp4", isFavorite: true });
+    expect(notified.map(({ detail }) => detail)).toEqual(["Rooftop at sunset", "other.mp4"]);
   });
 
   it.each([

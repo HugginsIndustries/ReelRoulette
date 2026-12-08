@@ -3,6 +3,7 @@ import {
   UNCATEGORIZED_COLLAPSE_KEY,
   filterTagCategories,
   DATE_END_PROBLEM,
+  DATE_FILTERS,
   DATE_ORDER_PROBLEM,
   DATE_RANGE_CHOICES,
   DATE_START_PROBLEM,
@@ -12,8 +13,11 @@ import {
   FILTER_ACTION_BESIDE,
   FILTER_ACTION_FIELDS,
   FLAG_MODES_PROBLEM,
+  MIN_RATING_LABEL,
+  ONLY_UNRATED_LABEL,
   RATING_FILTERS_PROBLEM,
   SOURCES_PROBLEM,
+  YEAR_ORDER_PROBLEM,
   filterFieldProblems,
   filterAsFieldsRead,
   filterHeldReason,
@@ -25,9 +29,12 @@ import {
   sourceName,
   toggleFilterTag,
   type DateRangeDraft,
+  type FilterAction,
   type FilterSource,
-  type GeneralDraft
+  type GeneralDraft,
+  type GeneralField
 } from "../filter/filterDialogModel";
+import { YEAR_PROBLEM } from "../library/itemMetadata";
 import { HIDDEN_PRESET_NAME_PROBLEM, PRESET_NAME_PROBLEM, editPresetNameProblem } from "../presets/presetNames";
 import { TAG_MATCH_MODE, createDefaultFilterState, type FilterState, type FlagFilterMode } from "../filter/filterStateModel";
 import type { ProfileHidden } from "../profiles/profileVisibility";
@@ -101,6 +108,17 @@ describe("generalDraftFromFilter", () => {
       added: { choice: null, fromText: "", toText: "" },
       created: { choice: null, fromText: "", toText: "" }
     });
+  });
+
+  it("shows the year range's ends as years, and an open end as an empty field", () => {
+    const years = (yearRange: FilterState["yearRange"]) => {
+      const { yearFromText, yearToText } = generalDraftFromFilter(filter({ yearRange }), SOURCES);
+      return [yearFromText, yearToText];
+    };
+    expect(years({ from: 1990, to: 1999 })).toEqual(["1990", "1999"]);
+    expect(years({ from: 2010, to: null })).toEqual(["2010", ""]);
+    expect(years({ from: null, to: 1979 })).toEqual(["", "1979"]);
+    expect(years(null)).toEqual(["", ""]);
   });
 });
 
@@ -201,6 +219,23 @@ describe("filterWithGeneralDraft", () => {
     });
   });
 
+  it("stores the year range as its fields read, an empty field as an open end, and keeps the filter's range while a year has a problem", () => {
+    const read = (yearFromText: string, yearToText: string, from = filter()) =>
+      filterWithGeneralDraft(from, draft({ yearFromText, yearToText }), SOURCES).yearRange;
+    expect(read("1990", "1999")).toEqual({ from: 1990, to: 1999 });
+    expect(read(" 2001 ", "2001")).toEqual({ from: 2001, to: 2001 });
+    expect(read("2010", "")).toEqual({ from: 2010, to: null });
+    expect(read("", "1979")).toEqual({ from: null, to: 1979 });
+    expect(read("", "")).toBeNull();
+    expect(read("1", "9999")).toEqual({ from: 1, to: 9999 });
+    const ranged = filter({ yearRange: { from: 1990, to: 1999 } });
+    expect(read("", "", ranged)).toBeNull();
+    for (const [from, to] of [["19x0", "1999"], ["1990", "0"], ["10000", ""], ["1990.5", ""], ["1999", "1990"]]) {
+      expect(read(from!, to!), `${from} to ${to}`).toBeNull();
+      expect(read(from!, to!, ranged), `${from} to ${to}`).toEqual({ from: 1990, to: 1999 });
+    }
+  });
+
   it("stores the checked sources, and none once all are checked", () => {
     expect(filterWithGeneralDraft(filter(), draft({ sourceChecked: [true, false, true] }), SOURCES).includedSourceIds).toEqual([
       "Source-1",
@@ -288,6 +323,17 @@ describe("filterAsFieldsRead", () => {
     });
   });
 
+  it("reads the year range as its fields, and nothing while a year has a problem", () => {
+    const applied = filter({ yearRange: { from: 1990, to: 1999 } });
+    expect(filterAsFieldsRead(applied, draft({ yearFromText: "2010", yearToText: "" }), SOURCES)).toMatchObject({
+      yearRange: { from: 2010, to: null }
+    });
+    expect(filterAsFieldsRead(applied, draft({ yearFromText: "", yearToText: "" }), SOURCES)).toMatchObject({ yearRange: null });
+    expect(filterAsFieldsRead(applied, draft({ yearFromText: "abc" }), SOURCES)).toBeNull();
+    expect(filterAsFieldsRead(applied, draft({ yearFromText: "1999", yearToText: "1990" }), SOURCES)).toBeNull();
+    expect(applied.yearRange).toEqual({ from: 1990, to: 1999 });
+  });
+
   it("reads nothing while no enabled source is checked", () => {
     expect(filterAsFieldsRead(filter(), draft({ sourceChecked: [false, false, true] }), SOURCES)).toBeNull();
     expect(filterAsFieldsRead(filter(), draft({ sourceChecked: [false, true, false] }), SOURCES)).not.toBeNull();
@@ -331,6 +377,8 @@ describe("filterFieldProblems", () => {
       addedTo: null,
       createdFrom: null,
       createdTo: null,
+      yearFrom: null,
+      yearTo: null,
       newPresetName: null
     });
     for (const text of ["1:7x", "12abc", "1:75"]) {
@@ -397,6 +445,26 @@ describe("filterFieldProblems", () => {
       const { addedFrom, addedTo } = filterFieldProblems(draft({ added: { choice, fromText: "", toText: "" } }), SOURCES, "Mine", PRESETS);
       expect({ addedFrom, addedTo }, String(choice)).toEqual({ addedFrom: null, addedTo: null });
     }
+  });
+
+  it("flags a year that isn't a whole number from 1 to 9999, and a To before its From on To, and not an empty end or the same year in both", () => {
+    const problems = (yearFromText: string, yearToText: string) => {
+      const { yearFrom, yearTo } = filterFieldProblems(draft({ yearFromText, yearToText }), SOURCES, "Mine", PRESETS);
+      return { yearFrom, yearTo };
+    };
+    const none = { yearFrom: null, yearTo: null };
+    for (const [from, to] of [["1990", "1999"], ["2001", "2001"], ["2010", ""], ["", "1979"], ["", ""], ["  ", ""], ["1", "9999"], ["0990", ""]]) {
+      expect(problems(from!, to!), `${from} to ${to}`).toEqual(none);
+    }
+    for (const text of ["0", "10000", "1990.5", "-5", "19x0", "1,990", "1e3"]) {
+      expect(problems(text, ""), text).toEqual({ yearFrom: { message: YEAR_PROBLEM }, yearTo: null });
+      expect(problems("", text), text).toEqual({ yearFrom: null, yearTo: { message: YEAR_PROBLEM } });
+    }
+    expect(problems("1999", "1990")).toEqual({ yearFrom: null, yearTo: { message: YEAR_ORDER_PROBLEM } });
+    // A To that isn't a year says so before the order.
+    expect(problems("1999", "abc")).toEqual({ yearFrom: null, yearTo: { message: YEAR_PROBLEM } });
+    expect(problems("abc", "1990")).toEqual({ yearFrom: { message: YEAR_PROBLEM }, yearTo: null });
+    expect(isFlagged(problems("abc", "").yearFrom)).toBe(true);
   });
 
   it("finds an empty new preset name required, without a flag, and flags a saved preset's name ignoring case", () => {
@@ -480,28 +548,42 @@ describe("editPresetNameProblem", () => {
 });
 
 describe("filterHeldReason", () => {
-  it("says which General field holds the action and what it expects", () => {
-    expect(filterHeldReason("apply", "minDuration")).toBe("Correct the minimum duration to apply.");
-    expect(filterHeldReason("apply", "maxDuration")).toBe("Correct the maximum duration to apply.");
-    expect(filterHeldReason("apply", "flagModes")).toBe("Change Favorites or Blacklisted to apply.");
-    expect(filterHeldReason("updatePreset", "maxDuration")).toBe("Correct the maximum duration first.");
-    expect(filterHeldReason("addPreset", "flagModes")).toBe("Change Favorites or Blacklisted first.");
-    expect(filterHeldReason("addPreset", "minDuration")).toBe("Correct the minimum duration first.");
-    expect(filterHeldReason("apply", "ratingFilters")).toBe("Clear Only unrated or Min Rating to apply.");
-    expect(filterHeldReason("updatePreset", "ratingFilters")).toBe("Clear Only unrated or Min Rating first.");
-    expect(filterHeldReason("addPreset", "ratingFilters")).toBe("Clear Only unrated or Min Rating first.");
-    expect(filterHeldReason("apply", "addedFrom")).toBe("Correct the Added dates to apply.");
-    expect(filterHeldReason("apply", "addedTo")).toBe("Correct the Added dates to apply.");
-    expect(filterHeldReason("apply", "createdTo")).toBe("Correct the Created dates to apply.");
-    expect(filterHeldReason("addPreset", "addedTo")).toBe("Correct the Added dates first.");
-    expect(filterHeldReason("updatePreset", "createdFrom")).toBe("Correct the Created dates first.");
-    expect(filterHeldReason("apply", "sources")).toBe("Check at least one source to apply.");
-    expect(filterHeldReason("addPreset", "sources")).toBe("Check at least one source first.");
-    expect(filterHeldReason("updatePreset", "sources")).toBe("Check at least one source first.");
+  it("gives each General field its own reason, one for both ends of a range, worded for Apply and for the preset actions", () => {
+    const reason = (field: GeneralField, action: FilterAction = "apply") => filterHeldReason(action, field);
+    // Both ends of a range share one reason.
+    expect(reason("addedTo")).toBe(reason("addedFrom"));
+    expect(reason("createdTo")).toBe(reason("createdFrom"));
+    expect(reason("yearTo")).toBe(reason("yearFrom"));
+    // Every other field has its own.
+    const own = ["flagModes", "ratingFilters", "sources", "minDuration", "maxDuration", "addedFrom", "createdFrom", "yearFrom"] as const;
+    expect(new Set(own.map((field) => reason(field))).size).toBe(own.length);
+    // Add Preset and Update share their wording, and Apply has its own, for every field.
+    for (const field of [...own, "addedTo", "createdTo", "yearTo"] as const) {
+      expect(reason(field, "updatePreset"), field).toBe(reason(field, "addPreset"));
+      expect(reason(field, "addPreset"), field).not.toBe(reason(field));
+    }
+    // The rating's and the dates' reasons name the controls they hold.
+    expect(reason("ratingFilters")).toContain(ONLY_UNRATED_LABEL);
+    expect(reason("ratingFilters")).toContain(MIN_RATING_LABEL);
+    for (const date of DATE_FILTERS) {
+      expect(reason(`${date.range}From`), date.label).toContain(date.label);
+    }
   });
 
   it("checks the General fields for every action and Add Preset's name first, which sits beside it", () => {
-    const general = ["flagModes", "ratingFilters", "sources", "minDuration", "maxDuration", "addedFrom", "addedTo", "createdFrom", "createdTo"];
+    const general = [
+      "flagModes",
+      "ratingFilters",
+      "sources",
+      "minDuration",
+      "maxDuration",
+      "addedFrom",
+      "addedTo",
+      "createdFrom",
+      "createdTo",
+      "yearFrom",
+      "yearTo"
+    ];
     expect(FILTER_ACTION_FIELDS).toEqual({ apply: general, addPreset: ["newPresetName", ...general], updatePreset: general });
     expect(FILTER_ACTION_BESIDE).toEqual({ apply: [], addPreset: ["newPresetName"], updatePreset: [] });
   });

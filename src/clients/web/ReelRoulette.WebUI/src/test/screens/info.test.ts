@@ -1,9 +1,19 @@
 // @vitest-environment happy-dom
-import { fireEvent, screen, waitFor } from "@testing-library/preact";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DISCARD_CHANGES } from "../../dialogs/dialogs";
+import { INFO_FAILED_REASON, INFO_GONE_REASON, INFO_LOADING_REASON } from "../../info/infoModel";
+import { METADATA_UPDATE_FAILED, NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
+import { YEAR_PROBLEM } from "../../library/itemMetadata";
+import { EDIT_METADATA_LABEL, EDITING_REASON } from "../../ui/InfoTab";
+import { DISCARD_CHANGES_LABEL } from "../../ui/MetadataFields";
 import { refreshStatus } from "../refreshStatus";
 import {
+  buttonIn,
   chooseProfile,
+  click,
+  dialogWith,
+  findDialog,
   CLEAR_EDGE_X,
   contextMenuShown,
   copiedBy,
@@ -52,7 +62,7 @@ const DAY = 24 * 60 * MINUTE;
 const VIDEO = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -64,7 +74,7 @@ const PHOTO = {
   ...VIDEO,
   id: "C:\\media\\beach.jpg",
   itemId: "item-photo",
-  displayName: "beach.jpg",
+  fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null as unknown as number,
   mediaUrl: "/api/media/item-photo?token=t"
@@ -77,7 +87,7 @@ const OTHER_VIDEO = {
   ...VIDEO,
   id: "C:\\media\\beach day.mp4",
   itemId: "item-other",
-  displayName: "beach day.mp4",
+  fileName: "beach day.mp4",
   mediaUrl: "/api/media/item-other?token=t"
 };
 
@@ -85,7 +95,7 @@ const THIRD_VIDEO = {
   ...VIDEO,
   id: "C:\\media\\forest.mp4",
   itemId: "item-third",
-  displayName: "forest.mp4",
+  fileName: "forest.mp4",
   mediaUrl: "/api/media/item-third?token=t"
 };
 
@@ -129,9 +139,9 @@ function itemRow(played: typeof VIDEO, fields: Record<string, unknown> = {}): Re
   return {
     id: played.itemId,
     sourceId: "s1",
-    fileName: played.displayName,
+    fileName: played.fileName,
     fullPath: played.id,
-    relativePath: played.displayName,
+    relativePath: played.fileName,
     mediaType: 0,
     durationSeconds: 65,
     playCount: 1,
@@ -207,6 +217,14 @@ function section(heading: "Current file" | "Selected file" | "Library"): HTMLEle
   return [...infoBody().querySelectorAll<HTMLElement>(".info-section")].find((part) => part.querySelector("h3")?.textContent === heading)!;
 }
 
+/** A section's text below its head, which holds its heading and Edit. */
+function sectionBody(part: HTMLElement): string {
+  return [...part.children]
+    .filter((child) => !child.classList.contains("info-section-head"))
+    .map((child) => child.textContent ?? "")
+    .join("");
+}
+
 function rows(part = infoBody()): Record<string, string> {
   return Object.fromEntries([...part.querySelectorAll("dt")].map((dt) => [dt.textContent ?? "", dt.nextElementSibling?.textContent ?? ""]));
 }
@@ -253,7 +271,7 @@ describe("Info tab", () => {
     await openInfoTab();
 
     await waitFor(() => expect(cards()).toHaveLength(12));
-    expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
+    expect(sectionBody(section("Current file"))).toBe("Nothing is playing yet.");
     expect(ratingStars()).toBeNull();
     expect(new Set(cards())).toEqual(new Set([
       ["Videos", (1200).toLocaleString()],
@@ -650,7 +668,7 @@ describe("Info tab", () => {
     await openInfoTab();
 
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe(`Running without a library. ${message}`));
-    expect(section("Current file").textContent).toBe("Current fileNothing is playing yet.");
+    expect(sectionBody(section("Current file"))).toBe("Nothing is playing yet.");
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(server.requests("GET", "/api/library/stats")).toHaveLength(0);
     expect(document.querySelectorAll(".stat-card")).toHaveLength(0);
@@ -810,7 +828,7 @@ describe("Info tab's file menus", () => {
 
     await playNext(OTHER_VIDEO);
     expect(filePath()).toBe(path);
-    expect(fileName().textContent).toBe(OTHER_VIDEO.displayName);
+    expect(fileName().textContent).toBe(OTHER_VIDEO.fileName);
     expect(contextMenuShown()).toBeNull();
   });
 
@@ -1306,6 +1324,300 @@ describe("Info tab's rating", () => {
   });
 });
 
+describe("Info tab's metadata", () => {
+  beforeEach(() => {
+    resetPage();
+  });
+
+  const TITLED = { ...VIDEO, title: "Rooftop at sunset" };
+  const METADATA = { title: "Rooftop at sunset", year: 2019, genre: "Travel", comment: "Shot from the roof.\nSecond night." };
+
+  it("names the file by its title, with the metadata that's set as rows and the comment under them, while Copy name copies the file's name", async () => {
+    const writeText = stubClipboard();
+    await mountInfo({ picks: [TITLED], items: [itemRow(VIDEO, METADATA)] });
+    await openInfoTab();
+    const current = section("Current file");
+    await waitFor(() => expect(rows(current).Plays).toBe("1"));
+
+    expect(fileName(current).textContent).toBe("Rooftop at sunset");
+    expect(rows(current)).toMatchObject({ Year: "2019", Genre: "Travel" });
+    expect(Object.keys(rows(current))).not.toContain("Creator or artist");
+    expect(Object.keys(rows(current))).not.toContain("Album or series");
+    expect(current.querySelector(".info-comment-label")?.textContent).toBe("Comment");
+    expect(current.querySelector(".info-comment")?.lastChild?.textContent).toBe(METADATA.comment);
+
+    await pickOn(fileName(current), "Copy name");
+    expect(writeText.mock.calls).toEqual([[VIDEO.fileName]]);
+  });
+
+  it("loads again for another device's metadata change, so a cleared title names the file again", async () => {
+    const { page, items } = await mountInfo({ picks: [TITLED], items: [itemRow(VIDEO, METADATA)] });
+    await openInfoTab();
+    const current = section("Current file");
+    await waitFor(() => expect(rows(current).Year).toBe("2019"));
+
+    items.set(VIDEO.itemId, itemRow(VIDEO, { creator: "Sam" }));
+    emit(page, "itemMetadataChanged", {
+      items: [{ itemId: VIDEO.itemId, sourceId: "s1", metadata: { title: null, year: null, genre: null, creator: "Sam", album: null, comment: null } }],
+      clientId: "another-client"
+    });
+    await waitFor(() => expect(rows(current)["Creator or artist"]).toBe("Sam"));
+    expect(fileName(current).textContent).toBe(VIDEO.fileName);
+    expect(Object.keys(rows(current))).not.toContain("Year");
+    expect(current.querySelector(".info-comment")).toBeNull();
+  });
+});
+
+describe("Info tab's metadata editor", () => {
+  beforeEach(() => {
+    resetPage();
+    stubLayoutSize();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const TITLED = { ...VIDEO, title: "Rooftop at sunset" };
+  const METADATA = { title: "Rooftop at sunset", year: 2019, genre: "Travel", comment: "Shot from the roof." };
+
+  function editButton(part: HTMLElement): HTMLButtonElement {
+    return within(part).getByRole("button", { name: "Edit metadata", hidden: true }) as HTMLButtonElement;
+  }
+
+  function field(part: HTMLElement, label: string): HTMLInputElement {
+    return within(part).getByLabelText(label) as HTMLInputElement;
+  }
+
+  function saveButton(part: HTMLElement): HTMLButtonElement {
+    return within(part).getByRole("button", { name: "Save", hidden: true }) as HTMLButtonElement;
+  }
+
+  function editing(part: HTMLElement): boolean {
+    return part.querySelector(".info-edit") !== null;
+  }
+
+  async function type(input: HTMLInputElement, text: string): Promise<void> {
+    fireEvent.input(input, { target: { value: text } });
+    await settle();
+  }
+
+  /** The Info tab's icon shows the unsaved-changes dot. */
+  function tabDot(): boolean {
+    const dot = document.getElementById("panel-tab-info")!.querySelector(".unsaved-dot");
+    return dot !== null && !(dot as HTMLElement).hidden;
+  }
+
+  /** Plays the titled video and opens the Info tab's editor on it. */
+  async function editCurrent(setup?: (server: FakeServer) => void): Promise<InfoPage & { current: HTMLElement }> {
+    const info = await mountInfo({ picks: [TITLED, OTHER_VIDEO], items: [itemRow(VIDEO, METADATA), itemRow(OTHER_VIDEO)], setup });
+    await openInfoTab();
+    const current = section("Current file");
+    await waitFor(() => expect(editButton(current).disabled).toBe(false));
+    await click(editButton(current));
+    return { ...info, current };
+  }
+
+  it("turns Current file's metadata into fields at its values, and Save sends only the fields changed and closes once the server takes them", async () => {
+    let answered: unknown = null;
+    const { page, server, items, current } = await editCurrent((server) => {
+      server.on("POST", "/api/metadata", (call) => {
+        answered = call.body;
+        return json({ itemId: VIDEO.itemId, metadata: { ...METADATA, title: "Sunset from the roof", genre: null, creator: null, album: null }, revision: 9 });
+      });
+    });
+    expect([field(current, "Title").value, field(current, "Year").value, field(current, "Genre").value, field(current, "Comment").value]).toEqual([
+      "Rooftop at sunset",
+      "2019",
+      "Travel",
+      "Shot from the roof."
+    ]);
+    expect(field(current, "Creator or artist").value).toBe("");
+    // An empty title shows the file's name.
+    expect(field(current, "Title").placeholder).toBe(VIDEO.fileName);
+    expect([saveButton(current).disabled, saveButton(current).title, tabDot()]).toEqual([true, NO_METADATA_CHANGE_REASON, false]);
+    expect([editButton(current).disabled, editButton(current).title]).toEqual([true, EDITING_REASON]);
+
+    await type(field(current, "Title"), "Sunset from the roof");
+    await type(field(current, "Genre"), "");
+    expect([saveButton(current).disabled, saveButton(current).classList.contains("has-pending"), tabDot()]).toEqual([false, true, true]);
+    await click(saveButton(current));
+    await waitFor(() => expect(editing(current)).toBe(false));
+    expect(answered).toEqual({ itemId: VIDEO.itemId, metadata: { title: "Sunset from the roof", genre: null }, clientId: page.clientId() });
+    expect(server.requests("POST", "/api/metadata")).toHaveLength(1);
+    expect(tabDot()).toBe(false);
+
+    // This device's own event shows the change.
+    items.set(VIDEO.itemId, itemRow(VIDEO, { ...METADATA, title: "Sunset from the roof", genre: undefined }));
+    emit(page, "itemMetadataChanged", {
+      items: [{ itemId: VIDEO.itemId, sourceId: "s1", metadata: { ...METADATA, title: "Sunset from the roof", genre: null, creator: null, album: null } }],
+      clientId: page.clientId()
+    });
+    await waitFor(() => expect(fileName(current).textContent).toBe("Sunset from the roof"));
+    expect(Object.keys(rows(current))).not.toContain("Genre");
+  });
+
+  it("clears an emptied title, so the file shows its name again", async () => {
+    const { page, server, items, current } = await editCurrent((server) => {
+      server.on("POST", "/api/metadata", () => json({ itemId: VIDEO.itemId, metadata: { ...METADATA, title: null }, revision: 9 }));
+    });
+    await type(field(current, "Title"), "  ");
+    await click(saveButton(current));
+    await waitFor(() => expect(editing(current)).toBe(false));
+    expect(server.requests("POST", "/api/metadata").map((call) => call.body.metadata)).toEqual([{ title: null }]);
+    items.set(VIDEO.itemId, itemRow(VIDEO, { ...METADATA, title: undefined }));
+    emit(page, "itemMetadataChanged", {
+      items: [{ itemId: VIDEO.itemId, sourceId: "s1", metadata: { ...METADATA, title: null, creator: null, album: null } }],
+      clientId: page.clientId()
+    });
+    await waitFor(() => expect(fileName(current).textContent).toBe(VIDEO.fileName));
+  });
+
+  it("flags a year that isn't one, holding Save, and Discard changes drops the changes", async () => {
+    const { server, current } = await editCurrent();
+    await type(field(current, "Year"), "20x9");
+    expect(current.querySelector(".vfield-icon")).not.toBeNull();
+    expect([saveButton(current).disabled, saveButton(current).title]).toEqual([true, YEAR_PROBLEM]);
+    fireEvent.keyDown(field(current, "Year"), { key: "Enter" });
+    await settle();
+
+    await click(within(current).getByRole("button", { name: DISCARD_CHANGES_LABEL, hidden: true }));
+    expect(editing(current)).toBe(false);
+    expect(rows(current).Year).toBe("2019");
+    expect(server.requests("POST", "/api/metadata")).toHaveLength(0);
+  });
+
+  it("keeps what was typed when the server refuses it, saying why", async () => {
+    const { current } = await editCurrent((server) => {
+      server.on("POST", "/api/metadata", () => json({ error: "The library is being replaced." }, 409));
+    });
+    await type(field(current, "Genre"), "Holiday");
+    await click(saveButton(current));
+    await waitFor(() => expect(openNotices()).toEqual([`${METADATA_UPDATE_FAILED}: The library is being replaced.`]));
+    expect([editing(current), field(current, "Genre").value, saveButton(current).disabled]).toEqual([true, "Holiday", false]);
+  });
+
+  it("stays on its item while another plays, and saves to it", async () => {
+    const { server, current } = await editCurrent((server) => {
+      server.on("POST", "/api/metadata", () => json({ itemId: VIDEO.itemId, metadata: { ...METADATA, creator: "Sam", album: null }, revision: 9 }));
+    });
+    await type(field(current, "Creator or artist"), "Sam");
+    await playNext(OTHER_VIDEO);
+    expect([editing(current), fileName(current).textContent, field(current, "Creator or artist").value]).toEqual([true, "Rooftop at sunset", "Sam"]);
+    await click(saveButton(current));
+    expect(server.requests("POST", "/api/metadata").map((call) => call.body.itemId)).toEqual([VIDEO.itemId]);
+    await waitFor(() => expect(fileName(current).textContent).toBe(OTHER_VIDEO.fileName));
+  });
+
+  it("says why Edit can't open: while the file's info loads, once its read finds it gone, and once a load fails", async () => {
+    const { page, server, items } = await mountInfo({ picks: [VIDEO, OTHER_VIDEO, THIRD_VIDEO], items: [itemRow(OTHER_VIDEO), itemRow(THIRD_VIDEO)] });
+    await openInfoTab();
+    const current = section("Current file");
+    await waitFor(() => expect([editButton(current).disabled, editButton(current).title]).toEqual([true, INFO_GONE_REASON]));
+
+    const held: Array<() => void> = [];
+    server.on("POST", "/api/library/item", (call) => new Promise<Response>((resolve) => held.push(() => resolve(json(items.get(call.body.id))))));
+    await playNext(OTHER_VIDEO);
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    expect([editButton(current).disabled, editButton(current).title]).toEqual([true, INFO_LOADING_REASON]);
+    held.splice(0).forEach((answer) => answer());
+    await waitFor(() => expect([editButton(current).disabled, editButton(current).title]).toEqual([false, EDIT_METADATA_LABEL]));
+
+    server.on("POST", "/api/library/item", (call) => json(items.get(call.body.id)));
+    server.on("GET", "/api/library/stats", () => json({ error: "The library is busy." }, 503));
+    await playNext(THIRD_VIDEO);
+    await waitFor(() => expect([editButton(current).disabled, editButton(current).title]).toEqual([true, INFO_FAILED_REASON]));
+
+    // The next load is under way again, whatever the last one did.
+    server.on("GET", "/api/library/stats", () => json(STATS));
+    server.on("POST", "/api/library/item", (call) => new Promise<Response>((resolve) => held.push(() => resolve(json(items.get(call.body.id))))));
+    emit(page, "itemTagsChanged", { resolvedItemIds: [THIRD_VIDEO.itemId], addedTags: [], removedTags: [] });
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    expect(editButton(current).title).toBe(INFO_LOADING_REASON);
+    held.splice(0).forEach((answer) => answer());
+    await waitFor(() => expect(editButton(current).disabled).toBe(false));
+  });
+
+  it("keeps the fields typed while another device changes the item, and saves only them, keeping that device's change to the rest", async () => {
+    const { page, server, items, current } = await editCurrent((server) => {
+      server.on("POST", "/api/metadata", () => json({ itemId: VIDEO.itemId, metadata: { ...METADATA, genre: "Holiday", creator: "Alex", album: null }, revision: 9 }));
+    });
+    await type(field(current, "Genre"), "Holiday");
+    const reads = server.requests("POST", "/api/library/item").length;
+    items.set(VIDEO.itemId, itemRow(VIDEO, { ...METADATA, creator: "Alex" }));
+    emit(page, "itemMetadataChanged", {
+      items: [{ itemId: VIDEO.itemId, sourceId: "s1", metadata: { ...METADATA, creator: "Alex", album: null } }],
+      clientId: "another-client"
+    });
+    await waitFor(() => expect(server.requests("POST", "/api/library/item").length).toBeGreaterThan(reads));
+    await settle();
+    expect([editing(current), field(current, "Genre").value, field(current, "Creator or artist").value]).toEqual([true, "Holiday", ""]);
+
+    await click(saveButton(current));
+    expect(server.requests("POST", "/api/metadata").map((call) => call.body.metadata)).toEqual([{ genre: "Holiday" }]);
+  });
+
+  it("drops both editors on a profile switch, after asking about their changes", async () => {
+    const { current } = await editCurrent((server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE]))));
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    const tile = () => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);
+    await waitFor(() => expect(tile()).not.toBeNull());
+    await pickOn(tile()!, "Edit metadata…");
+    const selected = section("Selected file");
+    await waitFor(() => expect(editing(selected)).toBe(true));
+    await type(field(current, "Genre"), "Holiday");
+
+    await chooseProfile("Travel");
+    await click(buttonIn(dialogWith(DISCARD_CHANGES.message), DISCARD_CHANGES.confirmLabel));
+    await waitFor(() => expect([editing(current), editing(selected)]).toEqual([false, false]));
+  });
+
+  it("asks before Show info or Edit metadata… leaves Selected file's changes, which the question's Cancel keeps", async () => {
+    await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO), itemRow(THIRD_VIDEO)] });
+    fireEvent.click(document.getElementById("panel-btn")!);
+    await settle();
+    const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`);
+    const onTile = async (file: typeof VIDEO, label: string) => {
+      fireEvent.click(document.getElementById("panel-tab-library")!);
+      await waitFor(() => expect(tile(file)).not.toBeNull());
+      await pickOn(tile(file)!, label);
+    };
+    const selected = () => section("Selected file");
+    await onTile(OTHER_VIDEO, "Edit metadata…");
+    await waitFor(() => expect(editing(selected())).toBe(true));
+    await type(field(selected(), "Genre"), "Holiday");
+
+    await onTile(THIRD_VIDEO, "Show info");
+    await click(buttonIn(dialogWith(DISCARD_CHANGES.message), "Cancel"));
+    expect([editing(selected()), fileName(selected()).textContent, field(selected(), "Genre").value]).toEqual([true, OTHER_VIDEO.fileName, "Holiday"]);
+
+    await onTile(THIRD_VIDEO, "Edit metadata…");
+    await click(buttonIn(dialogWith(DISCARD_CHANGES.message), DISCARD_CHANGES.confirmLabel));
+    await waitFor(() => expect(fileName(selected()).textContent).toBe(THIRD_VIDEO.fileName));
+    expect([editing(selected()), field(selected(), "Genre").value]).toEqual([true, ""]);
+
+    // Edit metadata… on the item it already edits keeps what was typed, without asking.
+    await type(field(selected(), "Genre"), "Forest");
+    await onTile(THIRD_VIDEO, "Edit metadata…");
+    expect(findDialog(DISCARD_CHANGES.message)).toBeNull();
+    expect(field(selected(), "Genre").value).toBe("Forest");
+  });
+
+  it("Edit metadata… in a tile's menu opens Selected file on the tile's item, ready to edit", async () => {
+    await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { title: "Beach day out" })] });
+    fireEvent.click(document.getElementById("panel-btn")!);
+    await settle();
+    fireEvent.click(document.getElementById("panel-tab-library")!);
+    const tile = () => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);
+    await waitFor(() => expect(tile()).not.toBeNull());
+    await pickOn(tile()!, "Edit metadata…");
+    const selected = section("Selected file");
+    await waitFor(() => expect(editing(selected)).toBe(true));
+    expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
+    expect([fileName(selected).textContent, field(selected, "Title").value]).toEqual(["Beach day out", "Beach day out"]);
+  });
+});
+
 describe("Info tab's selected file", () => {
   beforeEach(() => {
     resetPage();
@@ -1316,7 +1628,7 @@ describe("Info tab's selected file", () => {
     vi.unstubAllGlobals();
   });
 
-  const NOTHING_SELECTED = "Selected fileNothing is selected.";
+  const NOTHING_SELECTED = "Nothing is selected.";
   const current = () => section("Current file");
   const selected = () => section("Selected file");
   const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`)!;
@@ -1344,12 +1656,22 @@ describe("Info tab's selected file", () => {
     return info;
   }
 
+  it("names a file Show info chose by its title, while its menu's Copy name copies the file's name", async () => {
+    const writeText = stubClipboard();
+    await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { title: "Beach day out", genre: "Travel" })] });
+    await showInfo(OTHER_VIDEO);
+    await waitFor(() => expect(rows(selected()).Genre).toBe("Travel"));
+    expect([fileName(selected()).textContent, filePath(selected()).textContent]).toEqual(["Beach day out", OTHER_VIDEO.id]);
+    await pickOn(fileName(selected()), "Copy name");
+    expect(writeText.mock.calls).toEqual([[OTHER_VIDEO.fileName]]);
+  });
+
   it("shows a tile's file from Show info at once and scrolls to it, again once Current file's info loads above it", async () => {
     const scrolls = vi.spyOn(Element.prototype, "scrollIntoView");
     const scrolled = () => scrolls.mock.contexts.filter((element) => element === selected()).length;
     try {
       await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })] });
-      expect(selected().textContent).toBe(NOTHING_SELECTED);
+      expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
 
       await showInfo(OTHER_VIDEO);
       expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
@@ -1382,7 +1704,7 @@ describe("Info tab's selected file", () => {
 
     page.unmount();
     await mountInfo();
-    expect(selected().textContent).toBe(NOTHING_SELECTED);
+    expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
   });
 
   it("follows the events about it, though the profile now hides its source, and a refresh that moves and renames it", async () => {
@@ -1432,7 +1754,7 @@ describe("Info tab's selected file", () => {
 
     items.delete("item-other");
     emit(page, eventType, payload);
-    await waitFor(() => expect(selected().textContent).toBe(NOTHING_SELECTED));
+    await waitFor(() => expect(sectionBody(selected())).toBe(NOTHING_SELECTED));
     expect(rows(current()).Plays).toBe("1");
   });
 
@@ -1453,9 +1775,9 @@ describe("Info tab's selected file", () => {
 
     await waitFor(() => expect(held).toHaveLength(2));
     await chooseProfile("Travel");
-    await waitFor(() => expect(selected().textContent).toBe(NOTHING_SELECTED));
+    await waitFor(() => expect(sectionBody(selected())).toBe(NOTHING_SELECTED));
     await release();
-    expect(selected().textContent).toBe(NOTHING_SELECTED);
+    expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
   });
 
   it("shows the playing file's latest play, while Current file shows the time before this play, both exact with Show exact times", async () => {

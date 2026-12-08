@@ -4,7 +4,7 @@ import { failureLine, playbackTraceLine, screenErrorLine, statusLogLine } from "
 
 const itemPath = "/mnt/nas/multimedia/TV/Show/102 Reef Blower.avi";
 const mediaUrl = "/api/media/tok-3f9a2c71";
-const current = { id: itemPath, displayName: "102 Reef Blower.avi", mediaUrl };
+const current = { id: itemPath, fileName: "102 Reef Blower.avi", mediaUrl };
 
 function expectNoItemDetails(line: string): void {
   expect(line).not.toContain("/mnt");

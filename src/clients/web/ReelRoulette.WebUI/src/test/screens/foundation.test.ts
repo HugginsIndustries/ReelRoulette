@@ -48,7 +48,7 @@ const FAVORITES_PRESET = {
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -400,6 +400,21 @@ describe("startup and connection", () => {
     );
     expect(relayedLines(page.server, "Blacklisted on another device")).toEqual([]);
     expect(page.server.logLines().some((line) => line.includes("holiday"))).toBe(false);
+  });
+
+  it("names another device's rating change by the item's title, leaving it out of the log", async () => {
+    const page = mountPage();
+    await pageReady(page.server);
+    page.stream().emit("itemRatingChanged", 3, {
+      itemId: "item-video",
+      path: "C:\\media\\holiday clip.mp4",
+      title: "Rooftop at sunset",
+      rating: 4,
+      previousRating: null,
+      clientId: "another-client"
+    });
+    await waitFor(() => expect(document.querySelector("#toasts .toast-text")?.textContent).toContain("Rooftop at sunset"));
+    expect(page.server.logLines().some((line) => line.includes("Rooftop"))).toBe(false);
   });
 
   it("pops up another device's rating changes, not this device's own, under a key apart from the favorite's, leaving the file name out of the log", async () => {

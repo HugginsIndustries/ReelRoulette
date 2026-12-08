@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PLAYBACK_REQUEST_TIMEOUT_MS, unauthorizedLogText } from "../api/serverRequest";
 import { createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
-import type { BulkTarget } from "../library/bulkActions";
+import type { BulkTarget, InfoTarget } from "../library/bulkActions";
 import { createFileLocation } from "../library/fileLocation";
 import { createLibrary, GRID_ZOOM_FIGURES_STAY_MS } from "../library/library";
 import { LIBRARY_LOAD_TIMEOUT_MESSAGE } from "../library/libraryOverlayModel";
@@ -28,7 +28,7 @@ import { testItemResponse, testSource } from "./contractFixtures";
 const PLAYED: PlayingItem = {
   id: "/media/clip 1.mp4",
   itemId: "item-1",
-  displayName: "clip 1.mp4",
+  fileName: "clip 1.mp4",
   mediaType: "video",
   durationSeconds: 60,
   mediaUrl: "/api/media/item-1?token=t",
@@ -215,8 +215,10 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   };
   /** The tag editor's Edit tags…, which says whether it pointed the tab, as after Discard, or not, as after Cancel. */
   const editTags = vi.fn(async (_target: BulkTarget) => true);
-  /** The Info tab's Show info, which makes the item its selected file. */
-  const showInfo = vi.fn((_item: LibraryProjectionItem) => {});
+  /** The Info tab's Show info, which makes the items its selected file. */
+  const showInfo = vi.fn((_target: InfoTarget) => {});
+  /** The Info tab's Edit metadata…, which points its selected file at the items, ready to edit. */
+  const editMetadata = vi.fn(async (_target: InfoTarget) => {});
   const service = createLibrary({
     config: { apiBaseUrl: "http://server/", sseUrl: "http://server/api/events" },
     store,
@@ -241,6 +243,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     contextMenu,
     editTags,
     showInfo,
+    editMetadata,
     createGrid(_host, gridOptions) {
       const grid = fakeGrid(gridOptions, page);
       grids.push(grid);
@@ -254,6 +257,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     contextMenu,
     editTags,
     showInfo,
+    editMetadata,
     fakeLibrary: library,
     store,
     page,
@@ -1602,7 +1606,7 @@ describe("menus", () => {
 
     await t.library.openTileMenu("item-3", POINT);
     expect(t.contextMenu.view.peek()!.point).toEqual(POINT);
-    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"]);
+    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy path", "Delete file…"]);
     expect(t.grid.ringed.at(-1)).toBe("item-3");
     expect(t.requests("/api/library/item-summary")).toEqual([]);
 
@@ -1618,6 +1622,7 @@ describe("menus", () => {
       "Add to blacklist",
       "Rate…",
       "Edit tags…",
+      "Edit metadata…",
       "Show info",
       "Clear playback stats… (No playback stats to clear)",
       "Copy path",
@@ -1680,19 +1685,24 @@ describe("menus", () => {
     expect(t.panel.showTab.mock.calls).toEqual([["tags"]]);
   });
 
-  it("Show info shows the Info tab on the one item a menu acts on, and isn't offered on several", async () => {
+  it("Show info shows the Info tab on what a menu acts on, the tile alone or the selection, wherever Edit metadata… is offered", async () => {
     const t = await shown();
     await t.library.openTileMenu("item-3", POINT);
     await pick(t, "Show info");
-    expect(t.panel.showTab.mock.calls).toEqual([["info"]]);
-    expect(t.showInfo.mock.calls.map(([item]) => item.id)).toEqual(["item-3"]);
 
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
+    void t.library.clickTile("item-2", PLAIN);
     await t.library.toggleSelectionMenu();
-    expect(selectionMenuItems(t)).toContain("Show info");
-    t.library.clickTile("item-2", PLAIN);
+    expect(selectionMenuItems(t)).toEqual(expect.arrayContaining(["Edit metadata…", "Show info"]));
+    t.library.selectionMenuGroups.peek().flat().find((item) => item.label === "Show info")!.onPick({} as HTMLElement);
+    await settle();
     await t.library.openTileMenu("item-2", POINT);
-    expect(tileMenuItems(t)).not.toContain("Show info");
+    expect(tileMenuItems(t)).toEqual(expect.arrayContaining(["Edit metadata…", "Show info"]));
+    await pick(t, "Show info");
+
+    const shownTargets = t.showInfo.mock.calls.map(([target]) => (target.kind === "item" ? target.item.id : target.kind));
+    expect(shownTargets).toEqual(["item-3", "selection", "selection"]);
+    expect(t.panel.showTab.mock.calls).toEqual([["info"], ["info"], ["info"]]);
   });
 
   it("shows one menu at a time: a tile's menu closes the Selection actions menu, and that menu closes a tile's", async () => {
@@ -1787,6 +1797,8 @@ describe("menus", () => {
       "Add to blacklist",
       "Rate…",
       "Edit tags…",
+      "Edit metadata…",
+      "Show info",
       "Clear playback stats… (No playback stats to clear)",
       "Delete files…"
     ]);
@@ -1839,6 +1851,8 @@ describe("menus", () => {
       "Remove from blacklist",
       "Rate…",
       "Edit tags…",
+      "Edit metadata…",
+      "Show info",
       "Clear playback stats…",
       "Delete files…"
     ]);

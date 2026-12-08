@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { NO_METADATA } from "../library/itemMetadata";
+import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import {
+  applyItemMetadataChanged,
   applyItemRatingChanged,
   applyItemStateChanged,
   applyPlaybackRecorded,
   findProjectionItem,
   indexProjectionItems
 } from "../library/libraryProjectionSync";
-import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 
 function item(overrides: Partial<LibraryProjectionItem> = {}): LibraryProjectionItem {
   return {
@@ -28,6 +30,7 @@ function item(overrides: Partial<LibraryProjectionItem> = {}): LibraryProjection
     peakDb: null,
     rating: null,
     tags: [],
+    metadata: NO_METADATA,
     hasThumbnail: false,
     thumbnailVersion: null,
     thumbnailWidth: null,
@@ -66,6 +69,16 @@ describe("libraryProjectionSync", () => {
     expect(items.map((entry) => entry.isFavorite)).toEqual([false, true]);
     expect(items.map((entry) => entry.rating)).toEqual([null, 4]);
     expect(items.map((entry) => entry.playCount)).toEqual([0, 3]);
+  });
+
+  it("applyItemMetadataChanged puts all six fields on the tile, saying whether any changed", () => {
+    const items = [item(), item({ id: "i2" })];
+    const index = indexProjectionItems(items);
+    const metadata = { ...NO_METADATA, title: "Rooftop at sunset", year: 2019 };
+    expect(applyItemMetadataChanged(index, { itemId: "i1", metadata })).toBe(true);
+    expect(items.map((entry) => entry.metadata)).toEqual([metadata, NO_METADATA]);
+    expect(applyItemMetadataChanged(index, { itemId: "i1", metadata: { ...metadata } })).toBe(false);
+    expect(applyItemMetadataChanged(index, { itemId: "missing", metadata })).toBe(false);
   });
 
   it("applyItemStateChanged patches favorite and blacklist", () => {

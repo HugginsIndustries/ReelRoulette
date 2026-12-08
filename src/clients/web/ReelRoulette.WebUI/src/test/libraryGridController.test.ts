@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_METADATA } from "../library/itemMetadata";
 import {
   createLibraryGridController,
   type LibraryGridController,
@@ -117,6 +118,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     peakDb: null,
     rating: null,
     tags: [],
+    metadata: NO_METADATA,
     hasThumbnail: false,
     thumbnailVersion: null,
     thumbnailWidth: null,

@@ -10,8 +10,15 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 - **Metadata lives in the catalog.** Each item can have a title, a year, a genre, a creator or artist, an album or series, and a comment, kept in the catalog and edited in the app, for one item or several at once. Editing metadata changes only the catalog; writing it to the files is a separate sync step.
 - **A title stands in for the file's name.** An item without a title shows its file's name: only an edited title is stored, and clearing it goes back to the name. Name order uses the title, or else the file's name, and search matches the title as well as the file's name and path.
+- **Titles name items, and file places keep the file's name.** Wherever the app names an item, such as the library's tiles, the now-playing line, the Info tab's headings, the Tags tab, and popups, it shows the title, or else the file's name. Places about the file itself keep the file's name: copying its name or path, showing it in the file manager, its path, duplicate review, Auto Tag, and messages about a file that couldn't play.
+- **Metadata is edited in the Info tab.** The Info tab shows an item's metadata beside its other details, and its Edit turns them into fields with Save and Discard changes, for the playing item, the selected item, or a multi-select selection. Edit metadata… in the library's and the player's menus opens the tab there, ready to edit, so metadata is read and changed in one place rather than in a dialog of its own.
+- **A bulk edit changes only the fields chosen.** Editing several items starts every field at Keep current. A field typed in is set on every item, its X clears it on every item, and its undo goes back to Keep current, so no item loses a value the edit didn't mean to change.
 - **People stay tags.** Metadata has no field for the people in an item; tags hold them.
 - **Year filters by a range and sorts.** A year filter keeps a range of years, either end open, and an item without a year is outside every range, as a file without a date is outside every date range. The year sort puts items without a year first from oldest and last from newest, as the other sorts treat a missing value.
+
+## Info tab
+
+- **A selection shows together.** Selected files shows several selected files as one summary: each row the value every file shares, or Mixed where they differ, and a total where values add up, such as plays and duration. The server works it out, so a selection of items this device hasn't loaded, such as the whole library's, shows the same, and quickly. A selection of one shows the same way, its own values. Show info on a selection shows it there, as Show info on one file shows that file.
 
 ## Player
 

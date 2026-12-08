@@ -1445,15 +1445,17 @@ paths:
 
   /api/library/item-summary:
     post:
-      summary: Count the named library items and their states
+      summary: Count the named library items and their states, and summarize them together
       description: |
         How many of the named items are in the library, and how many of those are favorites, are blacklisted, and have
         playback stats to clear, which is a play count or a last played time, as `POST /api/playback/clear-stats`
         counts them. The library menus ask it when they act on several items, some of which the client hasn't loaded,
         to offer only the actions that would change something; a menu on one item reads it with
-        `POST /api/library/item` instead. Ids match exactly and each counts once; an id no item has isn't
-        counted, and no ids count none. It is a read and publishes no event. Each request writes one `last.log` line
-        with how many ids it named, the counts, and the elapsed time.
+        `POST /api/library/item` instead. With `details`, it also answers the items' figures together, which the
+        WebUI's Info tab shows for a selection: totals, the latest play, the tags every one has, and each compared
+        field's shared value. Ids match exactly and each counts once; an id no item has isn't counted, and no ids count
+        none. It is a read and publishes no event. Each request writes one `last.log` line with how many ids it named,
+        the counts, whether it read the details, and the elapsed time.
       operationId: postLibraryItemSummary
       requestBody:
         required: true
@@ -4145,6 +4147,10 @@ components:
           description: Catalog item ids. Ids match exactly, each counts once, and an id no item has isn't counted.
           items:
             type: string
+        details:
+          type: boolean
+          default: false
+          description: Also answer `details`, the items' figures together.
 
     LibraryItemSummaryResponse:
       type: object
@@ -4153,6 +4159,7 @@ components:
         - favoriteCount
         - blacklistedCount
         - playedCount
+        - details
       properties:
         count:
           type: integer
@@ -4170,6 +4177,144 @@ components:
           type: integer
           format: int32
           description: How many of them have playback stats to clear, a play count or a last played time.
+        details:
+          allOf:
+            - $ref: "#/components/schemas/LibraryItemSummaryDetails"
+          nullable: true
+          description: The items' figures together, when the request asked for `details`, or null.
+
+    LibraryItemSummaryDetails:
+      type: object
+      description: >
+        The named items' figures together. Each shared field holds the value every item has, null when none has one,
+        or `mixed` with a null value when they differ, some having one and some not included.
+      required:
+        - playCount
+        - lastPlayedUtc
+        - videoCount
+        - durationSeconds
+        - dateAddedUtc
+        - dateCreatedUtc
+        - rating
+        - hasAudio
+        - year
+        - title
+        - genre
+        - creator
+        - album
+        - comment
+        - tags
+      properties:
+        playCount:
+          type: integer
+          format: int64
+          description: Their plays added up.
+        lastPlayedUtc:
+          type: string
+          format: date-time
+          nullable: true
+          description: The latest play among them, or null when none has been played.
+        videoCount:
+          type: integer
+          format: int32
+          description: How many of them are videos, which `durationSeconds` and `hasAudio` count.
+        durationSeconds:
+          type: number
+          format: double
+          description: The videos' known durations added up.
+        dateAddedUtc:
+          $ref: "#/components/schemas/SharedDateTimeValue"
+        dateCreatedUtc:
+          $ref: "#/components/schemas/SharedDateTimeValue"
+        rating:
+          $ref: "#/components/schemas/SharedNumberValue"
+        hasAudio:
+          $ref: "#/components/schemas/SharedBooleanValue"
+        year:
+          $ref: "#/components/schemas/SharedIntegerValue"
+        title:
+          $ref: "#/components/schemas/SharedTextValue"
+        genre:
+          $ref: "#/components/schemas/SharedTextValue"
+        creator:
+          $ref: "#/components/schemas/SharedTextValue"
+        album:
+          $ref: "#/components/schemas/SharedTextValue"
+        comment:
+          $ref: "#/components/schemas/SharedTextValue"
+        tags:
+          type: array
+          description: The tags every one of them has, by name.
+          items:
+            type: string
+
+    SharedDateTimeValue:
+      type: object
+      description: A time every item shares, as `LibraryItemSummaryDetails` describes a shared field.
+      required:
+        - mixed
+        - value
+      properties:
+        mixed:
+          type: boolean
+        value:
+          type: string
+          format: date-time
+          nullable: true
+
+    SharedNumberValue:
+      type: object
+      description: A number every item shares, as `LibraryItemSummaryDetails` describes a shared field. A rating is in stars.
+      required:
+        - mixed
+        - value
+      properties:
+        mixed:
+          type: boolean
+        value:
+          type: number
+          format: double
+          nullable: true
+
+    SharedBooleanValue:
+      type: object
+      description: A yes or no every item shares, as `LibraryItemSummaryDetails` describes a shared field. Has audio counts the videos only.
+      required:
+        - mixed
+        - value
+      properties:
+        mixed:
+          type: boolean
+        value:
+          type: boolean
+          nullable: true
+
+    SharedIntegerValue:
+      type: object
+      description: A whole number every item shares, as `LibraryItemSummaryDetails` describes a shared field.
+      required:
+        - mixed
+        - value
+      properties:
+        mixed:
+          type: boolean
+        value:
+          type: integer
+          format: int32
+          nullable: true
+
+    SharedTextValue:
+      type: object
+      description: Text every item shares, as `LibraryItemSummaryDetails` describes a shared field.
+      required:
+        - mixed
+        - value
+      properties:
+        mixed:
+          type: boolean
+        value:
+          type: string
+          nullable: true
 
     LibraryQueryRequest:
       type: object
@@ -4541,7 +4686,7 @@ components:
       required:
         - id
         - itemId
-        - displayName
+        - fileName
         - mediaType
         - mediaUrl
         - isFavorite
@@ -4554,8 +4699,12 @@ components:
         itemId:
           type: string
           description: Catalog item id.
-        displayName:
+        fileName:
           type: string
+          description: The file's name, which copying it and a message about a file that couldn't play use.
+        title:
+          type: string
+          description: The item's title, present only once set. An item without one shows its file's name.
         mediaType:
           type: string
           enum:
@@ -4956,6 +5105,9 @@ components:
           type: string
         path:
           type: string
+        title:
+          type: string
+          description: The item's title, present only once set, so a client names the item as it shows it.
         isFavorite:
           type: boolean
         isBlacklisted:
@@ -5152,6 +5304,9 @@ components:
           type: string
         path:
           type: string
+        title:
+          type: string
+          description: The item's title, present only once set, so a client names the item as it shows it.
         sourceId:
           type: string
           description: The source the item is in, so a client can leave out a change to an item its profile hides.

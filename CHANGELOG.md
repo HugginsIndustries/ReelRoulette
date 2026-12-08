@@ -8,8 +8,15 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 ### Added
 
 - **Year sort:** the Library tab can sort by year, newest or oldest first.
+- **Year filter:** the Filter tab's Date Filter can keep only files from a range of years, from a first year to a last, either left open, and filter presets keep it.
+- **Metadata:** each file can have a title, year, genre, creator or artist, album or series, and comment, which the Info tab shows and edits, for the playing file, the selected one, or a selection of files at once, where each field you change or clear changes on every file. **Edit metadata…** in the Library's and the player's menus opens it there. ReelRoulette keeps metadata in its library and never changes the files.
+- **Selected files:** several files chosen with Show info or Edit metadata… show together in the Info tab: each detail they share, Mixed where they differ, and their plays and durations added up, worked out quickly even for the whole library.
+- **Titles:** a file with a title shows it in place of its file name in the Library, the header, the Info tab, the Tags tab, and popups, and Search finds files by their titles. Copying a file's name still copies its file name.
 
 ### Changed
+
+- **Show names on tiles:** Settings' Show file names on tiles is now Show names on tiles, since a tile shows a file's title when it has one.
+- **Info tab:** its rows and its library's cards alternate shades, so a line reads across at a glance.
 
 ### Deprecated
 

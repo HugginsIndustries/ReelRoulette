@@ -1,4 +1,4 @@
-import { BULK_FLAG_ACTIONS, SHOW_INFO, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
+import { BULK_FLAG_ACTIONS, EDIT_METADATA, SHOW_INFO, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
 import type { FileLocation } from "../library/fileLocation";
 import type { Library } from "../library/library";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
@@ -20,7 +20,8 @@ export interface PlayingItemMenus {
   /**
    * The player's picture's menu, at `point`, once the playing item's playback stats are known: Add to or Remove from
    * favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
-   * shows the Tags tab on the item, Show info, and Clear playback stats…, disabled with its reason while the item has
+   * shows the Tags tab on the item, Edit metadata…, which shows Current file in the Info tab ready to edit, once the item's
+   * read worked, Show info, and Clear playback stats…, disabled with its reason while the item has
    * none to clear; Copy name, Copy path, and Show in File Manager; and Delete file…, held over the player as
    * `showOverPlayer` holds it. With nothing playing, nothing opens.
    */
@@ -51,6 +52,8 @@ export interface PlayingItemMenusOptions {
   panel: Pick<PanelHost, "showTab">;
   /** The playing item's read, and Edit tags…, Clear playback stats…, and Delete file…, from the library's menus. */
   library: Pick<Library, "bulk" | "readMenuItem">;
+  /** Edit metadata…: shows the Info tab with Current file ready to edit, at the playing item as the menu read it. */
+  editMetadata: (read: LibraryProjectionItem) => Promise<void>;
   fileLocation: Pick<FileLocation, "menuItems">;
   contextMenu: ContextMenu;
 }
@@ -111,6 +114,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
       [
         { label: "Rate…", icon: "star", onPick: () => playerRating.openPopover() },
         bulk.editTagsItem(target),
+        ...(known ? [{ ...EDIT_METADATA, onPick: () => void options.editMetadata(known) }] : []),
         showInfo,
         bulk.clearPlaybackStatsItem(target, known && summarizeLoaded([known.id], [known]))
       ],

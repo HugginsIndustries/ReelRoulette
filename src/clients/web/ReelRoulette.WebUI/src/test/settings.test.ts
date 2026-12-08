@@ -86,7 +86,7 @@ describe("createSettings", () => {
 });
 
 describe("createSettings' Appearance", () => {
-  it("has the theme at System, and file names on tiles and seconds off, or as the profile keeps them, and keeps each change", () => {
+  it("has the theme at System, and names on tiles and seconds off, or as the profile keeps them, and keeps each change", () => {
     const fresh = setup().settings;
     const appearance = ({ theme, tileNames, showSeconds }: typeof fresh) => [theme.value, tileNames.value, showSeconds.value];
     expect(appearance(fresh)).toEqual(["system", false, false]);

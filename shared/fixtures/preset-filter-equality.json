@@ -68,5 +68,14 @@
   { "name": "custom ranges a day apart differ", "left": { "createdRange": { "from": "2026-01-03", "to": "2026-03-31" } }, "right": { "createdRange": { "from": "2026-01-03", "to": "2026-04-01" } }, "same": false },
   { "name": "added and created with the same choice differ", "left": { "addedRange": "last7Days" }, "right": { "createdRange": "last7Days" }, "same": false },
   { "name": "both date ranges together are the same filter", "left": { "addedRange": "thisYear", "createdRange": { "from": "2020-01-01", "to": "2020-12-31" } }, "right": { "addedRange": "thisYear", "createdRange": { "from": "2020-01-01", "to": "2020-12-31" } }, "same": true },
-  { "name": "a custom range that ends before it starts equals none", "left": { "addedRange": { "from": "2026-03-31", "to": "2026-01-03" } }, "right": {}, "same": true }
+  { "name": "a custom range that ends before it starts equals none", "left": { "addedRange": { "from": "2026-03-31", "to": "2026-01-03" } }, "right": {}, "same": true },
+  { "name": "the same year range is the same filter", "left": { "yearRange": { "from": 1990, "to": 1999 } }, "right": { "yearRange": { "to": 1999, "from": 1990 } }, "same": true },
+  { "name": "year ranges a year apart differ", "left": { "yearRange": { "from": 1990, "to": 1999 } }, "right": { "yearRange": { "from": 1990, "to": 2000 } }, "same": false },
+  { "name": "a year range differs from none", "left": { "yearRange": { "from": 2010 } }, "right": {}, "same": false },
+  { "name": "a first year only differs from a last year only", "left": { "yearRange": { "from": 1990 } }, "right": { "yearRange": { "to": 1990 } }, "same": false },
+  { "name": "a first year only differs from a range starting that year", "left": { "yearRange": { "from": 1990 } }, "right": { "yearRange": { "from": 1990, "to": 1999 } }, "same": false },
+  { "name": "a year range's missing end equals a null end", "left": { "yearRange": { "from": 2010 } }, "right": { "yearRange": { "from": 2010, "to": null } }, "same": true },
+  { "name": "a null year range equals none", "left": { "yearRange": null }, "right": {}, "same": true },
+  { "name": "a year range with neither end equals none", "left": { "yearRange": { "from": null, "to": null } }, "right": {}, "same": true },
+  { "name": "a year range that ends before it starts equals none", "left": { "yearRange": { "from": 1999, "to": 1990 } }, "right": {}, "same": true }
 ]

@@ -91,7 +91,7 @@ const TAG_MODEL: TagModel = {
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -1003,7 +1003,7 @@ describe("following the playing item", () => {
     ...VIDEO_ITEM,
     id: "C:\\media\\other clip.mp4",
     itemId: "item-other",
-    displayName: "other clip.mp4",
+    fileName: "other clip.mp4",
     mediaUrl: "/api/media/item-other?token=t"
   };
 

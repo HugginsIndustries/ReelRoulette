@@ -3,10 +3,12 @@ import { noticeRequestFailure, refusalError, UnauthorizedError } from "../api/se
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import type { RetargetFilters } from "../filter/retargetFilters";
 import type { BulkTarget } from "../library/bulkActions";
+import { shownName } from "../library/itemMetadata";
 import type { Library } from "../library/library";
 import { libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
+import { playingFileName, playingName } from "../playback/nowPlaying";
 import { askWhichProfiles } from "../profiles/profiles";
 import { sameShowIn, tagFold, type ShowInChoice } from "../profiles/profileVisibility";
 import {
@@ -93,8 +95,13 @@ interface TagEditorState {
    * landed yet.
    */
   itemIds: string[];
-  /** The file name of the one item being edited, for the line that names it while it isn't the one playing. */
+  /**
+   * The name of the one item being edited, its title or else its file's name, for the line that names it while it isn't
+   * the one playing.
+   */
   itemName: string;
+  /** That item's file's name, which the line names it by once its title is cleared. */
+  itemFileName: string;
   order: string[];
   orderChanged: boolean;
   itemTagChanges: ReadonlyMap<string, ItemTagChange>;
@@ -305,6 +312,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     target: PLAYING,
     itemIds: [],
     itemName: "",
+    itemFileName: "",
     order: [],
     orderChanged: false,
     itemTagChanges: new Map(),
@@ -456,7 +464,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     let target = state.target;
     if (target.kind === "selection" && target.live) {
       if (library.selection.active.peek()) {
-        return take({ target, itemIds: library.selection.ids(), itemName: "" });
+        return take({ target, itemIds: library.selection.ids(), itemName: "", itemFileName: "" });
       }
       target = { kind: "selection", live: false };
     }
@@ -467,7 +475,12 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       return false;
     }
     const current = store.current.peek();
-    return take({ target: PLAYING, itemIds: current?.itemId ? [current.itemId] : [], itemName: current?.displayName || "" });
+    return take({
+      target: PLAYING,
+      itemIds: current?.itemId ? [current.itemId] : [],
+      itemName: current ? playingName(current) : "",
+      itemFileName: current ? playingFileName(current) : ""
+    });
   }
 
   /** Whether `itemIds` are the items being edited, in the same order. */
@@ -476,10 +489,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /** Takes a target and its items, and says whether the items changed. */
-  function take(change: Pick<TagEditorState, "target" | "itemIds" | "itemName">): boolean {
+  function take(change: Pick<TagEditorState, "target" | "itemIds" | "itemName" | "itemFileName">): boolean {
     const same = editsItems(change.itemIds);
     if (!same || change.target !== state.target || change.itemName !== state.itemName) {
-      note(same ? { target: change.target, itemName: change.itemName } : change);
+      note(same ? { target: change.target, itemName: change.itemName, itemFileName: change.itemFileName } : change);
     }
     return !same;
   }
@@ -712,6 +725,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   connection.on("itemTagsChanged", applyItemTagsEvent);
+  // A new title for the one item the tab edits names it anew.
+  connection.on("itemMetadataChanged", (payload) => {
+    const change = state.target.kind === "item" ? payload.items.find((item) => item.itemId === state.itemIds[0]) : undefined;
+    if (change) {
+      note({ itemName: shownName(change.metadata.title, state.itemFileName) });
+    }
+  });
 
   // A tab that showed while the server had no library loaded nothing, so while it shows it loads once the server is
   // ready, keeping its changes.
@@ -922,7 +942,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       const change: Partial<TagEditorState> = {
         target: several ? { kind: "selection", live: true } : { kind: "item" },
         itemIds,
-        itemName: tile?.fileName ?? ""
+        itemName: tile ? shownName(tile.metadata.title, tile.fileName) : "",
+        itemFileName: tile?.fileName ?? ""
       };
       // Until the new items' counts load, which waits for a save on its way, their chips show no tag and Add and Remove
       // stay disabled, rather than show the last items' states.

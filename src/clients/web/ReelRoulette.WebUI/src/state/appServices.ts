@@ -8,6 +8,7 @@ import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
 import { createRetargetFilters } from "../filter/retargetFilters";
 import { createInfoTab, type InfoTab } from "../info/infoTab";
+import { createMetadataEditor, type MetadataEditor } from "../info/metadataEditor";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
 import { createNotificationMenus, type NotificationMenus } from "../notifications/notificationMenus";
@@ -21,6 +22,7 @@ import { createLoudnessNormalization, type LoudnessNormalization } from "../play
 import { createPlayer, type Player } from "../playback/player";
 import { createPlayerControls, type PlayerControls } from "../playback/playerControls";
 import { createPlayingItemMenus, type PlayingItemMenus } from "../playback/playingItemMenus";
+import { createPlayingTitle, type PlayingTitle } from "../playback/playingTitle";
 import { createItemRatings } from "../rating/itemRatings";
 import { createPlayerRating, type PlayerRating } from "../rating/playerRating";
 import { createStageFullscreen, type StageFullscreen } from "../playback/stageFullscreen";
@@ -53,6 +55,7 @@ import { webUiBuildOf } from "./webUiBuild";
 export interface UnsavedTabs {
   filter: boolean;
   tags: boolean;
+  info: boolean;
   randomization: boolean;
   settings: boolean;
 }
@@ -79,6 +82,10 @@ export interface AppServices {
   admin: Admin;
   connection: ServerConnection;
   player: Player;
+  /** The playing item's title, kept as changes and reads give it, which the header names the item by. */
+  playingTitle: PlayingTitle;
+  /** The Info tab's metadata editors. */
+  metadataEditor: MetadataEditor;
   /** Whether the player's controls show, as Hide player controls and its settings say. */
   playerControls: PlayerControls;
   /** The playing item's rating, which the player's star, its popover, and the rating keys show and set. */
@@ -214,7 +221,11 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // The ratings this device sets and shows, which the Info tab's stars, the player's, and the rating keys set, and
   // which a history step's play answer reads again.
   const ratings = createItemRatings({ store, api, connection, dialogs, notifications });
-  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings });
+  // The playing item's title, which the header, the Info tab, and the Tags tab name it by.
+  const playingTitle = createPlayingTitle({ store, connection });
+  // The Info tab's metadata editors, which its Edit and the menus' Edit metadata… open.
+  const metadataEditor = createMetadataEditor({ store, api, dialogs, notifications });
+  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingTitle });
   const playerRating = createPlayerRating({ store, ratings, audio });
   // The panel opening closes the list behind the bell and the rating's popover.
   panel.isOpen.subscribe((open) => {
@@ -262,9 +273,11 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     device,
     tagCatalog,
     contextMenu,
-    // The tag editor and the Info tab, created after the library, take Edit tags… and Show info from its menus.
+    // The tag editor and the Info tab, created after the library, take Edit tags…, Show info, and Edit metadata… from
+    // its menus.
     editTags: (target) => tagEditor.editTags(target),
-    showInfo: (item) => infoTab.select(item)
+    showInfo: (target) => void infoTab.select(target),
+    editMetadata: (target) => infoTab.editSelected(target)
   });
   const filterDialog = createFilterDialog({ store, api, connection, library, panel, device, dialogs, notifications, tagCatalog, sources });
   const autoTag = createAutoTag({
@@ -310,6 +323,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const unsaved = computed<UnsavedTabs>(() => ({
     filter: filterDialog.view.value?.unsaved ?? false,
     tags: tagEditor.view.value?.savePending ?? false,
+    info: metadataEditor.unsaved.value,
     randomization: store.profileReady.value && valuesTabs.randomization.view.value.unsaved,
     settings: store.profileReady.value && valuesTabs.settings.view.value.unsaved
   }));
@@ -335,7 +349,11 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     normalization,
     enhanced: audio.enhanced,
     ratings,
-    device
+    playingTitle,
+    device,
+    editor: metadataEditor,
+    selection: library.selection,
+    dialogs
   });
   const playingMenus = createPlayingItemMenus({
     store,
@@ -345,7 +363,11 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     panel,
     library,
     fileLocation,
-    contextMenu
+    contextMenu,
+    async editMetadata(read) {
+      await panel.showTab("info");
+      await infoTab.editPlaying(read);
+    }
   });
   const tagSelection = createTagSelection({ store, tagEditor });
   const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
@@ -442,6 +464,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     admin,
     connection,
     player,
+    playingTitle,
+    metadataEditor,
     playerControls,
     playerRating,
     audio,

@@ -36,6 +36,7 @@ import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailur
 import { formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
 import { createPlaybackTrace } from "./playbackTrace";
+import type { PlayingTitle } from "./playingTitle";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { currentRandomPickRequest, sendRandomPick, type RandomPickSend } from "./randomPick";
 import { createSeekIndicator, type SeekIndicator } from "./seekIndicator";
@@ -322,6 +323,8 @@ export interface PlayerOptions {
   notifications: Pick<Notifications, "notify">;
   /** The ratings this device shows, which take the rating a play answer, or the read after a resync, gives the item. */
   ratings: Pick<ItemRatings, "takeRead">;
+  /** The playing item's title, which takes the title a play answer, or the read after a resync, gives the item. */
+  playingTitle: Pick<PlayingTitle, "take">;
   /** Defaults to the browser's animation frames, looked up on each request. */
   frames?: FrameScheduler;
 }
@@ -334,14 +337,14 @@ interface ArmedAttempt {
   attemptId: number;
 }
 
-/** An item's favorite, blacklist, and rating, as a play answer or a read gives them. */
-type ItemRead = Pick<PlayingItem, "isFavorite" | "isBlacklisted" | "rating">;
+/** An item's favorite, blacklist, rating, and title, as a play answer or a read gives them, null for no title. */
+type ItemRead = Pick<PlayingItem, "isFavorite" | "isBlacklisted" | "rating"> & { title: string | null };
 
 /** The time shown while no video's or photo timer's time is known, so the controls keep their look. */
 const NO_TIME = "0:00 / 0:00";
 
 export function createPlayer(options: PlayerOptions): Player {
-  const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings } = options;
+  const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingTitle } = options;
   const trace = createPlaybackTrace(store, api);
   const frames: FrameScheduler = options.frames ?? {
     request: (callback) => requestAnimationFrame(callback),
@@ -1079,7 +1082,8 @@ export function createPlayer(options: PlayerOptions): Player {
           read: {
             isFavorite: result.response.isFavorite === true,
             isBlacklisted: result.response.isBlacklisted === true,
-            rating: result.response.rating ?? null
+            rating: result.response.rating ?? null,
+            title: result.response.title ?? null
           }
         }
       : { kind: "error", error: "NoMediaUrl" };
@@ -1508,10 +1512,11 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
-  /** Takes an item's favorite, blacklist, and rating as a play answer or a read gives them. */
+  /** Takes an item's favorite, blacklist, rating, and title as a play answer or a read gives them. */
   function takeItemRead(itemId: string, read: ItemRead): void {
     flags.take(itemId, read);
     ratings.takeRead(itemId, read.rating);
+    playingTitle.take(itemId, read.title);
   }
 
   /**
@@ -1532,7 +1537,7 @@ export function createPlayer(options: PlayerOptions): Player {
       return;
     }
     if (!read) return;
-    takeItemRead(itemId, read);
+    takeItemRead(itemId, { ...read, title: read.metadata.title });
   }
 
   // Events may have been missed, so the playing item's favorite, blacklist, and rating may be out of date, and it is read

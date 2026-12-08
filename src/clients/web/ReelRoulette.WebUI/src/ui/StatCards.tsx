@@ -1,9 +1,12 @@
 import type { StatsCard } from "../info/infoModel";
 
-/** Cards of numbers, each a value over its label, as the Info tab's Library and the Randomization tab's cycle card show them. */
-export function StatCards({ cards }: { cards: readonly StatsCard[] }) {
+/**
+ * Cards of numbers, each a value over its label, as the Info tab's Library and the Randomization tab's cycle card show
+ * them, with `class` added to the grid, such as the Info tab's `shaded-rows`.
+ */
+export function StatCards({ cards, class: extraClass }: { cards: readonly StatsCard[]; class?: string }) {
   return (
-    <div class="stats-grid">
+    <div class={extraClass ? `stats-grid ${extraClass}` : "stats-grid"}>
       {cards.map((card) => (
         <div key={card.label} class="stat-card">
           <div class="value">{card.value}</div>

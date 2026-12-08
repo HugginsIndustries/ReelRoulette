@@ -147,6 +147,13 @@ describe("filterStateModel", () => {
     expect(b.addedRange).not.toBe(a.addedRange);
   });
 
+  it("cloneFilterState copies the year range, so the copy shares none with the filter", () => {
+    const a: FilterState = { ...createDefaultFilterState(), yearRange: { from: 1990, to: null } };
+    const b = cloneFilterState(a);
+    expect(b.yearRange).toEqual({ from: 1990, to: null });
+    expect(b.yearRange).not.toBe(a.yearRange);
+  });
+
   it("filterStatesEqualForPresetMatch matches serialized payload", () => {
     const a = createDefaultFilterState();
     const b = createDefaultFilterState();
@@ -375,6 +382,38 @@ describe("date ranges", () => {
   });
 });
 
+interface YearRangeCase {
+  name: string;
+  filter: ApiFilterState;
+  yearRange: FilterState["yearRange"];
+}
+
+// Core reads the same fixture.
+const yearRangeCases = readFixture<YearRangeCase[]>("filter-year-range.json");
+
+describe("year range shared fixture", () => {
+  it.each(yearRangeCases)("$name", ({ filter, yearRange }) => {
+    expect(filterStateFromApiObject(filter).yearRange).toEqual(yearRange);
+  });
+});
+
+describe("year range", () => {
+  it("is written only when set, as from then to with an open end as null, and read back", () => {
+    expect(serializeFilterStateForApi(createDefaultFilterState())).not.toHaveProperty("yearRange");
+    for (const yearRange of [{ from: 1990, to: 1999 }, { from: 2010, to: null }, { from: null, to: 1979 }]) {
+      const written = serializeFilterStateForApi({ ...createDefaultFilterState(), yearRange });
+      expect(written.yearRange).toEqual(yearRange);
+      expect(Object.keys(written.yearRange as object)).toEqual(["from", "to"]);
+      expect(filterStateFromApiObject(written).yearRange).toEqual(yearRange);
+    }
+    const reordered = serializeFilterStateForApi({
+      ...createDefaultFilterState(),
+      yearRange: { to: 1999, from: 1990 } as FilterState["yearRange"]
+    });
+    expect(Object.keys(reordered.yearRange as object)).toEqual(["from", "to"]);
+  });
+});
+
 describe("rating filters", () => {
   it("read a stored filter without them as Only unrated off and no minimum", () => {
     const read = filterStateFromApiObject({ favoritesMode: "only" });
@@ -423,7 +462,8 @@ function writtenFixtureFilter(): FilterState {
     onlyUnrated: false,
     minRating: 3.5,
     addedRange: "last30Days",
-    createdRange: { from: "2026-01-03", to: "2026-03-31" }
+    createdRange: { from: "2026-01-03", to: "2026-03-31" },
+    yearRange: { from: 2010, to: null }
   };
 }
 

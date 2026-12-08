@@ -53,7 +53,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var response = picked!.Item;
         Assert.NotNull(response);
         Assert.Equal(mediaPath, response!.Id);
-        Assert.Equal("clip.mp4", response.DisplayName);
+        Assert.Equal("clip.mp4", response.FileName);
         Assert.Equal("video", response.MediaType);
         Assert.Equal(12, response.DurationSeconds);
         Assert.StartsWith("/api/media/", response.MediaUrl, StringComparison.Ordinal);
@@ -381,6 +381,35 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
         Assert.Equal(expectedStars, picked!.Item!.Rating);
         Assert.Equal(expectedStars, played!.Rating);
+    }
+
+    [Theory]
+    [InlineData("Rooftop at sunset")]
+    [InlineData(null)]
+    public void TrySelectRandomAndTryPlayItem_CarryTheItemsTitle_BesideItsFileName(string? title)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var mediaPath = Path.Combine(_tempDir, "IMG_4021.MOV");
+        File.WriteAllBytes(mediaPath, [0x01, 0x02]);
+
+        CatalogSeed.Write(
+            _tempDir,
+            sources: [new SeedSource("s1", _tempDir)],
+            items: [new SeedItem("t1", mediaPath) { FileName = "IMG_4021.MOV", SourceId = "s1", Metadata = new ItemMetadata { Title = title } }]);
+
+        var service = CreateService();
+        Assert.True(service.TrySelectRandom(
+            new RandomRequest { FilterState = ParseJson("{}") },
+            out var picked,
+            out _,
+            out _));
+        Assert.True(service.TryPlayItem("t1", out var played, out _, out _, out _));
+
+        foreach (var response in new[] { picked!.Item!, played! })
+        {
+            Assert.Equal(title, response.Title);
+            Assert.Equal("IMG_4021.MOV", response.FileName);
+        }
     }
 
     [Fact]

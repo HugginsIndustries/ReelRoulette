@@ -35,7 +35,7 @@ import {
 const VIDEO = {
   id: "/media/videos/holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -358,7 +358,7 @@ describe("another page's changes to what the profile keeps", () => {
     expect(server.requests("GET", STATE)).toHaveLength(1);
 
     await openTab("Settings");
-    await click(field("Settings", "checkbox", "Show file names on tiles"));
+    await click(field("Settings", "checkbox", "Show names on tiles"));
     await apply("settings");
     await click(field("Randomization", "checkbox", "Less played"));
     await apply("randomization");
@@ -489,10 +489,10 @@ describe("an Apply that can't be saved", () => {
     const server = serverWith((fake) => fake.on("POST", path, () => json({ error: "The server couldn't write to the library." }, 500)));
     await mount(server);
     await openTab("Settings");
-    await click(field("Settings", "checkbox", "Show file names on tiles"));
+    await click(field("Settings", "checkbox", "Show names on tiles"));
     await apply("settings");
     expect(openNotices()).toEqual(["Saving the settings failed: The server couldn't write to the library."]);
-    expect(field("Settings", "checkbox", "Show file names on tiles").checked).toBe(true);
+    expect(field("Settings", "checkbox", "Show names on tiles").checked).toBe(true);
     expect(document.getElementById("library-overlay")!.classList.contains("show-tile-names")).toBe(true);
     await closeNotices();
 

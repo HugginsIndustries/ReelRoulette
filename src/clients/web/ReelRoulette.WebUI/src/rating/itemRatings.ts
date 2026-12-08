@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { requestWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
-import { basenameFromPath } from "../playback/nowPlaying";
+import { changedItemName } from "../playback/nowPlaying";
 import { showsSource, shownChangeCount } from "../profiles/profileModel";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
@@ -11,10 +11,11 @@ import { countText } from "../text/countText";
 import type { ServerEventPayloads } from "../types/serverContracts";
 import { RATING_KEY_PAUSE_MS, ratingText } from "./rating";
 
-/** An item as a rating control shows it: its id, its file's name for the popups, and the rating it shows now. */
+/** An item as a rating control shows it: its id, its name for the popups, and the rating it shows now. */
 export interface RatedItem {
   itemId: string;
-  fileName: string;
+  /** Its title, or else its file's name. */
+  name: string;
   shown: number | null;
 }
 
@@ -52,7 +53,7 @@ export interface ItemRatingsOptions {
 /** A change waiting for the keys to pause: the item it was set on, the rating it started from, and the new one. */
 interface WaitingChange {
   itemId: string;
-  fileName: string;
+  name: string;
   before: number | null;
   rating: number | null;
 }
@@ -134,7 +135,7 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
     }
     changed();
     if (taken) {
-      notifications.notify({ kind: "actions", text: changeText(change.rating), detail: change.fileName, key: "rating" });
+      notifications.notify({ kind: "actions", text: changeText(change.rating), detail: change.name, key: "rating" });
     }
   }
 
@@ -151,7 +152,7 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
     notifications.notify({
       kind: "devices",
       text: `${changeText(rating)} on another device`,
-      detail: basenameFromPath(payload.path),
+      detail: changedItemName(payload),
       key: `sync-rating:${itemId}`
     });
   });
@@ -199,7 +200,7 @@ export function createItemRatings(options: ItemRatingsOptions): ItemRatings {
       if (waiting && waiting.itemId !== item.itemId) {
         send();
       }
-      waiting ??= { itemId: item.itemId, fileName: item.fileName, before: item.shown, rating };
+      waiting ??= { itemId: item.itemId, name: item.name, before: item.shown, rating };
       waiting.rating = rating;
       changed();
       clearTimeout(pauseTimer);

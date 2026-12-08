@@ -1,3 +1,4 @@
+import { shownName } from "./itemMetadata";
 import type { LibraryGridRowLayout } from "./libraryGridLayout";
 import { buildThumbnailUrl, createGridTile, type GridTile, type GridTileView } from "./libraryGridTile";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
@@ -69,7 +70,7 @@ export function createLibraryGridRows(container: HTMLElement, apiBaseUrl: string
     return {
       tileWidth,
       tileHeight,
-      fileName: item.fileName,
+      name: shownName(item.metadata.title, item.fileName),
       thumbnailUrl: item.hasThumbnail ? buildThumbnailUrl(apiBaseUrl, item.id, item.thumbnailVersion) : null,
       isFavorite: item.isFavorite,
       isBlacklisted: item.isBlacklisted

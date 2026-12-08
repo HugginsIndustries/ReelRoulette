@@ -56,11 +56,13 @@ function PairingPrompt() {
 }
 
 /**
- * The playing file's name and duration. A click on the name opens the panel on the Info tab, and a right-click or a
- * long press opens its menu.
+ * The playing item's title, or else its file's name, and its duration. A click on the name opens the panel on the Info
+ * tab, and a right-click or a long press opens its menu.
  */
 function NowPlaying() {
-  const { panel, store, playingMenus } = useApp();
+  const { panel, store, playingMenus, playingTitle } = useApp();
+  // Read so the name follows the playing item's title, which changes in place.
+  void playingTitle.changes.value;
   const view = nowPlayingView(store.current.value);
   const name = useRef<HTMLSpanElement>(null);
   const showInfo = () => void panel.showTab("info");

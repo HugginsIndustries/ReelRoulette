@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { FilterSource } from "../filter/filterDialogModel";
+import { YEAR_LABEL, type FilterSource } from "../filter/filterDialogModel";
 import { AUDIO_FILTER, MEDIA_TYPE_FILTER, createDefaultFilterState, type FilterState } from "../filter/filterStateModel";
-import { dateRangeSummary, filterSummaryParts } from "../filter/filterSummaryModel";
+import { dateRangeSummary, filterSummaryParts, yearRangeSummary } from "../filter/filterSummaryModel";
 import { testSource } from "./contractFixtures";
 
 function filter(changes: Partial<FilterState>): FilterState {
@@ -88,6 +88,17 @@ describe("filterSummaryParts", () => {
     expect(dateRangeSummary("thisYear")).toBe("this year");
   });
 
+  it("names the year range after Year: both ends, one year alone, and each open end its own way, years written plainly", () => {
+    const part = (from: number | null, to: number | null) => filterSummaryParts(filter({ yearRange: { from, to } }), null);
+    expect(part(2001, 2001)).toEqual([`${YEAR_LABEL} 2001`]);
+    const both = part(1990, 1999)[0]!;
+    expect([both.startsWith(`${YEAR_LABEL} 1990`), both.endsWith("1999")]).toEqual([true, true]);
+    const later = part(2010, null)[0]!;
+    const earlier = part(null, 2010)[0]!;
+    expect([later.startsWith(`${YEAR_LABEL} 2010`), earlier.startsWith(`${YEAR_LABEL} 2010`), later === earlier]).toEqual([true, true, false]);
+    expect(part(1000, 2000)[0]).not.toContain(",");
+  });
+
   it("counts the included and excluded tags", () => {
     expect(filterSummaryParts(filter({ selectedTags: ["Beach"] }), null)).toEqual(["1 tag"]);
     expect(filterSummaryParts(filter({ selectedTags: ["Beach", "Sunset", "Dogs"] }), null)).toEqual(["3 tags"]);
@@ -109,6 +120,7 @@ describe("filterSummaryParts", () => {
       maxDurationSeconds: 600,
       addedRange: "thisYear",
       createdRange: "last7Days",
+      yearRange: { from: 1990, to: 1999 },
       selectedTags: ["Beach", "Sunset"],
       excludedTags: ["Rain"]
     });
@@ -125,6 +137,7 @@ describe("filterSummaryParts", () => {
       "Max 10:00",
       "Added this year",
       "Created in last 7 days",
+      `${YEAR_LABEL} ${yearRangeSummary({ from: 1990, to: 1999 })}`,
       "2 tags",
       "1 tag excluded"
     ]);

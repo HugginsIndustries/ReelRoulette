@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NO_METADATA } from "../library/itemMetadata";
 import { buildRows } from "../library/libraryGridLayout";
 import {
   createVirtualizerState,
@@ -34,6 +35,7 @@ function makeItem(index: number): LibraryProjectionItem {
     peakDb: null,
     rating: null,
     tags: [],
+    metadata: NO_METADATA,
     hasThumbnail: index % 2 === 0,
     thumbnailVersion: null,
     thumbnailWidth: index % 2 === 0 ? 480 : null,

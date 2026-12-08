@@ -23,7 +23,8 @@ public static class ApiContractMapper
     public static PlaybackItemResponse MapPlaybackItem(
         string id,
         string itemId,
-        string displayName,
+        string fileName,
+        string? title,
         string mediaType,
         double? durationSeconds,
         double? integratedLoudness,
@@ -37,7 +38,8 @@ public static class ApiContractMapper
         {
             Id = id,
             ItemId = itemId,
-            DisplayName = displayName,
+            FileName = fileName,
+            Title = title,
             MediaType = mediaType,
             DurationSeconds = durationSeconds,
             IntegratedLoudness = integratedLoudness,

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { adjustmentText, fileRows, loudnessText, orderTags, timeAgo, truePeakText } from "../info/infoModel";
+import { adjustmentText, fileRows, loudnessText, MIXED, orderTags, summaryComment, summaryRows, timeAgo, truePeakText, type ItemSummary } from "../info/infoModel";
 import { projectionItemOf, type LibraryProjectionItem } from "../library/libraryProjectionModel";
+import { formatPlaybackTime } from "../playback/nowPlaying";
 import { hiddenInProfile } from "../profiles/profileVisibility";
+import { ratingText } from "../rating/rating";
+import { exactTimeText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 import { testItemResponse } from "./contractFixtures";
 import { KIDS_PROFILE } from "./profileFixtures";
@@ -138,5 +141,77 @@ describe("info model", () => {
     // A profile's hidden tags are left out, those of a category it hides too, ignoring case.
     const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["people"] }, catalog.tags);
     expect(orderTags(["Loose", "Bob", "calm", "alice", "Beach"], catalog, hidden)).toEqual(["calm", "Loose"]);
+  });
+});
+
+describe("several files together", () => {
+  const NONE = { mixed: false, value: null };
+  const MIXED_VALUE = { mixed: true, value: null };
+  const ADDED = "2026-03-01T00:00:00Z";
+
+  function summary(details: Partial<ItemSummary["details"]> = {}, counts: Partial<ItemSummary> = {}): ItemSummary {
+    return {
+      count: 3,
+      favoriteCount: 0,
+      blacklistedCount: 3,
+      playedCount: 0,
+      ...counts,
+      details: {
+        playCount: 1234,
+        lastPlayedUtc: null,
+        videoCount: 0,
+        durationSeconds: 0,
+        dateAddedUtc: { mixed: false, value: ADDED },
+        dateCreatedUtc: MIXED_VALUE,
+        rating: NONE,
+        hasAudio: NONE,
+        year: { mixed: false, value: 2019 },
+        title: MIXED_VALUE,
+        genre: NONE,
+        creator: { mixed: false, value: "Sam" },
+        album: NONE,
+        comment: NONE,
+        tags: [],
+        ...details
+      }
+    };
+  }
+
+  const rows = (value: ItemSummary, exact = true) => Object.fromEntries(summaryRows(value, Date.parse("2026-12-07T00:00:00Z"), exact).map((row) => [row.label, row.value]));
+
+  it("shows each field's shared value or Mixed, leaving out the metadata none has, and adds up the plays", () => {
+    const shown = rows(summary());
+    expect(shown).toMatchObject({ Title: MIXED, Year: "2019", "Creator or artist": "Sam", Created: MIXED, Plays: (1234).toLocaleString(), Rating: ratingText(null) });
+    expect(Object.keys(shown)).not.toContain("Genre");
+    expect(Object.keys(shown)).not.toContain("Album or series");
+    expect(shown.Added).toBe(exactTimeText(Date.parse(ADDED)));
+  });
+
+  it("says Favorite and Blacklisted are shared only when every file agrees", () => {
+    const shown = rows(summary({}, { favoriteCount: 1, blacklistedCount: 3 }));
+    expect(shown.Favorite).toBe(MIXED);
+    // Every file blacklisted, and no file a favorite, are each shared, and say different things.
+    const none = rows(summary({}, { favoriteCount: 0 })).Favorite;
+    expect([shown.Blacklisted === MIXED, none === MIXED, shown.Blacklisted === none]).toEqual([false, false, false]);
+  });
+
+  it("shows the rating they share in words, or Mixed", () => {
+    expect(rows(summary({ rating: { mixed: false, value: 3.5 } })).Rating).toBe(ratingText(3.5));
+    expect(rows(summary({ rating: MIXED_VALUE })).Rating).toBe(MIXED);
+  });
+
+  it("shows the latest play, and the videos' duration added up and audio only with videos among them", () => {
+    const withVideos = summary({ lastPlayedUtc: "2026-12-06T00:00:00Z", videoCount: 2, durationSeconds: 3725, hasAudio: MIXED_VALUE });
+    const shown = rows(withVideos, false);
+    expect(shown["Last played"]).toBe(timeAgo(Date.parse("2026-12-06T00:00:00Z"), Date.parse("2026-12-07T00:00:00Z")));
+    expect([shown.Duration, shown["Has audio"]]).toEqual([formatPlaybackTime(3725), MIXED]);
+    expect(Object.keys(rows(summary()))).not.toContain("Duration");
+    expect(Object.keys(rows(summary()))).not.toContain("Has audio");
+  });
+
+  it("shows the comment they share, Mixed, or none", () => {
+    expect(summaryComment(summary({ comment: { mixed: false, value: "Roof" } }))).toBe("Roof");
+    expect(summaryComment(summary({ comment: MIXED_VALUE }))).toBe(MIXED);
+    expect(summaryComment(summary())).toBeNull();
   });
 });

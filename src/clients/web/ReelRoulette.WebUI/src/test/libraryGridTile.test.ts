@@ -8,7 +8,7 @@ const THUMBNAIL = "http://localhost:51301/api/thumbnail/item-1?v=1a-2b";
 const view: GridTileView = {
   tileWidth: 320,
   tileHeight: 200,
-  fileName: "clip.mp4",
+  name: "clip.mp4",
   thumbnailUrl: THUMBNAIL,
   isFavorite: false,
   isBlacklisted: false
@@ -108,8 +108,8 @@ describe("grid tile", () => {
   });
 
   it("makes the file name the whole tile's tooltip and the name bar's text, as text", () => {
-    const { element } = createGridTile("item-1", { ...view, fileName: 'a<b>"c"' }, false);
-    const bar = element.querySelector(".library-grid-tile-filename")!;
+    const { element } = createGridTile("item-1", { ...view, name: 'a<b>"c"' }, false);
+    const bar = element.querySelector(".library-grid-tile-name")!;
 
     expect(element.title).toBe('a<b>"c"');
     expect(bar.textContent).toBe('a<b>"c"');
@@ -180,11 +180,11 @@ describe("grid tile update", () => {
   it("changes the size, tooltip, and name bar in place", () => {
     const tile = createGridTile("item-1", view, false);
 
-    tile.update({ ...view, tileWidth: 210.5, tileHeight: 120, fileName: "renamed.mp4" });
+    tile.update({ ...view, tileWidth: 210.5, tileHeight: 120, name: "renamed.mp4" });
 
     expect(tile.element.style.width).toBe("210.5px");
     expect(tile.element.style.height).toBe("120px");
     expect(tile.element.title).toBe("renamed.mp4");
-    expect(tile.element.querySelector(".library-grid-tile-filename")!.textContent).toBe("renamed.mp4");
+    expect(tile.element.querySelector(".library-grid-tile-name")!.textContent).toBe("renamed.mp4");
   });
 });

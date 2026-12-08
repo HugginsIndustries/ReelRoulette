@@ -45,7 +45,7 @@ import {
 const VIDEO = {
   id: "/media/videos/holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -87,7 +87,7 @@ const SETTINGS: Tab = {
   prefix: "settings",
   holds: "settings",
   current: "Settings",
-  box: "Show file names on tiles",
+  box: "Show names on tiles",
   value: "appearance.tileNames",
   other: "Show seconds",
   otherValue: "appearance.showSeconds",

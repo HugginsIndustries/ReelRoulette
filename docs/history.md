@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-07
 
+### M14a - Extended Metadata
+
+- Each item can have a title, year, genre, creator or artist, album or series, and comment, edited in the app; the WebUI slice landed here, after the developer's test of the branch on a copy of their data passed.
+- Metadata is edited in the Info tab rather than a dialog, for the playing file or the selected files (the developer's: "the metadata editor could also maybe be built directly into the info tab since i think it fits there. the selected item would need to support multiple items."), opened by a pencil or by Edit metadata… in the tile, selection, and player menus.
+- A bulk edit changes only the fields typed in or cleared, each marked as changed with an undo (the developer's: "i preferred b keep current"), and the editor's Discard changes and Save are icon buttons, as the other tabs' are.
+- Selected files shows a selection together, with each field's shared value or "Mixed" and totals (the developer's: "first one: agreed, combined summary"), from `POST /api/library/item-summary`'s new `details`, which took about 86 ms for a whole-library selection on a copy of the developer's 49,319-item catalog; Show info opens it too (the developer's: "show info should work on a selection now").
+- Titles name items in tiles, the header, the Info tab, the Tags tab, and popups, with the play answers and item events carrying the title and `displayName` renamed `fileName`, while file places keep the file's name; the tile setting became "Show names on tiles".
+- The Filter tab gained a year range, kept and matched in presets on both sides of the shared fixtures, and the Info tab's rows alternate shades.
+- The design was judged in the app rather than a sketch (the developer's: "i think we won't use them anymore and just have the designs built into the real app for me to judge there from now on").
+- Review fixes made a bulk edit save only to the selection on screen, reload the grid on a title change under every sort, and compare a large selection's text exactly, so letter case can't make different values look shared.
+
 ### Docs: New buttons are icon buttons unless their design says otherwise
 
 - `CLAUDE.md`'s Styling rule makes a new button an icon button with a tooltip, as the tabs' Discard changes and Apply are (the developer's: "the edit cancel and save should be icon buttons matching the other tabs. this should be the default for new buttons going forward, unless otherwise specified").

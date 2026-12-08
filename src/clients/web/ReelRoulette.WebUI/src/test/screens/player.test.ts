@@ -72,7 +72,7 @@ import { testItemResponse } from "../contractFixtures";
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -83,7 +83,7 @@ const VIDEO_ITEM = {
 const SECOND_VIDEO = {
   id: "C:\\media\\sunset.mp4",
   itemId: "item-video-2",
-  displayName: "sunset.mp4",
+  fileName: "sunset.mp4",
   mediaType: "video",
   durationSeconds: 30,
   mediaUrl: "/api/media/item-video-2?token=t",
@@ -94,7 +94,7 @@ const SECOND_VIDEO = {
 const PHOTO_ITEM = {
   id: "C:\\media\\beach.jpg",
   itemId: "item-photo",
-  displayName: "beach.jpg",
+  fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
   mediaUrl: "/api/media/item-photo?token=t",
@@ -631,7 +631,7 @@ describe("transport", () => {
 });
 
 describe("a file that can't play", () => {
-  const MKV_ITEM = { ...SECOND_VIDEO, id: "C:\\media\\Holiday.MKV", itemId: "item-mkv", displayName: "Holiday.MKV", mediaUrl: "/api/media/item-mkv?token=t" };
+  const MKV_ITEM = { ...SECOND_VIDEO, id: "C:\\media\\Holiday.MKV", itemId: "item-mkv", fileName: "Holiday.MKV", mediaUrl: "/api/media/item-mkv?token=t" };
 
   it("is skipped when Previous reaches it in the history, with a Skipped files popup naming it", async () => {
     const server = serverPicking(VIDEO_ITEM, MKV_ITEM, SECOND_VIDEO);
@@ -4168,7 +4168,7 @@ describe("the player's rating", () => {
 
     // A change made elsewhere that the server announced only with a resync.
     server.on("POST", "/api/library/item", (call) =>
-      json(testItemResponse({ id: VIDEO_ITEM.id, fileName: VIDEO_ITEM.displayName, isBlacklisted: true, rating: 4 }))
+      json(testItemResponse({ id: VIDEO_ITEM.id, fileName: VIDEO_ITEM.fileName, isBlacklisted: true, rating: 4 }))
     );
     page.stream().emit("resyncRequired", 3, { reason: "bulkItemStateChanged", lastEventId: 2, currentRevision: 3 });
     await flush();
@@ -4269,6 +4269,7 @@ describe("the player's menu", () => {
     "Add to blacklist",
     "Rate…",
     "Edit tags…",
+    "Edit metadata…",
     "Show info",
     "Clear playback stats…",
     "Copy name",
@@ -4281,9 +4282,9 @@ describe("the player's menu", () => {
     return {
       id: item.itemId,
       sourceId: "source-1",
-      fileName: item.displayName,
+      fileName: item.fileName,
       fullPath: item.id,
-      relativePath: item.displayName,
+      relativePath: item.fileName,
       mediaType: 0,
       durationSeconds: item.durationSeconds,
       playCount: 3,
@@ -4556,6 +4557,21 @@ describe("the player's menu", () => {
     await waitFor(() => expect([panel().hidden, document.getElementById("panel-page-info")!.hidden]).toEqual([false, false]));
   });
 
+  it("Edit metadata… opens the Info tab with Current file ready to edit, at the playing item's values", async () => {
+    const server = menuServer({ title: "Holiday in Rome", year: 2019 });
+    await mountAndPlay(server);
+
+    await openMenu();
+    await pick("Edit metadata…");
+    await waitFor(() => expect([panel().hidden, document.getElementById("panel-page-info")!.hidden]).toEqual([false, false]));
+    const editor = () => document.getElementById("info-edit-current");
+    await waitFor(() => expect(editor()).not.toBeNull());
+    expect([(document.getElementById("info-edit-current-title") as HTMLInputElement).value, (document.getElementById("info-edit-current-year") as HTMLInputElement).value]).toEqual([
+      "Holiday in Rome",
+      "2019"
+    ]);
+  });
+
   it("Clear playback stats… asks first, then clears the playing item's, and is disabled with its reason while it has none", async () => {
     const server = menuServer();
     server.on("POST", "/api/playback/clear-stats", () => json({ count: 1 }));
@@ -4661,13 +4677,14 @@ describe("the player's menu", () => {
   it.each([
     [503, "The library is busy."],
     [404, FILE_NOT_IN_LIBRARY]
-  ])("opens with Clear playback stats… enabled when the item's read answers %i, and logs it", async (answered, reason) => {
+  ])("opens with Clear playback stats… enabled and without Edit metadata… when the item's read answers %i, and logs it", async (answered, reason) => {
     const server = menuServer();
     server.on("POST", "/api/library/item", () => json({ error: reason }, answered));
     await mountAndPlay(server);
 
     const menu = await openMenu();
-    expect(menuLabels(menu)).toEqual(PLAYING_ITEM_ACTIONS);
+    // Edit metadata… starts at the item's values, so it waits for a read that works.
+    expect(menuLabels(menu)).toEqual(new Set([...PLAYING_ITEM_ACTIONS].filter((label) => label !== "Edit metadata…")));
     expect(menuItemIn(menu, "Clear playback stats…").disabled).toBe(false);
     await waitFor(() => expect(server.logLines()).toContain(`library=item-read-failed status=${answered}`));
     expect(openNotices()).toEqual([]);
@@ -4681,7 +4698,7 @@ describe("the player's menu", () => {
     async function playWithTiles(failedItemIds: string[] = []): Promise<FakeServer> {
       stubLayoutSize();
       const server = menuServer();
-      const rows = [libraryRow(VIDEO_ITEM), libraryRow({ ...SECOND_VIDEO, itemId: OTHER_ROW_ID, displayName: "other.mp4" })];
+      const rows = [libraryRow(VIDEO_ITEM), libraryRow({ ...SECOND_VIDEO, itemId: OTHER_ROW_ID, fileName: "other.mp4" })];
       server.on("POST", "/api/library/query", () => json({ items: rows, totalCount: rows.length, searchBaselineCount: rows.length }));
       server.on("POST", "/api/library/query-ids", () => json({ ids: rows.map((row) => row.id) }));
       server.on("GET", "/control/access", () => status(204));

@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { YEAR_LABEL, YEAR_ORDER_PROBLEM, filterHeldReason } from "../../filter/filterDialogModel";
+import { YEAR_PROBLEM } from "../../library/itemMetadata";
+import { FILTER_SUMMARY_LABEL, yearRangeSummary } from "../../filter/filterSummaryModel";
 import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
@@ -106,7 +109,7 @@ const RICH_PRESET = {
 const VIDEO_ITEM = {
   id: "C:\\media\\holiday clip.mp4",
   itemId: "item-video",
-  displayName: "holiday clip.mp4",
+  fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
   mediaUrl: "/api/media/item-video?token=t",
@@ -1898,6 +1901,157 @@ describe("Date Filter", () => {
     expect(await applyAndWait(server)).toMatchObject({ addedRange: { from: "2026-02-01", to: "2026-03-31" } });
     expect(heading()).toBe("Preset: Q1*");
     expect(selectedPresetLabel()).toBe("Q1*");
+  });
+});
+
+/** The year range's From or To, found by its name. */
+function yearField(end: "from" | "to"): HTMLInputElement {
+  return box(`${YEAR_LABEL} ${end}`);
+}
+
+/** The Library tab's Filters line. */
+function filtersLineText(): string {
+  return document.querySelector("#library-filter-summary .library-line-text")?.textContent ?? "";
+}
+
+const NINETIES_PRESET = { id: "preset-nineties", kind: "filter" as const, name: "Nineties", filterState: { yearRange: { from: 1990, to: 1999 } } };
+
+describe("Year range", () => {
+  it("has From and To text fields on the numeric keyboard, each empty for no limit, which apply a range with either end open, named on the Filters line", async () => {
+    const { server } = await mountFilter();
+    await openDialog();
+    const from = yearField("from");
+    const to = yearField("to");
+    for (const field of [from, to]) {
+      expect([field.type, field.inputMode, field.value]).toEqual(["text", "numeric", ""]);
+    }
+    expect([from.placeholder, to.placeholder]).toEqual(["No minimum", "No maximum"]);
+
+    await type(from, "1990");
+    await type(to, "1999");
+    expect(applyShowsChanges()).toBe(true);
+    let applied = await applyAndWait(server);
+    expect(applied.yearRange).toEqual({ from: 1990, to: 1999 });
+    expect(Object.keys(applied.yearRange)).toEqual(["from", "to"]);
+    expect((await nextPick(server)).filterState.yearRange).toEqual({ from: 1990, to: 1999 });
+    await waitFor(() => expect(filtersLineText()).toBe(`${FILTER_SUMMARY_LABEL}${YEAR_LABEL} ${yearRangeSummary({ from: 1990, to: 1999 })}`));
+
+    await type(from, "");
+    applied = await applyAndWait(server);
+    expect(applied.yearRange).toEqual({ from: null, to: 1999 });
+    await type(from, "2010");
+    await type(to, "");
+    expect((await applyAndWait(server)).yearRange).toEqual({ from: 2010, to: null });
+
+    await type(from, "");
+    applied = await applyAndWait(server);
+    expect(applied).not.toHaveProperty("yearRange");
+    await waitFor(() => expect(document.getElementById("library-filter-summary")!.hidden).toBe(true));
+  });
+
+  it("flags a year that isn't a whole number from 1 to 9999, and a To before its From, holding Apply, Add Preset, and Update, and a held press moves to the year", async () => {
+    const { server, presets } = await mountFilter([FAVORITES_PRESET]);
+    await openDialog();
+    await showTab("Presets");
+    await loadInDialog("Favorites");
+    fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });
+    await showTab("General");
+    const queries = libraryQueries(server).length;
+    const logsBefore = server.logLines().length;
+    const from = yearField("from");
+    const to = yearField("to");
+    const presetButton = (name: string) => within(dialog()).getByRole("button", { name, hidden: true }) as HTMLButtonElement;
+
+    for (const text of ["0", "10000", "1990.5", "19x0"]) {
+      await type(from, text);
+      expect(flagged(from), text).toBe(true);
+      expect(tooltipOf(from)?.textContent, text).toBe(YEAR_PROBLEM);
+    }
+    expect(flagged(to)).toBe(false);
+    expect(tabMarked("General")).toBe(true);
+    expect(heading()).toBe("Preset: Favorites*");
+    for (const button of [applyButton(), presetButton("Add preset"), presetButton("Update preset")]) {
+      expect(heldState(button), button.id).toEqual({ held: true, marked: true });
+    }
+    expect(applyButton().title).toBe(filterHeldReason("apply", "yearFrom"));
+    expect(presetButton("Add preset").title).toBe(filterHeldReason("addPreset", "yearFrom"));
+    expect(presetButton("Update preset").title).toBe(filterHeldReason("updatePreset", "yearFrom"));
+
+    for (const button of ["Update preset", "Add preset"]) {
+      await showTab("Presets");
+      await click(dialogButton(button));
+      expect(selectedTab(), button).toBe("General");
+      expect(document.activeElement, button).toBe(from);
+    }
+    await showTab("Tags");
+    await apply();
+    expect(selectedTab()).toBe("General");
+    expect(document.activeElement).toBe(from);
+    expect(from.value).toBe("19x0");
+
+    await type(from, "1999");
+    await type(to, "1990");
+    expect(flagged(from)).toBe(false);
+    expect(flagged(to)).toBe(true);
+    expect(tooltipOf(to)?.textContent).toBe(YEAR_ORDER_PROBLEM);
+    expect(applyButton().title).toBe(filterHeldReason("apply", "yearTo"));
+    await showTab("Tags");
+    await apply();
+    expect(document.activeElement).toBe(to);
+    expect(presetRows()).toEqual(["Favorites"]);
+    expect(presets.writes).toHaveLength(0);
+    expect(libraryQueries(server)).toHaveLength(queries);
+    expect(server.logLines().slice(logsBefore)).toEqual([]);
+
+    // The same year in both is one year.
+    await type(to, "1999");
+    expect(tabMarked("General")).toBe(false);
+    expect(heldState(applyButton()).held).toBe(false);
+    expect(await applyAndWait(server)).toMatchObject({ favoritesMode: "only", yearRange: { from: 1999, to: 1999 } });
+  });
+
+  it("is saved in a preset, which shows unstarred when picked or loaded, and keeps it while a year is typed or has a problem", async () => {
+    const { server, presets } = await mountFilter([FAVORITES_PRESET, NINETIES_PRESET]);
+    await pickPreset("preset-nineties");
+    expect(selectedPresetLabel()).toBe("Nineties");
+    await openDialog();
+    expect(heading()).toBe("Preset: Nineties");
+    expect([yearField("from").value, yearField("to").value]).toEqual(["1990", "1999"]);
+    expect(applyShowsChanges()).toBe(false);
+
+    // While a year is typed, the heading's star follows the text, and the preset stays the one the filter is named for.
+    for (const text of ["", "1", "19", "199", "19x"]) {
+      fireEvent.input(yearField("from"), { target: { value: text } });
+      await settle();
+      expect(heading(), text).toBe("Preset: Nineties*");
+    }
+    await type(yearField("from"), "1990");
+    expect(heading()).toBe("Preset: Nineties");
+
+    await click(box("Only never played"));
+    expect(heading()).toBe("Preset: Nineties*");
+    await showTab("Presets");
+    await click(dialogButton("Update preset"));
+    expect(heading()).toBe("Preset: Nineties");
+    await applyAndWait(server);
+    expect(presets.summaries()).toEqual(["update preset-nineties"]);
+    expect(presets.list[1]!.filterState).toMatchObject({ onlyNeverPlayed: true, yearRange: { from: 1990, to: 1999 } });
+    await waitFor(() => expect(selectedPresetLabel()).toBe("Nineties"));
+
+    await click(clearAllButton());
+    expect([yearField("from").value, yearField("to").value]).toEqual(["", ""]);
+    // Once the years are typed in, the heading names the preset the filter comes to match.
+    await click(box("Only never played"));
+    await type(yearField("from"), "1990");
+    await type(yearField("to"), "1999");
+    expect(heading()).toBe("Preset: Nineties");
+    await click(clearAllButton());
+    await showTab("Presets");
+    await loadInDialog("Nineties");
+    expect(heading()).toBe("Preset: Nineties");
+    await showTab("General");
+    expect([yearField("from").value, yearField("to").value]).toEqual(["1990", "1999"]);
+    expect(applyShowsChanges()).toBe(false);
   });
 });
 

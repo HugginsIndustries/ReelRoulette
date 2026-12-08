@@ -29,8 +29,14 @@ export const NO_PLAYBACK_STATS_REASON = "No playback stats to clear";
 /** Show info, as the library's menus and the menus on the playing item show it. */
 export const SHOW_INFO = { label: "Show info", icon: "info" };
 
+/** Edit metadata…, as the library's menus and the player's menu show it. */
+export const EDIT_METADATA = { label: "Edit metadata…", icon: "edit_note" };
+
 /** What a menu's actions act on: every selected item, read when an action is picked, or one item alone. */
 export type BulkTarget = { kind: "selection" } | { kind: "item"; itemId: string };
+
+/** What Show info shows and Edit metadata… edits: every selected item, or one item as the menu read it. */
+export type InfoTarget = { kind: "selection" } | { kind: "item"; item: LibraryProjectionItem };
 
 /**
  * What the items a menu acts on are, as its items need: how many are in the library, and how many of them are
@@ -155,8 +161,8 @@ export interface BulkActions {
   /**
    * A menu's items for `target`, in their groups: the favorite and blacklist actions that apply to the items the
    * summary describes, or all four while it is null, as when its read failed; Rate…, which starts at the rating of the
-   * one item it acts on; Edit tags…; Show info, only on one item; Clear playback stats…, disabled with its reason
-   * while none has stats to clear; Copy path and Show in File Manager, only on one item; and Delete files…, which names
+   * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Clear playback stats…, disabled
+   * with its reason while none has stats to clear; Copy path and Show in File Manager, only on one item; and Delete files…, which names
    * one file for one item.
    */
   menuGroups(target: BulkTarget, facts: MenuFacts): MenuGroups;
@@ -202,8 +208,10 @@ export interface BulkActionsOptions {
   player: Pick<Player, "next">;
   /** Edit tags…: points the Tags tab at the items and shows it. */
   editTags(target: BulkTarget): Promise<void>;
-  /** Show info: shows the Info tab with the item as its selected file. */
-  showInfo(item: LibraryProjectionItem): Promise<void>;
+  /** Edit metadata…: shows the Info tab with the items as its selected file, ready to edit. */
+  editMetadata(target: InfoTarget): Promise<void>;
+  /** Show info: shows the Info tab with the items as its selected file. */
+  showInfo(target: InfoTarget): Promise<void>;
 }
 
 export function createBulkActions(options: BulkActionsOptions): BulkActions {
@@ -250,6 +258,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       const file = item?.fullPath
         ? fileLocation.menuItems({ itemId: item.id, path: item.fullPath, name: item.fileName }, { withName: false })
         : [];
+      const info: InfoTarget | null = target.kind === "selection" ? { kind: "selection" } : item ? { kind: "item", item } : null;
       return [
         BULK_FLAG_ACTIONS.filter((action) => !summary || action.applies(summary)).map((action) => ({
           label: action.label,
@@ -259,7 +268,12 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
         [
           { label: "Rate…", icon: "star", onPick: () => actions.openRate(target, item?.rating ?? null) },
           actions.editTagsItem(target),
-          ...(item ? [{ ...SHOW_INFO, onPick: () => void options.showInfo(item) }] : []),
+          ...(info
+            ? [
+                { ...EDIT_METADATA, onPick: () => void options.editMetadata(info) },
+                { ...SHOW_INFO, onPick: () => void options.showInfo(info) }
+              ]
+            : []),
           actions.clearPlaybackStatsItem(target, summary)
         ],
         file,

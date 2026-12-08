@@ -36,7 +36,7 @@ function randomItem(id: string) {
   return {
     id: `/media/${id}.mp4`,
     itemId: id,
-    displayName: `${id}.mp4`,
+    fileName: `${id}.mp4`,
     mediaType: "video" as const,
     mediaUrl: `/api/media/${id}`,
     isFavorite: false,

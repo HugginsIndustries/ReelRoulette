@@ -12,6 +12,7 @@ import {
   MIN_RATING_LABEL,
   ONLY_UNRATED_LABEL,
   SOURCE_OFF_REASON,
+  YEAR_LABEL,
   filterHeldReason,
   filterTagCategories,
   sourceLabel,
@@ -196,6 +197,7 @@ function GeneralPanel({ view }: { view: FilterDialogView }) {
           {DATE_FILTERS.map((filter) => (
             <DateFilterRows key={filter.range} filter={filter} view={view} />
           ))}
+          <YearRows view={view} />
         </div>
       </div>
     </>
@@ -273,6 +275,52 @@ function DateRow({ filter, end, view }: { filter: (typeof DATE_FILTERS)[number];
             value={end === "from" ? draft.fromText : draft.toText}
             onInput={take}
             onChange={take}
+          />
+        )}
+      </ValidatedField>
+    </div>
+  );
+}
+
+/** The year range: its label, and its From and To under it, as a date filter's custom range shows. */
+function YearRows({ view }: { view: FilterDialogView }) {
+  return (
+    <>
+      <div class="filter-row">
+        <span class="date-label">{YEAR_LABEL}</span>
+      </div>
+      <div class="date-range" id="filter-year-range">
+        <YearRow end="from" view={view} />
+        <YearRow end="to" view={view} />
+      </div>
+    </>
+  );
+}
+
+/** The year range's From or To, a year on the numeric keyboard, empty for no limit, as a duration's field is. */
+function YearRow({ end, view }: { end: "from" | "to"; view: FilterDialogView }) {
+  const { filterDialog } = useApp();
+  const from = end === "from";
+  const field = from ? "yearFrom" : "yearTo";
+  return (
+    <div class="filter-row">
+      <span class="date-label">{from ? "From" : "To"}</span>
+      <ValidatedField class="year-field" problem={view.problems[field]} flagged={view.flagged[field]} reveal={{ from: filterDialog.reveal, field, show: () => showSection(filterDialog.tab.peek()) }}>
+        {(control) => (
+          <input
+            {...control}
+            type="text"
+            inputMode="numeric"
+            id={`filter-year-${end}`}
+            class="ctl"
+            autocomplete="off"
+            aria-label={`${YEAR_LABEL} ${end}`}
+            placeholder={from ? "No minimum" : "No maximum"}
+            value={from ? view.general.yearFromText : view.general.yearToText}
+            onInput={(event) => filterDialog.typeYear(end, event.currentTarget.value)}
+            onChange={(event) =>
+              filterDialog.changeGeneral(from ? { yearFromText: event.currentTarget.value } : { yearToText: event.currentTarget.value })
+            }
           />
         )}
       </ValidatedField>

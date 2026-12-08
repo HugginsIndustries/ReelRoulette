@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HttpStatusError, ServerUnreachableError } from "../api/serverRequest";
 import { createDefaultFilterState, filterStateFromApiObject, type ApiFilterState, type FilterState } from "../filter/filterStateModel";
-import { createDefaultBrowseControls, type LibraryBrowseControls } from "../library/libraryBrowseModel";
+import { NO_METADATA } from "../library/itemMetadata";
+import { createDefaultBrowseControls, type LibraryBrowseControls, type LibrarySortMode } from "../library/libraryBrowseModel";
 import type { LibraryProjectionItem, LibraryQueryPage } from "../library/libraryProjectionModel";
 import type { PlaybackRecordedPayload } from "../library/libraryProjectionSync";
 import {
@@ -29,9 +30,13 @@ interface TileEffectCase {
   rating?: number | null;
   previousRating?: number | null;
   playCount?: number;
+  titleChanged?: boolean;
+  yearChanged?: boolean;
   /** A filter as the wire carries it, read the way the WebUI reads one. */
   filter: ApiFilterState;
-  sortMode: string;
+  sortMode: LibrarySortMode;
+  /** The search, none when left out. */
+  search?: string;
   expected: "patch" | "reload";
 }
 
@@ -64,6 +69,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     peakDb: null,
     rating: null,
     tags: [],
+    metadata: NO_METADATA,
     hasThumbnail: true,
     thumbnailVersion: "v1",
     thumbnailWidth: 160,
@@ -940,9 +946,11 @@ describe("library query decisions", () => {
       removedTags: entry.removedTags ?? [],
       rating: entry.rating ?? null,
       previousRating: entry.previousRating ?? null,
-      playCount: entry.playCount
+      playCount: entry.playCount,
+      titleChanged: entry.titleChanged,
+      yearChanged: entry.yearChanged
     };
-    expect(libraryQueryTileEffect(change, filterStateFromApiObject(entry.filter), entry.sortMode)).toBe(entry.expected);
+    expect(libraryQueryTileEffect(change, filterStateFromApiObject(entry.filter), { sortMode: entry.sortMode, searchQuery: entry.search ?? "" })).toBe(entry.expected);
   });
 
   it("reloads a tag save made here under any tag filter", () => {
