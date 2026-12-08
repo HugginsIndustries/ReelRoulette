@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: The scratch folder's cleanup moves into the standard
+
+- `CLAUDE.md` drops its scratch override, since the user-level standard now lets every project's sessions delete their data copies and generated test data once they've served (the developer's: "record that into the standard in a way that makes sense for any project").
+
 ### Docs: Delete scratch data copies and test data once they've served
 
 - `CLAUDE.md` overrides the standard's rule that nothing in `artifacts/scratch/` is deleted without asking: copies of the developer's data and generated test data, such as live copies and synthetic catalogs, are deleted once their figures are recorded, while notes, plans, reports, scripts, and measurement output stay (the developer's: "record an override to the rules: automatically remove things like that from the scratch folder").

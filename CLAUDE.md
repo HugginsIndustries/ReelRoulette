@@ -124,4 +124,3 @@ What to know while testing:
 ## Overrides
 
 - **No compatibility code** (`~/.claude/rules/code-and-tests.md`): add or keep no code, contract fields, tests, or docs for old clients or leftover old data, such as retired fields in saved presets, and never give them as a reason for a design. The exception is upgrades for the developer's own catalog and server settings, which still run.
-- **Scratch data copies and test data** (`~/.claude/CLAUDE.md`'s "Nothing in `artifacts/scratch/` is deleted without the developer's approval"): a session deletes the copies of the developer's data and the generated test data it made in the scratch folder, such as `copy-live-data.sh` copies, upgraded catalogs, and synthetic catalogs, without asking, once the figures it needed are recorded, and says what it removed. The advisor does the same for a landed branch's leftovers. Notes, plans, reports, scripts, and measurement output stay.
