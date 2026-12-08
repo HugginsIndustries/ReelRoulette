@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Put movies' collections in a Collection tag category
+
+- A movie's TMDB collection becomes a tag in Collection rather than Series (the developer's: "series for movies should be collection"), while a TV show's name stays in Series, so the design entry on what tags hold becomes **Genres, directors, collections, series, and editions are tags**, and Movie Metadata from TMDB's fetch, its added categories, and its spot check name Collection.
+- The developer's catalog has no category named Collection and no tag holding "collection" (measured on a copy, 2026-12-08).
+
 ### Docs: Name directors, not creators, in the tags design entry
 
 - The design entry **Genres, creators, series, and editions are tags** becomes **Genres, directors, series, and editions are tags**, since Creator was dropped for a Director tag category, and Movie Metadata from TMDB's Goal names the Series tag rather than TMDB's collection, so the milestone reads one way throughout (the developer's: "m14d has inconsistency within it. one line says "genres, directors, collection, and edition as tags" then the next still says "Genres, creators, series, and editions are tags"").

@@ -9,8 +9,8 @@ Give each item a title and release date, fill movies' metadata and posters from 
 ### M14d - Movie Metadata from TMDB
 
 - **Status**: ⏳ Planned
-- **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, series, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
-- **Design**: **Genres, directors, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
+- **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, collection, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
+- **Design**: **Genres, directors, collections, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
 
 #### Decisions
 
@@ -27,7 +27,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - A fetch maps TMDB's answer and the path:
   - Title from `title`, and Release date from `release_date` when the release date's rule reads it as a day;
   - a title or release date TMDB leaves null, missing, blank, or unreadable is cleared;
-  - tags in Genre from `genres[].name`, in Director from the names of `credits.crew` entries whose `job` is `Director`, and in Series from `belongs_to_collection.name`, each name kept whole and taken once ignoring case;
+  - tags in Genre from `genres[].name`, in Director from the names of `credits.crew` entries whose `job` is `Director`, and in Collection from `belongs_to_collection.name`, each name kept whole and taken once ignoring case;
   - a tag in Edition from the path's `{edition-X}`, such as Theatrical, and none when the path has none.
 - The four categories are found by name ignoring case, and one a fetch needs but doesn't find is added after the other categories, as **Tag categories are added when needed** says.
 - A name that's already a tag in any category is that tag, where it is, and the movie takes the catalog's spelling of it; any other name becomes a new tag in its category.
@@ -157,7 +157,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
   - 7 are extras in a subfolder of one movie's folder, with the tag only on the folder above and neither of the others.
 - No two movie files share a TMDB id, and no other source's items carry `{tmdb-N}` (measured).
 - The 10 editions are up to 15 characters long, and none holds a comma or semicolon (measured).
-- The developer's catalog has a Genre category holding 2 tags, both TMDB genre names, and no category named Director, Series, or Edition; no other category holds a tag named like a TMDB genre, no tag is named like an edition, and the 145 movie items carry no tags (measured on a copy, 2026-12-08).
+- The developer's catalog has a Genre category holding 2 tags, both TMDB genre names, and no category named Director, Collection, Series, or Edition; no other category holds a tag named like a TMDB genre, no tag is named like an edition or holds "collection", and the 145 movie items carry no tags (measured on a copy, 2026-12-08).
 - A tag is unique by its folded name across every category, enforced in code by `UpsertTag` and `InsertCatalogTagIfMissing`, while the index on `name_fold` isn't unique.
 - The server keeps category names unique nowhere, and only the WebUI refuses a duplicate name, ignoring case (`tags/tagEditorModel.ts`), so the write finds a category by its folded name itself.
 - `ApplyItemTagEdits` creates a missing tag in Uncategorized, Auto Tag creates no categories, and `ItemTagWriter`'s `AddTagIfMissing` and `RemoveTag` are private.
@@ -265,7 +265,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - The stage's progress line and the summary's parts read as Scope says, in refresh status projection tests.
 - Fetch from TMDB shows only for items that include one in a source of movies, posts their ids, and pops up its counts or its failure, in library and player screen tests.
 - The TMDB card, with its logo, looks right among admin's cards, checked in the spot check.
-- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone: a refresh fills the movies' titles, release dates, and Genre, Director, Series, and Edition tags, and Fetch from TMDB fills one movie's.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone: a refresh fills the movies' titles, release dates, and Genre, Director, Collection, and Edition tags, and Fetch from TMDB fills one movie's.
 
 #### Release checks
 
