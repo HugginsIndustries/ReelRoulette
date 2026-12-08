@@ -2,6 +2,12 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-08
+
+### Docs: Record that a Log Viewer test can time out in CI
+
+- `ISSUES.md` records the admin screen test that mounts 5,000 log rows and timed out once in CI, to be made lighter alongside the next Log Viewer work (the developer's: "Record it in ISSUES").
+
 ## 2026-12-07
 
 ### M14a - Extended Metadata

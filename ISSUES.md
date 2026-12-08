@@ -171,3 +171,14 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 - **How much it matters**: Low. Admin says port and LAN listening changes apply at the server's next start, and the advertisement is right again once the server restarts.
 - **Since**: v0.9.0.
 - **Where**: `OnWebRuntimeSettingsChanged` in `src/core/ReelRoulette.ServerApp/WebUiMdnsService.cs` reconciles the advertisement with the saved settings rather than the running server's port and binding.
+
+## Tests
+
+### A Log Viewer test can time out in CI
+
+- **What goes wrong**: The admin screen test "reads its newest page again in place of adding to more than its most rows" can pass its 5-second limit in CI, failing the web-verify job with no change to the code it tests.
+- **How to make it happen**: It failed once in CI, on 2026-12-08 for 81bc46e0, a docs-only commit whose code had passed on the run before, and it is the only failure in the last 30 runs (measured).
+- **How much it matters**: Low. No user sees it, but a failed run on main has to be told apart from a real failure, and a slower runner could make it fail more often (inferred).
+- **Since**: v0.15.1.
+- **Where**: `src/clients/web/ReelRoulette.WebUI/src/test/screens/admin.test.ts`, which mounts the Log Viewer with `LOG_HELD_MAX` (5,000, in `src/admin/logViewer.ts`) entries, so the simulated page draws 5,000 rows.
+- **Intended fix**: Make the test lighter, such as checking the rule with fewer held rows, rather than only raising its time limit, alongside the next WebUI work on the Log Viewer.
