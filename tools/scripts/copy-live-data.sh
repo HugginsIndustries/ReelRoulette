@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Copies the data folder the server uses into a new artifacts/scratch/live-copy-<timestamp>/ folder in this checkout,
-# so it can be measured or inspected without touching the original, and prints that folder's path.
+# Copies the data folder the server uses into a new artifacts/scratch/live-copy-<timestamp>/ folder in the repo's main
+# checkout, so it can be measured or inspected without touching the original, and prints that folder's path. Run from a
+# git worktree, it still copies into the main checkout, so removing the worktree doesn't remove the copy.
 # It copies the catalog and the settings files; --thumbnails adds the thumbnails folder, and --logs adds last.log and
 # the rotated logs, last.log.1 and so on.
 # It never writes to the data folder and takes no destination.
@@ -14,7 +15,7 @@ for arg in "$@"; do
         --logs) copy_logs=1 ;;
         *)
             echo "Unknown argument '$arg'. Usage: $0 [--thumbnails] [--logs]" >&2
-            echo "The copy always goes to a new artifacts/scratch/live-copy-<timestamp>/ folder." >&2
+            echo "The copy always goes to a new artifacts/scratch/live-copy-<timestamp>/ folder in the main checkout." >&2
             exit 2
             ;;
     esac
@@ -47,9 +48,12 @@ if [[ ! -d "$source_dir" ]]; then
     exit 1
 fi
 
-repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-mkdir -p -- "$repo_root/artifacts/scratch"
-destination="$repo_root/artifacts/scratch/live-copy-$(date +%Y-%m-%d-%H%M%S)"
+# The main checkout holds the git dir every worktree shares, the common dir. Two steps, so a git failure stops the
+# script here rather than leaving an empty path.
+common_git_dir="$(git -C "$(dirname -- "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)"
+main_checkout="$(dirname -- "$common_git_dir")"
+mkdir -p -- "$main_checkout/artifacts/scratch"
+destination="$main_checkout/artifacts/scratch/live-copy-$(date +%Y-%m-%d-%H%M%S)"
 if ! mkdir -- "$destination"; then
     echo "Could not create $destination." >&2
     exit 1

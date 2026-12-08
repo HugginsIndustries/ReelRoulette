@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Checks webui-packages.ps1's install decision on WebUI folders it creates, runs copy-live-data.sh on data folders it
-# creates, runs run-server.ps1 in small git repos and worktrees it creates, with stand-ins for npm and dotnet, and runs
-# set-release-version.ps1 in small repos it creates. Each of these cases works in a temporary folder that is removed
+# creates from small git repos and worktrees it creates, runs run-server.ps1 in such repos and worktrees, with
+# stand-ins for npm and dotnet, and runs set-release-version.ps1 in small repos it creates. Each of these cases works in a temporary folder that is removed
 # afterward. Last, reading the repo's own files, it checks that docs/dev-setup.md has the one example
 # set-release-version.ps1 rewrites, and that its Scripts and commands section lists every script in tools/scripts and
 # every WebUI npm script.
@@ -70,6 +70,24 @@ function Test-Case {
     }
 }
 
+# Makes a git repo at $Name under the work folder and returns the checkout to run a script from, with the repo's
+# scratch folder: the checkout is the repo itself, or with -Worktree a worktree of it under .claude/worktrees/, where
+# sessions work.
+function New-GitCheckout {
+    param([string]$Name, [switch]$Worktree)
+
+    $repo = Join-Path $workDir $Name
+    & git init -q $repo
+    if ($LASTEXITCODE -ne 0) { throw "git init failed" }
+    $checkout = $repo
+    if ($Worktree.IsPresent) {
+        $checkout = Join-Path $repo ".claude" "worktrees" $Name
+        & git -C $repo worktree add -q --orphan -b worktree $checkout
+        if ($LASTEXITCODE -ne 0) { throw "git worktree add failed" }
+    }
+    return [pscustomobject]@{ Path = $checkout; Scratch = Join-Path $repo "artifacts" "scratch" }
+}
+
 try {
     Write-Host "webui-packages.ps1"
 
@@ -135,14 +153,15 @@ try {
             ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" } | Out-String
     }
 
-    # Runs a copy of copy-live-data.sh in its own repo folder under the work folder, so its copies land there, and
-    # returns its exit code, stdout, stderr, and that repo's scratch folder. HOME and the XDG folders point into the work
-    # folder too, so no lookup can reach real data. $Environment sets more variables.
+    # Runs a copy of copy-live-data.sh in its own git repo under the work folder, or with -Worktree in a worktree of
+    # that repo, so its copies land in that repo's scratch folder, and returns its exit code, stdout, stderr, that
+    # scratch folder, and the checkout it ran from. HOME and the XDG folders point into the work folder too, so no lookup
+    # can reach real data. $Environment sets more variables.
     function Invoke-Copier {
-        param([string]$Name, [hashtable]$Environment, [string[]]$Arguments = @())
+        param([string]$Name, [hashtable]$Environment, [string[]]$Arguments = @(), [switch]$Worktree)
 
-        $repo = Join-Path $workDir $Name
-        $scriptCopy = Join-Path $repo "tools" "scripts" "copy-live-data.sh"
+        $checkout = New-GitCheckout $Name -Worktree:$Worktree
+        $scriptCopy = Join-Path $checkout.Path "tools" "scripts" "copy-live-data.sh"
         New-Item -ItemType Directory -Path (Split-Path $scriptCopy) | Out-Null
         Copy-Item -Path $copier -Destination $scriptCopy
         $variables = @{
@@ -159,7 +178,8 @@ try {
                 Code = $LASTEXITCODE
                 Output = ($output -join "`n").Trim()
                 Errors = (Get-Content -Path $errorsPath -Raw)
-                Scratch = Join-Path $repo "artifacts" "scratch"
+                Scratch = $checkout.Scratch
+                Checkout = $checkout.Path
             }
         }
     }
@@ -196,6 +216,19 @@ try {
         if ((Get-Content (Join-Path $copy "core-settings.json") -Raw) -cne (Get-Content (Join-Path $data "core-settings.json") -Raw)) {
             return "the copied settings differ"
         }
+    }
+
+    Test-Case "from a worktree, copies into the main checkout's scratch folder, outside the worktree" {
+        $data = New-DataFolder (Join-Path $workDir "copy-worktree-data")
+        $result = Invoke-Copier "copy-worktree" @{ REELROULETTE_DATA_DIR = $data } -Worktree
+        $inWorktree = Join-Path $result.Checkout "artifacts"
+        if (Test-Path $inWorktree) { return "the run created $inWorktree, holding: $((Get-ChildItem -Path $inWorktree -Recurse).Name -join ', ')" }
+        if (-not (Test-Path $result.Scratch)) { return "the main checkout has no scratch folder. Exit $($result.Code): $($result.Errors)" }
+        $copy = Get-OnlyCopy $result
+        if (-not $copy) { return $script:copyProblem }
+        if ($result.Output -cne $copy) { return "printed '$($result.Output)' instead of the copy's path" }
+        $items = & sqlite3 (Join-Path $copy "library.db") "SELECT group_concat(path) FROM items;"
+        if ($items -cne "a,b") { return "the copied catalog holds '$items'" }
     }
 
     Test-Case "leaves the data folder as it was, with no -wal or -shm file beside the catalog" {
@@ -384,24 +417,16 @@ exit "$STUB_DOTNET_EXIT"
         "CoreServer__PairingToken"
     )
 
-    # Makes a git repo under the work folder and returns the checkout run-server.ps1 runs from: the repo, or with
-    # -Worktree a worktree of it. The checkout gets copies of run-server.ps1 and the scripts it runs, and a WebUI folder.
+    # Makes a git checkout with New-GitCheckout for run-server.ps1 to run from, and returns it. The checkout gets copies
+    # of run-server.ps1 and the scripts it runs, and a WebUI folder.
     function New-ServerCheckout {
         param([string]$Name, [switch]$Worktree)
 
-        $repo = Join-Path $workDir $Name
-        & git init -q $repo
-        if ($LASTEXITCODE -ne 0) { throw "git init failed" }
-        $checkout = $repo
-        if ($Worktree.IsPresent) {
-            $checkout = Join-Path $workDir "$Name-worktree"
-            & git -C $repo worktree add -q --orphan -b worktree $checkout
-            if ($LASTEXITCODE -ne 0) { throw "git worktree add failed" }
-        }
-        $scripts = Join-Path $checkout "tools" "scripts"
+        $checkout = New-GitCheckout $Name -Worktree:$Worktree
+        $scripts = Join-Path $checkout.Path "tools" "scripts"
         New-Item -ItemType Directory -Path $scripts | Out-Null
         Copy-Item -Path (Join-Path $scriptsDir "run-server.ps1"), (Join-Path $scriptsDir "webui-packages.ps1"), $copier -Destination $scripts
-        $webUi = Join-Path $checkout "src" "clients" "web" "ReelRoulette.WebUI"
+        $webUi = Join-Path $checkout.Path "src" "clients" "web" "ReelRoulette.WebUI"
         New-Item -ItemType Directory -Path $webUi | Out-Null
         Set-Content -Path (Join-Path $webUi "package-lock.json") -Value "{}"
         return $checkout
@@ -449,7 +474,7 @@ exit "$STUB_DOTNET_EXIT"
     }
 
     Test-Case "refuses to run from a git worktree without -OnCopy, before building or starting anything" {
-        $run = Invoke-RunServer (New-ServerCheckout "server-worktree" -Worktree) (Join-Path $workDir "server-worktree-live")
+        $run = Invoke-RunServer (New-ServerCheckout "server-worktree" -Worktree).Path (Join-Path $workDir "server-worktree-live")
         if ($run.Code -eq 0) { return "expected a refusal, got exit 0:`n$($run.Output)" }
         if ($run.Calls) { return "it ran: $($run.Calls -join '; ')" }
         if (-not $run.Output.Contains("worktree")) { return "it failed for another reason:`n$($run.Output)" }
@@ -457,7 +482,7 @@ exit "$STUB_DOTNET_EXIT"
 
     Test-Case "runs from a main checkout on the live data, and leaves the session's variables as they were" {
         $data = Join-Path $workDir "server-main-live"
-        $run = Invoke-RunServer (New-ServerCheckout "server-main") $data
+        $run = Invoke-RunServer (New-ServerCheckout "server-main").Path $data
         if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
         if ($run.Calls -cnotcontains "npm run build" -or -not ($run.Calls -cmatch '^dotnet run ')) { return "calls: $($run.Calls -join '; ')" }
         if ($run.Server.REELROULETTE_DATA_DIR -cne $data) { return "the server got data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
@@ -465,14 +490,14 @@ exit "$STUB_DOTNET_EXIT"
         if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
     }
 
-    Test-Case "-OnCopy from a worktree runs the server on a fresh copy of the live data on port 45123, and deletes it afterward" {
+    Test-Case "-OnCopy from a worktree runs the server on a fresh copy of the live data in the main checkout on port 45123, and deletes it afterward" {
         $data = New-DataFolder (Join-Path $workDir "server-copy-live")
         $before = Get-FolderSnapshot $data
         $checkout = New-ServerCheckout "server-copy" -Worktree
-        $run = Invoke-RunServer $checkout $data @{ OnCopy = $true }
+        $run = Invoke-RunServer $checkout.Path $data @{ OnCopy = $true }
         if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
         $copy = $run.Server.REELROULETTE_DATA_DIR
-        $scratch = Join-Path $checkout "artifacts" "scratch"
+        $scratch = $checkout.Scratch
         $problems = @()
         if (-not $copy -or (Split-Path $copy) -cne $scratch -or (Split-Path $copy -Leaf) -notmatch '^live-copy-') {
             return "the server got data folder '$copy'"
@@ -492,10 +517,10 @@ exit "$STUB_DOTNET_EXIT"
     Test-Case "-OnCopy deletes the copy and puts the session's variables back when the server fails" {
         $data = New-DataFolder (Join-Path $workDir "server-copy-failed-live")
         $checkout = New-ServerCheckout "server-copy-failed" -Worktree
-        $run = Invoke-RunServer $checkout $data @{ OnCopy = $true } -ServerExitCode 3
+        $run = Invoke-RunServer $checkout.Path $data @{ OnCopy = $true } -ServerExitCode 3
         if ($run.Code -eq 0) { return "expected a failure, got exit 0" }
         if (-not $run.Server.REELROULETTE_DATA_DIR) { return "the server never started:`n$($run.Output)" }
-        $left = @(Get-ChildItem -Path (Join-Path $checkout "artifacts" "scratch") -Force)
+        $left = @(Get-ChildItem -Path $checkout.Scratch -Force)
         if ($left) { return "the scratch folder still holds: $($left.Name -join ', ')" }
         if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
     }
@@ -510,9 +535,9 @@ exit "$STUB_DOTNET_EXIT"
         $printed = & $GetPrinted $data $checkout
         New-Item -ItemType Directory -Path $printed -Force | Out-Null
         Set-Content -Path (Join-Path $printed "keep.txt") -Value "kept"
-        Set-Content -Path (Join-Path $checkout "tools" "scripts" "copy-live-data.sh") -Value "#!/usr/bin/env bash`nprintf '%s\n' '$printed'"
+        Set-Content -Path (Join-Path $checkout.Path "tools" "scripts" "copy-live-data.sh") -Value "#!/usr/bin/env bash`nprintf '%s\n' '$printed'"
         $before = Get-FolderSnapshot $printed
-        $run = Invoke-RunServer $checkout $data @{ OnCopy = $true }
+        $run = Invoke-RunServer $checkout.Path $data @{ OnCopy = $true }
         $problems = @()
         if ($run.Code -eq 0) { $problems += "expected a failure, got exit 0" }
         if ($run.Calls -cmatch '^dotnet ') { $problems += "the server started with data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
@@ -526,7 +551,7 @@ exit "$STUB_DOTNET_EXIT"
     }
 
     Test-Case "-OnCopy stops before the server starts when the copier prints the scratch folder, and leaves it as it was" {
-        Test-PrintedFolderRefused "server-printed-scratch" { param($data, $checkout) Join-Path $checkout "artifacts" "scratch" }
+        Test-PrintedFolderRefused "server-printed-scratch" { param($data, $checkout) $checkout.Scratch }
     }
 
     Write-Host ""

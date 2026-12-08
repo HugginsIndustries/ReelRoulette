@@ -2,9 +2,9 @@
 # Builds the WebUI and runs the server from the repo, on your real settings, serving a copy of that build, so a later
 # build changes nothing the running server serves until this script runs again. First installs the WebUI's packages
 # with npm ci when node_modules is missing or package-lock.json changed since the last install.
-# -OnCopy runs the server on a fresh copy of the live data instead, made by copy-live-data.sh, and deletes the copy when
-# the server stops. It runs on Linux only. A git worktree runs only with -OnCopy, so a branch's server never opens the
-# real data.
+# -OnCopy runs the server on a fresh copy of the live data instead, made by copy-live-data.sh in the main checkout's
+# scratch folder, and deletes the copy when the server stops. It runs on Linux only. A git worktree runs only with
+# -OnCopy, so a branch's server never opens the real data.
 [CmdletBinding()]
 param(
     [int]$Port = 45123,
@@ -92,13 +92,17 @@ $savedVariables = @{}
 $copy = $null
 try {
     if ($OnCopy.IsPresent) {
+        # copy-live-data.sh copies into the main checkout's scratch folder, also from a worktree. The main checkout holds
+        # the git dir every worktree shares, the common dir.
+        $commonGitDir = git -C $repoRoot rev-parse --path-format=absolute --git-common-dir
+        $mainScratch = Join-Path (Split-Path $commonGitDir) "artifacts" "scratch"
         $copierOutput = @(& bash (Join-Path $PSScriptRoot "copy-live-data.sh") --thumbnails)
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Copying the live data failed."
         }
         # Checked before anything uses it, since the copy is deleted recursively when the server stops.
         $printed = "$($copierOutput | Select-Object -Last 1)"
-        if (-not $printed -or (Split-Path $printed) -cne (Join-Path $repoRoot "artifacts" "scratch") -or
+        if (-not $printed -or (Split-Path $printed) -cne $mainScratch -or
             (Split-Path $printed -Leaf) -notlike "live-copy-*" -or
             -not (Test-Path -LiteralPath $printed -PathType Container)) {
             Write-Error "copy-live-data.sh printed '$printed' instead of the folder of a new copy."

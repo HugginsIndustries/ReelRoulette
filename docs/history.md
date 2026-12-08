@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Chore: Keep live data copies in the main checkout when copying from a worktree
+
+- `copy-live-data.sh` copies into the main checkout's `artifacts/scratch/`, even from a session's worktree, so a copy and the measurements saved beside it no longer go when the worktree is removed, while the standard still has sessions delete a data copy once its result is recorded (the developer's: "we could do that as long as the standard rules cover removing the copied data and leaving the measurements. which i think they do").
+- `run-server.ps1 -OnCopy` expects its copy there too, so a branch test from its worktree still runs on a fresh copy and deletes it when the server stops; a copy left by closing the terminal now stays in the main checkout's scratch.
+- The script tests failed against the old scripts, 3 cases with the copy landing under the worktree, and pass with the fix, 26 cases (2026-12-08).
+
 ### M14c1 - Title and Release Date
 
 - Item metadata narrows to a title and a release date: Genre, Creator or artist, Album or series, and Comment leave the catalog, the server, the contract, and the Info tab, since genres, creators, series, and editions are kept as tags.

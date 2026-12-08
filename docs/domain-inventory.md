@@ -1234,8 +1234,8 @@ Runtime scripts:
 - scripts select `net10.0-windows` framework on Windows and `net10.0` on non-Windows for ServerApp startup.
 - `tools/scripts/set-release-version.ps1` (release-aligned version fan-out for OpenAPI/runtime/tests/server project metadata, optional WebUI contract regen and verify gates, plus `docs/dev-setup.md`'s release command example; use `-NoDocUpdates` / `-NoRegenerateContracts` / `-NoRunVerify` to skip pieces)
 - `tools/scripts/stage-webui-assets.ps1` (WebUI package install by that rule, build, and copy into server publish `wwwroot`; used by `release.yml` and packaged-server smoke)
-- `tools/scripts/copy-live-data.sh` (copies the server's catalog and settings, and its thumbnails or log when asked, into `artifacts/scratch/`, to measure or inspect without touching the originals)
-- `tools/scripts/tests/test-scripts.ps1` (checks `webui-packages.ps1`'s install decision, runs `copy-live-data.sh` on data folders it creates, `run-server.ps1` in small git repos and worktrees it creates with stand-ins for `npm` and `dotnet`, and `set-release-version.ps1` in small repos it creates, and checks that `docs/dev-setup.md` has the one version example that script rewrites and that its Scripts and commands lists every script and WebUI npm script)
+- `tools/scripts/copy-live-data.sh` (copies the server's catalog and settings, and its thumbnails or log when asked, into the main checkout's `artifacts/scratch/`, even from a worktree, to measure or inspect without touching the originals)
+- `tools/scripts/tests/test-scripts.ps1` (checks `webui-packages.ps1`'s install decision, runs `copy-live-data.sh` on data folders it creates, from small git repos and worktrees it creates, `run-server.ps1` in such repos and worktrees with stand-ins for `npm` and `dotnet`, and `set-release-version.ps1` in small repos it creates, and checks that `docs/dev-setup.md` has the one version example that script rewrites and that its Scripts and commands lists every script and WebUI npm script)
 
 Web verification:
 

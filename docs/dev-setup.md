@@ -13,7 +13,7 @@ Scripts in `tools/scripts/`:
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh [path to AppImage]`: builds a Velopack server AppImage, or takes one, and checks it headlessly. See [Packaged-server smoke (Linux)](#packaged-server-smoke-linux).
 - `pwsh ./tools/scripts/stage-webui-assets.ps1 -RepoRoot <repo> -PublishDir <folder>`: builds the WebUI and copies it into a server publish folder's `wwwroot`. `release.yml` and the packaged-server smoke run it.
 - `pwsh ./tools/scripts/set-release-version.ps1`: sets the release version everywhere it appears, from `-Version` or from `.version`. See [Release Versioning](#release-versioning).
-- `./tools/scripts/copy-live-data.sh`: copies your live data folder into `artifacts/scratch/` to inspect or measure. `--thumbnails` and `--logs` add those. See [Copy of your data](#copy-of-your-data).
+- `./tools/scripts/copy-live-data.sh`: copies your live data folder into the main checkout's `artifacts/scratch/`, even from a worktree, to inspect or measure. `--thumbnails` and `--logs` add those. See [Copy of your data](#copy-of-your-data).
 - `pwsh ./tools/scripts/tests/test-scripts.ps1`: tests `webui-packages.ps1`, `copy-live-data.sh`, `run-server.ps1`, and `set-release-version.ps1` against small folders and repos it creates, and checks this list and the version example below. See [Script tests](#script-tests).
 - The milestone checker, the doc checker, the changelog cutter, and the checklist reset script are the developer's user-level tools, kept with the tracker skill rather than in this repo. See [Milestone checks](#milestone-checks) and [Doc checks](#doc-checks).
 - `tools/scripts/webui-packages.ps1` is not run on its own: `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1` load it to install the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install.
@@ -107,7 +107,7 @@ Install them on:
   - It points `REELROULETTE_DATA_DIR` at the copy, and `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at folders inside it, so autostart and menu entries don't touch your real ones.
   - It listens where your usual server does, on the copied settings' saved port and Allow remote connections, so stop your usual server first. With a `-Port` other than 45123, it listens on localhost only, so other devices can't reach it.
   - On the usual address, it shares each device's browser storage with your usual server, so device settings changed while trying a branch carry over, and main's WebUI falls back to defaults for any it rejects. The catalog and server settings aren't shared. Another `-Port` is a separate origin, with storage of its own.
-  - It deletes the copy when the server stops, including on a failure or Ctrl+C. Closing the terminal window instead can leave the copy in `artifacts/scratch/`.
+  - It deletes the copy when the server stops, including on a failure or Ctrl+C. Closing the terminal window instead can leave the copy in the main checkout's `artifacts/scratch/`.
   - The media files are the real ones, so moving or deleting files while testing moves or deletes them. The script prints a warning saying so when it starts.
   - A restart from the Control card or the tray only stops the server, since a restarted server would outlive the copy. Run the script again for a fresh copy.
 - `dotnet run` runs the server alone:
@@ -173,8 +173,8 @@ From `src/clients/web/ReelRoulette.WebUI`:
 
 - `pwsh ./tools/scripts/tests/test-scripts.ps1` runs on Linux, in a temporary folder it removes afterward:
   - It checks when `webui-packages.ps1` decides the WebUI's packages need installing.
-  - It runs `copy-live-data.sh` on data folders it creates.
-  - It runs `run-server.ps1` in small git repositories and worktrees it creates, with stand-ins for `npm` and `dotnet`. It checks that the script refuses to run from a worktree without `-OnCopy`, that `-OnCopy` gives the server a fresh copy of the data with the XDG folders inside it and self-restart off, and that the copy is deleted afterward, even when the server fails. It also checks that the variables the script sets for the server are put back when it ends.
+  - It runs `copy-live-data.sh` on data folders it creates, from small git repositories and worktrees it creates, and checks that a copy made from a worktree lands in the main checkout.
+  - It runs `run-server.ps1` in such repositories and worktrees, with stand-ins for `npm` and `dotnet`. It checks that the script refuses to run from a worktree without `-OnCopy`, that `-OnCopy` gives the server a fresh copy of the data in the main checkout, with the XDG folders inside it and self-restart off, and that the copy is deleted afterward, even when the server fails. It also checks that the variables the script sets for the server are put back when it ends.
   - It runs `set-release-version.ps1` in small repositories it creates, and checks that it sets every version and this guide's example, and that `-NoDocUpdates` leaves the example as it was.
   - It checks that this guide has exactly one example `set-release-version.ps1` rewrites, as [Release Versioning](#release-versioning) describes.
   - It checks that [Scripts and commands](#scripts-and-commands) names every script in `tools/scripts/` and `tools/scripts/tests/` but `webui-packages.ps1`, that every script it names exists, and that it has an `npm run <name>` item for every WebUI `npm` script but `prebuild`, and none for a script `package.json` doesn't have.
@@ -276,7 +276,8 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 
 ### Copy of your data
 
-- `./tools/scripts/copy-live-data.sh` copies the data folder the server uses into a new `artifacts/scratch/live-copy-<timestamp>/` folder in the checkout it runs from, and prints that folder's path. It runs on Linux and needs `sqlite3`.
+- `./tools/scripts/copy-live-data.sh` copies the data folder the server uses into a new `artifacts/scratch/live-copy-<timestamp>/` folder in the repo's main checkout, and prints that folder's path. It runs on Linux and needs `sqlite3`.
+- Run from a git worktree, it still copies into the main checkout, so removing the worktree doesn't remove the copy.
 - It finds the folder as the server does: `REELROULETTE_DATA_DIR` when set, otherwise `~/.config/ReelRoulette/` (under `XDG_CONFIG_HOME` when that is set), with thumbnails in `~/.local/share/ReelRoulette/thumbnails/` (under `XDG_DATA_HOME` when that is set).
 - It copies `library.db` and the settings file, `core-settings.json`, which holds the server's tokens. `--thumbnails` adds the thumbnails folder, and `--logs` adds `last.log` and the rotated logs, `last.log.1` and so on. It never copies `backups/`.
 - It never writes to the data folder:
