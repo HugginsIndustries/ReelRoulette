@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Plan movie metadata and posters from TMDB in v0.16.0 and TV shows in v0.24.0, and record their design
+
+- Movie Metadata from TMDB joins v0.16.0 after group M14b, filling a movie source's metadata from TMDB with no work by hand, in place of File Metadata Sync (the developer's: "basically something to automatically handle adding the metadata to my movie collection without having to do it by hand").
+- A movie matches exactly by the `{tmdb-N}` in its file or folder name, which the developer's renaming script writes, and TMDB's values replace the fields on each fetch (the developer's: "b is probably simpler, i doubt i'd ever edit the metadata for movies anyway").
+- Edition becomes a seventh metadata field, which a movie's `{edition-…}` fills (the developer's: "i spent a good amount of time getting all of them labeled properly so i always know which edition i have").
+- TMDB Movie Posters follows it in v0.16.0 (the developer's: "would make browsing movies a lot better considering i'll hopefully be able to use ReelRoulette for my movie watching soon"), and TV Show Metadata from TMDB opens a new last release, v0.24.0 — TV Shows.
+- The report counted 145 items carrying a TMDB id in the developer's catalog, 138 movies and 7 extras in one movie's subfolder, with 10 edition values, one covering 115 movies, and no movie in two editions.
+
 ### Docs: Drop File Metadata Sync
 
 - File Metadata Sync left the plan without being built (the developer's: "i feel like maybe file metadata sync is going to be a hassle to implement correctly", then "yeah, drop it"): writing tags into the real media files needed per-format work, a merge policy, and rating conversion, and a file changed and then moved before a refresh could lose its item's data, since moves match on the whole file's fingerprint, for little everyday gain while everything that uses the metadata is in the app.

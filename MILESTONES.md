@@ -4,7 +4,7 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.16.0 — Extended Metadata & Panels
 
-Give each item a title, year, genre, creator, album or series, and comment, to edit and filter by in the app. Lay the tabs out in two side panels.
+Give each item metadata to edit and filter by, filled from TMDB for movies, with their posters, and lay the tabs out in two side panels.
 
 ### M14b1 - Two Side Panels
 
@@ -399,6 +399,310 @@ Give each item a title, year, genre, creator, album or series, and comment, to e
 - Counts in the Filter tab of the items holding each value.
 - Renaming a value across the items that hold it.
 - Moving existing genre and creator tags into the metadata.
+
+### M14c - Movie Metadata from TMDB
+
+- **Status**: ⏳ Planned
+- **Goal**: Movies in a source marked as holding them take their metadata from TMDB, matched by the TMDB id in their paths, at each refresh and on demand, and every item gains an edition.
+- **Depends on**: Genre and Creator Values, whose schema step comes before this one's and whose folded columns every metadata write keeps.
+- **Design**: **Edition is metadata**, **A source can hold movies**, **Movies take their metadata from TMDB**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, **TMDB is credited**, and **People stay tags**, in `docs/design.md`.
+
+#### Decisions
+
+- A movie is a video in a source whose contents are `movies`, with `{tmdb-N}` in its file name or its own folder's name, and its edition is the `{edition-X}` in its file name, as **A source can hold movies** says.
+- The catalog moves to the next schema version, with its own upgrade step from the version before, which adds:
+  - `items.edition`, the seventh metadata field;
+  - `items.tmdb_id`, the TMDB id the item's metadata was last fetched for, null until then;
+  - `items.tmdb_fetched_utc`, when that fetch was;
+  - `items.tmdb_poster_path`, the movie's `poster_path` from that fetch, which TMDB Movie Posters uses;
+  - `sources.contents`, `any` or `movies`, `any` by default.
+- `tmdb_id`, `tmdb_fetched_utc`, and `tmdb_poster_path` stay out of the contract, since only the server reads them.
+- The source's Holds choice is `contents` in the contract, `any` or `movies`.
+- One request fetches a movie: `GET https://api.themoviedb.org/3/movie/{id}?append_to_response=credits&language=en-US`, with the token as `Authorization: Bearer`, never in a URL.
+- A fetch maps TMDB's answer to the seven fields:
+  - Title from `title`, and Year from `release_date`'s year, or none when it isn't a `YYYY-MM-DD` date;
+  - Genre from `genres[].name`, and Creator from the names of `credits.crew` entries whose `job` is `Director`, each once ignoring case, in TMDB's order, joined with ", " as **Genre and creator hold several values** joins them, with a comma or semicolon inside a name made a space;
+  - Album or series from `belongs_to_collection.name`, Comment from `overview`, and Edition from the path;
+  - a field TMDB leaves null, missing, or blank is cleared.
+- A refresh fetches a movie whose `tmdb_id` is null, whose path names another id than its `tmdb_id` or another edition than its Edition, or whose `tmdb_fetched_utc` is more than six months old.
+- One fetcher serves the refresh stage and Fetch from TMDB, sending one request at a time between them, so the two never double the request rate or write one movie twice at once.
+- Each fetched movie is one write of its seven fields and its TMDB columns, which keeps the title's fold, the name sort key, and the folded genre and creator columns as `SetItemsMetadata` does, and publishes `itemMetadataChanged` when its fields changed, from the refresh stage too.
+- Problems that stop fetching leave the rest for the next refresh:
+  - no token;
+  - the token refused (401);
+  - TMDB unreachable: no connection, a 15-second timeout, or three 5xx answers in a row;
+  - rate limited: a 429 three times for one movie, each after a 10-second wait.
+- A movie TMDB doesn't find (404), or another failure for one movie, counts as failed, and fetching goes on.
+- Nothing about a failed fetch is stored: the next refresh tries the movie again.
+- The token lives in a `tmdb` section of `core-settings.json` and is never returned: `GET /control/tmdb-settings` answers whether one is set, and `POST /control/tmdb-settings` sets or clears it.
+- TMDB work writes counts, status codes, exception types, and elapsed times to `last.log`, never the token, a URL, an item's or a movie's id, or a title.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Storage server | ⏳ Planned | The schema step, Edition through Core's metadata, writes, reads, and summary, and the source's contents, which restart the refresh when they change. |
+| Storage contract | ⏳ Planned | Edition and the source's contents in OpenAPI and the server's reading of them, the generated WebUI types, and `docs/api.md`. |
+| Storage WebUI | ⏳ Planned | Edition in the Info tab's rows, a selection's summary, and the editor, and the Holds choice in admin's Sources card. |
+| TMDB server | ⏳ Planned | Matching movies by their paths, the TMDB client, the mapping, the refresh stage, the token's storage and check, the on-demand fetch, the item summary's count of items in sources of movies, and their `last.log` lines. |
+| TMDB contract | ⏳ Planned | The stage in the refresh status, the token's routes, the fetch route, the item summary's count, the generated WebUI types, and `docs/api.md`. |
+| TMDB WebUI | ⏳ Planned | Admin's TMDB card with the token and TMDB's credit, the stage in the refresh's progress and summary, and Fetch from TMDB in the library's and the player's menus. |
+
+#### Storage server slice
+
+**Scope**
+
+- The schema step adds the columns Decisions lists, and a new catalog has them too (`LibraryCatalogStore.cs`).
+- `ItemMetadata` gains `Edition`, and `ItemMetadataFields` gains `Edition`, which `All` includes (`ItemMetadata.cs`).
+- `SetItemsMetadata` and `InsertItem` write the edition, item reads carry it once set, and the item summary's details give it as one shared value or Mixed, as they give the album (`LibraryCatalogSession.cs`).
+- `SourceContents` beside `SourceMediaTypes` checks and names the source's contents, and the session's source reads and writes carry them (`src/core/ReelRoulette.Core/Library/`, `LibraryCatalogSession.cs`).
+- `LibrarySourceService` takes the contents when a source is added or updated, logs a change to them with the source's id and the new value, and starts a refresh, or restarts a running one, as a change to the media types does (`LibrarySourceService.cs`).
+
+**Traps**
+
+- The catalog was at schema version 14, and Genre and Creator Values takes the next version.
+- `RequirementsBySchemaVersion`, `UpgradeSteps`, and `CatalogSeed`'s schema arms each need the next version, as schema 14's did, and `WriteEmptyDatabase` writes a new catalog's tables apart from the steps.
+- `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
+- `SchemaRequirements` checks only tables and item columns, so `sources.contents` isn't checked as a catalog opens, as `media_types` wasn't.
+- Adding a column with a null default rewrites no rows (inferred).
+- Schema 14's step, with its indexes, took about 150 ms on a copy of the developer's 49,319-item catalog (measured).
+- `SetItemsMetadata` holds the only `UPDATE` of the metadata columns, and `InsertItem` the only insert.
+- The item summary reads each text field with `MIN`, `MAX`, and `COUNT` to tell one shared value from Mixed.
+- A source's columns are read by four queries, among them `ReadRefreshSources`, `ReadSources`, and `BuildSourceStats`, and written by `InsertSource` and `UpdateSource`.
+- `LibrarySourceService.Update` tells a change by record equality, and a change to the media types calls `RestartForSourceChange`.
+- Letting each source take videos only, photos only, or both changed 41 files, +1,043/−284 lines, end to end, the closest model for the source's contents.
+
+**Acceptance**
+
+- A catalog at the version before opens and imports upgraded through the new step, with every source's contents `any` and every item's new columns null, in the upgrade chain's catalog upgrade tests.
+- Writes to one item and to several set and clear the edition, and keep it when they don't name it, in server tests of the writes.
+- Item reads carry the edition once set, and the item summary's details give a shared edition or Mixed, in server tests of the reads and the item summary.
+- Adding and updating a source keeps its contents, and a change to them starts a refresh, in source service tests.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Storage contract slice
+
+**Scope**
+
+- `edition` in `ItemMetadata`, in `ItemMetadataEdit` for `POST /api/metadata` and `POST /api/bulk/metadata`, in the item reads, in the item summary's details, and in `itemMetadataChanged`'s payload, in OpenAPI and the server's reading and mapping of them (`shared/api/openapi.yaml`, `ApiContracts.cs`, `ItemMetadataEdit.cs`, `ApiContractMapper.cs`).
+- `contents` in `SourceResponse`, `SourceStatsResponse`, `AddSourceRequest`, and `UpdateSourceRequest`, refused with **400** and a sentence when missing or unknown, as `mediaTypes` is (`LibrarySourceService.cs`).
+- The WebUI's source requests send each source's contents as they are, until the Storage WebUI slice offers the choice (`admin/admin.ts`).
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` documents the edition beside the other metadata fields, and the contents beside the media types.
+
+**Traps**
+
+- A field of the wrong kind refuses the whole metadata write (`ItemMetadataEdit.cs`).
+- The album appears in nine places in `openapi.yaml`, a guide to where the edition goes.
+- A missing or unknown `mediaTypes` is refused with "mediaTypes must be all, videos, or photos" (`LibrarySourceService.cs`).
+- `npm run verify` fails while the generated types are stale.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the edition and the contents, in contract tests.
+- The metadata writes set the edition and refuse one of the wrong kind, and the item reads, the item summary, and `itemMetadataChanged` carry it, checked against their schemas, in route tests.
+- The source routes take and answer the contents, and refuse missing or unknown ones with their sentence, in source route tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Storage WebUI slice
+
+**Scope**
+
+- Edition joins the metadata fields after Album or series, as a first pass for the spot check (`library/itemMetadata.ts`):
+  - one item's rows in the Info tab show it while it's set, and a selection's rows show it shared or Mixed (`info/infoModel.ts`);
+  - the editor gives it a field like the others, Keep current and X included, for one item and for a selection (`ui/MetadataFields.tsx`, `info/metadataEdit.ts`);
+  - the Library's tiles take an edition change without reloading, since it moves no tile (`library/libraryQuerySession.ts`).
+- Admin's Sources card and its add and edit dialogs offer Holds, Any files or Movies, beside Media types, saved with them (`ui/AdminCards.tsx`, `admin/admin.ts`, `admin/adminModel.ts`).
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the edition and the Holds choice, and `CHANGELOG.md`'s `[Unreleased]` has a line for the edition.
+
+**Traps**
+
+- The WebUI's metadata fields are one table, `METADATA_FIELDS`, in the order the Info tab shows them (`library/itemMetadata.ts`).
+- The Library's reload rule for `itemMetadataChanged`, `metadataChangeReloads`, records only whether the title and the year changed, with its cases in `library-tile-effect.json` (`library/libraryQuerySession.ts`).
+- The editor for several items starts every field at Keep current and saves only the fields typed in or cleared (`info/metadataEdit.ts`).
+- The media types choice is `MediaTypeSelect`, in the Sources card's add form and in `EditSourceDialog` (`ui/AdminCards.tsx`).
+
+**Acceptance**
+
+- The Info tab shows one item's edition, and a selection's shared edition or Mixed, in Info screen tests.
+- The editor sets, clears, and keeps the edition for one item and for a selection, in metadata edit tests and Info screen tests.
+- Tiles take an edition change without reloading, in the reload rule's tests and `library-tile-effect.json`.
+- Admin's Sources card adds and edits a source's Holds, in admin screen tests.
+- Edition and Holds look right beside the fields around them, checked in the spot check.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
+
+#### TMDB server slice
+
+**Scope**
+
+- `TmdbMoviePath` in `src/core/ReelRoulette.Core/Library/` finds a path's TMDB id in its file name or its own folder's name, and its edition in its file name, with `/` and `\` alike.
+- A TMDB client in the server, registered with `AddHttpClient`, sends the token as `Authorization: Bearer`, a user agent naming ReelRoulette and its version, a 15-second timeout, and the caller's cancellation token on every request (`src/core/ReelRoulette.Server/Services/`).
+- The mapping from TMDB's answer to the seven fields, as Decisions says.
+- The `tmdbMetadata` stage, after `nameSortKeys` and before `fingerprintScan` (`RefreshPipelineService.cs`):
+  - it reads each video of a source of movies with its path, its edition, and its TMDB columns, by a query of its own (`LibraryCatalogSession.cs`);
+  - it fetches the movies Decisions says, one at a time, through the one fetcher;
+  - it counts the movies processed of its total, changed, and failed, as the fingerprint stage counts, and flags each problem that stops it, as the duration stage flags a missing ffprobe;
+  - with no source of movies, it completes at once.
+- Each fetch writes the movie's seven fields and its TMDB columns in one commit, and publishes `itemMetadataChanged` when its fields changed.
+- The token's `tmdb` section in `core-settings.json`, and its check with `GET /3/authentication` as it's saved: a token TMDB refuses isn't saved, and one saved while TMDB can't be reached is saved unchecked, which the answer says (`CoreSettingsService.cs`).
+- The fetch on demand, in `LibraryOperationsService`, fetches every movie among the items named, whatever its fetch state, skips the other items, and answers how many movies it fetched, changed, and failed, and any problem that stopped it.
+- The item summary counts the items named that are in sources of movies (`LibraryCatalogSession.cs`, `LibraryOperationsService.cs`).
+- `last.log` lines, as Decisions says:
+  - the fetch on demand's `TMDB fetch count= fetched= changed= failed= elapsedMs=`;
+  - a warning for each problem that stops fetching, with an unreachable TMDB's exception type and code through `ServerLogError`;
+  - the token saved or cleared, without it.
+
+**Traps**
+
+- The developer's one source of movies holds 145 videos, on a copy of the developer's catalog (measured):
+  - 138 are movies, with `{tmdb-N}` in their own folder's name and never in a file name, and `{edition-…}` and `{imdb-tt…}` in their file names;
+  - 7 are extras in a subfolder of one movie's folder, with the tag only on the folder above and neither of the others.
+- No two movie files share a TMDB id, and no other source's items carry `{tmdb-N}` (measured).
+- The 10 editions are up to 15 characters long, and none holds a comma or semicolon (measured).
+- No product code uses `HttpClient`: Velopack's update check, through its own client, is the server's only outgoing HTTP.
+- An exception that escapes a stage fails the whole run, so the stage catches each request's failure.
+- Refresh stages publish no item events: the WebUI reloads the Library once a run finishes (`events/refreshStatusProjection.ts`, `state/serverConnection.ts`).
+- `ReadRefreshItems` reads no paths or metadata.
+- The refresh's writes take its `_catalogWriteLock` and `LibraryOperationsService`'s take its `_lock`, so the one fetcher, not those locks, keeps a stage's write and an on-demand write of one movie apart (inferred).
+- `SetItemsMetadata` sets `title_fold` and `name_sort_key` with the title, and, from Genre and Creator Values on, the folded genre and creator columns with their text.
+- `ServerStateService.MaxEventItems` turns an event of more than 1,000 items into `resyncRequired`.
+- `ServerLogProvider` takes only warnings and errors from loggers outside the app, as message templates, so .NET's own HTTP logging can't write a URL to `last.log`, while the app's own lines are written formatted.
+- `core-settings.json` and its backups take the process's default file mode, as for the control token (inferred: 0644 on Linux).
+- A settings section `HasMissingTopLevelSettingsSectionsOrFields` doesn't list makes the server rewrite the file at every start (inferred).
+- TMDB's docs mark no field nullable, and don't say what a movie without a collection, a release date, or an overview answers ([movie details](https://developer.themoviedb.org/reference/movie-details)).
+- TMDB's crew entries have no `order` field, and their order isn't stated ([movie credits](https://developer.themoviedb.org/reference/movie-credits)).
+- TMDB's limit sits "somewhere in the 40 requests per second range" and may change, and no `Retry-After` is documented ([rate limiting](https://developer.themoviedb.org/docs/rate-limiting)).
+- TMDB answers 401 code 7 for an invalid token, 404 codes 6 and 34 for an unknown id, 429 code 25 over its limit, and 502, 503, or 504 when its servers fail ([errors](https://developer.themoviedb.org/docs/errors)).
+- `GET /3/authentication` answers 200 for a valid token and 401 for an invalid one ([validate key](https://developer.themoviedb.org/reference/authentication-validate-key)).
+- The API Read Access Token works as `Bearer` on v3 routes ([authentication](https://developer.themoviedb.org/docs/authentication-application)).
+- At 0.2 to 0.5 s a request, the developer's 138 movies take 30 to 70 s to fetch (inferred).
+- Tests reach no network, so the client takes a stub HTTP handler.
+- CI runs on Windows, so the path matching's tests take `\` too.
+
+**Acceptance**
+
+- A path's TMDB id is found in its file name or its own folder's name and nowhere else, and its edition in its file name, with either separator, in Core tests of the matching.
+- TMDB's answers map to the seven fields as Decisions says, clearing what TMDB leaves empty, in tests of the mapping.
+- A refresh fetches a movie never fetched, one renamed to another id or edition, and one fetched more than six months ago, and leaves the other movies and every other item alone, in refresh pipeline tests with a stub TMDB.
+- A movie TMDB doesn't find counts as failed and the stage goes on, while no token, a refused token, an unreachable TMDB, and repeated 429s each stop the stage with its flag and fail no run, in refresh pipeline tests with a stub TMDB.
+- Cancelling a run stops its fetching and keeps the movies already written, in refresh pipeline tests.
+- A fetch keeps the name sort key and the folded genre and creator columns, and publishes `itemMetadataChanged` only for a changed movie, in server tests of the fetch.
+- The fetch on demand fetches the movies named whatever their state, and skips other items, in server tests of the fetch.
+- Saving a token TMDB refuses keeps the one before, the token is never returned, and no `last.log` line holds the token, a URL, an id, or a title, in settings and logging tests.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### TMDB contract slice
+
+**Scope**
+
+- `tmdbMetadata` in the refresh status: the `currentStage` enum, `RefreshStages`, and the stage's own schema with its counts and its flags, in OpenAPI and `ApiContracts.cs`.
+- `GET /control/tmdb-settings`, answering whether a token is set, and `POST /control/tmdb-settings`, setting or clearing it and answering whether TMDB refused it or couldn't check it, in OpenAPI and `ServerHostComposition.cs`.
+- `POST /api/library/tmdb-fetch` with `{ itemIds, clientId }`, answering the fetch's counts and any problem that stopped it, in OpenAPI and `ServerHostComposition.cs`.
+- The count of items in sources of movies in `LibraryItemSummaryResponse`.
+- The generated WebUI types, from `npm run generate:contracts`, with the stage's label in `REFRESH_STAGE_LABELS`, which the typecheck requires (`events/refreshStatusProjection.ts`).
+- `docs/api.md` documents the stage beside the other stages, the token's routes beside the control settings, and the fetch beside the bulk actions.
+
+**Traps**
+
+- `OpenApiRouteContractTests.Spec_ListsEveryMappedApiAndControlRoute` matches every mapped route to `openapi.yaml`, both ways.
+- A stage's id is in `RefreshPipelineService`'s constants, its `StageOf`, and `CloneStatus`, and the stages are listed in tests by `RefreshPipelineServiceTests` (the order, `StageNamed`, and the schema check), `src/test/refreshStatus.ts`, and `eventsHelpers.test.ts`.
+- `SettingsUpdateRequest_NamesEverySnapshotField_AndRequiresNone` pairs each settings snapshot with its update, which a token that's never returned doesn't fit, so the token has routes of its own.
+- `/control` routes take the control plane's check, which accepts this machine, a control session, or the control token.
+- Every settings read returns its secrets in plain text today, which Auth Cutover for API and Admin ends for the others.
+- `npm run verify` fails while the generated types are stale.
+- Source Access Policy lists every route that reads items, the fetch among them.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the stage, the routes, and the item summary's count, in contract tests.
+- The refresh status carries the stage, checked against its schema, in refresh pipeline tests.
+- The token's routes set, clear, and never return the token, and the fetch route answers its counts, checked against their schemas, in route tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### TMDB WebUI slice
+
+**Scope**
+
+- A TMDB card in admin, after Sources (`ui/AdminCards.tsx`, `admin/admin.ts`, `admin/adminModel.ts`):
+  - a password field for the API Read Access Token, with Save and Clear;
+  - whether a token is set, never the token, and a refused token's failure in plain words;
+  - TMDB's approved logo, unmodified and less prominent than ReelRoulette's own, its notice, and a link to TMDB, as **TMDB is credited** says.
+- Downloading TMDB's logo into the repo waits for the developer's approval.
+- The stage's label, "Fetching movie metadata", and its progress line, such as "Fetching movie metadata (24%) · 12 of 50 movies" (`events/refreshStatusProjection.ts`).
+- The refresh summary's parts for the stage: a change, such as "3 movies updated from TMDB", and problems, such as "2 movies not found on TMDB", "No TMDB token", "TMDB refused the token", "TMDB couldn't be reached", and "TMDB limited requests".
+- Fetch from TMDB in the library's tile menu, Selection actions, and the player's menu, offered only when the items include one in a source of movies (`library/bulkActions.ts`, `playback/playingItemMenus.ts`):
+  - for one item, by its source's contents;
+  - for a selection, by its loaded tiles' sources, or by the item summary's count when it holds items not loaded;
+  - it pops up how many movies it fetched, or its failure in plain words.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe fetching movie metadata, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Traps**
+
+- Every bulk action posts `{ itemIds, clientId }`, and select all fills the selection with ids through `/api/library/query-ids` (`library/bulkActions.ts`, `library/library.ts`).
+- The menu reads the item summary only when the selection holds items that aren't loaded, and its loaded tiles otherwise (`library/library.ts`).
+- Each stage's words are in `REFRESH_STAGE_LABELS`, `refreshProgressLine`, and `refreshSummaryParts`, and an automatic refresh whose summary names no change goes only to the bell's list (`events/refreshStatusProjection.ts`).
+- The control token's card already has a password field (`ControlCard` in `ui/AdminCards.tsx`).
+- TMDB's terms ask for its logo, less prominent than the app's own, unmodified, and linking to TMDB, and its FAQ puts the notice in an About or Credits section, which ReelRoulette doesn't have ([API terms](https://www.themoviedb.org/api-terms-of-use), [logos and attribution](https://www.themoviedb.org/about/logos-attribution), [FAQ](https://developer.themoviedb.org/docs/faq)).
+- Failures users see are worded with `requestFailure` and the helpers beside it (`api/serverRequest.ts`).
+
+**Acceptance**
+
+- The TMDB card saves and clears the token, shows whether one is set without showing it, and shows a refused token's failure, in admin screen tests.
+- The card shows TMDB's notice and its link, in admin screen tests.
+- The stage's progress line and the summary's parts read as Scope says, in refresh status projection tests.
+- Fetch from TMDB shows only for items that include one in a source of movies, posts their ids, and pops up its counts or its failure, in library and player screen tests.
+- The TMDB card, with its logo, looks right among admin's cards, checked in the spot check.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone: a refresh fills the movies' titles, and Fetch from TMDB fills one movie's.
+
+#### Release checks
+
+- Manual: With the developer's own token, a refresh fills a newly added movie's metadata from TMDB.
+
+#### Not included
+
+- Movie posters as thumbnails, which is TMDB Movie Posters.
+- TV shows, which is TV Show Metadata from TMDB.
+- Filtering and sorting by edition.
+- Matching a movie by its `{imdb-tt…}` id, since every movie carries `{tmdb-N}`.
+
+### M14d - TMDB Movie Posters
+
+- **Status**: ⏳ Planned
+- **Goal**: A movie's thumbnail is its TMDB poster instead of a frame of the video.
+- **Depends on**: Movie Metadata from TMDB, whose fetch keeps each movie's poster path.
+- **Design**: **A movie's thumbnail is its poster**, in `docs/design.md`.
+
+#### Open questions
+
+- The poster's size, from TMDB's `w92` to `w780` and `original`, beside the 480 px long edge thumbnails have today.
+- Whether the Info tab shows the poster too.
+
+#### Scope
+
+- The thumbnail stage makes a movie's thumbnail from its poster, downloaded from `https://image.tmdb.org/t/p/{size}{poster_path}`, rather than from a frame of the video (`RefreshPipelineService.cs`).
+- A movie TMDB has no poster for keeps a frame of the video.
+- Each fetch of a movie, the six-monthly one included, makes its thumbnail again at the next thumbnail stage, so a poster is kept no longer than the movie's data.
+- A poster thumbnail's width and height are the poster's, so its tile shows it upright.
+- It needs no catalog step, since Movie Metadata from TMDB's step keeps each movie's poster path.
+- `CONTEXT.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe posters, and `CHANGELOG.md`'s `[Unreleased]` has a line for them.
+
+#### Traps
+
+- Thumbnails are made one at a time, as the last stage of a refresh, and only when one is missing or its source's revision changed (`RefreshPipelineService.cs`), so a poster needs its own reason to replace a frame.
+- A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a replaced thumbnail without further work.
+- TMDB's terms forbid caching anything from TMDB, images included, for longer than six months ([API terms](https://www.themoviedb.org/api-terms-of-use)).
+- TMDB's image docs build a URL from a base, a size, and the file path, and say nothing of rate limits for images ([image basics](https://developer.themoviedb.org/docs/image-basics)).
+- Portrait thumbnails already show in the grid, as portrait photos' do (inferred).
+- A first run downloads one poster for each of the developer's 138 movies (measured: the movie count).
+- Sharper Thumbnails and Failed Thumbnail Memory change the thumbnail stage later.
+
+#### Acceptance
+
+- A movie with a poster gets it as its thumbnail at the poster's size, and one without keeps a frame, in thumbnail stage tests with a stub image answer.
+- A fetch of a movie makes its thumbnail again, in thumbnail stage tests.
+- `dotnet test ReelRoulette.sln` passes, and a spot check of the Library's movies on the desktop, the iPad, and the phone.
 
 ## v0.17.0 — Playback Sessions
 
@@ -903,6 +1207,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Photos are decoded whole by SkiaSharp, scaled with linear filtering and linear mipmaps without being enlarged, and saved as JPEG at quality 85 (`RefreshPipelineService.cs`).
 - At 100 to 160 px tiles, Skia's linear filter keeps 65 to 90% of a photo's fine detail, where a Lanczos resize to the same 480 px keeps about all of it, for 4 to 10% more bytes (measured).
 - A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a rebuilt thumbnail without further work.
+- A movie's thumbnail is its TMDB poster once TMDB Movie Posters lands, downloaded at a TMDB size rather than scaled from its file, so the size choice and the rebuild treat posters on their own (inferred).
 - While the thumbnail stage rebuilds, its refresh runs long and the next refresh waits for it (inferred).
 - The library's 49,466 thumbnails take 1.24 GB as 480 px JPEGs: 430 MB for 17,839 videos and 814 MB for 31,627 photos (measured).
 - About 76% of videos and 66% of photos are portrait, and on a 2× screen a portrait tile needs about 2× its height in pixels along its long edge, where a landscape tile needs about 3.6× (measured).
@@ -1136,7 +1441,7 @@ Require an account PIN from other devices, with per-user source access and each 
 #### Scope
 
 - One policy takes the request's session context and returns the sources it may see.
-- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the genre and creator values read, and `GET /api/sources`.
+- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the genre and creator values read, the TMDB fetch, and `GET /api/sources`.
 - The default policy allows every enabled source, so behavior does not change.
 - A request's sources are those the policy allows and its profile shows, so a profile can only narrow what the policy allows.
 
@@ -2056,3 +2361,85 @@ Wrap the WebUI in an optional desktop app for native folder browsing and Save as
 #### Not included
 
 - Other native features the desktop client had, such as always-on-top; the bridge can offer them later.
+
+## v0.24.0 — TV Shows
+
+Fill TV episodes' metadata from TMDB, as movies' is.
+
+### M22a - TV Show Metadata from TMDB
+
+- **Status**: ⏳ Planned
+- **Goal**: Episodes in a source marked as holding TV shows take their metadata from TMDB, as movies do.
+- **Depends on**: Movie Metadata from TMDB, whose TMDB client, refresh stage, token, and choice of what a source holds this extends.
+- **Starts when**: Once the developer's TV shows are named with their TMDB ids, as their movies are.
+
+#### Decisions
+
+- Holds gains TV shows, stored as `tvShows` in the source's contents.
+- An episode is a video in a source of TV shows whose show's folder carries `{tmdb-N}`, matched by the season and episode numbers in its path.
+- One request per season, `GET https://api.themoviedb.org/3/tv/{series_id}/season/{season_number}`, fills its episodes.
+- The mapping: the episode's name as Title, its air date's year as Year, the show's genres as Genre, the episode's directors as Creator, the show's name as Album or series, and the episode's overview as Comment.
+- Episodes are fetched as movies are: at each refresh when not yet fetched, renamed, or fetched more than six months ago, and on demand with Fetch from TMDB.
+
+#### Open questions
+
+- How a path names an episode, such as `s01e02` in its file name, and what a file holding two episodes takes.
+- Whether specials, TMDB's season 0, are fetched.
+- Whether Creator holds the episode's directors or the show's creators.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | Matching episodes by their paths, the season request, the mapping, and episodes in the refresh stage and the fetch on demand. |
+| Contract | ⏳ Planned | `tvShows` in the source's contents, the generated WebUI types, and `docs/api.md`. |
+| WebUI | ⏳ Planned | TV shows in admin's Holds choice, and Fetch from TMDB for episodes. |
+
+#### Server slice
+
+**Scope**
+
+- Matching an episode's path to its show's TMDB id and its season and episode numbers, beside the movies' matching in `src/core/ReelRoulette.Core/Library/`.
+- The season request, and the mapping from its answer to each episode's fields, as Decisions says.
+- The refresh stage and the fetch on demand fetch episodes as they fetch movies, sharing the one fetcher.
+
+**Traps**
+
+- No source's items but the movies carry `{tmdb-N}`, on a copy of the developer's catalog (measured).
+- Movie Metadata from TMDB's `tmdb_id` and `tmdb_fetched_utc` can hold a show's id and an episode's fetch, with the season and the episode read from the path (inferred).
+- A show's details carry `name`, `first_air_date`, `genres`, `created_by`, and `overview`, and no directors, while an episode's `crew` carries its directors ([series details](https://developer.themoviedb.org/reference/tv-series-details), [episode details](https://developer.themoviedb.org/reference/tv-episode-details)).
+- A season's details carry each episode's `name`, `air_date`, `overview`, `episode_number`, and `crew` ([season details](https://developer.themoviedb.org/reference/tv-season-details)).
+- `GET /3/find/{id}` maps TVDB ids to shows, seasons, and episodes, and IMDb ids to shows and episodes ([find](https://developer.themoviedb.org/reference/find-by-id)).
+
+**Acceptance**
+
+- An episode's path is matched to its show, season, and episode, in Core tests of the matching.
+- A refresh fills episodes' metadata with one request per season, in refresh pipeline tests with a stub TMDB.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Contract slice
+
+**Scope**
+
+- `tvShows` in the source's contents, in OpenAPI and the server's reading of them.
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` documents the new value beside the others.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the value, and the source routes take it, in contract and source route tests.
+- `docs/api.md` documents it, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### WebUI slice
+
+**Scope**
+
+- Admin's Holds choice offers TV shows (`ui/AdminCards.tsx`).
+- Fetch from TMDB is offered for items in sources of TV shows too (`library/bulkActions.ts`, `playback/playingItemMenus.ts`).
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe TV shows' metadata, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Acceptance**
+
+- Admin's Holds choice sets a source to TV shows, and Fetch from TMDB shows for an episode, in admin and library screen tests.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
