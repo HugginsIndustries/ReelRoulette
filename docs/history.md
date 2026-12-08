@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Drop File Metadata Sync
+
+- File Metadata Sync left the plan without being built (the developer's: "i feel like maybe file metadata sync is going to be a hassle to implement correctly", then "yeah, drop it"): writing tags into the real media files needed per-format work, a merge policy, and rating conversion, and a file changed and then moved before a refresh could lose its item's data, since moves match on the whole file's fingerprint, for little everyday gain while everything that uses the metadata is in the app.
+- Metadata stays in the catalog: editing it never touches the media files, and genres and creators stay plain text joined with ", " for the editor and the filter.
+
 ### Docs: Plan Genre and Creator Values in v0.16.0 beside Two Side Panels, and record their design
 
 - Genre and Creator Values joins v0.16.0 in group M14b beside Two Side Panels, filtering by genre and creator and editing them as values, since tags stood in for them (the developer's: "there needs to be a way to filter by Genre & Creator. i currently have to use tags for this, but it'd be much better to filter the metadata"); File Metadata Sync moved after it, as M14c.

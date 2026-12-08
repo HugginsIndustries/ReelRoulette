@@ -4,7 +4,7 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.16.0 — Extended Metadata & Panels
 
-Give each item a title, year, genre, creator, album or series, and comment, to edit and filter by in the app, then sync them with the files. Lay the tabs out in two side panels.
+Give each item a title, year, genre, creator, album or series, and comment, to edit and filter by in the app. Lay the tabs out in two side panels.
 
 ### M14b1 - Two Side Panels
 
@@ -399,48 +399,6 @@ Give each item a title, year, genre, creator, album or series, and comment, to e
 - Counts in the Filter tab of the items holding each value.
 - Renaming a value across the items that hold it.
 - Moving existing genre and creator tags into the metadata.
-- Reading genres and creators from files, which is File Metadata Sync.
-
-### M14c - File Metadata Sync
-
-- **Status**: ⏳ Planned
-- **Goal**: Import tags and metadata from media files and write them back, through the server. It may be dropped rather than built.
-- **Depends on**: Genre and Creator Values, whose rules join a file's several genres or creators into one field and split them back.
-
-#### Scope
-
-- Metadata sync in core and server services:
-  - import tags from supported formats during import and refresh,
-  - export tags and metadata to files on demand, with an optional auto-export policy,
-  - an explicit, configurable merge policy.
-- Metadata sync settings through server settings: auto-import, auto-export, merge strategy, and write confirmation.
-- Import and export cover Extended Metadata's fields: title, year, genre, creator or artist, album or series, and comment.
-- A file's several genres or creators import joined into one field, and export split back into several values where the format holds several, by Genre and Creator Values' rules.
-- The rating is Item Ratings' rating, not a new column:
-  - Import fills an unrated item's rating from the file's, and the merge policy decides whether a file's rating replaces one already set.
-  - A file's rating of 0, XMP's unrated, or −1, XMP's rejected, reads as no rating, and a rejected file isn't blacklisted.
-  - Export writes half stars to formats that hold fractions and rounds them for formats that hold whole stars, in a direction this milestone decides.
-  - Clearing a rating removes it from the file on export.
-- Tags it imports have no profile choice, so they count as "All profiles", as Profile Tag and Preset Visibility sets out.
-- Decides whose rating and tags it reads from and writes to a file once each account has its own, as Per-Account Library Data sets out.
-- Unsupported formats, read-only or locked files, and network paths are handled, with result summaries and structured logs.
-
-#### Traps
-
-- No metadata library is referenced today.
-- Extended Metadata stores a title only when it is edited, and an item without one shows its file's name.
-- Item Ratings stores a rating as 1 to 10 half stars, with no value for unrated.
-- A file's genre or creator holding a comma or semicolon splits into several values once imported, since **Genre and creator hold several values** splits on them.
-- ID3v2.4 and Vorbis comments can hold several values of one field, while other formats hold one string (inferred).
-- XMP's `xmp:Rating` is a real number from −1 to 5, where 0 is unrated and −1 rejected; Matroska's RATING tag allows decimals from 0 to 5; and Windows' Rating property is a 1–99 percentage that it shows as whole stars (inferred).
-
-#### Acceptance
-
-- Metadata import and export run only through server APIs.
-- The supported formats and field mappings are tested, in format mapping tests, and documented, checked by reading the docs.
-- The merge policy gives the same result for the same inputs, in merge-policy tests.
-- Ratings import and export by the rules above for each supported format, in format mapping tests.
-- Batch operations follow the conflict and error policy and report success and failure counts with reasons.
 
 ## v0.17.0 — Playback Sessions
 
