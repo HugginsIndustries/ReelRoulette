@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-07
 
+### Docs: Group the planned milestones that can be built in parallel, and renumber them in build order
+
+- Milestones that can be built at the same time in separate sessions now share a letter as a group, each numbered within it, so a round can run up to three at once (the developer's: "go through the milestones doc and get any milestones that can run together grouped").
+- Two stay apart when one builds on the other, both add a catalog schema step, both rewrite the same code, or both add server settings, and at most one member of a group changes the API contract, except three pairs on separate routes.
+- v0.16.0 to v0.21.0 went from 42 rounds to 23; Resume Position, Playback History, Event Stream Heartbeat, Sharper Thumbnails, Failed Thumbnail Memory, Self-Service PIN Change, and WebUI Volume Boost moved within their releases to make that possible.
+- Every entry moved whole, with only its heading's ID changed, and every Depends on still names milestones earlier in the file.
+
 ### Docs: Plan Two Side Panels in v0.16.0, renamed Extended Metadata & Panels, and record the panels' design
 
 - Two Side Panels joined v0.16.0 right after Extended Metadata (the developer's: "i want it as the next milestone in v0.16.0 since this release is currently small anyway"), and File Metadata Sync took the next ID.

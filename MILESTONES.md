@@ -129,7 +129,7 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 
 - Reading metadata from media files and writing it back, which is File Metadata Sync.
 
-### M14b - Two Side Panels
+### M14b1 - Two Side Panels
 
 - **Status**: ⏳ Planned
 - **Goal**: The tabs sit in up to two side panels, one on each side of the player, laid out by dragging tab icons and panels, with each device keeping its own layout.
@@ -293,7 +293,7 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - Long-press tips on the tab icons, which is WebUI Cleanup and Tooltips.
 - The Info tab following a tile that's only selected or clicked for its menu.
 
-### M14c - File Metadata Sync
+### M14b2 - File Metadata Sync
 
 - **Status**: ⏳ Planned
 - **Goal**: Import tags and metadata from media files and write them back, through the server. It may be dropped rather than built.
@@ -356,7 +356,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Checking each stream session against the user's sources once accounts exist, which is Per-User Source Permissions.
 
-### M15b - Server Playback Decision Engine
+### M15b1 - Server Playback Decision Engine
 
 - **Status**: ⏳ Planned
 - **Goal**: Make the server the only place that chooses direct, remux, or transcode playback.
@@ -388,92 +388,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Remembering per file or browser that direct playback failed.
 
-### M15c - Media Token Lifetime and Direct-Stream Sessions
-
-- **Status**: ⏳ Planned
-- **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
-
-#### Scope
-
-- Media tokens get a time to live and a size cap, and are tied to the playback session.
-- Expired sessions are cleaned up.
-- When the WebUI swaps the playing video to a fresh media URL, as its recovery from a lost token does and expiring tokens will make it do while a video plays, it keeps the last frame on screen until the new source plays, so the picture doesn't cut to black.
-
-#### Traps
-
-- `POST /api/random` and `POST /api/play/{itemId}` already issue a media token, and `GET /api/media/{token}` streams it with range requests.
-- `ServerMediaTokenStore` has no expiry or eviction: every play adds a token that is never removed and stays valid until the server stops.
-- `GET /api/media/{token}` takes only tokens since Desktop Client Removal.
-- The WebUI's history steps, Next and Previous through its history, get a fresh media token through `POST /api/play/{itemId}` before playing, and the player gets one the same way at once when a video that has played fails, and for any other failed media once its range request answers `404`, so an expired token is recovered rather than read as a missing file.
-- After a server restart, the WebUI's recovery cuts the picture to black for about half a second while the fresh source loads, 400 to 800 ms by the user's estimate, not measured.
-
-#### Acceptance
-
-- Direct-stream URLs are issued and validated through playback sessions, in a range-request test on a session URL.
-- An expired or unknown token returns the same not-found result, and expired sessions are removed, in token expiry and eviction tests.
-- The token store size stays bounded under repeated plays, in size-cap tests.
-- When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
-
-### M15d - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
-
-- **Status**: ⏳ Planned
-- **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
-
-#### Scope
-
-- Remux and transcode with ffmpeg.
-- Segmented streaming uses HLS with fMP4 segments as the single baseline profile.
-- ffmpeg workers and temporary segment and transcode files are cleaned up.
-- Once this lands, the Browser-Playable Filter is revisited: files the server can remux or transcode play in every browser.
-
-#### Acceptance
-
-- With API playback, incompatible media is served through remux or transcode, with no client-side format workarounds, in remux and transcode tests on a small media fixture set.
-- Segmented streaming is HLS with fMP4 segments, in the same remux and transcode tests.
-- No ffmpeg process or segment or transcode file is left after a session expires or the server stops, in a cleanup test after session expiry and after shutdown.
-
-### M15e - WebUI Playback Cutover and Format Resilience
-
-- **Status**: ⏳ Planned
-- **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
-- **Depends on**: Playback Session Contracts, Server Playback Decision Engine, Media Token Lifetime and Direct-Stream Sessions, and Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
-
-#### Scope
-
-- WebUI playback start goes through the playback-session API.
-- Direct playback is preferred when supported, with a fallback to the HLS fMP4 stream when needed.
-- When direct playback fails on a file the server can read, the player retries it once from where it failed, through a new session whose request says direct playback failed.
-- The retry takes the place of today's format failure: it follows the range-request probe's `200` or `206`, so a video that had played still gets its fresh media URL first.
-- A retry that fails too shows today's format notice, or skips the file during autoplay, Next, Previous, and random picks.
-- Best-quality downloads stay as they are: this retry is what makes the YouTube VP9 MP4 files the iPad rejects play there.
-- The WebUI's seamless loop stays on both progressive and HLS playback.
-- Decides whether failure recovery moves out of `src/playback/player.ts` into a module of its own, since this milestone changes how plays start and retries some failures.
-- Checks long-form buffering, seek, reconnect, and format edge cases.
-
-#### Traps
-
-- Safari on the iPad rejected 7 of 15 YouTube VP9 MP4 downloads in one session, each 0.15–0.7 s after its play started, before any `playing` event (measured).
-- A file it rejects plays in Chrome on Android and Firefox on Linux (measured).
-- `videoFailed` in `src/playback/player.ts` doesn't read `video.error`, and `probeMedia` in `src/playback/mediaFailure.ts` reads any `200` or `206` as a format the browser can't play, so a decode failure and a source the browser refused look the same.
-- A video that fails at the same point mid-file may get fresh media URLs without end and never reach the probe, which `ISSUES.md` lists as "A video that fails at the same point mid-file may recover without end" (inferred).
-- Failure recovery in `src/playback/player.ts` is 228 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), tangled into the player's timer and loop state (measured).
-- Play, history steps, and the video's own events also use failure recovery's state.
-
-#### Acceptance
-
-- WebUI playback starts from server-issued playback sessions, in WebUI tests of session start.
-- Formats the browser cannot play are handled by the server pipeline, in WebUI tests of fallback.
-- A file whose direct playback fails while the server can read it plays on through a transcode session from where it failed, in WebUI tests of the retry before and after the video has played.
-- A retry that fails too shows the format notice, or skips the file during autoplay, in WebUI tests of the retry.
-- Looping behaves the same on progressive and HLS playback, in WebUI tests.
-- `npm run verify` passes.
-
-#### Release checks
-
-- Manual: Movie-length playback in the WebUI works on the long-form validation set.
-- Manual: On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
-
-### M15f - Resume Position and Session Continuity
+### M15b2 - Resume Position and Session Continuity
 
 - **Status**: ⏳ Planned
 - **Goal**: The server remembers playback position for the WebUI on every device and counts only plays that start.
@@ -512,27 +427,33 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Deciding whether resume positions become per account, which is Per-Account Library Data.
 
-### M15g - Playback Concurrency, Diagnostics, and Hardening
+### M15c1 - Media Token Lifetime and Direct-Stream Sessions
 
 - **Status**: ⏳ Planned
-- **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
+- **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
 
 #### Scope
 
-- A limit on concurrent transcodes, with a queueing policy, as a server setting with a safe default.
-- Admin section diagnostics for active sessions, mode decisions, and failure reasons.
+- Media tokens get a time to live and a size cap, and are tied to the playback session.
+- Expired sessions are cleaned up.
+- When the WebUI swaps the playing video to a fresh media URL, as its recovery from a lost token does and expiring tokens will make it do while a video plays, it keeps the last frame on screen until the new source plays, so the picture doesn't cut to black.
+
+#### Traps
+
+- `POST /api/random` and `POST /api/play/{itemId}` already issue a media token, and `GET /api/media/{token}` streams it with range requests.
+- `ServerMediaTokenStore` has no expiry or eviction: every play adds a token that is never removed and stays valid until the server stops.
+- `GET /api/media/{token}` takes only tokens since Desktop Client Removal.
+- The WebUI's history steps, Next and Previous through its history, get a fresh media token through `POST /api/play/{itemId}` before playing, and the player gets one the same way at once when a video that has played fails, and for any other failed media once its range request answers `404`, so an expired token is recovered rather than read as a missing file.
+- After a server restart, the WebUI's recovery cuts the picture to black for about half a second while the fresh source loads, 400 to 800 ms by the user's estimate, not measured.
 
 #### Acceptance
 
-- Multi-client playback stays stable when transcode capacity is limited, in concurrency-limit and queueing tests.
-- The admin section shows enough to troubleshoot a playback failure.
-- After the server stops, no ffmpeg worker remains, and temporary playback and transcode folders are cleaned or expire, in a shutdown cleanup test.
+- Direct-stream URLs are issued and validated through playback sessions, in a range-request test on a session URL.
+- An expired or unknown token returns the same not-found result, and expired sessions are removed, in token expiry and eviction tests.
+- The token store size stays bounded under repeated plays, in size-cap tests.
+- When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
 
-#### Release checks
-
-- Manual: In the multi-client playback matrix on Linux and on Windows, playback stays stable when transcode capacity is limited.
-
-### M15h - Playback History and Analytics
+### M15c2 - Playback History and Analytics
 
 - **Status**: ⏳ Planned
 - **Goal**: Record playback history on the server and show analytics from it in the WebUI.
@@ -561,7 +482,25 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - Exports match the current query.
 - The catalog migrates to the schema with the playback events table, in schema migration tests.
 
-### M15i - Event Stream Heartbeat
+### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
+
+- **Status**: ⏳ Planned
+- **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
+
+#### Scope
+
+- Remux and transcode with ffmpeg.
+- Segmented streaming uses HLS with fMP4 segments as the single baseline profile.
+- ffmpeg workers and temporary segment and transcode files are cleaned up.
+- Once this lands, the Browser-Playable Filter is revisited: files the server can remux or transcode play in every browser.
+
+#### Acceptance
+
+- With API playback, incompatible media is served through remux or transcode, with no client-side format workarounds, in remux and transcode tests on a small media fixture set.
+- Segmented streaming is HLS with fMP4 segments, in the same remux and transcode tests.
+- No ffmpeg process or segment or transcode file is left after a session expires or the server stops, in a cleanup test after session expiry and after shutdown.
+
+### M15d2 - Event Stream Heartbeat
 
 - **Status**: ⏳ Planned
 - **Goal**: The server notices a device whose event stream died without closing, and a device notices when its stream has gone quiet, so neither waits for the next event or a visibility change to find out.
@@ -632,11 +571,72 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - With no event or ping for 45 seconds, the WebUI reopens its stream, and each ping restarts the wait, in server connection tests with fake timers.
 - `npm run verify` passes.
 
+### M15e1 - WebUI Playback Cutover and Format Resilience
+
+- **Status**: ⏳ Planned
+- **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
+- **Depends on**: Playback Session Contracts, Server Playback Decision Engine, Media Token Lifetime and Direct-Stream Sessions, and Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
+
+#### Scope
+
+- WebUI playback start goes through the playback-session API.
+- Direct playback is preferred when supported, with a fallback to the HLS fMP4 stream when needed.
+- When direct playback fails on a file the server can read, the player retries it once from where it failed, through a new session whose request says direct playback failed.
+- The retry takes the place of today's format failure: it follows the range-request probe's `200` or `206`, so a video that had played still gets its fresh media URL first.
+- A retry that fails too shows today's format notice, or skips the file during autoplay, Next, Previous, and random picks.
+- Best-quality downloads stay as they are: this retry is what makes the YouTube VP9 MP4 files the iPad rejects play there.
+- The WebUI's seamless loop stays on both progressive and HLS playback.
+- Decides whether failure recovery moves out of `src/playback/player.ts` into a module of its own, since this milestone changes how plays start and retries some failures.
+- Checks long-form buffering, seek, reconnect, and format edge cases.
+
+#### Traps
+
+- Safari on the iPad rejected 7 of 15 YouTube VP9 MP4 downloads in one session, each 0.15–0.7 s after its play started, before any `playing` event (measured).
+- A file it rejects plays in Chrome on Android and Firefox on Linux (measured).
+- `videoFailed` in `src/playback/player.ts` doesn't read `video.error`, and `probeMedia` in `src/playback/mediaFailure.ts` reads any `200` or `206` as a format the browser can't play, so a decode failure and a source the browser refused look the same.
+- A video that fails at the same point mid-file may get fresh media URLs without end and never reach the probe, which `ISSUES.md` lists as "A video that fails at the same point mid-file may recover without end" (inferred).
+- Failure recovery in `src/playback/player.ts` is 228 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), tangled into the player's timer and loop state (measured).
+- Play, history steps, and the video's own events also use failure recovery's state.
+
+#### Acceptance
+
+- WebUI playback starts from server-issued playback sessions, in WebUI tests of session start.
+- Formats the browser cannot play are handled by the server pipeline, in WebUI tests of fallback.
+- A file whose direct playback fails while the server can read it plays on through a transcode session from where it failed, in WebUI tests of the retry before and after the video has played.
+- A retry that fails too shows the format notice, or skips the file during autoplay, in WebUI tests of the retry.
+- Looping behaves the same on progressive and HLS playback, in WebUI tests.
+- `npm run verify` passes.
+
+#### Release checks
+
+- Manual: Movie-length playback in the WebUI works on the long-form validation set.
+- Manual: On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
+
+### M15e2 - Playback Concurrency, Diagnostics, and Hardening
+
+- **Status**: ⏳ Planned
+- **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
+
+#### Scope
+
+- A limit on concurrent transcodes, with a queueing policy, as a server setting with a safe default.
+- Admin section diagnostics for active sessions, mode decisions, and failure reasons.
+
+#### Acceptance
+
+- Multi-client playback stays stable when transcode capacity is limited, in concurrency-limit and queueing tests.
+- The admin section shows enough to troubleshoot a playback failure.
+- After the server stops, no ffmpeg worker remains, and temporary playback and transcode folders are cleaned or expire, in a shutdown cleanup test.
+
+#### Release checks
+
+- Manual: In the multi-client playback matrix on Linux and on Windows, playback stays stable when transcode capacity is limited.
+
 ## v0.18.0 — Structured Log Migration
 
 Move every server and WebUI log to the structured API.
 
-### M16a - Server Instrumentation
+### M16a1 - Server Instrumentation
 
 - **Status**: ⏳ Planned
 - **Goal**: The server logs its meaningful decisions and failures as structured entries, not only transport events.
@@ -688,7 +688,7 @@ Move every server and WebUI log to the structured API.
 - Logging playback decisions, which is Server Playback Decision Engine.
 - Logging login and session outcomes, which is PIN Login API and Sessions.
 
-### M16b - WebUI Instrumentation
+### M16a2 - WebUI Instrumentation
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI logs its key flows as structured entries instead of relaying notification text.
@@ -725,7 +725,7 @@ Move every server and WebUI log to the structured API.
 
 - Logging the login flow, which is WebUI Login Gate.
 
-### M16c - Client Log Relay Reliability
+### M16b - Client Log Relay Reliability
 
 - **Status**: ⏳ Planned
 - **Goal**: Client log relay never blocks or interrupts user actions, and its retries are bounded and predictable.
@@ -751,7 +751,7 @@ Move every server and WebUI log to the structured API.
 
 Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share.
 
-### M17a - Ordinal Path Identity on Linux
+### M17a1 - Ordinal Path Identity on Linux
 
 - **Status**: ⏳ Planned
 - **Goal**: On Linux, treat paths that differ only by case as different paths in refresh, and keep the ignore-case path compare on Windows.
@@ -787,7 +787,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 - Manual: On the Windows VM, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in refresh.
 
-### M17b - Catalog Corruption Detection Off the Startup Path
+### M17a2 - Catalog Corruption Detection Off the Startup Path
 
 - **Status**: ⏳ Planned
 - **Goal**: Detect a corrupt `library.db` anywhere in the file without adding to startup time.
@@ -812,7 +812,55 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Startup time does not grow with catalog size because of the check, in a startup timing comparison on a large catalog.
 - A corrupt catalog is not written over the last good backup.
 
-### M17c - Server Robustness Findings
+### M17a3 - Sharper Thumbnails
+
+- **Status**: ⏳ Planned
+- **Goal**: Library tiles stay sharp at every zoom level on high-density screens, through larger thumbnails, a sharper photo resize, and one rebuild of every thumbnail.
+
+#### Scope
+
+- Raise the thumbnails' long edge from 480 px (`ThumbnailMaxEdge` in `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`) to a size chosen when this milestone is planned, from the measured options in Traps.
+- Photo thumbnails are scaled with a sharper resize filter than today's linear one.
+- A video smaller than the thumbnail size keeps its own size instead of being enlarged.
+- A marker in the catalog's meta table makes the next refresh rebuild every thumbnail once, and is set only when the thumbnail stage finishes, so an interrupted rebuild carries on at the next refresh.
+- The larger size, the photo filter, and the small-video rule share that one rebuild, so the library is rebuilt only once.
+
+#### Traps
+
+- Thumbnails are made one at a time, as the last stage of a refresh, and only when one is missing or its source's revision changed, so raising the size alone leaves existing thumbnails at 480 px (`RefreshPipelineService.cs`).
+- Nothing rebuilds existing thumbnails: no admin action, size marker, or migration does it (measured).
+- The catalog's meta table already holds a version marker that rebuilds every item's name sort key when it differs (`SetNameSortKeyVersion` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`, `NameSortKeyVersionKey` in `LibraryCatalogStore.cs`), which a thumbnail marker can follow.
+- Videos are made with ffmpeg's `scale=480:480:force_original_aspect_ratio=decrease:flags=lanczos`, which enlarges a smaller source, so a 320×240 video gets a 480×360 thumbnail (measured).
+- Photos are decoded whole by SkiaSharp, scaled with linear filtering and linear mipmaps without being enlarged, and saved as JPEG at quality 85 (`RefreshPipelineService.cs`).
+- At 100 to 160 px tiles, Skia's linear filter keeps 65 to 90% of a photo's fine detail, where a Lanczos resize to the same 480 px keeps about all of it, for 4 to 10% more bytes (measured).
+- A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a rebuilt thumbnail without further work.
+- While the thumbnail stage rebuilds, its refresh runs long and the next refresh waits for it (inferred).
+- The library's 49,466 thumbnails take 1.24 GB as 480 px JPEGs: 430 MB for 17,839 videos and 814 MB for 31,627 photos (measured).
+- About 76% of videos and 66% of photos are portrait, and on a 2× screen a portrait tile needs about 2× its height in pixels along its long edge, where a landscape tile needs about 3.6× (measured).
+- On an iPad, with the library panel at each width it can have and the grid's layout over the real catalog, these shares of tiles stretch their thumbnail more than 1.1×, slightly soft, and more than 1.3×, clearly soft with under half the fine detail kept (measured):
+  - At 480 px: 0 to 6% and none at 160 px rows, 2 to 9% and 0 to 7% at 200, 8 to 27% and 2 to 8% at 240, and 33 to 63% and 8 to 27% at 300.
+  - At 720 px: none up to 200 px rows, 0 to 1% and none at 240, and 0 to 8% and 0 to 1% at 300.
+  - At 960 px: none up to 300 px rows.
+- A larger size adds 0 to 10 ms per video thumbnail and 5 to 15% per photo thumbnail, since seeking and decoding the source take most of the time (measured).
+- Thumbnail files grow about 1.8× for videos and 2.0× for photos at 720 px, and 2.6× and 3.4× at 960 px (measured on 18 samples).
+- At those rates the library's thumbnails would take about 2.4 GB at 720 px and 3.9 GB at 960 px (inferred).
+- A tile's download grows with its file, and at the default 160 px rows a 960 px thumbnail has up to three times the pixels a tile needs along its long edge on a 2× screen (inferred).
+- One video thumbnail reads a median of 1.7 MB of its file, and a photo reads its whole file, a median of 2.8 MB (measured).
+- A rebuild of every thumbnail takes about 2 to 3 hours, at about 0.2 s per video over the NAS, from six videos in one refresh, and about 0.2 s per photo (inferred).
+
+#### Acceptance
+
+- Thumbnails come out at the chosen long edge, and a smaller video keeps its own size, in thumbnail generation tests.
+- Photo thumbnails keep more fine detail than with the linear filter, in thumbnail generation tests.
+- The first refresh after the update rebuilds every thumbnail once and carries on after an interruption, and later refreshes rebuild none, in refresh pipeline tests.
+- `dotnet build ReelRoulette.sln` and `dotnet test ReelRoulette.sln` pass.
+
+#### Release checks
+
+- Manual: On the iPad, library tiles at the largest zoom look sharp after the first refresh following the update.
+- Agent: The release notes say that the first refresh after updating rebuilds every thumbnail and takes a few hours.
+
+### M17b1 - Server Robustness Findings
 
 - **Status**: ⏳ Planned
 - **Goal**: Close the server robustness findings that no other milestone owns, so a stalled or unreadable drive or share cannot stall or fail a refresh, deleted and system files never become items, and the server does no needless work.
@@ -868,55 +916,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Logging slow sources and refresh durations, which is Server Instrumentation.
 - The server's known bugs, which `ISSUES.md` lists.
 
-### M17d - Sharper Thumbnails
-
-- **Status**: ⏳ Planned
-- **Goal**: Library tiles stay sharp at every zoom level on high-density screens, through larger thumbnails, a sharper photo resize, and one rebuild of every thumbnail.
-
-#### Scope
-
-- Raise the thumbnails' long edge from 480 px (`ThumbnailMaxEdge` in `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`) to a size chosen when this milestone is planned, from the measured options in Traps.
-- Photo thumbnails are scaled with a sharper resize filter than today's linear one.
-- A video smaller than the thumbnail size keeps its own size instead of being enlarged.
-- A marker in the catalog's meta table makes the next refresh rebuild every thumbnail once, and is set only when the thumbnail stage finishes, so an interrupted rebuild carries on at the next refresh.
-- The larger size, the photo filter, and the small-video rule share that one rebuild, so the library is rebuilt only once.
-
-#### Traps
-
-- Thumbnails are made one at a time, as the last stage of a refresh, and only when one is missing or its source's revision changed, so raising the size alone leaves existing thumbnails at 480 px (`RefreshPipelineService.cs`).
-- Nothing rebuilds existing thumbnails: no admin action, size marker, or migration does it (measured).
-- The catalog's meta table already holds a version marker that rebuilds every item's name sort key when it differs (`SetNameSortKeyVersion` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`, `NameSortKeyVersionKey` in `LibraryCatalogStore.cs`), which a thumbnail marker can follow.
-- Videos are made with ffmpeg's `scale=480:480:force_original_aspect_ratio=decrease:flags=lanczos`, which enlarges a smaller source, so a 320×240 video gets a 480×360 thumbnail (measured).
-- Photos are decoded whole by SkiaSharp, scaled with linear filtering and linear mipmaps without being enlarged, and saved as JPEG at quality 85 (`RefreshPipelineService.cs`).
-- At 100 to 160 px tiles, Skia's linear filter keeps 65 to 90% of a photo's fine detail, where a Lanczos resize to the same 480 px keeps about all of it, for 4 to 10% more bytes (measured).
-- A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a rebuilt thumbnail without further work.
-- While the thumbnail stage rebuilds, its refresh runs long and the next refresh waits for it (inferred).
-- The library's 49,466 thumbnails take 1.24 GB as 480 px JPEGs: 430 MB for 17,839 videos and 814 MB for 31,627 photos (measured).
-- About 76% of videos and 66% of photos are portrait, and on a 2× screen a portrait tile needs about 2× its height in pixels along its long edge, where a landscape tile needs about 3.6× (measured).
-- On an iPad, with the library panel at each width it can have and the grid's layout over the real catalog, these shares of tiles stretch their thumbnail more than 1.1×, slightly soft, and more than 1.3×, clearly soft with under half the fine detail kept (measured):
-  - At 480 px: 0 to 6% and none at 160 px rows, 2 to 9% and 0 to 7% at 200, 8 to 27% and 2 to 8% at 240, and 33 to 63% and 8 to 27% at 300.
-  - At 720 px: none up to 200 px rows, 0 to 1% and none at 240, and 0 to 8% and 0 to 1% at 300.
-  - At 960 px: none up to 300 px rows.
-- A larger size adds 0 to 10 ms per video thumbnail and 5 to 15% per photo thumbnail, since seeking and decoding the source take most of the time (measured).
-- Thumbnail files grow about 1.8× for videos and 2.0× for photos at 720 px, and 2.6× and 3.4× at 960 px (measured on 18 samples).
-- At those rates the library's thumbnails would take about 2.4 GB at 720 px and 3.9 GB at 960 px (inferred).
-- A tile's download grows with its file, and at the default 160 px rows a 960 px thumbnail has up to three times the pixels a tile needs along its long edge on a 2× screen (inferred).
-- One video thumbnail reads a median of 1.7 MB of its file, and a photo reads its whole file, a median of 2.8 MB (measured).
-- A rebuild of every thumbnail takes about 2 to 3 hours, at about 0.2 s per video over the NAS, from six videos in one refresh, and about 0.2 s per photo (inferred).
-
-#### Acceptance
-
-- Thumbnails come out at the chosen long edge, and a smaller video keeps its own size, in thumbnail generation tests.
-- Photo thumbnails keep more fine detail than with the linear filter, in thumbnail generation tests.
-- The first refresh after the update rebuilds every thumbnail once and carries on after an interruption, and later refreshes rebuild none, in refresh pipeline tests.
-- `dotnet build ReelRoulette.sln` and `dotnet test ReelRoulette.sln` pass.
-
-#### Release checks
-
-- Manual: On the iPad, library tiles at the largest zoom look sharp after the first refresh following the update.
-- Agent: The release notes say that the first refresh after updating rebuilds every thumbnail and takes a few hours.
-
-### M17e - Tag Rename and Delete Events
+### M17b2 - Tag Rename and Delete Events
 
 - **Status**: ⏳ Planned
 - **Goal**: A tag rename or delete reaches every device without listing each item that holds the tag, so its `itemTagsChanged` can go through the 1,000-item cap the other item events use, and a rename or delete of a tag no file has reaches other devices too. Low priority.
@@ -940,7 +940,30 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - A rename or delete of a tag more than 1,000 items hold publishes `resyncRequired` in place of its `itemTagsChanged`, in server tests of the routes.
 - `dotnet test ReelRoulette.sln` and `npm run verify` pass.
 
-### M17f - Catalog Write Speed
+### M17b3 - Failed Thumbnail Memory
+
+- **Status**: ⏳ Planned
+- **Goal**: A thumbnail that fails isn't made again on every refresh until its file changes, so a file that can't be thumbnailed isn't read from the share again at each refresh.
+
+#### Scope
+
+- The catalog remembers a failed thumbnail with its file's size and write time, and the refresh tries it again only once either changes.
+- A thumbnail remembered as failed still counts as failed in each refresh's summary, as Library Refresh Progress and Summary shows a failure that happens again on every refresh in every summary.
+- `CONTEXT.md` describes when a failed thumbnail is tried again.
+
+#### Traps
+
+- A failed thumbnail stores no revision, so the next refresh tries it again (`RefreshPipelineService.cs`).
+- A photo SkiaSharp can't decode is read whole from the share each time, and a video that fails runs ffmpeg up to six times, with up to 30 s each (inferred).
+- Remembering a failure takes columns the items table doesn't have, so the catalog moves to the next schema version, with its upgrade step from the version before (inferred).
+
+#### Acceptance
+
+- A failed thumbnail isn't tried again until its file's size or write time changes, in refresh pipeline tests.
+- A thumbnail remembered as failed still counts as failed in the refresh's counts, in refresh pipeline tests.
+- `dotnet test ReelRoulette.sln` passes.
+
+### M17c - Catalog Write Speed
 
 - **Status**: ⏳ Planned
 - **Goal**: A catalog write no longer pays a flush to disk each, so bulk changes such as adding thousands of files or a metadata backfill spend seconds on writes rather than minutes.
@@ -1032,34 +1055,11 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - `NextPosition`'s query uses the index, in a catalog test of its query plan.
 - `dotnet test ReelRoulette.sln` passes.
 
-### M17g - Failed Thumbnail Memory
-
-- **Status**: ⏳ Planned
-- **Goal**: A thumbnail that fails isn't made again on every refresh until its file changes, so a file that can't be thumbnailed isn't read from the share again at each refresh.
-
-#### Scope
-
-- The catalog remembers a failed thumbnail with its file's size and write time, and the refresh tries it again only once either changes.
-- A thumbnail remembered as failed still counts as failed in each refresh's summary, as Library Refresh Progress and Summary shows a failure that happens again on every refresh in every summary.
-- `CONTEXT.md` describes when a failed thumbnail is tried again.
-
-#### Traps
-
-- A failed thumbnail stores no revision, so the next refresh tries it again (`RefreshPipelineService.cs`).
-- A photo SkiaSharp can't decode is read whole from the share each time, and a video that fails runs ffmpeg up to six times, with up to 30 s each (inferred).
-- Remembering a failure takes columns the items table doesn't have, so the catalog moves to the next schema version, with its upgrade step from the version before (inferred).
-
-#### Acceptance
-
-- A failed thumbnail isn't tried again until its file's size or write time changes, in refresh pipeline tests.
-- A thumbnail remembered as failed still counts as failed in the refresh's counts, in refresh pipeline tests.
-- `dotnet test ReelRoulette.sln` passes.
-
 ## v0.20.0 — Accounts
 
 Require an account PIN from other devices, with per-user source access and each account's own library data.
 
-### M18a - Source Access Policy
+### M18a1 - Source Access Policy
 
 - **Status**: ⏳ Planned
 - **Goal**: Every path that reads or serves library items asks one server-side source access policy, which allows everything until per-user permissions exist.
@@ -1088,7 +1088,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Accounts, which is Account Store.
 - Per-user grants and their admin UI, which is Per-User Source Permissions.
 
-### M18b - Account Store
+### M18a2 - Account Store
 
 - **Status**: ⏳ Planned
 - **Goal**: Accounts live in their own server store, separate from the library catalog.
@@ -1125,7 +1125,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Handling the first-run setup state, which is Admin First-Run Setup.
 - Trusting localhost connections as admin without an account session, which is PIN Login API and Sessions.
 
-### M18c - PIN Login API and Sessions
+### M18b - PIN Login API and Sessions
 
 - **Status**: ⏳ Planned
 - **Goal**: LAN and remote clients log in with an account PIN and get a session; localhost stays trusted.
@@ -1162,7 +1162,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Login, lockout, logout, and session outcomes each write a structured entry with no PIN or session token, shown by a captured entry for each.
 - OpenAPI and `docs/api.md` describe the login and session payloads and the lockout error, checked by reading them.
 
-### M18d - Auth Cutover for API and Admin
+### M18c - Auth Cutover for API and Admin
 
 - **Status**: ⏳ Planned
 - **Goal**: Every API route, the event stream, and the admin section require an account session from LAN and remote clients, and the separate control token is gone.
@@ -1223,7 +1223,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - External programmatic API access.
 
-### M18e - Admin First-Run Setup
+### M18d - Admin First-Run Setup
 
 - **Status**: ⏳ Planned
 - **Goal**: The first admin account is created in the admin section, from localhost directly or from another machine with a one-time setup code, before any LAN or remote client can log in.
@@ -1256,7 +1256,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Manual: On a fresh install, LAN login is blocked until the first admin is created: from localhost without a code, and from another machine only with the setup code from the server log; the code is refused afterwards.
 
-### M18f - Per-Account Library Data
+### M18e1 - Per-Account Library Data
 
 - **Status**: ⏳ Planned
 - **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, and profiles, and the library's data from before accounts belongs to the first account.
@@ -1303,59 +1303,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Switching accounts from the header, which is Account and Profile Picker.
 
-### M18g - Account Administration
-
-- **Status**: ⏳ Planned
-- **Goal**: Admins create and maintain accounts in the admin section.
-- **Depends on**: Admin First-Run Setup and Per-Account Library Data, whose first account it protects.
-
-#### Scope
-
-- An admin-only Access Control section in the admin section:
-  - lists accounts with name and level,
-  - adds accounts with name, level, and initial PIN,
-  - edits name and level,
-  - resets a PIN,
-  - removes accounts.
-- The last admin cannot be removed or demoted.
-- The first account, which owns the library's data from before accounts and which a direct localhost connection uses, cannot be removed or demoted.
-- A new account gets a random color.
-- Admins change their own PIN through Self-Service PIN Change, and their own name and color through Account and Profile Picker, as users do.
-
-#### Acceptance
-
-- Admins can list, add, edit, reset PINs for, and remove accounts, in server tests of account changes and PIN resets, and admin section UI tests for the section.
-- User-level accounts cannot reach account administration, in server tests.
-- The last admin cannot be deleted or demoted, in server tests of last-admin protection, and admin section UI tests for its errors.
-- The first account cannot be deleted or demoted, in server tests of first-account protection.
-- Changes persist across restart and apply to later logins, in server tests of account changes and level changes.
-
-### M18h - Self-Service PIN Change
-
-- **Status**: ⏳ Planned
-- **Goal**: Logged-in users change their own PIN from the WebUI.
-- **Depends on**: PIN Login API and Sessions, whose sessions and lockout the PIN change uses.
-
-#### Scope
-
-- A PIN change route that needs the old PIN, the new PIN, and a confirmation.
-- The flow in the WebUI Settings tab, for admins and users.
-- The route reuses server hashing, validation, and lockout.
-- The route never returns a PIN.
-- Defines what happens to the current session after a change.
-
-#### Acceptance
-
-- Admins and users can change their own PIN with the old PIN, a new PIN, and a matching confirmation, in server tests of each success path.
-- Wrong old PIN, mismatched confirmation, invalid new PIN, and lockout return clear errors, in server tests of each failure path and client tests for the validation messages.
-- The next login needs the new PIN, in server tests.
-- The flow is available in the WebUI without admin rights, in client tests.
-
-#### Not included
-
-- Changing the account's own name and color, which is Account and Profile Picker.
-
-### M18i - WebUI Login Gate
+### M18e2 - WebUI Login Gate
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI asks for a PIN before any library or player surface when it is not opened from the server machine.
@@ -1398,7 +1346,63 @@ Require an account PIN from other devices, with per-user source access and each 
 - Biometrics.
 - Switching accounts and signing out from the header, which is Account and Profile Picker.
 
-### M18j - Account and Profile Picker
+### M18f1 - Account Administration
+
+- **Status**: ⏳ Planned
+- **Goal**: Admins create and maintain accounts in the admin section.
+- **Depends on**: Admin First-Run Setup and Per-Account Library Data, whose first account it protects.
+
+#### Scope
+
+- An admin-only Access Control section in the admin section:
+  - lists accounts with name and level,
+  - adds accounts with name, level, and initial PIN,
+  - edits name and level,
+  - resets a PIN,
+  - removes accounts.
+- The last admin cannot be removed or demoted.
+- The first account, which owns the library's data from before accounts and which a direct localhost connection uses, cannot be removed or demoted.
+- A new account gets a random color.
+- Admins change their own PIN through Self-Service PIN Change, and their own name and color through Account and Profile Picker, as users do.
+
+#### Acceptance
+
+- Admins can list, add, edit, reset PINs for, and remove accounts, in server tests of account changes and PIN resets, and admin section UI tests for the section.
+- User-level accounts cannot reach account administration, in server tests.
+- The last admin cannot be deleted or demoted, in server tests of last-admin protection, and admin section UI tests for its errors.
+- The first account cannot be deleted or demoted, in server tests of first-account protection.
+- Changes persist across restart and apply to later logins, in server tests of account changes and level changes.
+
+### M18f2 - Client Robustness Findings
+
+- **Status**: ⏳ Planned
+- **Goal**: The WebUI's client and session ids never become an auth secret once login sessions exist.
+
+#### Scope
+
+- Client and session ids: once login sessions exist, decides whether the server derives them from the session instead, and keeps them from ever becoming an auth secret.
+
+#### Traps
+
+- `src/api/coreApi.ts` keeps the client id in `localStorage` and the session id in `sessionStorage`, and `sseClient.ts` puts both in the event stream URL, where proxy access logs record them.
+- Neither id is a credential today, and random picks are kept by profile, not by client id.
+
+#### Acceptance
+
+- The finding above is fixed or explicitly declined with a reason in this entry.
+- A fix has a test.
+- `npm run verify` passes.
+
+#### Not included
+
+- The startup error markup finding, which is WebUI Preact Migration.
+- Overlapping resyncs, which is Admin Source Management, since it already changes that code.
+- Unchecked JSON, which is WebUI Notifications, since it already changes that code.
+- Favorite and blacklist after Next, which is WebUI Multi-Select and Bulk Actions, since it already changes that code.
+- The weak build check, which is New Logo and Icons, since it already changes that code.
+- Known bugs in the WebUI and the dev scripts, which `ISSUES.md` lists.
+
+### M18g1 - Account and Profile Picker
 
 - **Status**: ⏳ Planned
 - **Goal**: The header's profile picker also switches accounts, opening another account with its PIN.
@@ -1431,7 +1435,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Manual: On two devices, switching between two accounts from the picker asks for each PIN and shows only that account's library data and profiles.
 
-### M18k - Per-User Source Permissions
+### M18g2 - Per-User Source Permissions
 
 - **Status**: ⏳ Planned
 - **Goal**: Admins choose which sources each user sees, and the source access policy enforces it.
@@ -1464,7 +1468,32 @@ Require an account PIN from other devices, with per-user source access and each 
 - Invitations.
 - Audit reporting.
 
-### M18l - Permission-Aware WebUI
+### M18h1 - Self-Service PIN Change
+
+- **Status**: ⏳ Planned
+- **Goal**: Logged-in users change their own PIN from the WebUI.
+- **Depends on**: PIN Login API and Sessions, whose sessions and lockout the PIN change uses.
+
+#### Scope
+
+- A PIN change route that needs the old PIN, the new PIN, and a confirmation.
+- The flow in the WebUI Settings tab, for admins and users.
+- The route reuses server hashing, validation, and lockout.
+- The route never returns a PIN.
+- Defines what happens to the current session after a change.
+
+#### Acceptance
+
+- Admins and users can change their own PIN with the old PIN, a new PIN, and a matching confirmation, in server tests of each success path.
+- Wrong old PIN, mismatched confirmation, invalid new PIN, and lockout return clear errors, in server tests of each failure path and client tests for the validation messages.
+- The next login needs the new PIN, in server tests.
+- The flow is available in the WebUI without admin rights, in client tests.
+
+#### Not included
+
+- Changing the account's own name and color, which is Account and Profile Picker.
+
+### M18h2 - Permission-Aware WebUI
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI shows only what the server allows the logged-in user, with clear empty and denied states.
@@ -1495,35 +1524,6 @@ Require an account PIN from other devices, with per-user source access and each 
 - Client requests for source access.
 - Approval workflows.
 - External sharing.
-
-### M18m - Client Robustness Findings
-
-- **Status**: ⏳ Planned
-- **Goal**: The WebUI's client and session ids never become an auth secret once login sessions exist.
-
-#### Scope
-
-- Client and session ids: once login sessions exist, decides whether the server derives them from the session instead, and keeps them from ever becoming an auth secret.
-
-#### Traps
-
-- `src/api/coreApi.ts` keeps the client id in `localStorage` and the session id in `sessionStorage`, and `sseClient.ts` puts both in the event stream URL, where proxy access logs record them.
-- Neither id is a credential today, and random picks are kept by profile, not by client id.
-
-#### Acceptance
-
-- The finding above is fixed or explicitly declined with a reason in this entry.
-- A fix has a test.
-- `npm run verify` passes.
-
-#### Not included
-
-- The startup error markup finding, which is WebUI Preact Migration.
-- Overlapping resyncs, which is Admin Source Management, since it already changes that code.
-- Unchecked JSON, which is WebUI Notifications, since it already changes that code.
-- Favorite and blacklist after Next, which is WebUI Multi-Select and Bulk Actions, since it already changes that code.
-- The weak build check, which is New Logo and Icons, since it already changes that code.
-- Known bugs in the WebUI and the dev scripts, which `ISSUES.md` lists.
 
 ## v0.21.0 — Interface Polish
 
@@ -1599,7 +1599,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In Firefox on the desktop, hovering an icon button shows the app's tip in the dark and light themes, and on the iPad and an Android phone, long-pressing an icon button and a disabled button shows the same tip without pressing it.
 
-### M19b - Animations
+### M19b1 - Animations
 
 - **Status**: ⏳ Planned
 - **Goal**: The side panels, dialogs, the phone's full-screen overlays, and the bell's list open and close with short animations in one style across devices.
@@ -1658,7 +1658,54 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Settings that turn animations on or off or adjust them, which is Animation Settings and More Surfaces.
 - The motion of dragging tab icons and panels, which is Two Side Panels.
 
-### M19c - Animation Settings and More Surfaces
+### M19b2 - Customizable Keyboard Shortcuts
+
+- **Status**: ⏳ Planned
+- **Goal**: Let WebUI users rebind keyboard shortcuts in each profile while keeping the defaults.
+
+#### Scope
+
+- A shortcut editor in the WebUI Settings tab: it lists actions and bindings, captures keys with `Ctrl`, `Shift`, and `Alt`, detects conflicts, and resets one or all bindings.
+- Bindings are kept in the profile with the other settings, and settings presets include them.
+- A changed binding previews on the page and is saved with the Settings tab's Apply.
+- Keys resolve through a binding map instead of fixed checks.
+- Keys the browser keeps for itself cannot be bound.
+- A combination with Ctrl, Alt, or Meta runs its shortcut once bound, and one bound to nothing stays the browser's.
+
+#### Acceptance
+
+- Rebound actions work on the page before Apply, and after Apply on every device that loads the profile, in binding-map tests.
+- Discard changes puts the saved bindings back, and a settings preset keeps and loads its bindings, in Settings tab tests.
+- Conflicts cannot leave two actions on one binding, in conflict tests.
+- Defaults can be restored, in reset tests.
+- Browser-reserved keys cannot be bound.
+- `npm run verify` passes.
+
+### M19b3 - WebUI Ratings on Tiles
+
+- **Status**: ⏳ Planned
+- **Goal**: Library tiles show each item's rating. Low priority, since the rating filters and sorts already find files by their rating, and rating badges would clutter the tiles.
+
+#### Scope
+
+- Each tile shows its item's rating, and an unrated item's tile shows none.
+- How a tile shows its rating is settled in this milestone's plan, such as a badge beside the favorite and blacklist badges or the rating in the file-name bar.
+- A rating change updates the tile in place when the tile effect rule says patch.
+
+#### Traps
+
+- Tiles show favorite and blacklist as filled icon badges with a soft drop shadow (`.library-grid-tile .material-symbol-icon.is-filled` in `src/styles.css`).
+- The file-name bar shows only while the Settings tab's Show file names on tiles is on, through a class on the Library tab, without rendering the tiles again.
+- Query pages carry each item's `rating` from Item Ratings.
+
+#### Acceptance
+
+- Tiles show their item's rating, and an unrated item's tile shows none, in Library screen tests.
+- A rating change updates only that tile when the rule says patch, in WebUI tests for tile patching.
+- The tile rating looks as this milestone's plan describes, checked in the spot check.
+- `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
+
+### M19c1 - Animation Settings and More Surfaces
 
 - **Status**: ⏳ Planned
 - **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them in each profile.
@@ -1687,30 +1734,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - With the system's reduce-motion setting on, nothing animates whatever the profile's choice, and with it off, the choice decides, in WebUI tests of each combination.
 - `npm run verify` passes.
 
-### M19d - Customizable Keyboard Shortcuts
-
-- **Status**: ⏳ Planned
-- **Goal**: Let WebUI users rebind keyboard shortcuts in each profile while keeping the defaults.
-
-#### Scope
-
-- A shortcut editor in the WebUI Settings tab: it lists actions and bindings, captures keys with `Ctrl`, `Shift`, and `Alt`, detects conflicts, and resets one or all bindings.
-- Bindings are kept in the profile with the other settings, and settings presets include them.
-- A changed binding previews on the page and is saved with the Settings tab's Apply.
-- Keys resolve through a binding map instead of fixed checks.
-- Keys the browser keeps for itself cannot be bound.
-- A combination with Ctrl, Alt, or Meta runs its shortcut once bound, and one bound to nothing stays the browser's.
-
-#### Acceptance
-
-- Rebound actions work on the page before Apply, and after Apply on every device that loads the profile, in binding-map tests.
-- Discard changes puts the saved bindings back, and a settings preset keeps and loads its bindings, in Settings tab tests.
-- Conflicts cannot leave two actions on one binding, in conflict tests.
-- Defaults can be restored, in reset tests.
-- Browser-reserved keys cannot be bound.
-- `npm run verify` passes.
-
-### M19e - Player Zoom and Pan
+### M19c2 - Player Zoom and Pan
 
 - **Status**: ⏳ Planned
 - **Goal**: The playing photo or video can be zoomed into and the zoomed view panned, by Ctrl+scroll or a trackpad pinch on a desktop and a pinch on touch screens.
@@ -1743,63 +1767,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In a desktop browser with Ctrl+scroll and on the iPad with a pinch, zooming into a playing video and panning it works, and a swipe outside a zoomed view still plays the next item.
 
-### M19f - WebUI Volume Boost
-
-- **Status**: ⏳ Planned
-- **Goal**: With Enhanced audio on, the volume slider goes above 100%, so a quiet video can play louder than the device's own volume allows.
-- **Starts when**: Once the user has used loudness normalization and Enhanced audio for a while and decides a boost is still needed.
-
-#### Scope
-
-- With Enhanced audio on, the volume slider goes above 100%, through WebUI Volume and Enhanced Audio's gain stage.
-- How far it goes is settled in this milestone's plan.
-- While the volume is above 100%, WebUI Loudness Normalization's limiter is in the chain, so a boost doesn't clip.
-- With Enhanced audio off, the slider stops at 100%.
-- The volume steps, the scroll wheel, a two-finger drag, and the [ and ] keys go as far as the slider does.
-
-#### Traps
-
-- The desktop's volume slider went to 200% (`MainWindow.axaml`) (measured).
-- WebUI Volume and Enhanced Audio's slider stops at 100%.
-- A media element's own volume stops at 100%, so only the gain stage can go above it (inferred).
-- A gain above 1 can clip a loud video (inferred).
-- WebUI Loudness Normalization keeps its limiter in the chain whenever the gain stage runs, before the volume's gain, so a volume above 100% comes after the limiter.
-
-#### Acceptance
-
-- With Enhanced audio on, the slider sets a volume above 100% through the gain stage, up to the planned maximum, and with it off the slider stops at 100%, in WebUI tests of the volume above 100%.
-- While the volume is above 100%, the limiter is in the chain, in WebUI tests of the audio chain.
-- `npm run verify` passes, and a spot check on the user's own devices.
-
-#### Release checks
-
-- Manual: With Enhanced audio on, a quiet video played above 100% is louder without distortion, in Chrome, Firefox, and Safari on a desktop and on Android and iOS.
-
-### M19g - WebUI Ratings on Tiles
-
-- **Status**: ⏳ Planned
-- **Goal**: Library tiles show each item's rating. Low priority, since the rating filters and sorts already find files by their rating, and rating badges would clutter the tiles.
-
-#### Scope
-
-- Each tile shows its item's rating, and an unrated item's tile shows none.
-- How a tile shows its rating is settled in this milestone's plan, such as a badge beside the favorite and blacklist badges or the rating in the file-name bar.
-- A rating change updates the tile in place when the tile effect rule says patch.
-
-#### Traps
-
-- Tiles show favorite and blacklist as filled icon badges with a soft drop shadow (`.library-grid-tile .material-symbol-icon.is-filled` in `src/styles.css`).
-- The file-name bar shows only while the Settings tab's Show file names on tiles is on, through a class on the Library tab, without rendering the tiles again.
-- Query pages carry each item's `rating` from Item Ratings.
-
-#### Acceptance
-
-- Tiles show their item's rating, and an unrated item's tile shows none, in Library screen tests.
-- A rating change updates only that tile when the rule says patch, in WebUI tests for tile patching.
-- The tile rating looks as this milestone's plan describes, checked in the spot check.
-- `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
-
-### M19h - WebUI Grid Scrollbar Seek
+### M19c3 - WebUI Grid Scrollbar Seek
 
 - **Status**: ⏳ Planned
 - **Goal**: Dragging the library grid's scrollbar, or an optional timeline rail of the results' dates, letters, or ratings, reaches any part of the results without loading every page before it. Low priority, since filters, sorts, and search already find files without scrolling far down the grid.
@@ -1886,6 +1854,38 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In a desktop browser and on a phone, dragging the library grid's scrollbar to the end of a large library shows its last tiles without loading every page before them.
 - Manual: In a desktop browser, the timeline rail's labels follow the sort, and dragging along it jumps the grid to that point.
+
+### M19d - WebUI Volume Boost
+
+- **Status**: ⏳ Planned
+- **Goal**: With Enhanced audio on, the volume slider goes above 100%, so a quiet video can play louder than the device's own volume allows.
+- **Starts when**: Once the user has used loudness normalization and Enhanced audio for a while and decides a boost is still needed.
+
+#### Scope
+
+- With Enhanced audio on, the volume slider goes above 100%, through WebUI Volume and Enhanced Audio's gain stage.
+- How far it goes is settled in this milestone's plan.
+- While the volume is above 100%, WebUI Loudness Normalization's limiter is in the chain, so a boost doesn't clip.
+- With Enhanced audio off, the slider stops at 100%.
+- The volume steps, the scroll wheel, a two-finger drag, and the [ and ] keys go as far as the slider does.
+
+#### Traps
+
+- The desktop's volume slider went to 200% (`MainWindow.axaml`) (measured).
+- WebUI Volume and Enhanced Audio's slider stops at 100%.
+- A media element's own volume stops at 100%, so only the gain stage can go above it (inferred).
+- A gain above 1 can clip a loud video (inferred).
+- WebUI Loudness Normalization keeps its limiter in the chain whenever the gain stage runs, before the volume's gain, so a volume above 100% comes after the limiter.
+
+#### Acceptance
+
+- With Enhanced audio on, the slider sets a volume above 100% through the gain stage, up to the planned maximum, and with it off the slider stops at 100%, in WebUI tests of the volume above 100%.
+- While the volume is above 100%, the limiter is in the chain, in WebUI tests of the audio chain.
+- `npm run verify` passes, and a spot check on the user's own devices.
+
+#### Release checks
+
+- Manual: With Enhanced audio on, a quiet video played above 100% is louder without distortion, in Chrome, Firefox, and Safari on a desktop and on Android and iOS.
 
 ## v0.22.0 — Face Detection
 
