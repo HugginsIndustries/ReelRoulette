@@ -4,9 +4,9 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.16.0 — Extended Metadata & Panels
 
-Give each item metadata to edit and filter by, filled from TMDB for movies, with their posters, and lay the tabs out in two side panels.
+Give each item a title and release date, fill movies' metadata and posters from TMDB, and lay the tabs out in two side panels.
 
-### M14b1 - Two Side Panels
+### M14b - Two Side Panels
 
 - **Status**: ⏳ Planned
 - **Goal**: The tabs sit in up to two side panels, one on each side of the player, laid out by dragging tab icons and panels, with each device keeping its own layout.
@@ -171,262 +171,252 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 - Long-press tips on the tab icons, which is WebUI Cleanup and Tooltips.
 - The Info tab following a tile that's only selected or clicked for its menu.
 
-### M14b2 - Genre and Creator Values
+### M14c1 - Title and Release Date
 
 - **Status**: ⏳ Planned
-- **Goal**: Genre and creator each hold several values, which the Filter tab filters the library by, with an include list and an exclude list for each, and which the Info tab edits as the Tags tab edits tags.
-- **Design**: **Genre and creator hold several values**, **Genre and creator filter by include and exclude lists**, and **Genre and creator are edited as values**, in `docs/design.md`.
+- **Goal**: Item metadata narrows to a title and a release date, with genres, creators, series, and editions kept as tags, and each tag category in the Filter tab can be searched.
+- **Design**: **Metadata lives in the catalog**, **A release date is a whole day**, **A bulk edit changes only the fields chosen**, **Release dates filter by a range of years and sort**, **Genres, creators, series, and editions are tags**, and **Each tag category can be searched**, in `docs/design.md`.
 
 #### Decisions
 
-- Core splits a field into its values and joins them back as **Genre and creator hold several values** says, and folds them with `LibraryCatalogStore.Fold`.
-- The splitting and joining are locked to `shared/fixtures/metadata-values.json`, which the WebUI's splitting of typed values reads too.
-- The filter's lists are `includedGenres`, `excludedGenres`, `includedCreators`, and `excludedCreators`, each a list of values matched ignoring case, as `selectedTags` and `excludedTags` are.
-- Presets compare the four lists as sets ignoring case, as they compare tags.
-- `GET /api/library/metadata-values?profileId=` answers `{ genres, creators }`: the values the profile's enabled sources hold, each once, in tag name order.
-- A value's spelling is the one **Genre and creator hold several values** gives, and a tie between spellings goes to the ordinal-first.
-- A metadata write's `metadata` adds and removes values with `addGenres`, `removeGenres`, `addCreators`, and `removeCreators`, each a list of values matched ignoring case, while `genre` and `creator` still set or clear the field whole.
-- `POST /api/library/item-summary`'s details gain `genreValues` and `creatorValues`: each value the items hold, with how many of them hold it, as `POST /api/tag-editor/model` counts tags across items.
+- The release date is stored and sent as `YYYY-MM-DD` text, a day the calendar has from year 1 to 9999, or null.
+- C# and the WebUI read a typed release date by one rule, locked to `shared/fixtures/release-date-text.json`, which both languages' tests read.
+- In the contract, `releaseDate`, a string in `date` format or null, takes `year`'s place in `ItemMetadataSnapshot`, `ItemMetadataEdit`, `LibraryProjectionItem`, and `LibraryItemSummaryDetails`.
+- The filter's `yearRange` keeps its name and its shape, a range of years with either end open, and keeps the items whose release date's year is in it, so stored presets and profile filters keep their meaning.
+- The catalog's upgrade keeps each item's title and drops its year, genre, creator, album, and comment, since a year can't become a whole day without inventing one.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Filter server | ⏳ Planned | The values' rules with their shared fixture, each item's folded values in the next schema step, kept by every metadata write, the four lists in the filter, its SQL, and preset comparison, and a read of the values a profile's sources hold. |
-| Filter contract | ⏳ Planned | The four lists in the FilterState schema and its parser, the values read's route, the generated WebUI types, and `docs/api.md`. |
-| Filter WebUI | ⏳ Planned | Genre and Creator in the Filter tab with their include and exclude lists, presets matching them, the Filters line, the values kept current, and the Library reloading for a genre or creator change under them. |
-| Editing server | ⏳ Planned | Adding and removing genre and creator values in a metadata write, keeping each item's other values, and the item summary's details counting each value across the items. |
-| Editing contract | ⏳ Planned | The value lists in a metadata write, the value counts in the item summary's details, the generated WebUI types, and `docs/api.md`. |
-| Editing WebUI | ⏳ Planned | Genre and Creator in the Info tab's editor as chips with Add and Remove, for one item and for a selection, with typing suggesting the values the library holds. |
+| Removal | ⏳ Planned | Genre, Creator or artist, Album or series, and Comment gone from Core, the server, the contract, the generated WebUI types, the Info tab, and the docs, with their catalog columns left for the Release date slice's step. |
+| Release date | ⏳ Planned | The catalog step, the release date in place of the year through Core, the server, the contract, and the Info tab, the year range matched against it, and the release date sort. |
+| Tag search | ⏳ Planned | A Search… field at the top of each tag category in the Filter tab, ported from branch `claude/genre-creator-values-ee3b01`. |
 
-#### Filter server slice
+#### Removal slice
 
 **Scope**
 
-- `ItemMetadataValues` in `src/core/ReelRoulette.Core/Library/` splits, folds, and joins as Decisions says, with Core tests reading `shared/fixtures/metadata-values.json`.
-- Two columns on `items`, `genre_value_folds` and `creator_value_folds`, as the catalog moves to the next schema version, with its own upgrade step from the version before that fills them from `genre` and `creator` (`LibraryCatalogStore.cs`):
-  - each is null while its field holds no value;
-  - otherwise it holds the field's folded values between semicolons, such as `;science fiction;horror;`.
-- `SetItemsMetadata` and `InsertItem` set the columns in the same statement as the text (`LibraryCatalogSession.cs`).
-- `FilterStateModel` gains `IncludedGenres`, `ExcludedGenres`, `IncludedCreators`, and `ExcludedCreators` (`FilteringContracts.cs`).
-- `AppendFilter` keeps an item holding any value on a non-empty include list, and leaves out an item holding any value on an exclude list, by `instr` on the field's column (`LibraryCatalogListQuery.cs`).
-- `FilterStateComparison` compares the four lists as sets ignoring case.
-- `LibraryCatalogSession` reads the values the profile's enabled sources hold by reading `genre` and `creator` and splitting them, with each value's spelling as Decisions says, and `LibraryOperationsService` serves the read.
+- `ItemMetadata`, `ItemMetadataFields`, and `ItemMetadataUpdate` lose Genre, Creator, Album, and Comment (`ItemMetadata.cs`).
+- `LibraryCatalogSession` stops reading and writing them: the item reads and the list page's columns, `InsertItem`, `SetItemsMetadata`, `ReadMetadata`, and the item summary's details (`ItemDetailsSql`, `ItemDetailsReader`, `CatalogItemDetails`).
+- `ItemMetadataEdit`'s text fields, `ItemMetadataSnapshot` and `LibraryItemSummaryDetails` in `ApiContracts.cs`, and the summary's mapping in `LibraryOperationsService.cs` drop them.
+- OpenAPI's `ItemMetadataSnapshot`, `ItemMetadataEdit`, `LibraryProjectionItem`, and `LibraryItemSummaryDetails` drop them, with the generated WebUI types, from `npm run generate:contracts`.
+- The WebUI drops them (`src/clients/web/ReelRoulette.WebUI/src/`):
+  - `METADATA_FIELDS` and `NO_METADATA` (`library/itemMetadata.ts`);
+  - the editor's Comment textarea and its Year and Genre pair (`ui/MetadataFields.tsx`);
+  - the Info tab's Comment paragraph, its `comment` plumbing, and `summaryComment` (`info/infoModel.ts`, `info/infoTab.ts`, `ui/InfoTab.tsx`);
+  - `.ctl-multiline`, `.info-edit-pair`, `.info-comment`, and `.info-comment-label` (`styles.css`).
+- `CONTEXT.md`, `README.md`, `docs/api.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the title and the year alone, and `CHANGELOG.md`'s `[Unreleased]` Metadata line names the title and the year.
 
 **Traps**
 
-- The catalog was at schema version 14.
-- A side table of values like `item_tags` measured worse than the columns in every case, on a synthetic 49,000-item catalog where every item held a genre and a creator (measured):
-  - its upgrade took 1.3–1.4 s and grew the catalog by 30 MB (+43%), against 0.36 s and 4.9 MB for the columns;
-  - its counts took 24–42 ms, against 16–21 ms;
-  - a bulk genre write to 1,000 items took 77 ms, against 4–5 ms for the text alone.
-- The tag filter's `+items.id IN (...)` keeps the page on the sort index, which checks each item, so a set of item ids gains nothing over checking a column (measured: its query plan).
-- With the columns, a count took 12–21 ms against 11 ms with no filter, and the first page took under 1.1 ms for common values (measured).
-- A combined filter matching 170 items took 32 ms for its first page, which walks most of the name index, as any selective filter does (measured).
-- `instr` on a null column is null, so an exclude list needs `COALESCE`, or it leaves out every item without values (measured).
-- A value can't hold a comma or semicolon, which split it, so a semicolon can delimit the column.
-- `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
-- `RequirementsBySchemaVersion`, `UpgradeSteps`, and `CatalogSeed`'s schema arms each need the next version, as schema 14's did.
-- The step took 21 ms on a synthetic 49,000-item catalog with no genre or creator, and 278 ms with 40% holding a genre and 30% a creator (measured).
-- `SetItemsMetadata` holds the only `UPDATE` of `genre` and `creator`, and `InsertItem` the only insert.
-- No path changes an item's id, and catalog transfer and backups copy the whole file.
-- Every filtered read goes through `LibraryCatalogListSql.BuildWhere`: the page, both counts, select-all, and random selection's candidates.
-- Counts are cached by the catalog's revision, which every committed write raises.
-- The tag lists aren't scoped to the profile's sources: the tag-editor model returns the whole catalog, and the WebUI drops what the profile hides (`ServerHostComposition.cs`, `tags/tagCatalog.ts`).
-- Reading and splitting the values took 47–66 ms with every item holding them, and 28–35 ms with 40% holding a genre and 30% a creator; the same read from a side table joined to items took 425–506 ms (measured).
-- `LibraryCatalogStore.Fold` doesn't trim.
-- `preset-filter-equality.json` is shared with the WebUI's comparison, so its cases for the lists come with the Filter WebUI slice, and Core's comparison is tested on its own until then, as the year range's was.
+- Dropping a contract field must land with the WebUI and its generated types in one commit, so this slice crosses every layer, and `npm run verify` fails while the generated types are stale.
+- `ReadMetadata` reads its columns by position, so its ordinals shift.
+- `ApiContractMapper.cs` maps only the title, and `itemMetadataChanged`'s payload uses `ItemMetadataSnapshot`, so neither needs an edit of its own.
+- Search matches the title, the file name, and the relative path only, so it needs no change (`LibraryCatalogListQuery.cs`).
+- SystemChecks names none of the fields (measured: `git grep`).
+- The editor's draft, Keep current, X, and undo are per field but not tied to six fields (`info/metadataEdit.ts`), and its edit values narrow to text or null (inferred).
+- 14 C# test methods name the four fields, in `BulkActionRouteTests`, `ItemIdContractTests`, `ItemMetadataTests`, `LibraryCatalogSessionTests`, and others, and `ItemMetadataTests`' search test uses a genre as the field that isn't searched (measured: a scan of the tests).
+- About 30 WebUI test blocks in 10 files name the four fields, 11 in `screens/info.test.ts` and 8 in `screens/library.test.ts`, most typing into Genre or Creator, and only `infoModel.test.ts`' shared comment test is deleted outright (measured: a scan of the tests).
+- `docs/architecture.md` gives "that event's items carry the metadata's free text" as why `itemMetadataChanged` is the one event allowed past about 150 KB, and with only a title and a date left, the reason may change (inferred).
+- v0.16.0 hasn't shipped, so `CHANGELOG.md`'s `[Unreleased]` lines are rewritten rather than answered with a Removed line.
+- No Profile Question, built at the same time, changes `openapi.yaml` and the generated types too (inferred).
 
 **Acceptance**
 
-- Splitting, folding, and joining follow the shared fixture, in Core tests of the values.
-- A catalog at the version before opens and imports upgraded through the new step, with each item's columns filled from its genre and creator, in the upgrade chain's catalog upgrade tests.
-- Writes to one item and to several, and a new item, keep the columns matching the text, in server tests of the writes.
-- Include and exclude lists filter the list query, its counts, select-all, and random selection, matching values ignoring case, in server tests of the genre and creator filters.
-- An item without the field matches no include list and stays through every exclude list, in server tests of the genre and creator filters.
-- Preset comparison tells filters apart by the four lists, as sets ignoring case, in `FilterStateTests`.
-- The values read lists each value of the profile's enabled sources once, in its spelling and in tag name order, in server tests of the read.
-- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+- Item reads, the item summary's details, and `itemMetadataChanged` carry no genre, creator, album, or comment, checked against their schemas, in route tests and server tests of the reads and the item summary.
+- Writes to one item and to several change only the title and the year, in server tests of the writes.
+- The Info tab shows and edits only the title and the year, for one item and for a selection, in Info screen tests and metadata edit tests.
+- OpenAPI and the generated WebUI types carry no removed field, in contract tests.
+- `dotnet test ReelRoulette.sln`, SystemChecks, and `npm run verify` pass.
 
-#### Filter contract slice
+#### Release date slice
 
 **Scope**
 
-- `includedGenres`, `excludedGenres`, `includedCreators`, and `excludedCreators` in the FilterState schema, read by `LibraryListFilterParser` (`shared/api/openapi.yaml`, `LibraryListFilterParser.cs`).
-- `GET /api/library/metadata-values` and its response, in OpenAPI and `ServerHostComposition.cs`.
-- The generated WebUI types, from `npm run generate:contracts`.
-- `docs/api.md` documents the lists beside the year filter, and the read beside the library's other reads.
+- The catalog moves to the next schema version, with its own upgrade step from the version before (`LibraryCatalogStore.cs`):
+  - it drops `idx_items_year_asc` and `idx_items_year_desc`, then the columns `year`, `genre`, `creator`, `album`, and `comment`;
+  - it adds `release_date` and the release date sort's two indexes, on `COALESCE(release_date, '')` with `name_sort_key`, ascending and descending;
+  - a new catalog has the same columns, in the same order, and the same indexes.
+- `ItemMetadata.Year` becomes `ReleaseDate`, read by the release date's rule, through the writes, the item reads, and the item summary's details, which give one shared release date or Mixed (`ItemMetadata.cs`, `LibraryCatalogSession.cs`, `ItemMetadataEdit.cs`, `LibraryOperationsService.cs`).
+- `AppendYearRange` keeps the items whose release date falls from the first year's 1 January to the last year's 31 December, an open first year starting at `0001-01-01`, so an item without a release date stays outside (`LibraryCatalogListQuery.cs`).
+- `LibraryListSort.Year` becomes `ReleaseDate`, ordered by `COALESCE(release_date, '')`, then the name, then the id.
+- The release date's reading in C# and the WebUI, with tests in both reading `shared/fixtures/release-date-text.json`.
+- In OpenAPI and `ApiContracts.cs`, `releaseDate` in the four schemas Decisions names, `SharedIntegerValue` and `SharedValue<int>` removed, the sort enum's `ReleaseDate`, and the descriptions of `yearRange` and of the metadata writes' refusals, with the generated WebUI types.
+- The WebUI (`src/clients/web/ReelRoulette.WebUI/src/`):
+  - `METADATA_FIELDS`' Year becomes Release date (`library/itemMetadata.ts`);
+  - the editor's release date is a text field checked by the release date's rule, whose problem blocks Save as the year's does (`ui/MetadataFields.tsx`, `info/metadataEdit.ts`, `info/metadataEditor.ts`);
+  - the Info tab's Release date row shows the stored text as it is, for one item and for a selection (`info/infoModel.ts`);
+  - `readTypedYear` and its limits move to the filter, their only user (`filter/filterDialogModel.ts`);
+  - the year range's label becomes "Released" in the Filter tab's Date Filter, beside Added and Created, and on the Filters line, as a first pass for the spot check (`filter/filterDialogModel.ts`, `filter/filterSummaryModel.ts`);
+  - `LIBRARY_SORTS` offers Release date (`library/libraryBrowseModel.ts`), with `sort-direction-labels.json`;
+  - the reload rule's `yearChanged` becomes `releaseDateChanged`, with its cases in `library-tile-effect.json` (`library/libraryQuerySession.ts`).
+- `CONTEXT.md`, `README.md`, `docs/api.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the release date, its filter, and its sort, and `CHANGELOG.md`'s `[Unreleased]` Metadata, Year filter, and Year sort lines describe them.
 
 **Traps**
 
-- `OpenApiRouteContractTests.FilterStateSchema_NamesEveryFieldTheParserReads` matches the schema's fields to the parser's `(element, "name"` reads, in both directions, so the parser's lists land with this slice.
-- The parser's `Strings` keeps non-blank strings without trimming (`LibraryListFilterParser.cs`).
-- `npm run verify` fails while the generated types are stale.
-- Source Access Policy lists every route that reads items, this read among them.
+- The catalog was at schema version 14, and the developer's own at 13 (measured on a copy, 2026-12-08), which reaches the new version through schema 14's step and this one.
+- Schema 14's step can't be changed instead: each version's required columns are checked as a catalog opens, and a catalog missing one reads as damaged and is moved aside (`HasRequiredCatalogSchema`), so a catalog main's server had already moved to 14 would be refused.
+- `DROP COLUMN` fails while an index names the column, with "error in index idx_items_year_asc after drop column", and succeeds once the year indexes are dropped, keeping every row (measured: an in-memory probe with sqlite3 3.54.1, not the bundled build).
+- The schema has no triggers, views, foreign keys, CHECKs, or generated columns, so the year indexes are the only blockers (measured).
+- `DROP COLUMN` needs SQLite 3.35, and the bundled e_sqlite3 reported 3.53.3 (measured).
+- No earlier step drops a column: the chain uses only `DROP INDEX` and `RENAME COLUMN` (measured: `git grep`).
+- The step rewrites every row of `items`, and its cost is unmeasured; schema 14's step took about 150 ms on a copy of the developer's 49,319-item catalog (measured).
+- The five dropped columns are the last five, so an upgraded catalog's columns end `title`, `title_fold`, `release_date`, and the upgrade chain's tests compare a new catalog's columns with an upgraded one's by position (`CatalogSeedTests.DescribeSchema`, `LibraryCatalogMigrationTests`).
+- `RequirementsBySchemaVersion`, `UpgradeSteps`, the version's item columns, `SortIndexesSql`, `WriteEmptyDatabase`, and `CatalogSeed`'s schema arms each need the next version, and a step runs its own frozen copy of index SQL, never `SortIndexesSql`.
+- `FilterDateRange.TryParseDay` and the WebUI's `isDayText` (`filter/filterDateRange.ts`) already read `YYYY-MM-DD` days the calendar has, and `filter-date-ranges.json` covers filters, not day text.
+- A desktop date picker reads empty while partly typed and shows no placeholder (`ui/FilterDialog.tsx`), so in the editor it would clear a half-typed date on Save and couldn't show a selection's Keep current (inferred).
+- A day shown through `timeAgo` or a `Date` can shift across time zones (`ui/timeText.ts`).
+- `''` sorts before every `YYYY-MM-DD` text (inferred).
+- `AppendYearRange` floors the first year at 1 today, so an item without a year drops out even with the first year open.
+- Stored presets and profile filters keep their raw filter JSON, and `yearRange` keeps its shape, so they need no rewrite.
+- Renaming `yearRange` would touch about 30 WebUI places, both shared fixtures, and C# (measured: a count of the places).
+- A device remembering the `Year` sort falls back to the default sort (`isRememberedSort` in `library/library.ts`), which needs no handling (inferred).
+- `SharedValue<int>` and `SharedIntegerValue` serve only the year.
+- 5 C# tests of the year are rewritten, for its refusal, the year range's parser, query, and comparison, and its indexes, and `LibraryCatalogNameSortKeyTests` and `LibraryListQueryTests` name the `Year` sort (measured: a scan of the tests).
 
 **Acceptance**
 
-- OpenAPI and the generated WebUI types carry the four lists and the read, in contract tests.
-- The parser reads the four lists, in `OpenApiRouteContractTests` and `FilterStateTests`' parser tests.
-- The read answers a profile's values, checked against its schema, in route tests.
-- `docs/api.md` documents them, checked by reading it.
-- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+- A catalog at the version before opens and imports upgraded through the new step, keeping each item's title, with the dropped columns and indexes gone and every release date null, in the upgrade chain's catalog upgrade tests.
+- C# and the WebUI read release date text as the shared fixture says, in Core and WebUI tests of the reading.
+- Writes to one item and to several set, clear, and keep a release date, and refuse one that isn't a day, in server tests of the writes and route tests.
+- The year range keeps items by their release date's year, with either end open and an item without one outside, in the list query, its counts, select-all, and random selection, in server tests of the year range.
+- The release date sort orders both ways on its indexes, with an item without one first from oldest and last from newest, in list query tests.
+- The Info tab shows a release date for one item and a selection, and the editor sets, clears, and keeps it, flagging text that isn't a day and blocking Save, in Info screen tests and metadata edit tests.
+- The Filter tab's Released range and the Filters line work as the year range's did, in Filter screen tests and filter summary tests.
+- The Library offers the release date sort and reloads for a release date change under it or under a year range, in library tests and `library-tile-effect.json`.
+- The release date field and the Released range look right, checked in the spot check.
+- `dotnet test ReelRoulette.sln`, SystemChecks, and `npm run verify` pass, and a spot check on the desktop, the iPad, and the phone.
 
-#### Filter WebUI slice
+#### Tag search slice
 
 **Scope**
 
-- The four lists in the filter's model: their default, copy, writing, lenient reading, and preset comparison as sets ignoring case, with their cases in `preset-filter-equality.json` (`filter/filterStateModel.ts`).
-- Genre and Creator sections in the Filter tab after Tags, each collapsible as a tag category is, with a field narrowing its chips (`filter/filterDialogModel.ts`, `ui/FilterDialog.tsx`):
-  - every value the read returns shows as a chip with Include and Exclude buttons, as a tag chip has;
-  - a chosen value the read doesn't return still shows, so it can be removed.
-- The tag chips' toggle, which adds a value to one list, takes it off the other, and clears it on a second tap, works on any pair of lists, and the tags and both new sections use it.
-- The values load when the Filter tab shows, and reload once for a burst of `itemMetadataChanged`, `resyncRequired`, source events, or a profile switch.
-- The Library's Filters line counts included and excluded genres and creators, as it counts tags (`filter/filterSummaryModel.ts`).
-- The Library reloads for a genre or creator change while a list of that field holds a value, with its cases in `library-tile-effect.json` (`library/libraryQuerySession.ts`).
-- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the filter, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+- Each tag category in the Filter tab has a Search… field at its top, which narrows its chips to the tags whose names hold the typed text, ignoring case and the text's own padding, while its header's count covers all its tags (`filter/filterDialogModel.ts`'s `filterTagCategories`, `filter/filterDialog.ts`, `ui/FilterDialog.tsx`, `styles.css`).
+- Each category's search is kept by its collapse key, as branch `claude/genre-creator-values-ee3b01` built it in commit `95930942`.
+- Filter by this tag clears the search of each category it expands, as that branch's worktree's uncommitted change does.
+- `CONTEXT.md` and `docs/domain-inventory.md` describe the search, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
 
 **Traps**
 
-- The tag filter has no counts and no search, and nothing in the WebUI searches within a list or suggests values.
-- A synthetic 49,000-item library held 3,000 creators, so a chip list without a narrowing field gets long (measured: the harness's values). The developer's own count is unknown.
-- `toggleFilterTag` names `selectedTags` and `excludedTags` (`filter/filterDialogModel.ts`).
-- A chosen tag the catalog no longer has shows in the last Uncategorized row (`filterTagCategories` in `filter/filterDialogModel.ts`).
-- The Filter tab reloads its tags once per burst of `tagCatalogChanged`, source events, and `resyncRequired` (`filter/filterDialog.ts`).
-- The year range added to `filterStateModel.ts`, `filterDialogModel.ts`, `filterDialog.ts`, `ui/FilterDialog.tsx`, `filterSummaryModel.ts`, `libraryQuerySession.ts`, `preset-filter-equality.json`, and `test/fixtures/filter-state-written.json`, and their tests.
-- The Library's reload rule for `itemMetadataChanged`, `metadataChangeReloads`, records only whether the title and the year changed, and counts an item that isn't loaded as changed (`library/libraryQuerySession.ts`).
-- Two Side Panels, built at the same time, changes the panel's ids and the page harness's helpers that the Filter screen tests use (inferred).
+- `95930942`'s search hunks are interleaved with the genre and creator sections and with the renames of `FilterTagChip` to `FilterChip` and `toggleFilterTag` to `toggleFilterValue` and the `chipCounts` refactor, so the search is ported by hand onto main's `FilterTagChip` and inline counts (inferred).
+- On main, the files the search touches are byte-identical to `95930942`'s parent (measured: `git diff --stat`).
+- The search is about 50–60 lines of code and 35–40 lines of tests: one model test, one Filter screen test with its `searchField` helper, and the controller test for Filter by this tag (inferred: a count of the diff).
+- The uncommitted change lives only in `/home/christian/dev/ReelRoulette/.claude/worktrees/genre-creator-values-ee3b01`, and its controller test names a genre section (`__filter_genres__`), so it needs trimming.
+- That change's `noun` prop on `TagCategory` serves only "Expand genres" and "Expand creators", so it isn't ported.
+- `TagCategory` renders every chip, limited only by collapsing.
+- The developer's People category holds 184 tags and ASMRtist 65 (measured on a copy, 2026-12-08).
 
 **Acceptance**
 
-- The lists are written, read, and compared in preset matching as the shared fixture's cases say, in filter model tests and `presetFilterEquality.test.ts`.
-- Include and Exclude on a genre or creator chip add, move, and clear it, in Filter screen tests.
-- The narrowing field narrows the chips, and a chosen value the library no longer holds still shows, in Filter screen tests.
-- Applying the filter sends the lists, in Filter screen tests.
-- The values reload for a metadata change, a resync, and a profile switch, in Filter screen tests.
-- The Filters line counts the lists, in filter summary tests.
-- The Library reloads for a genre or creator change under a list and patches otherwise, in the reload rule's tests and `library-tile-effect.json`.
-- The Genre and Creator sections look right beside Tags, checked in the spot check.
-- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
-
-#### Editing server slice
-
-**Scope**
-
-- `ItemMetadataUpdate` gains values to add to Genre and to Creator and values to remove from them, which it applies to each item's own field (`ItemMetadata.cs`, `ItemMetadataValues.cs`):
-  - it removes every value matching one to remove, ignoring case;
-  - it adds each value to add that the field doesn't hold, after the values it keeps, which stay in their order;
-  - it joins the values as Decisions says, and clears the field when none is left;
-  - an item whose values come out as they were keeps its text as it was, and counts as unchanged.
-- `SetItemsMetadata` applies them to each item in its one write, setting the folded columns with the text, as the Filter server slice's writes do (`LibraryCatalogSession.cs`).
-- `SummarizeItemsWithDetails` counts the items holding each genre and creator value, with each value in the spelling most of them use, and `LibraryOperationsService` answers the counts in the details.
-
-**Traps**
-
-- `SetItemsMetadata` already reads each named item's metadata in its write and applies the change to each item's own.
-- A write publishes `itemMetadataChanged` only for the items it changed, and nothing when it changes none.
-- A bulk write's `last.log` line names the fields it changes, never their values (`LibraryOperationsService.cs`).
-- The summary reads its figures chunk by chunk with aggregates, and the tags' counts with a `GROUP BY`, so the values need each item's fields read and split.
-- The Info tab reads the details for every selection it shows, so the values' cost lands on each of those reads (inferred).
-- Select all can name every item the search and filters match, loaded or not, so the write and the summary can cover the whole library.
-- Reading and splitting every item's values took 47–66 ms on a synthetic 49,000-item catalog where every item held them (measured).
-- A bulk write of a text field to 1,000 items took 4–5 ms with the folded columns (measured).
-
-**Acceptance**
-
-- Adding and removing values keeps each item's other values in their order, matches values ignoring case, adds a value once, and clears a field left without values, in Core tests of the values.
-- Writes to one item and to several add and remove values, keep the folded columns matching the text, and leave an item whose values come out as they were unchanged, publishing nothing for it, in server tests of the writes.
-- The item summary's details count each value across the items, in its spelling, in server tests of the item summary.
-- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
-
-#### Editing contract slice
-
-**Scope**
-
-- `addGenres`, `removeGenres`, `addCreators`, and `removeCreators` in `ItemMetadataEdit`, for `POST /api/metadata` and `POST /api/bulk/metadata`, in OpenAPI and the server's reading of them (`shared/api/openapi.yaml`, `ApiContracts.cs`, `ItemMetadataEdit.cs`).
-- `genreValues` and `creatorValues` in `LibraryItemSummaryDetails`, in OpenAPI and `ApiContracts.cs`.
-- The generated WebUI types, from `npm run generate:contracts`.
-- `docs/api.md` documents the value lists beside the metadata writes, and the counts beside the item summary's other details.
-
-**Traps**
-
-- A field of the wrong kind refuses the whole write (`ItemMetadataEdit.cs`).
-- The server needs no refusal for a write that names `genre` and adds or removes genres too, which the WebUI never sends.
-- `npm run verify` fails while the generated types are stale.
-
-**Acceptance**
-
-- OpenAPI and the generated WebUI types carry the value lists and the counts, in contract tests.
-- The writes add and remove values, and refuse a value list of the wrong kind, checked against their schemas, in route tests.
-- The item summary answers the items' value counts, checked against its schema, in route tests.
-- `docs/api.md` documents them, checked by reading it.
-- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
-
-#### Editing WebUI slice
-
-**Scope**
-
-- The Info tab's editor shows Genre and Creator as chips, for one item and for a selection, from the item summary's value counts, read when it opens (`info/metadataEditor.ts`, `info/metadataEdit.ts`, `ui/MetadataFields.tsx`):
-  - a value every edited item holds offers Remove, and one only some of them hold offers Add and Remove, as a tag chip does;
-  - a press holds the change for Save, and a second press undoes it, as on a tag chip;
-  - a field after the chips adds a value: typing suggests the values the profile's sources hold, from `GET /api/library/metadata-values`, and a comma or semicolon ends a value;
-  - a typed value matching one the library holds, ignoring case, takes the library's spelling;
-  - for a selection, X clears the field on every item, as the other fields' X does.
-- Save sends the held adds and removes with the other fields it changes, and the orange dot and Save's state count them.
-- The WebUI's splitting of typed values, with its tests reading `shared/fixtures/metadata-values.json`.
-- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the editing, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
-
-**Traps**
-
-- The tag chips' states across a selection, their Add and Remove, and held changes are in `tags/tagEditorModel.ts` (`chipState`, `tagCategoryRows`) and `ui/TagEditor.tsx`, and name tags.
-- The editor for several items starts every field at Keep current and saves only the fields typed in or cleared, and the editor for one item saves only the fields changed, so a field another device changed meanwhile keeps that change (`info/metadataEdit.ts`).
-- Nothing in the WebUI suggests values as the user types.
-- A synthetic 49,000-item library held 3,000 creators, so suggestions narrow to what's typed (measured: the harness's values).
-- Two Side Panels, built at the same time, changes the panel's ids and the page harness's helpers that the Info screen tests use (inferred).
-
-**Acceptance**
-
-- Splitting typed values follows the shared fixture, in WebUI tests of the values.
-- The editor shows one item's values and a selection's, with Add and Remove as the counts say, in Info screen tests.
-- Add, Remove, a second press, and a typed or suggested value hold and undo changes, and Save sends them, in metadata edit tests and Info screen tests.
-- Typing suggests the library's values, a comma or semicolon ends a value, and a typed value takes a matching value's spelling, in Info screen tests.
-- X clears the field on every item of a selection, in Info screen tests.
-- The chips look right in the Info tab, checked in the spot check.
+- A category's search narrows its chips, ignoring case and padding, while its count covers every tag, in filter dialog model tests and Filter screen tests.
+- Filter by this tag clears the search of each category it expands, in filter dialog tests.
+- The Search field looks right in each category, checked in the spot check.
 - `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
 
 #### Not included
 
-- Counts in the Filter tab of the items holding each value.
-- Renaming a value across the items that hold it.
-- Moving existing genre and creator tags into the metadata.
+- Turning metadata typed at the previous schema version into tags.
+- Filtering by a release date finer than a year.
+- Filling movies' genres, directors, series, and editions as tags, which is Movie Metadata from TMDB.
 
-### M14c - Movie Metadata from TMDB
+### M14c2 - No Profile Question
 
 - **Status**: ⏳ Planned
-- **Goal**: Movies in a source marked as holding them take their metadata from TMDB, matched by the TMDB id in their paths, at each refresh and on demand, and every item gains an edition.
-- **Depends on**: Genre and Creator Values, whose schema step comes before this one's and whose folded columns every metadata write keeps.
-- **Design**: **Edition is metadata**, **A source can hold movies**, **Movies take their metadata from TMDB**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, **TMDB is credited**, and **People stay tags**, in `docs/design.md`.
+- **Goal**: Creating a tag, a category, or a preset asks nothing about profiles, and what's new shows in every profile.
+- **Design**: **Something new shows in every profile**, in `docs/design.md`.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| WebUI | ⏳ Planned | The creation question gone from tags, categories, and presets, with Show in starting at every profile and nothing sending `onlyProfileId`. |
+| Contract | ⏳ Planned | `onlyProfileId` gone from the three create requests, with `MarkOnlyInProfile`, the generated WebUI types, and `docs/api.md`. |
+
+#### WebUI slice
+
+**Scope**
+
+- The question goes (`src/clients/web/ReelRoulette.WebUI/src/`):
+  - `CreationChoice`, its button labels, and `askWhichProfiles` (`profiles/profiles.ts`);
+  - `dialogs.choose` and `ChoiceDialog` (`dialogs/dialogs.ts`, `ui/Dialog.tsx`), with `"choose"` in the `Pick<Dialogs, …>` types of `tags/tagEditor.ts`, `filter/filterDialog.ts`, `presets/presetDrafts.ts`, and `presets/valuesTab.ts`;
+  - the asks in `tags/tagEditor.ts`, the held tags' and categories' `onlyProfileId` and its use in the save plan (`tags/tagEditorModel.ts`), and the save requests' (`library/tagSave.ts`);
+  - the preset drafts' `onlyProfiles` (`presets/presetDrafts.ts`) and `filter/filterDialog.ts`'s `onlyProfiles: {}`.
+- A new tag's, category's, or preset's Show in starts at every profile (`creationShowIn` and `startingShowIn` in `profiles/profileVisibility.ts`).
+- Show in, with Profiles added later, stays in Edit Tag, Edit Category, and Edit Preset.
+- `CONTEXT.md` and `docs/domain-inventory.md` describe creating without the question, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Traps**
+
+- `profiles/profiles.ts`' `Profiles` interface sits between the question's parts and stays.
+- `dialogs.choose` has no user but `askWhichProfiles` (measured: grep).
+- The question is about 150 lines of code and 400 lines of tests, with 14 test cases deleted and about 12 changed across `tagEditor.test.ts`, `screens/tags.test.ts`, `screens/filter.test.ts`, `filterDialog.test.ts`, `profileVisibility.test.ts`, `tagEditorModel.test.ts`, `dialogs.test.ts`, `screens/dialogs.test.tsx`, `valuesTabs.test.ts`, `profileState.test.ts`, `tagSave.test.ts`, and `fakePresetServer.ts` (measured: line counts and a scan of the tests).
+- `tags/tagEditorModel.ts` passes `onlyProfileId` to `startingShowIn`.
+- The server accepts `onlyProfileId` until the Contract slice, and a create without it shows the new tag, category, or preset in every profile.
+- Title and Release Date, built at the same time, changes `screens/filter.test.ts` and `filterDialog.test.ts` too (inferred).
+
+**Acceptance**
+
+- Creating a tag, a category, and a preset asks nothing and sends no `onlyProfileId`, and the new one shows in every profile, in tag editor tests, Tags screen tests, and Filter screen tests.
+- A new tag's, category's, or preset's Show in starts at every profile, and Edit Tag's, Edit Category's, and Edit Preset's Show in still hide it in chosen profiles, in profile visibility tests and Tags screen tests.
+- `npm run verify` passes, and a spot check on the phone: creating a tag asks nothing.
+
+#### Contract slice
+
+**Scope**
+
+- `onlyProfileId` leaves `UpsertTagRequest`, `UpsertCategoryRequest`, and `AddPresetRequest`, in OpenAPI's six places and `ApiContracts.cs`, and the preset route stops reading it (`shared/api/openapi.yaml`, `ServerHostComposition.cs`).
+- `MarkOnlyInProfile` goes, with its use in `CreatePreset`, `UpsertCategory`, and `UpsertTag` (`LibraryCatalogSession.cs`).
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` and `CONTEXT.md` drop the field.
+
+**Traps**
+
+- `MarkOnlyInProfile` sets `shows_in_new_profiles` to 0 and adds a differing row for the one profile, unless it's the default profile or unknown.
+- 5 server tests name `onlyProfileId`: 2 in `LibraryProfileVisibilityTests`, 2 in `VisibilityRouteTests`, and 1 in `PresetKindTests` through its `Create` helper (measured).
+- `npm run verify` fails while the generated types are stale.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry no `onlyProfileId`, in contract tests.
+- A created tag, category, and preset show in every profile, in profile visibility tests and route tests.
+- `docs/api.md` documents the requests without it, checked by reading it.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+### M14d - Movie Metadata from TMDB
+
+- **Status**: ⏳ Planned
+- **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, collection, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
+- **Depends on**: Title and Release Date, whose schema step comes before this one's and whose release date a fetch fills.
+- **Design**: **Genres, creators, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
 
 #### Decisions
 
 - A movie is a video in a source whose contents are `movies`, with `{tmdb-N}` in its file name or its own folder's name, and its edition is the `{edition-X}` in its file name, as **A source can hold movies** says.
 - The catalog moves to the next schema version, with its own upgrade step from the version before, which adds:
-  - `items.edition`, the seventh metadata field;
   - `items.tmdb_id`, the TMDB id the item's metadata was last fetched for, null until then;
+  - `items.tmdb_edition`, the edition its path named at that fetch, null for none;
   - `items.tmdb_fetched_utc`, when that fetch was;
   - `items.tmdb_poster_path`, the movie's `poster_path` from that fetch, which TMDB Movie Posters uses;
   - `sources.contents`, `any` or `movies`, `any` by default.
-- `tmdb_id`, `tmdb_fetched_utc`, and `tmdb_poster_path` stay out of the contract, since only the server reads them.
+- `tmdb_id`, `tmdb_edition`, `tmdb_fetched_utc`, and `tmdb_poster_path` stay out of the contract, since only the server reads them.
 - The source's Holds choice is `contents` in the contract, `any` or `movies`.
 - One request fetches a movie: `GET https://api.themoviedb.org/3/movie/{id}?append_to_response=credits&language=en-US`, with the token as `Authorization: Bearer`, never in a URL.
-- A fetch maps TMDB's answer to the seven fields:
-  - Title from `title`, and Year from `release_date`'s year, or none when it isn't a `YYYY-MM-DD` date;
-  - Genre from `genres[].name`, and Creator from the names of `credits.crew` entries whose `job` is `Director`, each once ignoring case, in TMDB's order, joined with ", " as **Genre and creator hold several values** joins them, with a comma or semicolon inside a name made a space;
-  - Album or series from `belongs_to_collection.name`, Comment from `overview`, and Edition from the path;
-  - a field TMDB leaves null, missing, or blank is cleared.
-- A refresh fetches a movie whose `tmdb_id` is null, whose path names another id than its `tmdb_id` or another edition than its Edition, or whose `tmdb_fetched_utc` is more than six months old.
+- A fetch maps TMDB's answer and the path:
+  - Title from `title`, and Release date from `release_date` when the release date's rule reads it as a day;
+  - a title or release date TMDB leaves null, missing, blank, or unreadable is cleared;
+  - tags in Genre from `genres[].name`, in Director from the names of `credits.crew` entries whose `job` is `Director`, and in Series from `belongs_to_collection.name`, each name kept whole and taken once ignoring case;
+  - a tag in Edition from the path's `{edition-X}`, such as Theatrical, and none when the path has none.
+- The four categories are found by name ignoring case, and one a fetch needs but doesn't find is added after the other categories, as **Tag categories are added when needed** says.
+- A name that's already a tag in any category is that tag, where it is, and the movie takes the catalog's spelling of it; any other name becomes a new tag in its category.
+- Each fetch replaces the movie's tags in the four categories with the fetched ones and leaves its other tags, as **TMDB's values win** says.
+- A refresh fetches a movie whose `tmdb_id` is null, whose path names another id than its `tmdb_id` or another edition than its `tmdb_edition`, or whose `tmdb_fetched_utc` is more than six months old.
 - One fetcher serves the refresh stage and Fetch from TMDB, sending one request at a time between them, so the two never double the request rate or write one movie twice at once.
-- Each fetched movie is one write of its seven fields and its TMDB columns, which keeps the title's fold, the name sort key, and the folded genre and creator columns as `SetItemsMetadata` does, and publishes `itemMetadataChanged` when its fields changed, from the refresh stage too.
+- Each fetched movie is one transaction: its title and release date, which keep the title's fold and the name sort key as `SetItemsMetadata` does, its TMDB columns, and its tags, with every category and tag it creates.
+- Each fetch publishes, from the refresh stage too:
+  - `itemMetadataChanged` when the movie's title or release date changed;
+  - `itemTagsChanged` with the movie's own added and removed tags when its tags changed;
+  - `tagCatalogChanged` once it created a tag or a category.
 - Problems that stop fetching leave the rest for the next refresh:
   - no token;
   - the token refused (401);
@@ -435,16 +425,16 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 - A movie TMDB doesn't find (404), or another failure for one movie, counts as failed, and fetching goes on.
 - Nothing about a failed fetch is stored: the next refresh tries the movie again.
 - The token lives in a `tmdb` section of `core-settings.json` and is never returned: `GET /control/tmdb-settings` answers whether one is set, and `POST /control/tmdb-settings` sets or clears it.
-- TMDB work writes counts, status codes, exception types, and elapsed times to `last.log`, never the token, a URL, an item's or a movie's id, or a title.
+- TMDB work writes counts, status codes, exception types, and elapsed times to `last.log`, never the token, a URL, an item's or a movie's id, a title, or a tag.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Storage server | ⏳ Planned | The schema step, Edition through Core's metadata, writes, reads, and summary, and the source's contents, which restart the refresh when they change. |
-| Storage contract | ⏳ Planned | Edition and the source's contents in OpenAPI and the server's reading of them, the generated WebUI types, and `docs/api.md`. |
-| Storage WebUI | ⏳ Planned | Edition in the Info tab's rows, a selection's summary, and the editor, and the Holds choice in admin's Sources card. |
-| TMDB server | ⏳ Planned | Matching movies by their paths, the TMDB client, the mapping, the refresh stage, the token's storage and check, the on-demand fetch, the item summary's count of items in sources of movies, and their `last.log` lines. |
+| Storage server | ⏳ Planned | The schema step, and the source's contents, which restart the refresh when they change. |
+| Storage contract | ⏳ Planned | The source's contents in OpenAPI and the server's reading of them, the generated WebUI types, and `docs/api.md`. |
+| Storage WebUI | ⏳ Planned | The Holds choice in admin's Sources card. |
+| TMDB server | ⏳ Planned | Matching movies by their paths, the TMDB client, the mapping, the movie's write with its tags and their categories, the refresh stage, the token's storage and check, the on-demand fetch, the item summary's count of items in sources of movies, and their `last.log` lines. |
 | TMDB contract | ⏳ Planned | The stage in the refresh status, the token's routes, the fetch route, the item summary's count, the generated WebUI types, and `docs/api.md`. |
 | TMDB WebUI | ⏳ Planned | Admin's TMDB card with the token and TMDB's credit, the stage in the refresh's progress and summary, and Fetch from TMDB in the library's and the player's menus. |
 
@@ -453,21 +443,17 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 **Scope**
 
 - The schema step adds the columns Decisions lists, and a new catalog has them too (`LibraryCatalogStore.cs`).
-- `ItemMetadata` gains `Edition`, and `ItemMetadataFields` gains `Edition`, which `All` includes (`ItemMetadata.cs`).
-- `SetItemsMetadata` and `InsertItem` write the edition, item reads carry it once set, and the item summary's details give it as one shared value or Mixed, as they give the album (`LibraryCatalogSession.cs`).
 - `SourceContents` beside `SourceMediaTypes` checks and names the source's contents, and the session's source reads and writes carry them (`src/core/ReelRoulette.Core/Library/`, `LibraryCatalogSession.cs`).
 - `LibrarySourceService` takes the contents when a source is added or updated, logs a change to them with the source's id and the new value, and starts a refresh, or restarts a running one, as a change to the media types does (`LibrarySourceService.cs`).
 
 **Traps**
 
-- The catalog was at schema version 14, and Genre and Creator Values takes the next version.
+- The catalog was at schema version 14, and Title and Release Date takes the next version.
 - `RequirementsBySchemaVersion`, `UpgradeSteps`, and `CatalogSeed`'s schema arms each need the next version, as schema 14's did, and `WriteEmptyDatabase` writes a new catalog's tables apart from the steps.
 - `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
 - `SchemaRequirements` checks only tables and item columns, so `sources.contents` isn't checked as a catalog opens, as `media_types` wasn't.
 - Adding a column with a null default rewrites no rows (inferred).
 - Schema 14's step, with its indexes, took about 150 ms on a copy of the developer's 49,319-item catalog (measured).
-- `SetItemsMetadata` holds the only `UPDATE` of the metadata columns, and `InsertItem` the only insert.
-- The item summary reads each text field with `MIN`, `MAX`, and `COUNT` to tell one shared value from Mixed.
 - A source's columns are read by four queries, among them `ReadRefreshSources`, `ReadSources`, and `BuildSourceStats`, and written by `InsertSource` and `UpdateSource`.
 - `LibrarySourceService.Update` tells a change by record equality, and a change to the media types calls `RestartForSourceChange`.
 - Letting each source take videos only, photos only, or both changed 41 files, +1,043/−284 lines, end to end, the closest model for the source's contents.
@@ -475,8 +461,6 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 **Acceptance**
 
 - A catalog at the version before opens and imports upgraded through the new step, with every source's contents `any` and every item's new columns null, in the upgrade chain's catalog upgrade tests.
-- Writes to one item and to several set and clear the edition, and keep it when they don't name it, in server tests of the writes.
-- Item reads carry the edition once set, and the item summary's details give a shared edition or Mixed, in server tests of the reads and the item summary.
 - Adding and updating a source keeps its contents, and a change to them starts a refresh, in source service tests.
 - `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
 
@@ -484,23 +468,19 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 
 **Scope**
 
-- `edition` in `ItemMetadata`, in `ItemMetadataEdit` for `POST /api/metadata` and `POST /api/bulk/metadata`, in the item reads, in the item summary's details, and in `itemMetadataChanged`'s payload, in OpenAPI and the server's reading and mapping of them (`shared/api/openapi.yaml`, `ApiContracts.cs`, `ItemMetadataEdit.cs`, `ApiContractMapper.cs`).
-- `contents` in `SourceResponse`, `SourceStatsResponse`, `AddSourceRequest`, and `UpdateSourceRequest`, refused with **400** and a sentence when missing or unknown, as `mediaTypes` is (`LibrarySourceService.cs`).
+- `contents` in `SourceResponse`, `SourceStatsResponse`, `AddSourceRequest`, and `UpdateSourceRequest`, refused with **400** and a sentence when missing or unknown, as `mediaTypes` is (`shared/api/openapi.yaml`, `ApiContracts.cs`, `LibrarySourceService.cs`).
 - The WebUI's source requests send each source's contents as they are, until the Storage WebUI slice offers the choice (`admin/admin.ts`).
 - The generated WebUI types, from `npm run generate:contracts`.
-- `docs/api.md` documents the edition beside the other metadata fields, and the contents beside the media types.
+- `docs/api.md` documents the contents beside the media types.
 
 **Traps**
 
-- A field of the wrong kind refuses the whole metadata write (`ItemMetadataEdit.cs`).
-- The album appears in nine places in `openapi.yaml`, a guide to where the edition goes.
 - A missing or unknown `mediaTypes` is refused with "mediaTypes must be all, videos, or photos" (`LibrarySourceService.cs`).
 - `npm run verify` fails while the generated types are stale.
 
 **Acceptance**
 
-- OpenAPI and the generated WebUI types carry the edition and the contents, in contract tests.
-- The metadata writes set the edition and refuse one of the wrong kind, and the item reads, the item summary, and `itemMetadataChanged` carry it, checked against their schemas, in route tests.
+- OpenAPI and the generated WebUI types carry the contents, in contract tests.
 - The source routes take and answer the contents, and refuse missing or unknown ones with their sentence, in source route tests.
 - `docs/api.md` documents them, checked by reading it.
 - `npm run verify` and `dotnet test ReelRoulette.sln` pass.
@@ -509,27 +489,17 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 
 **Scope**
 
-- Edition joins the metadata fields after Album or series, as a first pass for the spot check (`library/itemMetadata.ts`):
-  - one item's rows in the Info tab show it while it's set, and a selection's rows show it shared or Mixed (`info/infoModel.ts`);
-  - the editor gives it a field like the others, Keep current and X included, for one item and for a selection (`ui/MetadataFields.tsx`, `info/metadataEdit.ts`);
-  - the Library's tiles take an edition change without reloading, since it moves no tile (`library/libraryQuerySession.ts`).
 - Admin's Sources card and its add and edit dialogs offer Holds, Any files or Movies, beside Media types, saved with them (`ui/AdminCards.tsx`, `admin/admin.ts`, `admin/adminModel.ts`).
-- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the edition and the Holds choice, and `CHANGELOG.md`'s `[Unreleased]` has a line for the edition.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the Holds choice.
 
 **Traps**
 
-- The WebUI's metadata fields are one table, `METADATA_FIELDS`, in the order the Info tab shows them (`library/itemMetadata.ts`).
-- The Library's reload rule for `itemMetadataChanged`, `metadataChangeReloads`, records only whether the title and the year changed, with its cases in `library-tile-effect.json` (`library/libraryQuerySession.ts`).
-- The editor for several items starts every field at Keep current and saves only the fields typed in or cleared (`info/metadataEdit.ts`).
 - The media types choice is `MediaTypeSelect`, in the Sources card's add form and in `EditSourceDialog` (`ui/AdminCards.tsx`).
 
 **Acceptance**
 
-- The Info tab shows one item's edition, and a selection's shared edition or Mixed, in Info screen tests.
-- The editor sets, clears, and keeps the edition for one item and for a selection, in metadata edit tests and Info screen tests.
-- Tiles take an edition change without reloading, in the reload rule's tests and `library-tile-effect.json`.
 - Admin's Sources card adds and edits a source's Holds, in admin screen tests.
-- Edition and Holds look right beside the fields around them, checked in the spot check.
+- Holds looks right beside Media types, checked in the spot check.
 - `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
 
 #### TMDB server slice
@@ -538,13 +508,18 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 
 - `TmdbMoviePath` in `src/core/ReelRoulette.Core/Library/` finds a path's TMDB id in its file name or its own folder's name, and its edition in its file name, with `/` and `\` alike.
 - A TMDB client in the server, registered with `AddHttpClient`, sends the token as `Authorization: Bearer`, a user agent naming ReelRoulette and its version, a 15-second timeout, and the caller's cancellation token on every request (`src/core/ReelRoulette.Server/Services/`).
-- The mapping from TMDB's answer to the seven fields, as Decisions says.
+- The mapping from TMDB's answer and the path to the title, the release date, and each category's names, as Decisions says.
+- A session write for one fetched movie, in one transaction, as Decisions says (`LibraryCatalogSession.cs`):
+  - it finds or adds the four categories, and finds or adds each tag;
+  - it replaces the movie's tags in the four categories, reading its tags joined to the catalog's by fold where the tag's category is one of them;
+  - it writes the title, the release date, and the TMDB columns;
+  - it answers what changed: the metadata, the tags added and removed, and whether it created a tag or a category.
 - The `tmdbMetadata` stage, after `nameSortKeys` and before `fingerprintScan` (`RefreshPipelineService.cs`):
-  - it reads each video of a source of movies with its path, its edition, and its TMDB columns, by a query of its own (`LibraryCatalogSession.cs`);
+  - it reads each video of a source of movies with its path and its TMDB columns, by a query of its own (`LibraryCatalogSession.cs`);
   - it fetches the movies Decisions says, one at a time, through the one fetcher;
   - it counts the movies processed of its total, changed, and failed, as the fingerprint stage counts, and flags each problem that stops it, as the duration stage flags a missing ffprobe;
   - with no source of movies, it completes at once.
-- Each fetch writes the movie's seven fields and its TMDB columns in one commit, and publishes `itemMetadataChanged` when its fields changed.
+- Each fetch publishes its events as Decisions says.
 - The token's `tmdb` section in `core-settings.json`, and its check with `GET /3/authentication` as it's saved: a token TMDB refuses isn't saved, and one saved while TMDB can't be reached is saved unchecked, which the answer says (`CoreSettingsService.cs`).
 - The fetch on demand, in `LibraryOperationsService`, fetches every movie among the items named, whatever its fetch state, skips the other items, and answers how many movies it fetched, changed, and failed, and any problem that stopped it.
 - The item summary counts the items named that are in sources of movies (`LibraryCatalogSession.cs`, `LibraryOperationsService.cs`).
@@ -560,18 +535,29 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
   - 7 are extras in a subfolder of one movie's folder, with the tag only on the folder above and neither of the others.
 - No two movie files share a TMDB id, and no other source's items carry `{tmdb-N}` (measured).
 - The 10 editions are up to 15 characters long, and none holds a comma or semicolon (measured).
+- The developer's catalog has a Genre category holding 2 tags, both TMDB genre names, and no category named Director, Series, or Edition; no other category holds a tag named like a TMDB genre, no tag is named like an edition, and the 145 movie items carry no tags (measured on a copy, 2026-12-08).
+- A tag is unique by its folded name across every category, enforced in code by `UpsertTag` and `InsertCatalogTagIfMissing`, while the index on `name_fold` isn't unique.
+- The server keeps category names unique nowhere, and only the WebUI refuses a duplicate name, ignoring case (`tags/tagEditorModel.ts`), so the write finds a category by its folded name itself.
+- `ApplyItemTagEdits` creates a missing tag in Uncategorized, Auto Tag creates no categories, and `ItemTagWriter`'s `AddTagIfMissing` and `RemoveTag` are private.
+- `AddTagIfMissing` writes an item's link with the spelling it's given, so a TMDB spelling differing in case from the catalog's would leave the two apart (inferred).
+- `RunInTransaction` joins several `Commit`s into one transaction, and only presets and profiles use it (measured: grep).
+- `ReadTagEditor` opens its own write connection, so the model for `tagCatalogChanged` is read after the transaction ends, or it waits out the busy timeout against the fetch's own lock (inferred), as `ISSUES.md`'s "Reading the tag model takes the catalog's write lock" describes.
+- `itemTagsChanged` holds one added list and one removed list for all its items, so each movie with its own changes needs its own event (inferred).
+- A tag or category inserted with `shows_in_new_profiles` 1 and no differing rows shows in every profile and in profiles added later, and a profile that hides a category hides its tags (`ReadHidden`, `profiles/profileVisibility.ts`).
+- A new category takes the next sort order, and `ISSUES.md`'s "Renaming a category can give it the same place as another category" concerns the gaps a delete leaves.
+- TMDB's genre names hold no comma or ampersand ([movie genres](https://developer.themoviedb.org/reference/genre-movie-list)), and tag names may hold commas.
 - No product code uses `HttpClient`: Velopack's update check, through its own client, is the server's only outgoing HTTP.
 - An exception that escapes a stage fails the whole run, so the stage catches each request's failure.
-- Refresh stages publish no item events: the WebUI reloads the Library once a run finishes (`events/refreshStatusProjection.ts`, `state/serverConnection.ts`).
+- Refresh stages publish no item events today: the WebUI reloads the Library once a run finishes (`events/refreshStatusProjection.ts`, `state/serverConnection.ts`).
 - `ReadRefreshItems` reads no paths or metadata.
-- The refresh's writes take its `_catalogWriteLock` and `LibraryOperationsService`'s take its `_lock`, so the one fetcher, not those locks, keeps a stage's write and an on-demand write of one movie apart (inferred).
-- `SetItemsMetadata` sets `title_fold` and `name_sort_key` with the title, and, from Genre and Creator Values on, the folded genre and creator columns with their text.
+- The refresh's writes take its `_catalogWriteLock` and `LibraryOperationsService`'s take its `_lock`, which don't exclude each other, so the one fetcher, not those locks, keeps a stage's write and an on-demand write of one movie apart (inferred).
+- `SetItemsMetadata` sets `title_fold` and `name_sort_key` with the title.
 - `ServerStateService.MaxEventItems` turns an event of more than 1,000 items into `resyncRequired`.
 - `ServerLogProvider` takes only warnings and errors from loggers outside the app, as message templates, so .NET's own HTTP logging can't write a URL to `last.log`, while the app's own lines are written formatted.
 - `core-settings.json` and its backups take the process's default file mode, as for the control token (inferred: 0644 on Linux).
 - A settings section `HasMissingTopLevelSettingsSectionsOrFields` doesn't list makes the server rewrite the file at every start (inferred).
 - TMDB's docs mark no field nullable, and don't say what a movie without a collection, a release date, or an overview answers ([movie details](https://developer.themoviedb.org/reference/movie-details)).
-- TMDB's crew entries have no `order` field, and their order isn't stated ([movie credits](https://developer.themoviedb.org/reference/movie-credits)).
+- TMDB documents `release_date` as a string, with "1977-05-25" as its example and no format stated ([movie details](https://developer.themoviedb.org/reference/movie-details)).
 - TMDB's limit sits "somewhere in the 40 requests per second range" and may change, and no `Retry-After` is documented ([rate limiting](https://developer.themoviedb.org/docs/rate-limiting)).
 - TMDB answers 401 code 7 for an invalid token, 404 codes 6 and 34 for an unknown id, 429 code 25 over its limit, and 502, 503, or 504 when its servers fail ([errors](https://developer.themoviedb.org/docs/errors)).
 - `GET /3/authentication` answers 200 for a valid token and 401 for an invalid one ([validate key](https://developer.themoviedb.org/reference/authentication-validate-key)).
@@ -583,13 +569,15 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 **Acceptance**
 
 - A path's TMDB id is found in its file name or its own folder's name and nowhere else, and its edition in its file name, with either separator, in Core tests of the matching.
-- TMDB's answers map to the seven fields as Decisions says, clearing what TMDB leaves empty, in tests of the mapping.
+- TMDB's answers map to the title, the release date, and each category's names as Decisions says, clearing what TMDB leaves empty, in tests of the mapping.
+- A fetch adds a missing category and uses an existing one whatever its case, uses a name already a tag in another category where it is, replaces the movie's tags in the four categories, and keeps its other tags, in server tests of the movie's write.
+- A new category and tag show in every profile, in server tests of the movie's write.
+- A fetch keeps the name sort key, and publishes `itemMetadataChanged`, `itemTagsChanged`, and `tagCatalogChanged` only for what changed, in server tests of the fetch.
 - A refresh fetches a movie never fetched, one renamed to another id or edition, and one fetched more than six months ago, and leaves the other movies and every other item alone, in refresh pipeline tests with a stub TMDB.
 - A movie TMDB doesn't find counts as failed and the stage goes on, while no token, a refused token, an unreachable TMDB, and repeated 429s each stop the stage with its flag and fail no run, in refresh pipeline tests with a stub TMDB.
 - Cancelling a run stops its fetching and keeps the movies already written, in refresh pipeline tests.
-- A fetch keeps the name sort key and the folded genre and creator columns, and publishes `itemMetadataChanged` only for a changed movie, in server tests of the fetch.
 - The fetch on demand fetches the movies named whatever their state, and skips other items, in server tests of the fetch.
-- Saving a token TMDB refuses keeps the one before, the token is never returned, and no `last.log` line holds the token, a URL, an id, or a title, in settings and logging tests.
+- Saving a token TMDB refuses keeps the one before, the token is never returned, and no `last.log` line holds the token, a URL, an id, a title, or a tag, in settings and logging tests.
 - `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
 
 #### TMDB contract slice
@@ -646,6 +634,7 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 - The control token's card already has a password field (`ControlCard` in `ui/AdminCards.tsx`).
 - TMDB's terms ask for its logo, less prominent than the app's own, unmodified, and linking to TMDB, and its FAQ puts the notice in an About or Credits section, which ReelRoulette doesn't have ([API terms](https://www.themoviedb.org/api-terms-of-use), [logos and attribution](https://www.themoviedb.org/about/logos-attribution), [FAQ](https://developer.themoviedb.org/docs/faq)).
 - Failures users see are worded with `requestFailure` and the helpers beside it (`api/serverRequest.ts`).
+- The tag catalog, the Tags tab, and the Filter tab follow `tagCatalogChanged` (`tags/tagCatalog.ts`, `tags/tagEditor.ts`, `filter/filterDialog.ts`), so the categories and tags a fetch adds show with no work of their own (inferred).
 
 **Acceptance**
 
@@ -654,20 +643,20 @@ Give each item metadata to edit and filter by, filled from TMDB for movies, with
 - The stage's progress line and the summary's parts read as Scope says, in refresh status projection tests.
 - Fetch from TMDB shows only for items that include one in a source of movies, posts their ids, and pops up its counts or its failure, in library and player screen tests.
 - The TMDB card, with its logo, looks right among admin's cards, checked in the spot check.
-- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone: a refresh fills the movies' titles, and Fetch from TMDB fills one movie's.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone: a refresh fills the movies' titles, release dates, and Genre, Director, Series, and Edition tags, and Fetch from TMDB fills one movie's.
 
 #### Release checks
 
-- Manual: With the developer's own token, a refresh fills a newly added movie's metadata from TMDB.
+- Manual: With the developer's own token, a refresh fills a newly added movie's title, release date, and tags from TMDB.
 
 #### Not included
 
 - Movie posters as thumbnails, which is TMDB Movie Posters.
 - TV shows, which is TV Show Metadata from TMDB.
-- Filtering and sorting by edition.
+- A movie's overview and cast.
 - Matching a movie by its `{imdb-tt…}` id, since every movie carries `{tmdb-N}`.
 
-### M14d - TMDB Movie Posters
+### M14e - TMDB Movie Posters
 
 - **Status**: ⏳ Planned
 - **Goal**: A movie's thumbnail is its TMDB poster instead of a frame of the video.
@@ -1441,7 +1430,7 @@ Require an account PIN from other devices, with per-user source access and each 
 #### Scope
 
 - One policy takes the request's session context and returns the sources it may see.
-- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the genre and creator values read, the TMDB fetch, and `GET /api/sources`.
+- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the TMDB fetch, and `GET /api/sources`.
 - The default policy allows every enabled source, so behavior does not change.
 - A request's sources are those the policy allows and its profile shows, so a profile can only narrow what the policy allows.
 
@@ -2378,14 +2367,14 @@ Fill TV episodes' metadata from TMDB, as movies' is.
 - Holds gains TV shows, stored as `tvShows` in the source's contents.
 - An episode is a video in a source of TV shows whose show's folder carries `{tmdb-N}`, matched by the season and episode numbers in its path.
 - One request per season, `GET https://api.themoviedb.org/3/tv/{series_id}/season/{season_number}`, fills its episodes.
-- The mapping: the episode's name as Title, its air date's year as Year, the show's genres as Genre, the episode's directors as Creator, the show's name as Album or series, and the episode's overview as Comment.
+- The mapping: the episode's name as Title, its air date as Release date, and tags as movies' are: the show's genres in Genre, the episode's directors in Director, and the show's name in Series.
 - Episodes are fetched as movies are: at each refresh when not yet fetched, renamed, or fetched more than six months ago, and on demand with Fetch from TMDB.
 
 #### Open questions
 
 - How a path names an episode, such as `s01e02` in its file name, and what a file holding two episodes takes.
 - Whether specials, TMDB's season 0, are fetched.
-- Whether Creator holds the episode's directors or the show's creators.
+- Whether an episode's tags name its own directors, in Director, or the show's creators, in a category of their own.
 
 #### Slices
 

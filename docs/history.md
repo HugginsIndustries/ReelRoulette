@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Narrow metadata to a title and release date with genres, directors, series, and editions as tags, and plan removing the profile question
+
+- Genre and Creator Values left the plan without landing: genres and directors become tags in tag categories rather than metadata fields (the developer's: "yes, both as tags. solves the problem without creating a split system and unneeded complexity"), since the developer keeps a tag category per kind of content so creators don't mix (the developer's: "a plain creator tag doesn't really fit with how i organize my library").
+- Item metadata narrows to a title and a release date (the developer's: "let's narrow the metadata to just title and release date (instead of year) since those can apply to pretty much everything"), and series and edition become tag categories added when needed (the developer's: "series can become a tag category that's added automatically when needed").
+- Title and Release Date removes Genre, Creator, Album, and Comment, turns the year into a whole release date filtered by a range of years, and brings a Search box to each of the Filter tab's tag categories; No Profile Question removes the creation question while Show in stays (the developer's: "we can keep those because it's already built and not annoying like the popup after adding").
+- Movie Metadata from TMDB fills the title and release date and adds Genre, Director, Series, and Edition tags; Two Side Panels became M14b, as a group left with one milestone takes the plain letter.
+
 ### Docs: Plan movie metadata and posters from TMDB in v0.16.0 and TV shows in v0.24.0, and record their design
 
 - Movie Metadata from TMDB joins v0.16.0 after group M14b, filling a movie source's metadata from TMDB with no work by hand, in place of File Metadata Sync (the developer's: "basically something to automatically handle adding the metadata to my movie collection without having to do it by hand").
