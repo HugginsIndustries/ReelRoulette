@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Say live data copies go to the main checkout
+
+- `CLAUDE.md`'s line on `copy-live-data.sh` says the copy lands in the main checkout's scratch folder, even when run from a worktree, as the script now does (the developer's: "Push both").
+
 ### Chore: Keep live data copies in the main checkout when copying from a worktree
 
 - `copy-live-data.sh` copies into the main checkout's `artifacts/scratch/`, even from a session's worktree, so a copy and the measurements saved beside it no longer go when the worktree is removed, while the standard still has sessions delete a data copy once its result is recorded (the developer's: "we could do that as long as the standard rules cover removing the copied data and leaving the measurements. which i think they do").
