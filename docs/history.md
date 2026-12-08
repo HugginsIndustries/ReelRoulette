@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Delete scratch data copies and test data once they've served
+
+- `CLAUDE.md` overrides the standard's rule that nothing in `artifacts/scratch/` is deleted without asking: copies of the developer's data and generated test data, such as live copies and synthetic catalogs, are deleted once their figures are recorded, while notes, plans, reports, scripts, and measurement output stay (the developer's: "record an override to the rules: automatically remove things like that from the scratch folder").
+
 ### Docs: Record that a Log Viewer test can time out in CI
 
 - `ISSUES.md` records the admin screen test that mounts 5,000 log rows and timed out once in CI, to be made lighter alongside the next Log Viewer work (the developer's: "Record it in ISSUES").
