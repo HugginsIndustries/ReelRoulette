@@ -14,7 +14,8 @@ const LIBRARY_SORTS: Readonly<Record<LibrarySortMode, { label: string; ascending
   Duration: { label: "Duration", ascending: "Shortest → Longest", descending: "Longest → Shortest" },
   DateAdded: { label: "Date added", ascending: "Oldest → Newest", descending: "Newest → Oldest" },
   DateCreated: { label: "Date created", ascending: "Oldest → Newest", descending: "Newest → Oldest" },
-  Rating: { label: "Rating", ascending: "Lowest → Highest", descending: "Highest → Lowest" }
+  Rating: { label: "Rating", ascending: "Lowest → Highest", descending: "Highest → Lowest" },
+  Year: { label: "Year", ascending: "Oldest → Newest", descending: "Newest → Oldest" }
 };
 
 export const LIBRARY_SORT_MODES = Object.keys(LIBRARY_SORTS) as LibrarySortMode[];

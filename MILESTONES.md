@@ -8,53 +8,51 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 
 ### M14a - Extended Metadata
 
-- **Status**: ⏳ Planned
-- **Goal**: Each item can have a title, year, genre, creator or artist, album or series, and comment, stored in the catalog and edited in the app, for one item or several at once. Soon after v0.15.0 ships.
+- **Status**: 🚧 In Progress
+- **Goal**: Each item can have a title, year, genre, creator or artist, album or series, and comment, stored in the catalog and edited in the app, for one item or several at once.
+- **Design**: **Metadata lives in the catalog**, **A title stands in for the file's name**, **People stay tags**, and **Year filters by a range and sorts**, in `docs/design.md`.
 
 #### Decisions
 
-- The metadata is stored in the catalog and edited in the app, and editing it never touches media files.
-- A title defaults to the file's name: only an edited title is stored, and clearing it goes back to the name.
-- Sort by name uses the title, through a stored sort key of the title, or else the file's name, with its index.
-- Search matches the title too.
-- People stay tags, with no field of their own.
-- Year filters by a range and sorts.
+- A metadata write changes only the fields its `metadata` names: a named field is set, text trimmed, or cleared with null or blank text, and a field left out keeps its value, so editing one item and a bulk edit of chosen fields take one shape.
+- Both writes publish one `itemMetadataChanged`, with each changed item's six fields after the change, so a client replaces an item's metadata whole, with one handler.
+- A filter's `yearRange` is `{ from, to }`, each end optional, read as `shared/fixtures/filter-year-range.json` locks.
+- A year is a whole number from 1 to 9999.
+- Item reads carry the six fields beside the others, each left out while it isn't set, as the rating is.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Server | ⏳ Planned | The metadata in a new catalog schema step, the title-or-name sort key and its index, the title in search, the year range filter, the year sort with its indexes, and writes for one item or several. |
-| Contract | ⏳ Planned | The metadata on item reads, its writes and their events, the year range in the FilterState schema, and the year sort, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
-| WebUI | ⏳ Planned | Editing the metadata of one item or a selection, titles where the slice's plan says, the year range in the Filter tab, and the year sort. |
+| Server | ✅ Complete | The metadata in a new catalog schema step, the title-or-name sort key and its index, the title in search, the year range filter, the year sort with its indexes, and writes for one item or several. |
+| Contract | ✅ Complete | The metadata on item reads, its writes and their event, the year range in the FilterState schema, and the year sort, in OpenAPI, the generated WebUI types, and `docs/api.md`. |
+| WebUI | ⏳ Planned | Editing the metadata of one item or a selection, titles where the slice's plan says, and the year range in the Filter tab. |
 
 #### Server slice
 
 **Scope**
 
-- The metadata columns on `items`, as the catalog moves to the next schema version, with its own upgrade step from the version before.
-- Name sort orders by a stored sort key of the title, or else the file's name, with its index.
+- The metadata columns on `items`, `title` with its fold, `year`, `genre`, `creator`, `album`, and `comment`, as the catalog moves to the next schema version, with its own upgrade step from the version before (`ItemMetadata.cs`, `LibraryCatalogStore.cs`).
+- The step renames `items.file_name_sort_key` to `name_sort_key`, which every sort index names, keeping every stored key, since no item has a title yet.
+- Name sort orders by the stored key of the title, or else the file's name: a title write sets it, clearing the title goes back to the name's, a refresh that moves a titled item keeps it, and the `nameSortKeys` stage reads the title or else the name.
 - Search matches the title as well as the file's name and relative path.
-- A year range in the FilterState schema, applied in the list query, its counts, and random selection.
+- A year range in `FilterStateModel`, as **Year filters by a range and sorts** says, applied in the list query, its counts, and random selection, on the year sort index's expression, and compared by Core's preset comparison.
 - A stored preset without the year range filters with no year limit.
 - A year sort, with its indexes.
-- Writes set the metadata of one item, or the same fields on several items at once, and publish an event, one for a write to several items, as WebUI Multi-Select and Bulk Actions' bulk rating does.
+- `SetItemsMetadata` in `LibraryCatalogSession` and `SetMetadata` and `SetItemsMetadata` in `LibraryOperationsService` set the named fields of one item, or of several at once, with one `last.log` line for a bulk write naming the fields, never their values.
 
 **Traps**
 
-- Item Ratings, Rating Filter and Sort, Library Profiles, and Profile Tag and Preset Visibility each move the catalog to a new schema version.
-- Per-Account Library Data adds a catalog schema step too, so whichever of the two lands second takes the next version (inferred).
-- Name order sorts by the stored `items.file_name_sort_key`, from `LibraryCatalogNameSortKey.Compute`, which orders like OrdinalIgnoreCase, and every other sort's index ties on it (`BuildOrderBy` in `LibraryCatalogListQuery.cs` and `SortIndexesSql` in `LibraryCatalogStore.cs`).
-- The refresh pipeline's `nameSortKeys` stage recomputes every stored key when the catalog's `name_sort_key_version` differs from `LibraryCatalogNameSortKey.Version` (`RefreshPipelineService.cs`).
-- Search matches the folded file name and relative path with `instr` (`AppendSearch` in `LibraryCatalogListQuery.cs`).
+- The catalog was at schema version 13.
+- Tests lock the filter parser's fields, `LibraryListSort`'s names, the routes, item reads, and event payloads to `shared/api/openapi.yaml` (`OpenApiRouteContractTests`, `ItemIdContractTests`), and events publish from the route handlers in `ServerHostComposition.cs`, so the parser's `yearRange`, the `Year` sort mode, the writes' routes and event, and the fields on item reads landed with the Contract slice.
+- A new catalog's `SortIndexesSql` holds every sort index on `name_sort_key`, and each upgrade step runs its own copy of the indexes it adds, as that version shipped them, so the 7→8 and 8→9 steps keep `file_name_sort_key`.
 - Every sort has an index, so no sort reads the whole library, and SQLite reads one only when its expression matches the ORDER BY (measured).
 - `BuildOrderBy` sorts the other modes by `COALESCE({column}, 0)` and then the name key, which puts items without a value first ascending and last descending (measured).
-- Item Ratings gives the 2→3 step its own index SQL, and Rating Filter and Sort puts its sort indexes in their own constant, so this step's indexes go in theirs.
 - Library Profiles has the item events carry each item's `sourceId`, so a profile can leave out items in sources it hides.
 
 **Acceptance**
 
-- A catalog at the schema version before opens upgraded and imports upgraded through the new upgrade step, in the upgrade chain's catalog upgrade tests.
+- A catalog at the schema version before opens upgraded and imports upgraded through the new upgrade step, keeping every name key, in the upgrade chain's catalog upgrade tests.
 - An item without an edited title sorts by its file's name, one with an edited title sorts by the title, and clearing the title goes back to the name, in server tests of the name sort and of title writes.
 - The name and year sorts read their indexes, in server tests of the sorts and their query plans.
 - Search matches the title, in server tests of search.
@@ -62,22 +60,43 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - Writes to one item and to several store the fields, publish their event, and leave the media files untouched, in server tests of the writes.
 - `dotnet test ReelRoulette.sln` passes.
 
+**Evidence**
+
+- `dotnet test ReelRoulette.sln` passed on 2026-12-07 on the CachyOS desktop: 1,164 Core and 63 ServerApp tests. SystemChecks passed.
+- The upgrade chain's tests (`LibraryCatalogMigrationTests`) open and import a schema 13 catalog through the new step, and the upgraded schema, index SQL included, matches a new catalog's; `Open_Schema13Catalog_KeepsEveryNameKey_UnderItsNewName` checks the keys survive the rename.
+- The upgrade took 143 to 156 ms in three runs on copies of the developer's 49,319-item catalog, on 2026-12-07 on the CachyOS desktop (Ryzen 9 7950X, NVMe), and grew it by 2.9 MB, from 111.7 to 114.6 MB. The two year indexes take 2.7 MB each, partly in the 2.5 MB of pages the catalog had free, and no item was left without a name key.
+- The name sort, title writes, and search: `ItemMetadataTests`, `LibraryCatalogNameSortKeyTests` (the year sort and titled items in `Query_EverySortInBothDirections_MatchesThePreviousOrder`, `MoveItems_KeepTheTitlesKey_ForAnItemWithATitle`, `NameSortKeyWork_ReadsTheTitle_AndSkipsAnItemRetitledSinceItWasRead`).
+- The query plans: `LibraryListQueryTests.NameAndYearSortsAndTheYearRange_ReadTheirIndexes`.
+- The year range: `FilterStateTests.LibraryQueryAndRandomPick_ApplyYearRange`, `Parser_ReadsYearRange_AsTheSharedFixtureSays`, and `Comparison_TellsFiltersApartByYearRange`.
+- The writes: `ItemMetadataTests`, with `SetItemsMetadata_LeavesTheMediaFilesAsTheyWere` comparing the files' bytes and modified times.
+- Each new test failed against its change broken in a copy and passed with the change restored, and `LibraryListQueryTests` passed before any change, re-checking the two measured Traps.
+
 #### Contract slice
 
 **Scope**
 
-- The metadata on item reads, the writes for one item and several, their events, the year range in the FilterState schema, and the year sort mode, in OpenAPI and the generated WebUI types.
-- `docs/api.md` documents the fields, the writes, and the title-or-name sort.
+- `POST /api/metadata` and `POST /api/bulk/metadata`, their `itemMetadataChanged` event, the year range in the FilterState schema, the `Year` sort mode, and the six fields on `LibraryProjectionItem`, in OpenAPI and the generated WebUI types (`ApiContracts.cs`, `ServerHostComposition.cs`, `ItemMetadataEdit.cs`).
+- `ServerEventPayloads` names the new event's payload, and the Library tab lists the Year sort, as the typecheck requires of a new sort mode.
+- `docs/api.md` documents the fields, the writes, the event, the year filter, and the title-or-name sort.
 
 **Traps**
 
 - `LibraryListSort` rejects an unknown mode with a message that lists the modes (`LibraryOperationsService.cs`).
+- The Library tab's sort list (`LIBRARY_SORTS` in `libraryBrowseModel.ts`) is keyed by every sort mode the contract names.
 
 **Acceptance**
 
-- OpenAPI and the generated WebUI types carry the fields, the writes, their events, the year range, and the year sort, in contract tests.
+- OpenAPI and the generated WebUI types carry the fields, the writes, their event, the year range, and the year sort, in contract tests.
+- The writes refuse metadata of the wrong kind and a year outside 1 to 9999, and the bulk write publishes `resyncRequired` in its event's place past 1,000 items, in route tests.
+- The Library tab offers the Year sort, starting on Newest → Oldest, in Library screen tests.
 - `docs/api.md` documents them, checked by reading it.
 - `npm run verify` passes.
+
+**Evidence**
+
+- `npm run verify` passed on 2026-12-07: 3,281 WebUI tests, the contracts fresh, the typecheck, and the build.
+- `OpenApiRouteContractTests` (routes, FilterState fields, and sort modes), `ItemIdContractTests.LibraryProjectionItem_NamesEveryFieldTheServerSends`, `Metadata_SetsChangesAndClearsFields_AndPublishesEachChangeWithTheClient`, `Metadata_RefusesAnEmptyIdMetadataOfTheWrongKindOrAYearOutsideTheRange_AndAnItemNotInTheLibrary`, and `BulkActionRouteTests`' three `BulkMetadata_` tests, each checking its request, response, and payload against their schemas.
+- The Library tab's year sort: `library.test.ts`, "the Year sort starts on Newest → Oldest, and the direction button reverses it". It took the year sort from the WebUI slice.
 
 #### WebUI slice
 
@@ -86,13 +105,14 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - The slice's plan describes editing the metadata of one item and of several, and where titles show in place of file names.
 - Editing the metadata of one item, and of several at once through a multi-select selection, as the slice's plan describes.
 - Titles show where the slice's plan says, with the file's name for an item without one.
-- Every open WebUI follows a metadata change from its event.
-- The year range in the Filter tab, saved in presets and compared in preset matching, with its cases in `preset-filter-equality.json`.
-- The year sort in the Library tab.
+- Every open WebUI follows a metadata change from `itemMetadataChanged`.
+- The year range in the Filter tab, saved in presets and compared in preset matching, with its cases in `preset-filter-equality.json`, and the WebUI's reading of it locked to `filter-year-range.json`.
 
 **Traps**
 
-- Preset equality is locked to `shared/fixtures/preset-filter-equality.json`, which Core's filter comparison and the WebUI's both read, so a case for the year range needs both to compare it.
+- Preset equality is locked to `shared/fixtures/preset-filter-equality.json`, which Core's filter comparison and the WebUI's both read, so a case for the year range needs both to compare it. Core's comparison already compares it by its two ends.
+- `ServerEventPayloads` names `itemMetadataChanged`, but `serverConnection.ts` doesn't pass it on to listeners yet.
+- `PlaybackItemResponse` already has `displayName`, which the server fills (`LibraryPlaybackService.cs`) and `playback/nowPlaying.ts` shows, so titles in the player may need only the server filling it with the title, or else the file's name, which the slice's plan decides.
 - WebUI Multi-Select and Bulk Actions acts on a selection through its Selection actions menu.
 - Select all selects every item that matches the search and filters, loaded or not, so an edit to it reaches items no tile shows.
 
@@ -101,8 +121,7 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - Editing one item and a selection stores the fields, and clearing a title shows the file's name again, in WebUI tests of metadata editing.
 - Titles show in each place the slice's plan names, in screen tests of each place.
 - Another device's metadata change shows without a reload, in WebUI tests of the metadata event.
-- The year range is saved in presets and compared in preset matching, in WebUI tests for the year range and the shared fixture's cases.
-- The year sort orders the Library tab, in Library screen tests.
+- The year range is saved in presets and compared in preset matching, in WebUI tests for the year range and the shared fixtures' cases.
 - Editing the metadata of one item and of a selection, and the titles, look as the slice's plan describes, checked in the spot check.
 - `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
 

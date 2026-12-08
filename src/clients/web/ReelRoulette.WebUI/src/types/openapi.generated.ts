@@ -1221,6 +1221,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change an item's metadata
+         * @description Changes the fields `metadata` names, each to its value, trimmed, or clears it with null or blank text, and
+         *     keeps every field it leaves out. Editing metadata never touches the item's file. Name order uses the
+         *     title, or else the file's name, and clearing the title goes back to the name; search matches the title as
+         *     well as the file's name and path. It publishes `itemMetadataChanged` only when the metadata changed.
+         */
+        post: operations["postMetadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bulk/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the same metadata fields on many items
+         * @description Changes the fields `metadata` names on every named item in one write, as `POST /api/metadata` does, and keeps
+         *     each item's other fields. An id no item has is skipped. When it changes any item, it publishes one
+         *     `itemMetadataChanged` for the items it changed, or, when that event would list more than 1,000 items,
+         *     `resyncRequired` with the reason `itemMetadataChanged` in its place, and writes a `last.log` line saying so.
+         */
+        post: operations["postBulkMetadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/record-playback": {
         parameters: {
             query?: never;
@@ -1984,6 +2030,25 @@ export interface components {
              *     `addedRange` is. Items without a date created are left out. Defaults to no limit.
              */
             createdRange?: components["schemas"]["FilterDateRangePreset"] | components["schemas"]["FilterCustomDateRange"] | null;
+            /**
+             * @description The years an item's year must fall in, each end included, with either end open. Items without a year
+             *     are left out. Another value, such as an end that isn't a whole number, a range with neither end, or one
+             *     that ends before it starts, counts as missing, which is no limit. Defaults to no limit.
+             */
+            yearRange?: components["schemas"]["FilterYearRange"] | null;
+        };
+        /** @description A filter's `yearRange`, from its first year to its last, either of which may be left out or null. */
+        FilterYearRange: {
+            /**
+             * Format: int32
+             * @description The first year the range keeps.
+             */
+            from?: number | null;
+            /**
+             * Format: int32
+             * @description The last year the range keeps, on or after `from`.
+             */
+            to?: number | null;
         };
         /**
          * @description A date range that rolls with the clock, as a filter's `addedRange` or `createdRange`, matched in any case.
@@ -2139,13 +2204,18 @@ export interface components {
              *     doesn't say otherwise.
              */
             filterState?: components["schemas"]["FilterState"] | null;
-            /** @description Filename or relative-path substring. Blank or whitespace matches every enabled-source item. */
+            /**
+             * @description Title, filename, or relative-path substring, ignoring case. Blank or whitespace matches every
+             *     enabled-source item.
+             */
             search?: string | null;
             /**
+             * @description `Name` sorts by the item's title, or else its file's name, ignoring case. `Year` sorts items without a
+             *     year first ascending and last descending, as the other sorts treat a missing value.
              * @default Name
              * @enum {string|null}
              */
-            sortMode: "Name" | "LastPlayed" | "PlayCount" | "Duration" | "DateAdded" | "DateCreated" | "Rating" | null;
+            sortMode: "Name" | "LastPlayed" | "PlayCount" | "Duration" | "DateAdded" | "DateCreated" | "Rating" | "Year" | null;
             /**
              * @description Direction of the primary sort key only. Filename and item id tie-breaks stay ascending.
              * @default false
@@ -2205,6 +2275,21 @@ export interface components {
              * @description The rating in stars, from 0.5 to 5 in half-star steps, present only for a rated item.
              */
             rating?: number;
+            /** @description The item's title, present only once set. An item without one shows, sorts, and searches by its file's name. */
+            title?: string;
+            /**
+             * Format: int32
+             * @description The item's year, from 1 to 9999, present only once set.
+             */
+            year?: number;
+            /** @description The item's genre, present only once set. */
+            genre?: string;
+            /** @description The item's creator or artist, present only once set. */
+            creator?: string;
+            /** @description The item's album or series, present only once set. */
+            album?: string;
+            /** @description The item's comment, present only once set. */
+            comment?: string;
             /** @description Present once the loudness scan has looked at a video. False for a file without an audio track or one whose track the scan measured as digital silence, and true otherwise. */
             hasAudio?: boolean;
             /** @description Duration as `hh:mm:ss`, in whole seconds, present when the catalog has it. */
@@ -2469,6 +2554,60 @@ export interface components {
             /** @description The client making the change, which `bulkItemRatingChanged` names. */
             clientId?: string | null;
         };
+        /**
+         * @description The metadata fields a write changes. A field named is set to its value, trimmed, or cleared with null or
+         *     blank text, and a field left out keeps its value.
+         */
+        ItemMetadataEdit: {
+            /** @description The title. Clearing it shows, sorts, and searches the item by its file's name again. */
+            title?: string | null;
+            /**
+             * Format: int32
+             * @description The year, a whole number from 1 to 9999.
+             */
+            year?: number | null;
+            genre?: string | null;
+            /** @description The creator or artist. */
+            creator?: string | null;
+            /** @description The album or series. */
+            album?: string | null;
+            comment?: string | null;
+        };
+        /** @description An item's metadata, each field null when it isn't set. */
+        ItemMetadataSnapshot: {
+            title: string | null;
+            /** Format: int32 */
+            year: number | null;
+            genre: string | null;
+            /** @description The creator or artist. */
+            creator: string | null;
+            /** @description The album or series. */
+            album: string | null;
+            comment: string | null;
+        };
+        ItemMetadataRequest: {
+            /** @description Catalog item id. */
+            itemId: string;
+            metadata: components["schemas"]["ItemMetadataEdit"];
+            /** @description The client making the change, which `itemMetadataChanged` names. */
+            clientId?: string | null;
+        };
+        BulkItemMetadataRequest: {
+            /** @description Catalog item ids. An id no item has is skipped. */
+            itemIds: string[];
+            metadata: components["schemas"]["ItemMetadataEdit"];
+            /** @description The client making the change, which `itemMetadataChanged` names. */
+            clientId?: string | null;
+        };
+        ItemMetadataResponse: {
+            itemId: string;
+            metadata: components["schemas"]["ItemMetadataSnapshot"];
+            /**
+             * Format: int64
+             * @description The revision of the `itemMetadataChanged` event the change published, or the server's current revision when the metadata was already as requested.
+             */
+            revision: number;
+        };
         BulkChangeResponse: {
             /**
              * Format: int32
@@ -2588,6 +2727,19 @@ export interface components {
              */
             previousRating: number | null;
         };
+        /** @description Published by `POST /api/metadata` and `POST /api/bulk/metadata` for the items a write changed, when it lists at most 1,000; past that, the bulk route publishes `resyncRequired` in its place. */
+        ItemMetadataChangedPayload: {
+            /** @description The items the write changed, each with its metadata after the change. */
+            items: components["schemas"]["ItemMetadataChangedItem"][];
+            /** @description The client that made the change, from its request, or null when the request named none. */
+            clientId: string | null;
+        };
+        ItemMetadataChangedItem: {
+            itemId: string;
+            /** @description The source the item is in, so a client can leave out a change to an item its profile hides. */
+            sourceId: string;
+            metadata: components["schemas"]["ItemMetadataSnapshot"];
+        };
         /** @description Published by `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove` for the items they removed from the library, at most 1,000; past that, they publish `resyncRequired` in its place. */
         ItemsRemovedPayload: {
             itemIds: string[];
@@ -2636,13 +2788,14 @@ export interface components {
          * @description Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
          *     for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
          *     library (reason `libraryReplaced`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
-         *     `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list more than 1,000 items. A
+         *     `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list
+         *     more than 1,000 items. A
          *     tag rename's or delete's `itemTagsChanged` is never replaced.
          */
         ResyncRequiredPayload: {
             /**
              * @description `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, or the type of the event it replaces:
-             *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or `itemTagsChanged`.
+             *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemTagsChanged`.
              * @example revisionGap
              */
             reason: string;
@@ -6318,6 +6471,101 @@ export interface operations {
                 };
             };
             /** @description No item ids, or a rating that isn't a multiple of 0.5 from 0.5 to 5 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemMetadataRequest"];
+            };
+        };
+        responses: {
+            /** @description Metadata changed, or already as requested */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemMetadataResponse"];
+                };
+            };
+            /** @description Missing item id, `metadata` that isn't an object, a field of the wrong kind, or a year outside 1 to 9999 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No catalog item has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postBulkMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkItemMetadataRequest"];
+            };
+        };
+        responses: {
+            /** @description Every named item in the library has the requested fields */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkChangeResponse"];
+                };
+            };
+            /** @description No item ids, `metadata` that isn't an object, a field of the wrong kind, or a year outside 1 to 9999 */
             400: {
                 headers: {
                     [name: string]: unknown;

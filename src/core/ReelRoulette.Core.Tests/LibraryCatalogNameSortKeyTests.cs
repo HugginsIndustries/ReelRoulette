@@ -77,6 +77,7 @@ public sealed class LibraryCatalogNameSortKeyTests
     [InlineData(LibraryListSort.DateAdded)]
     [InlineData(LibraryListSort.DateCreated)]
     [InlineData(LibraryListSort.Rating)]
+    [InlineData(LibraryListSort.Year)]
     public void Query_EverySortInBothDirections_MatchesThePreviousOrder(LibraryListSort sort)
     {
         using var dir = new TempDirectory();
@@ -140,13 +141,69 @@ public sealed class LibraryCatalogNameSortKeyTests
     }
 
     [Fact]
+    public void MoveItems_KeepTheTitlesKey_ForAnItemWithATitle()
+    {
+        using var dir = new TempDirectory();
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        Assert.True(session.InsertSource("on", "/media", "On", true));
+        foreach (var id in new[] { "titled", "plain" })
+        {
+            Assert.True(session.InsertItem(new LibraryCatalogItem
+            {
+                Id = id,
+                SourceId = "on",
+                FullPath = $"/media/{id}.mp4",
+                RelativePath = $"{id}.mp4",
+                FileName = $"{id}.mp4"
+            }));
+        }
+
+        Assert.True(Assert.Single(session.SetItemsMetadata(["titled"], Title("Zebra"))).Changed);
+
+        var moved = session.MoveItems(
+        [
+            new CatalogItemMove("titled", "on", "/media/a.mp4", "a.mp4", "a.mp4", 1, DateTime.UnixEpoch),
+            new CatalogItemMove("plain", "on", "/media/b.mp4", "b.mp4", "b.mp4", 1, DateTime.UnixEpoch)
+        ]);
+        Assert.Equal(2, moved.Count);
+
+        Assert.Equal(LibraryCatalogNameSortKey.Compute("Zebra"), ReadKey(session.DatabasePath, "titled"));
+        Assert.Equal(LibraryCatalogNameSortKey.Compute("b.mp4"), ReadKey(session.DatabasePath, "plain"));
+    }
+
+    [Fact]
+    public void NameSortKeyWork_ReadsTheTitle_AndSkipsAnItemRetitledSinceItWasRead()
+    {
+        using var dir = new TempDirectory();
+        var session = SeedFixture(dir.Path);
+        Assert.True(Assert.Single(session.SetItemsMetadata(["n-1"], Title("First title"))).Changed);
+        Assert.True(Assert.Single(session.SetItemsMetadata(["n-3"], Title("Third title"))).Changed);
+        Execute(session.DatabasePath, "UPDATE items SET name_sort_key = NULL WHERE id IN ('n-1', 'n-2', 'n-3');");
+
+        var work = session.ReadNameSortKeyWork();
+        Assert.Equal(
+            [new CatalogNameSortKeyItem("n-1", "First title"), new CatalogNameSortKeyItem("n-2", Names[2]), new CatalogNameSortKeyItem("n-3", "Third title")],
+            work.Items);
+
+        Assert.True(Assert.Single(session.SetItemsMetadata(["n-3"], Title("Another title"))).Changed);
+        Execute(session.DatabasePath, "UPDATE items SET name_sort_key = NULL WHERE id = 'n-3';");
+        Assert.Equal(2, session.WriteNameSortKeys(work.Items));
+
+        Assert.Equal(LibraryCatalogNameSortKey.Compute("First title"), ReadKey(session.DatabasePath, "n-1"));
+        Assert.Equal(LibraryCatalogNameSortKey.Compute(Names[2]), ReadKey(session.DatabasePath, "n-2"));
+        Assert.Null(ReadKey(session.DatabasePath, "n-3"));
+    }
+
+    private static ItemMetadataUpdate Title(string title) => new(ItemMetadataFields.Title, new ItemMetadata { Title = title });
+
+    [Fact]
     public void ReadNameSortKeyWork_ListsItemsWithoutAKey_OrEveryItemAfterAKeyVersionChange()
     {
         using var dir = new TempDirectory();
         var session = SeedFixture(dir.Path);
         Assert.Empty(session.ReadNameSortKeyWork().Items);
 
-        Execute(session.DatabasePath, "UPDATE items SET file_name_sort_key = NULL WHERE id = 'n-1';");
+        Execute(session.DatabasePath, "UPDATE items SET name_sort_key = NULL WHERE id = 'n-1';");
         var missing = session.ReadNameSortKeyWork();
         Assert.False(missing.VersionChanged);
         Assert.Equal([new CatalogNameSortKeyItem("n-1", Names[1])], missing.Items);
@@ -162,8 +219,8 @@ public sealed class LibraryCatalogNameSortKeyTests
     {
         using var dir = new TempDirectory();
         var session = SeedFixture(dir.Path);
-        Execute(session.DatabasePath, "UPDATE items SET file_name_sort_key = NULL WHERE id = 'n-0';");
-        Execute(session.DatabasePath, "UPDATE items SET file_name_sort_key = x'00' WHERE id = 'n-1';");
+        Execute(session.DatabasePath, "UPDATE items SET name_sort_key = NULL WHERE id = 'n-0';");
+        Execute(session.DatabasePath, "UPDATE items SET name_sort_key = x'00' WHERE id = 'n-1';");
         var revision = session.Revision;
 
         var written = session.WriteNameSortKeys(
@@ -205,9 +262,11 @@ public sealed class LibraryCatalogNameSortKeyTests
     private static string Hex(string value) => string.Join(" ", value.Select(c => ((int)c).ToString("X4")));
 
     /// <summary>
-    /// One item per fixture name, with play counts, last-played times, durations, write times, dates added, and
-    /// ratings that tie often and are null or zero for some, so every sort reaches its name and id tie-breaks. The
-    /// dates added differ from the write times, so the two date sorts order differently.
+    /// One item per fixture name, with play counts, last-played times, durations, write times, dates added, ratings, and
+    /// years that tie often and are null or zero for some, so every sort reaches its name and id tie-breaks. The dates
+    /// added differ from the write times, so the two date sorts order differently. Some items have a title, another
+    /// fixture name with a suffix, so the name tie-break orders them by it; none of the names the other tests look for
+    /// gets one.
     /// </summary>
     private static LibraryCatalogSession SeedFixture(string directory)
     {
@@ -223,17 +282,25 @@ public sealed class LibraryCatalogNameSortKeyTests
             LastWriteTimeUtc = i % 6 == 0 ? null : start.AddDays(i % 2),
             DateAddedUtc = i % 8 == 0 ? null : start.AddDays(i % 3 == 0 ? 2 : 1),
             RatingHalfStars = i % 7 == 0 ? null : i % 3 + 1,
-            MediaType = i % 5 == 0 ? 1 : 0
+            MediaType = i % 5 == 0 ? 1 : 0,
+            Metadata = new ItemMetadata
+            {
+                Title = i % 8 == 7 ? Names[i * 7 % Names.Length] + " title" : null,
+                Year = i % 4 == 0 ? null : 1990 + i % 3
+            }
         });
         CatalogSeed.Write(directory, sources: [new SeedSource("on", "/media", "On")], items: items);
         return CatalogOpen.Open(directory).Session!;
     }
 
-    /// <summary>The browse order before the stored key: the same keys, with names compared by the managed collation.</summary>
+    /// <summary>
+    /// The browse order before the stored key: the same keys, with names, the title or else the file's name, compared by
+    /// the managed collation.
+    /// </summary>
     private static List<string> PreviousOrder(string databasePath, LibraryListSort sort, bool descending)
     {
         var direction = descending ? "DESC" : "ASC";
-        const string fileName = "items.file_name COLLATE ORDINAL_IGNORE_CASE";
+        const string name = "COALESCE(items.title, items.file_name) COLLATE ORDINAL_IGNORE_CASE";
         var primary = sort switch
         {
             LibraryListSort.LastPlayed => $"COALESCE(items.last_played_utc, 0) {direction}",
@@ -242,11 +309,12 @@ public sealed class LibraryCatalogNameSortKeyTests
             LibraryListSort.DateAdded => $"COALESCE(items.date_added_utc, 0) {direction}",
             LibraryListSort.DateCreated => $"COALESCE(items.last_write_time_utc, 0) {direction}",
             LibraryListSort.Rating => $"COALESCE(items.rating, 0) {direction}",
-            _ => $"{fileName} {direction}"
+            LibraryListSort.Year => $"COALESCE(items.year, 0) {direction}",
+            _ => $"{name} {direction}"
         };
         var orderBy = sort == LibraryListSort.Name
             ? $"ORDER BY {primary}, items.id ASC"
-            : $"ORDER BY {primary}, {fileName} ASC, items.id ASC";
+            : $"ORDER BY {primary}, {name} ASC, items.id ASC";
 
         using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
         connection.Open();
@@ -274,7 +342,7 @@ public sealed class LibraryCatalogNameSortKeyTests
         using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT file_name_sort_key FROM items WHERE id = $id;";
+        command.CommandText = "SELECT name_sort_key FROM items WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         return command.ExecuteScalar() as byte[];
     }

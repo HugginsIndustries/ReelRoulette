@@ -62,6 +62,9 @@ internal sealed record SeedItem(string Id, string FullPath)
     /// <summary>When the file was added to the catalog, written from schema version 9.</summary>
     public DateTime? DateAddedUtc { get; init; }
 
+    /// <summary>The item's metadata, written from schema version 14, whose name sort key is the title's when it has one.</summary>
+    public ItemMetadata Metadata { get; init; } = ItemMetadata.None;
+
     public IReadOnlyList<string> Tags { get; init; } = [];
 }
 
@@ -130,6 +133,7 @@ internal static class CatalogSeed
             11 => Schema11,
             12 => Schema12,
             13 => Schema13,
+            14 => Schema14,
             _ => throw new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, "The seed has no tables for this schema version.")
         };
 
@@ -198,14 +202,17 @@ internal static class CatalogSeed
             foreach (var (item, position) in (items ?? []).Select((row, index) => (row, index)))
             {
                 var fileName = item.FileName ?? Path.GetFileName(item.FullPath);
-                var laterColumns = (schemaVersion >= 3 ? ", file_name_sort_key" : string.Empty) +
+                var laterColumns = (schemaVersion >= 14 ? ", name_sort_key" : schemaVersion >= 3 ? ", file_name_sort_key" : string.Empty) +
                                    (schemaVersion >= 4 ? ", loudness_analysis_version" : string.Empty) +
                                    (schemaVersion >= 7 ? ", rating" : string.Empty) +
-                                   (schemaVersion >= 9 ? ", date_added_utc" : string.Empty);
-                var laterValues = (schemaVersion >= 3 ? ", $fileKey" : string.Empty) +
+                                   (schemaVersion >= 9 ? ", date_added_utc" : string.Empty) +
+                                   (schemaVersion >= 14 ? ", title, title_fold, year, genre, creator, album, comment" : string.Empty);
+                var laterValues = (schemaVersion >= 3 ? ", $nameKey" : string.Empty) +
                                   (schemaVersion >= 4 ? ", $loudnessVersion" : string.Empty) +
                                   (schemaVersion >= 7 ? ", $rating" : string.Empty) +
-                                  (schemaVersion >= 9 ? ", $added" : string.Empty);
+                                  (schemaVersion >= 9 ? ", $added" : string.Empty) +
+                                  (schemaVersion >= 14 ? ", $title, $titleFold, $year, $genre, $creator, $album, $comment" : string.Empty);
+                var title = schemaVersion >= 14 ? item.Metadata.Title : null;
                 Execute(
                     connection,
                     $"""
@@ -252,10 +259,17 @@ internal static class CatalogSeed
                     ("$thumbRevision", item.ThumbnailRevision),
                     ("$thumbWidth", item.ThumbnailWidth),
                     ("$thumbHeight", item.ThumbnailHeight),
-                    ("$fileKey", LibraryCatalogNameSortKey.Compute(fileName)),
+                    ("$nameKey", LibraryCatalogNameSortKey.Compute(ItemMetadata.SortName(title, fileName))),
                     ("$loudnessVersion", item.LoudnessAnalysisVersion),
                     ("$rating", item.RatingHalfStars),
-                    ("$added", item.DateAddedUtc?.ToUniversalTime().Ticks));
+                    ("$added", item.DateAddedUtc?.ToUniversalTime().Ticks),
+                    ("$title", title),
+                    ("$titleFold", title == null ? null : Fold(title)),
+                    ("$year", item.Metadata.Year),
+                    ("$genre", item.Metadata.Genre),
+                    ("$creator", item.Metadata.Creator),
+                    ("$album", item.Metadata.Album),
+                    ("$comment", item.Metadata.Comment));
 
                 foreach (var (name, tagPosition) in item.Tags.Select((row, index) => (row, index)))
                 {
@@ -667,6 +681,24 @@ internal static class CatalogSeed
 
     /// <summary>Schema version 13 added each source's media types, as its last column.</summary>
     private const string Schema13 = Schema12 + "\nALTER TABLE sources ADD COLUMN media_types TEXT NOT NULL DEFAULT 'all';";
+
+    /// <summary>
+    /// Schema version 14 renamed the name sort key, which every sort index names, and added each item's metadata, as the
+    /// last columns of its row, and the year sort's indexes.
+    /// </summary>
+    private const string Schema14 = Schema13 + "\n" +
+        """
+        ALTER TABLE items RENAME COLUMN file_name_sort_key TO name_sort_key;
+        ALTER TABLE items ADD COLUMN title TEXT NULL;
+        ALTER TABLE items ADD COLUMN title_fold TEXT NULL;
+        ALTER TABLE items ADD COLUMN year INTEGER NULL;
+        ALTER TABLE items ADD COLUMN genre TEXT NULL;
+        ALTER TABLE items ADD COLUMN creator TEXT NULL;
+        ALTER TABLE items ADD COLUMN album TEXT NULL;
+        ALTER TABLE items ADD COLUMN comment TEXT NULL;
+        CREATE INDEX idx_items_year_asc ON items(COALESCE(year, 0), name_sort_key);
+        CREATE INDEX idx_items_year_desc ON items(COALESCE(year, 0) DESC, name_sort_key);
+        """;
 
     private const string ProfileStateSchema =
         """

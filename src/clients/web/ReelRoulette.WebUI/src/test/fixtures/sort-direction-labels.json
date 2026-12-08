@@ -12,5 +12,7 @@
   { "sortMode": "Duration", "descending": true, "label": "Longest → Shortest" },
   { "sortMode": "Duration", "descending": false, "label": "Shortest → Longest" },
   { "sortMode": "Rating", "descending": true, "label": "Highest → Lowest" },
-  { "sortMode": "Rating", "descending": false, "label": "Lowest → Highest" }
+  { "sortMode": "Rating", "descending": false, "label": "Lowest → Highest" },
+  { "sortMode": "Year", "descending": true, "label": "Newest → Oldest" },
+  { "sortMode": "Year", "descending": false, "label": "Oldest → Newest" }
 ]

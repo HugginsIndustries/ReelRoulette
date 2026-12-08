@@ -322,6 +322,69 @@ public sealed class FilterStateTests : IDisposable
             new FilterStateModel { AddedRange = FilterDateRange.Of(FilterDateRangePreset.Last30Days), CreatedRange = FilterDateRange.Custom(new DateOnly(2030, 9, 22), new DateOnly(2030, 10, 21)) }));
     }
 
+    [Fact]
+    public void Parser_ReadsYearRange_AsTheSharedFixtureSays()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllText(OpenApiSpec.RepoPath("shared", "fixtures", "filter-year-range.json")));
+        var cases = fixture.RootElement.EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        foreach (var testCase in cases)
+        {
+            var name = testCase.GetProperty("name").GetString();
+            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("filter"), out var parsed, out var error), $"{name}: {error}");
+            var expected = testCase.GetProperty("yearRange");
+            var expectedRange = expected.ValueKind == JsonValueKind.Null
+                ? null
+                : FilterYearRange.Of(ExpectedYear(expected, "from"), ExpectedYear(expected, "to"));
+            Assert.True(expectedRange == parsed!.YearRange, $"{name}: read {parsed.YearRange}.");
+        }
+    }
+
+    // The library query, its count, and the random pick, as the routes run them. A filter without a year range, as a
+    // preset saved before there was one holds, has no year limit, and an item without a year is outside every range.
+    [Fact]
+    public void LibraryQueryAndRandomPick_ApplyYearRange()
+    {
+        var host = SeedItemsWithYears(("y1989", 1989), ("y1990", 1990), ("y1999", 1999), ("y2000", 2000), ("none", null));
+        var operations = new LibraryOperationsService(host, new ServerLogService(_tempDir));
+        var playback = Playback(host);
+        (string Filter, string[] Ids)[] cases =
+        [
+            ("""{}""", ["none", "y1989", "y1990", "y1999", "y2000"]),
+            ("""{"yearRange":null}""", ["none", "y1989", "y1990", "y1999", "y2000"]),
+            ("""{"yearRange":{"from":1990,"to":1999}}""", ["y1990", "y1999"]),
+            ("""{"yearRange":{"from":1999,"to":1999}}""", ["y1999"]),
+            ("""{"yearRange":{"from":1999}}""", ["y1999", "y2000"]),
+            ("""{"yearRange":{"to":1990}}""", ["y1989", "y1990"]),
+            ("""{"yearRange":{"to":0}}""", []),
+            ("""{"yearRange":{"from":2001}}""", [])
+        ];
+
+        foreach (var (filter, ids) in cases)
+        {
+            Assert.Equal(ids, QueryIds(operations, $$"""{"filterState":{{filter}}}"""));
+            if (ids.Length > 0)
+            {
+                Assert.Equal(ids, PickIds(playback, $$"""{"filterState":{{filter}}}"""));
+            }
+        }
+    }
+
+    [Fact]
+    public void Comparison_TellsFiltersApartByYearRange()
+    {
+        Assert.False(FilterStateComparison.IsDefault(new FilterStateModel { YearRange = FilterYearRange.Of(1990, null) }));
+        Assert.False(FilterStateComparison.SameFilter(
+            new FilterStateModel { YearRange = FilterYearRange.Of(1990, null) },
+            new FilterStateModel { YearRange = FilterYearRange.Of(null, 1990) }));
+        Assert.False(FilterStateComparison.SameFilter(
+            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 1999) },
+            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 2000) }));
+        Assert.True(FilterStateComparison.SameFilter(
+            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 1999) },
+            new FilterStateModel { YearRange = FilterYearRange.Of(1990, 1999) }));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))
@@ -431,6 +494,30 @@ public sealed class FilterStateTests : IDisposable
         host.Session.Time = new TestClock(new DateTimeOffset(2030, 10, 22, 3, 0, 0, TimeSpan.Zero), TestClock.FiveHoursBehindUtc);
         return host;
     }
+
+    private LibraryCatalogHost SeedItemsWithYears(params (string Id, int? Year)[] years)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var items = new List<SeedItem>();
+        foreach (var (id, year) in years)
+        {
+            var path = Path.Combine(_tempDir, id + ".mp4");
+            File.WriteAllBytes(path, [0x01, 0x02]);
+            items.Add(new SeedItem(id, path)
+            {
+                FileName = id + ".mp4",
+                RelativePath = id + ".mp4",
+                SourceId = "s1",
+                Metadata = new ItemMetadata { Year = year }
+            });
+        }
+
+        CatalogSeed.Write(_tempDir, sources: [new SeedSource("s1", _tempDir)], items: items);
+        return CatalogOpen.Host(_tempDir);
+    }
+
+    private static int? ExpectedYear(JsonElement range, string name) =>
+        range.GetProperty(name).ValueKind == JsonValueKind.Null ? null : range.GetProperty(name).GetInt32();
 
     // A fixture writes a preset range as its name and a custom range as its days.
     /// <summary>A filter's category match modes in key order, keys folded, as one line.</summary>

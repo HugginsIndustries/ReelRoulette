@@ -24,10 +24,15 @@ Core/server domain services own business rules and persisted state semantics.
   - the video containers a browser can play (`.mp4`, `.m4v`, `.webm`), which the library list filter's `onlyBrowserPlayable` keeps, with every photo.
 - `src/core/ReelRoulette.Core/Filtering/FilterDateRange.cs`
   - the library list filter's `addedRange` and `createdRange`: a preset or a custom range of days, read and compared by the choice, and resolved each time it filters to whole days in the server's time zone.
+- `src/core/ReelRoulette.Core/Filtering/FilterYearRange.cs`
+  - the library list filter's `yearRange`: a first and a last year, either open, which an item without a year is always outside.
+- `src/core/ReelRoulette.Core/Library/ItemMetadata.cs`
+  - an item's metadata, a title, year, genre, creator, album, and comment, each none until set, with text stored trimmed and blank stored as none, and `ItemMetadataUpdate`, which changes only the fields it names.
+  - the name an item sorts by: its title, or else its file's name.
 - `src/core/ReelRoulette.Core/Library/SourceMediaTypes.cs`
   - the media types a source can take, by the names the catalog stores and the API uses, and the one rule for which files and items they take.
 - `src/core/ReelRoulette.Core/Library/LibraryCatalogStore.cs` and `LibraryCatalogSession.cs`
-  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 13) is the live library store.
+  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 14) is the live library store.
   - Opening a catalog at an older version from 2 upgrades it in place in one transaction, one step per version:
     - Version 3 brings the stored file name sort key, the sort indexes, and neither a separate item tag index nor a file name fold index, which no query uses.
     - Version 4 brings each item's loudness analysis version, with every stored peak cleared.
@@ -40,8 +45,10 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 11 brings `shows_in_new_profiles` on `tags`, `categories`, and `presets`, and the tables of the profiles that differ, `tag_differing_profiles`, `category_differing_profiles`, and `preset_differing_profiles`.
     - Version 12 brings each profile's settings, randomization options, and current filter as columns of `profiles`, its random picks in `profile_picks` and `profile_recent_picks`, and each preset's `kind`, with `filter_state` renamed `content`.
     - Version 13 brings `media_types` on `sources`, `all` for every one.
+    - Version 14 brings each item's `title` with its fold, `year`, `genre`, `creator`, `album`, and `comment`, with the year sort's indexes, and renames `file_name_sort_key` to `name_sort_key`, keeping every stored key.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
-  - `LibraryCatalogNameSortKey` computes the key, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert and rename write it with the row.
+  - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
+  - Search matches the folded title, file name, and relative path with `instr`, and the `Year` sort and a filter's year range read the year's indexes.
   - Presets, profiles with their chosen sources, the visibility of tags, categories, and presets, and thumbnail revision, width, and height are catalog columns.
   - Core settings stay in `core-settings.json`.
   - Startup opens it without reading the whole catalog and updates catalog rows in place.
@@ -62,7 +69,7 @@ Core/server domain services own business rules and persisted state semantics.
   - The source list reads those rows, and enabling, disabling, and updating a source, its name and media types in one write, update its row.
   - The tag table is the catalog's tag list.
   - An item can still hold a tag name that is not in that table.
-  - Favorite, blacklist, rating, record-playback, and clear-stats update those rows.
+  - Favorite, blacklist, rating, metadata, record-playback, and clear-stats update those rows.
   - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by clear-stats' own rule, in chunks of ids.
   - Library stats are one SQL pass grouped by source id and media type and include the loudness baseline and the count of rated items.
   - The sources list, library stats, and an uploaded library's sources share one order, by the name each shows ignoring case, then by folder (`LibrarySourcePath.OrderByName`).
@@ -74,7 +81,7 @@ Core/server domain services own business rules and persisted state semantics.
   - `GET /api/library/catalog-checkpoint`, an admin action, and server catalog backups write a standalone SQLite copy of `library.db`; the export's copy waits beside the catalog while it downloads.
 - `src/core/ReelRoulette.Server/Services/LibraryOperationsService.cs`
   - library list/query (`POST /api/library/query`) and the ids of every match, or of the named ids that match (`POST /api/library/query-ids`), the named items' counts for the library menus (`POST /api/library/item-summary`), catalog checkpoint (`GET /api/library/catalog-checkpoint`), duplicate scan/apply, auto-tag scan/apply, playback-stats clear, tag-editor model and writes, and related command orchestration.
-  - Tag-editor reads and writes, auto-tag apply, favorite, blacklist, and rating, one item or many in one write, record-playback, and clear-stats update catalog rows, finding items by their catalog id, matched exactly.
+  - Tag-editor reads and writes, auto-tag apply, favorite, blacklist, rating, and metadata, one item or many in one write, record-playback, and clear-stats update catalog rows, finding items by their catalog id, matched exactly.
   - Delete files deletes the named items' files outside the operations lock and then their rows in one write.
   - Library stats, a single-item read, auto-tag scan, and duplicate scan are scoped SQL reads.
   - Duplicate apply deletes the files and catalog rows through the delete-files code.
@@ -153,6 +160,7 @@ Boundary:
   - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/play/{itemId}` with `record-playback`-equivalent persistence and SSE).
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
+  - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
   - the source routes but `GET /api/sources`, the library export, the import routes, and the backup list, admin actions accepted by the same check (`RefuseNonAdmin`).
   - `POST /api/tag-editor/apply-item-tags` and `POST /api/autotag/apply`, whose `itemTagsChanged` lists the items.

@@ -147,7 +147,8 @@ public sealed class LibraryCatalogSession
         items.is_favorite, items.is_blacklisted, items.play_count, items.last_played_utc, items.media_type, items.fingerprint,
         items.fingerprint_algorithm, items.fingerprint_version, items.file_size_bytes, items.last_write_time_utc,
         items.fingerprint_last_utc, items.fingerprint_status, items.loudness_error,
-        items.thumbnail_revision, items.thumbnail_width, items.thumbnail_height, items.rating, items.date_added_utc
+        items.thumbnail_revision, items.thumbnail_width, items.thumbnail_height, items.rating, items.date_added_utc,
+        items.title, items.year, items.genre, items.creator, items.album, items.comment
         """;
 
     /// <summary>The browse page query.</summary>
@@ -1610,8 +1611,9 @@ public sealed class LibraryCatalogSession
     public static JsonObject ToItemJson(LibraryCatalogItem item) => ToItem(item);
 
     /// <summary>
-    /// The items whose name sort key needs computing: every item when the key version stored in the
-    /// catalog is not <see cref="LibraryCatalogNameSortKey.Version"/>, otherwise those without a key.
+    /// The items whose name sort key needs computing, each with the name it sorts by, its title or else its file's name:
+    /// every item when the key version stored in the catalog is not <see cref="LibraryCatalogNameSortKey.Version"/>,
+    /// otherwise those without a key.
     /// </summary>
     public CatalogNameSortKeyWork ReadNameSortKeyWork()
     {
@@ -1628,8 +1630,8 @@ public sealed class LibraryCatalogSession
             StringComparison.Ordinal);
         using var command = connection.CreateCommand();
         command.CommandText = versionChanged
-            ? "SELECT id, file_name FROM items ORDER BY position;"
-            : "SELECT id, file_name FROM items WHERE file_name_sort_key IS NULL ORDER BY position;";
+            ? "SELECT id, COALESCE(title, file_name) FROM items ORDER BY position;"
+            : "SELECT id, COALESCE(title, file_name) FROM items WHERE name_sort_key IS NULL ORDER BY position;";
         var items = new List<CatalogNameSortKeyItem>();
         using (var reader = command.ExecuteReader())
         {
@@ -1644,7 +1646,7 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Writes each item's name sort key, skipping an item renamed since it was read and a key that is
+    /// Writes each item's name sort key, skipping an item renamed or retitled since it was read and a key that is
     /// already right. Returns how many keys changed.
     /// </summary>
     public int WriteNameSortKeys(IReadOnlyList<CatalogNameSortKeyItem> items)
@@ -1658,19 +1660,19 @@ public sealed class LibraryCatalogSession
             command.Transaction = transaction;
             command.CommandText = """
                 UPDATE items
-                SET file_name_sort_key = $key
+                SET name_sort_key = $key
                 WHERE id = $id
-                  AND file_name = $name
-                  AND (file_name_sort_key IS NULL OR file_name_sort_key != $key);
+                  AND COALESCE(title, file_name) = $name
+                  AND (name_sort_key IS NULL OR name_sort_key != $key);
                 """;
             var key = command.Parameters.Add("$key", SqliteType.Blob);
             var id = command.Parameters.Add("$id", SqliteType.Text);
             var name = command.Parameters.Add("$name", SqliteType.Text);
             foreach (var item in items)
             {
-                key.Value = LibraryCatalogNameSortKey.Compute(item.FileName);
+                key.Value = LibraryCatalogNameSortKey.Compute(item.Name);
                 id.Value = item.Id;
-                name.Value = item.FileName;
+                name.Value = item.Name;
                 written += command.ExecuteNonQuery();
             }
 
@@ -1822,7 +1824,8 @@ public sealed class LibraryCatalogSession
                     is_favorite, is_blacklisted, play_count, last_played_utc, media_type, fingerprint,
                     fingerprint_algorithm, fingerprint_version, file_size_bytes, last_write_time_utc,
                     fingerprint_last_utc, fingerprint_status, loudness_error,
-                    thumbnail_revision, thumbnail_width, thumbnail_height, file_name_sort_key, rating, date_added_utc)
+                    thumbnail_revision, thumbnail_width, thumbnail_height, name_sort_key, rating, date_added_utc,
+                    title, title_fold, year, genre, creator, album, comment)
                 """ + (requireSource
                     ? """
                       SELECT
@@ -1830,7 +1833,8 @@ public sealed class LibraryCatalogSession
                           $file, $fileFold, $duration, $audio, $loudness, $peak,
                           $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
                           $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
-                          $thumbRevision, $thumbWidth, $thumbHeight, $fileKey, $rating, $added
+                          $thumbRevision, $thumbWidth, $thumbHeight, $nameKey, $rating, $added,
+                          $title, $titleFold, $year, $genre, $creator, $album, $comment
                       WHERE EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE);
                       """
                     : """
@@ -1839,7 +1843,8 @@ public sealed class LibraryCatalogSession
                           $file, $fileFold, $duration, $audio, $loudness, $peak,
                           $favorite, $blacklisted, $plays, $played, $media, $fingerprint,
                           $algorithm, $fpVersion, $size, $write, $fpLast, $fpStatus, $loudnessError,
-                          $thumbRevision, $thumbWidth, $thumbHeight, $fileKey, $rating, $added);
+                          $thumbRevision, $thumbWidth, $thumbHeight, $nameKey, $rating, $added,
+                          $title, $titleFold, $year, $genre, $creator, $album, $comment);
                       """),
                 ("$id", item.Id),
                 ("$position", position),
@@ -1870,9 +1875,16 @@ public sealed class LibraryCatalogSession
                 ("$thumbRevision", (object?)item.ThumbnailRevision ?? DBNull.Value),
                 ("$thumbWidth", (object?)item.ThumbnailWidth ?? DBNull.Value),
                 ("$thumbHeight", (object?)item.ThumbnailHeight ?? DBNull.Value),
-                ("$fileKey", LibraryCatalogNameSortKey.Compute(item.FileName)),
+                ("$nameKey", LibraryCatalogNameSortKey.Compute(ItemMetadata.SortName(item.Metadata.Title, item.FileName))),
                 ("$rating", (object?)item.RatingHalfStars ?? DBNull.Value),
-                ("$added", item.DateAddedUtc is null ? DBNull.Value : item.DateAddedUtc.Value.ToUniversalTime().Ticks)) > 0;
+                ("$added", item.DateAddedUtc is null ? DBNull.Value : item.DateAddedUtc.Value.ToUniversalTime().Ticks),
+                ("$title", (object?)item.Metadata.Title ?? DBNull.Value),
+                ("$titleFold", item.Metadata.Title is { } title ? LibraryCatalogStore.Fold(title) : DBNull.Value),
+                ("$year", (object?)item.Metadata.Year ?? DBNull.Value),
+                ("$genre", (object?)item.Metadata.Genre ?? DBNull.Value),
+                ("$creator", (object?)item.Metadata.Creator ?? DBNull.Value),
+                ("$album", (object?)item.Metadata.Album ?? DBNull.Value),
+                ("$comment", (object?)item.Metadata.Comment ?? DBNull.Value)) > 0;
             if (!inserted)
             {
                 return false;
@@ -1885,7 +1897,7 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// Points each item at the file a refresh matched it with, in one write: its source, path, and name, and that file's
-    /// size and write time. Each move is saved only while its new source is still in the catalog, checked in the same
+    /// size and write time. An item with a title keeps its name sort key, which is the title's. Each move is saved only while its new source is still in the catalog, checked in the same
     /// statement, so a source removed while the refresh runs gets no item. Returns the ids of the items it moved.
     /// </summary>
     public IReadOnlySet<string> MoveItems(IReadOnlyList<CatalogItemMove> moves)
@@ -1904,7 +1916,8 @@ public sealed class LibraryCatalogSession
                     UPDATE items
                     SET source_id = $source, full_path = $full, full_path_fold = $fullFold,
                         relative_path = $relative, relative_path_fold = $relativeFold,
-                        file_name = $file, file_name_fold = $fileFold, file_name_sort_key = $fileKey,
+                        file_name = $file, file_name_fold = $fileFold,
+                        name_sort_key = CASE WHEN title IS NULL THEN $fileKey ELSE name_sort_key END,
                         file_size_bytes = $size, last_write_time_utc = $write
                     WHERE id = $id AND EXISTS (SELECT 1 FROM sources WHERE id = $source COLLATE NOCASE);
                     """,
@@ -2143,6 +2156,93 @@ public sealed class LibraryCatalogSession
 
                 idParameter.Value = id;
                 changed |= update.ExecuteNonQuery() > 0;
+            }
+
+            return changed;
+        });
+        return changes;
+    }
+
+    /// <summary>
+    /// Changes the metadata of every named item in one write, as <paramref name="update"/> says: each field it names is
+    /// set, or cleared with null or blank, and every other field keeps its value. A title changes the item's name sort
+    /// key to the title's, and clearing it goes back to the file's name. The media files are never touched. Returns each
+    /// named item in the library, in request order, with its metadata before and after. An id no item has is skipped.
+    /// </summary>
+    public IReadOnlyList<CatalogItemMetadataChange> SetItemsMetadata(IReadOnlyList<string> identifiers, ItemMetadataUpdate update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        if (update.Names(ItemMetadataFields.Year) && update.Values.Year is int year && !ItemMetadata.IsYear(year))
+        {
+            throw new ArgumentOutOfRangeException(nameof(update), year, $"A year is from {ItemMetadata.MinYear} to {ItemMetadata.MaxYear}, or null for none.");
+        }
+
+        var ids = DistinctIds(identifiers);
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var changes = new List<CatalogItemMetadataChange>();
+        Commit((connection, transaction) =>
+        {
+            changes.Clear();
+            var rows = ReadItemRows(
+                connection,
+                transaction,
+                ids,
+                "id, full_path, source_id, file_name, title, year, genre, creator, album, comment",
+                reader => (FullPath: reader.GetString(1), SourceId: reader.GetString(2), FileName: reader.GetString(3), Metadata: ReadMetadata(reader, 4)));
+            using var write = connection.CreateCommand();
+            write.Transaction = transaction;
+            write.CommandText = """
+                UPDATE items
+                SET title = $title, title_fold = $titleFold, year = $year, genre = $genre, creator = $creator,
+                    album = $album, comment = $comment, name_sort_key = $nameKey
+                WHERE id = $id;
+                """;
+            var id = write.Parameters.Add("$id", SqliteType.Text);
+            var title = write.Parameters.Add("$title", SqliteType.Text);
+            var titleFold = write.Parameters.Add("$titleFold", SqliteType.Text);
+            var yearValue = write.Parameters.Add("$year", SqliteType.Integer);
+            var genre = write.Parameters.Add("$genre", SqliteType.Text);
+            var creator = write.Parameters.Add("$creator", SqliteType.Text);
+            var album = write.Parameters.Add("$album", SqliteType.Text);
+            var comment = write.Parameters.Add("$comment", SqliteType.Text);
+            var nameKey = write.Parameters.Add("$nameKey", SqliteType.Blob);
+            var changed = false;
+            foreach (var itemId in ids)
+            {
+                if (!rows.TryGetValue(itemId, out var before))
+                {
+                    continue;
+                }
+
+                var after = update.ApplyTo(before.Metadata);
+                var change = new CatalogItemMetadataChange
+                {
+                    Id = itemId,
+                    FullPath = before.FullPath,
+                    SourceId = before.SourceId,
+                    Metadata = after,
+                    PreviousMetadata = before.Metadata
+                };
+                changes.Add(change);
+                if (!change.Changed)
+                {
+                    continue;
+                }
+
+                id.Value = itemId;
+                title.Value = (object?)after.Title ?? DBNull.Value;
+                titleFold.Value = after.Title is { } text ? LibraryCatalogStore.Fold(text) : DBNull.Value;
+                yearValue.Value = (object?)after.Year ?? DBNull.Value;
+                genre.Value = (object?)after.Genre ?? DBNull.Value;
+                creator.Value = (object?)after.Creator ?? DBNull.Value;
+                album.Value = (object?)after.Album ?? DBNull.Value;
+                comment.Value = (object?)after.Comment ?? DBNull.Value;
+                nameKey.Value = LibraryCatalogNameSortKey.Compute(ItemMetadata.SortName(after.Title, before.FileName));
+                changed |= write.ExecuteNonQuery() > 0;
             }
 
             return changed;
@@ -3484,6 +3584,20 @@ public sealed class LibraryCatalogSession
         return tags;
     }
 
+    /// <summary>The metadata columns from <paramref name="first"/>: title, year, genre, creator, album, and comment.</summary>
+    private static ItemMetadata ReadMetadata(SqliteDataReader reader, int first)
+    {
+        return new ItemMetadata
+        {
+            Title = reader.IsDBNull(first) ? null : reader.GetString(first),
+            Year = reader.IsDBNull(first + 1) ? null : reader.GetInt32(first + 1),
+            Genre = reader.IsDBNull(first + 2) ? null : reader.GetString(first + 2),
+            Creator = reader.IsDBNull(first + 3) ? null : reader.GetString(first + 3),
+            Album = reader.IsDBNull(first + 4) ? null : reader.GetString(first + 4),
+            Comment = reader.IsDBNull(first + 5) ? null : reader.GetString(first + 5)
+        };
+    }
+
     private static LibraryCatalogItem ReadListedItem(SqliteDataReader reader)
     {
         return new LibraryCatalogItem
@@ -3517,7 +3631,8 @@ public sealed class LibraryCatalogSession
             ThumbnailWidth = reader.IsDBNull(26) ? null : reader.GetInt32(26),
             ThumbnailHeight = reader.IsDBNull(27) ? null : reader.GetInt32(27),
             RatingHalfStars = reader.IsDBNull(28) ? null : reader.GetInt32(28),
-            DateAddedUtc = LibraryCatalogStore.ReadUtc(reader, 29)
+            DateAddedUtc = LibraryCatalogStore.ReadUtc(reader, 29),
+            Metadata = ReadMetadata(reader, 30)
         };
     }
 
@@ -3545,6 +3660,14 @@ public sealed class LibraryCatalogSession
             {
                 item.Tags = tags;
             }
+        }
+    }
+
+    private static void AddWhenSet(JsonObject node, string name, string? value)
+    {
+        if (value != null)
+        {
+            node[name] = value;
         }
     }
 
@@ -3590,6 +3713,17 @@ public sealed class LibraryCatalogSession
         {
             node["rating"] = ItemRating.ToStars(halfStars);
         }
+
+        AddWhenSet(node, "title", item.Metadata.Title);
+        if (item.Metadata.Year is int year)
+        {
+            node["year"] = year;
+        }
+
+        AddWhenSet(node, "genre", item.Metadata.Genre);
+        AddWhenSet(node, "creator", item.Metadata.Creator);
+        AddWhenSet(node, "album", item.Metadata.Album);
+        AddWhenSet(node, "comment", item.Metadata.Comment);
 
         if (item.LoudnessError != null)
         {
@@ -3925,6 +4059,21 @@ public sealed class CatalogItemFlagChange
     public bool Changed => IsFavorite != PreviousIsFavorite || IsBlacklisted != PreviousIsBlacklisted;
 }
 
+/// <summary>One item's metadata before and after a metadata change.</summary>
+public sealed class CatalogItemMetadataChange
+{
+    public string Id { get; init; } = string.Empty;
+    public string FullPath { get; init; } = string.Empty;
+
+    /// <summary>The source the item is in, so a profile that hides it can leave the change out.</summary>
+    public string SourceId { get; init; } = string.Empty;
+
+    public ItemMetadata Metadata { get; init; } = ItemMetadata.None;
+    public ItemMetadata PreviousMetadata { get; init; } = ItemMetadata.None;
+
+    public bool Changed => Metadata != PreviousMetadata;
+}
+
 /// <summary>One item's rating, in half stars or null for none, before and after a rating change.</summary>
 public sealed class CatalogItemRatingChange
 {
@@ -4001,7 +4150,8 @@ public sealed class CatalogNameSortKeyWork
     public bool VersionChanged { get; init; }
 }
 
-public readonly record struct CatalogNameSortKeyItem(string Id, string FileName);
+/// <summary>An item whose name sort key needs computing, with the name it sorts by: its title, or else its file's name.</summary>
+public readonly record struct CatalogNameSortKeyItem(string Id, string Name);
 
 public sealed class CatalogStoredItem
 {

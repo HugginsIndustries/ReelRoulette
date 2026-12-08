@@ -15,7 +15,8 @@ public enum LibraryListSort
 
     /// <summary>The file's modified time, which the app calls its date created.</summary>
     DateCreated,
-    Rating
+    Rating,
+    Year
 }
 
 public sealed class LibraryListRequest
@@ -80,13 +81,13 @@ internal static class LibraryCatalogListSql
     }
 
     /// <summary>
-    /// Name order is the stored name sort key, which orders like OrdinalIgnoreCase on the file name.
-    /// Each sort mode and direction has an index on these expressions in the catalog schema.
+    /// Name order is the stored name sort key, which orders like OrdinalIgnoreCase on the item's title, or else its
+    /// file's name. Each sort mode and direction has an index on these expressions in the catalog schema.
     /// </summary>
     public static string BuildOrderBy(LibraryListRequest request)
     {
         var direction = request.SortDescending ? "DESC" : "ASC";
-        const string fileName = "items.file_name_sort_key";
+        const string name = "items.name_sort_key";
         var primary = request.Sort switch
         {
             LibraryListSort.LastPlayed => $"COALESCE(items.last_played_utc, 0) {direction}",
@@ -95,14 +96,16 @@ internal static class LibraryCatalogListSql
             LibraryListSort.DateAdded => $"COALESCE(items.date_added_utc, 0) {direction}",
             LibraryListSort.DateCreated => $"COALESCE(items.last_write_time_utc, 0) {direction}",
             LibraryListSort.Rating => $"COALESCE(items.rating, 0) {direction}",
-            _ => $"{fileName} {direction}"
+            LibraryListSort.Year => $"COALESCE(items.year, 0) {direction}",
+            _ => $"{name} {direction}"
         };
 
         return request.Sort == LibraryListSort.Name
             ? $"ORDER BY {primary}, items.id ASC"
-            : $"ORDER BY {primary}, {fileName} ASC, items.id ASC";
+            : $"ORDER BY {primary}, {name} ASC, items.id ASC";
     }
 
+    /// <summary>Keeps the items whose title, file name, or relative path holds the search text, ignoring case.</summary>
     private static void AppendSearch(StringBuilder where, string? search, SqlArgs args)
     {
         if (string.IsNullOrWhiteSpace(search))
@@ -111,7 +114,9 @@ internal static class LibraryCatalogListSql
         }
 
         var folded = args.Add(LibraryCatalogStore.Fold(search));
-        where.Append(CultureInfo.InvariantCulture, $" AND (instr(items.file_name_fold, {folded}) > 0 OR instr(items.relative_path_fold, {folded}) > 0)");
+        where.Append(
+            CultureInfo.InvariantCulture,
+            $" AND (instr(items.title_fold, {folded}) > 0 OR instr(items.file_name_fold, {folded}) > 0 OR instr(items.relative_path_fold, {folded}) > 0)");
     }
 
     private static void AppendFilter(
@@ -192,6 +197,7 @@ internal static class LibraryCatalogListSql
 
         AppendDateRange(where, "items.date_added_utc", filter.AddedRange, clock, args);
         AppendDateRange(where, "items.last_write_time_utc", filter.CreatedRange, clock, args);
+        AppendYearRange(where, filter.YearRange, args);
         AppendSelectedTags(where, filter, catalogTags, args);
         AppendExcludedTags(where, filter, args);
 
@@ -272,6 +278,26 @@ internal static class LibraryCatalogListSql
         var from = args.Add(fromTicks);
         var to = args.Add(toTicks);
         where.Append(CultureInfo.InvariantCulture, $" AND COALESCE({column}, 0) >= {from} AND COALESCE({column}, 0) < {to}");
+    }
+
+    /// <summary>
+    /// Keeps the items whose year falls in the range. The condition is written on the year sort's index expression, so it
+    /// reads an index, and it always has a first year, so a missing year, which reads as 0, is outside every range.
+    /// </summary>
+    private static void AppendYearRange(StringBuilder where, FilterYearRange? range, SqlArgs args)
+    {
+        if (range is null)
+        {
+            return;
+        }
+
+        var from = args.Add(Math.Max(range.From ?? ItemMetadata.MinYear, ItemMetadata.MinYear));
+        where.Append(CultureInfo.InvariantCulture, $" AND COALESCE(items.year, 0) >= {from}");
+        if (range.To is int to)
+        {
+            var last = args.Add(to);
+            where.Append(CultureInfo.InvariantCulture, $" AND COALESCE(items.year, 0) <= {last}");
+        }
     }
 
     /// <summary>

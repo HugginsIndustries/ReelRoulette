@@ -284,6 +284,31 @@ public sealed class LibraryCatalogMigrationTests
             rows.Select(row => $"{row[0]} peak={row[1] ?? "none"} loudness={row[2] ?? "none"} version={row[3]}"));
     }
 
+    // The 13 to 14 step renames the name sort key, so every stored key stays as it was and name order with it.
+    [Fact]
+    public void Open_Schema13Catalog_KeepsEveryNameKey_UnderItsNewName()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.WriteSchemaVersion(
+            dir.Path,
+            13,
+            sources: [new SeedSource("on", "/media", "On")],
+            items:
+            [
+                new SeedItem("a", "/media/Beta.mp4") { SourceId = "on" },
+                new SeedItem("b", "/media/ſigma.mp4") { SourceId = "on" }
+            ]);
+
+        var opened = CatalogOpen.Open(dir.Path);
+
+        Assert.Equal(13, opened.MigratedFromSchemaVersion);
+        Assert.Equal(
+            [("Beta.mp4", Hex("Beta.mp4")), ("ſigma.mp4", Hex("ſigma.mp4"))],
+            ReadKeys(opened.Session!.DatabasePath).Select(row => (row.FileName, row.Key == null ? null : Convert.ToHexString(row.Key))));
+        Assert.Empty(opened.Session.ReadNameSortKeyWork().Items);
+        Assert.All(opened.Snapshot()!.Items, item => Assert.Equal(ItemMetadata.None, opened.Session.ReadListedItem(item.Id)!.Metadata));
+    }
+
     [Fact]
     public void Open_Schema2Catalog_MigratesInPlaceWithEveryKeyFilled()
     {
@@ -555,11 +580,13 @@ public sealed class LibraryCatalogMigrationTests
     private static List<string> ReadIndexNames(string databasePath) =>
         ReadStrings(databasePath, "SELECT name FROM sqlite_master WHERE type = 'index';");
 
+    private static string Hex(string name) => Convert.ToHexString(LibraryCatalogNameSortKey.Compute(name));
+
     private static List<(string FileName, byte[]? Key)> ReadKeys(string databasePath)
     {
         using var connection = OpenReadOnly(databasePath);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT file_name, file_name_sort_key FROM items ORDER BY position;";
+        command.CommandText = "SELECT file_name, name_sort_key FROM items ORDER BY position;";
         using var reader = command.ExecuteReader();
         var keys = new List<(string, byte[]?)>();
         while (reader.Read())

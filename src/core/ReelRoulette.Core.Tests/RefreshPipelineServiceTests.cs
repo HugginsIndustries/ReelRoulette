@@ -1409,7 +1409,7 @@ public sealed partial class RefreshPipelineServiceTests
                 new SeedItem("c", Path.Combine(scope.RootPath, "\u017Figma.mp4"))
             ]);
         var databasePath = Path.Combine(scope.RootPath, "library.db");
-        ExecuteSql(databasePath, "UPDATE items SET file_name_sort_key = NULL WHERE id = 'b';");
+        ExecuteSql(databasePath, "UPDATE items SET name_sort_key = NULL WHERE id = 'b';");
         var state = new ServerStateService();
         var service = CreateService(state, scope.RootPath);
         using var subscription = new CancellationTokenSource();
@@ -1421,7 +1421,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Equal((1, 1), (service.GetStatus().Stages.NameSortKeys.Processed, service.GetStatus().Stages.NameSortKeys.Total));
         Assert.Equal(LibraryCatalogNameSortKey.Compute("beta.mp4"), ReadSortKey(databasePath, "b"));
 
-        ExecuteSql(databasePath, "UPDATE items SET file_name_sort_key = x'00' WHERE id IN ('a', 'c');");
+        ExecuteSql(databasePath, "UPDATE items SET name_sort_key = x'00' WHERE id IN ('a', 'c');");
         ExecuteSql(databasePath, "UPDATE catalog_meta SET value = '0' WHERE key = 'name_sort_key_version';");
 
         service.RunNameSortKeyStage(CancellationToken.None);
@@ -1491,7 +1491,7 @@ public sealed partial class RefreshPipelineServiceTests
         using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT file_name_sort_key FROM items WHERE id = $id;";
+        command.CommandText = "SELECT name_sort_key FROM items WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         return command.ExecuteScalar() as byte[];
     }

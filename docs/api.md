@@ -114,7 +114,7 @@ Reconnect/resync behavior:
 - Optional `clientId` / `sessionId` hints support continuity and self-event suppression.
 - Server replays buffered events newer than last revision when available.
 - If replay gap exceeds retention, server emits `resyncRequired`. A last event ID ahead of the current revision, as after a server restart, also gets `resyncRequired` with reason `revisionGap`, carrying the client's last event ID as `lastEventId` and the server's revision as `currentRevision`.
-- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
+- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
   - A tag rename's or delete's `itemTagsChanged` is never replaced, since other devices retarget their filters from it.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
@@ -145,6 +145,8 @@ Reconnect/resync behavior:
   - The WebUI updates its loaded tiles and the playing item from `items`, and a client whose `clientId` isn't the event's pops up one message for the batch, such as "Added 3 items to favorites on another device".
 - `bulkItemRatingChanged`, from `POST /api/bulk/rating`, includes `rating`, the rating the request set in stars or null for none, `count`, `items`, the ones whose rating changed, each with `itemId`, `sourceId`, `rating`, and `previousRating`, and `clientId`, published once for the request when `count` is above 0.
   - The WebUI applies it as it applies `itemRatingChanged` to each item, and another client pops up one message for the batch, such as "Rated 3 items 3.5 stars on another device".
+- `itemMetadataChanged`, from `POST /api/metadata` and `POST /api/bulk/metadata`, includes `items`, the ones the write changed, each with `itemId`, `sourceId`, and `metadata`, all six fields after the change, each null when not set, and `clientId`, from the request, or null when it named none.
+  - It is published once for the write, only when it changed an item, and goes to every client.
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
 - `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
 - `randomCycleChanged`, from each `POST /api/random` that picks an item and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed.
@@ -301,6 +303,7 @@ Reconnect/resync behavior:
 - `shared/fixtures/preset-filter-equality.json`, which Core and the WebUI both read, locks that comparison.
 - Both compare `onlyBrowserPlayable` and `onlyUnrated`, each missing equal to false, and `minRating`, missing equal to null, as is a value that isn't a rating.
 - Both also compare `addedRange` and `createdRange` by the choice, a preset's name or a custom range's days, so `last30Days` differs from a custom range of the same days, and the WebUI reads them as the server does, locked to `shared/fixtures/filter-date-ranges.json`.
+- Core also compares `yearRange` by its two ends.
 
 #### Random pick options
 
@@ -353,6 +356,13 @@ Reconnect/resync behavior:
 - The library query, its counts, and random selection apply both, and an item without that date is left out.
 - An unknown preset, a date that isn't one, a custom range without both dates, and one that ends before it starts read as no limit, and `shared/fixtures/filter-date-ranges.json` locks that reading.
 - A missing or null field applies no restriction, so a preset saved without the fields filters as before.
+
+#### Year filter
+
+- `yearRange`, `{ "from": year, "to": year }`, keeps items whose year falls from `from` to `to`, each included, and either end may be left out or null for an open end.
+- The library query, its counts, and random selection apply it, and an item without a year is left out.
+- An end that isn't a whole number, a range with neither end, and one that ends before it starts read as no limit, and `shared/fixtures/filter-year-range.json` locks that reading.
+- A missing or null `yearRange` applies no restriction, so a preset saved without it filters as before.
 
 #### Presets
 
@@ -468,14 +478,14 @@ Reconnect/resync behavior:
 - Each request writes one `Show in file manager` line to `last.log` with the item id and the outcome, without the path.
 - The WebUI's menus on a file offer it beside Copy path while `api.showInFileManager` is listed.
 
-#### Library queries, items, and ratings
+#### Library queries, items, ratings, and metadata
 
 - `POST /api/library/query` — browse path for filter, search, sort, and paging.
-  - Order is enabled sources and the sources of `profileId`, then a filename or relative-path substring search, then `filterState`, then sort.
+  - Order is enabled sources and the sources of `profileId`, then a title, filename, or relative-path substring search, then `filterState`, then sort.
   - The body accepts:
     - `filterState` (omitted or null applies no filter predicates).
     - `search`.
-    - `sortMode` (`Name`, `LastPlayed`, `PlayCount`, `Duration`, `DateAdded`, `DateCreated`, `Rating`; default `Name`, where `DateAdded` sorts by the date added and `DateCreated` by the file's modified time).
+    - `sortMode` (`Name`, `LastPlayed`, `PlayCount`, `Duration`, `DateAdded`, `DateCreated`, `Rating`, `Year`; default `Name`, where `Name` sorts by the item's title, or else its file's name, `DateAdded` by the date added, and `DateCreated` by the file's modified time).
     - `sortDescending` (default false; direction applies only to the primary key).
     - `offset` (default 0).
     - `limit` (default 100, maximum 10,000, so a client can reload the window it has loaded in one request).
@@ -483,11 +493,11 @@ Reconnect/resync behavior:
   - Search is an invariant-lowercase substring and stays accent-sensitive.
   - Selected and excluded tags match an item's tags, and find their category, by the invariant-lowercase fold the catalog identifies tags by.
   - Name sort is accent-sensitive and ignores case.
-  - Null last-played, duration, date added, date created, and rating sort as the minimum.
-  - Ties break by filename ascending, then item id ascending, including when the primary sort is descending.
+  - Null last-played, duration, date added, date created, rating, and year sort as the minimum.
+  - Ties break by the name ascending, the title or else the filename, then item id ascending, including when the primary sort is descending.
   - The response has `items`, `totalCount` (after search and filter), and `searchBaselineCount` (after search, before filter), both within the profile's sources.
   - Every item carries `id`, `sourceId`, `fullPath`, `relativePath`, `fileName`, `mediaType`, `isFavorite`, `isBlacklisted`, `playCount`, `fingerprintAlgorithm`, `fingerprintVersion`, and `tags`, which OpenAPI's `LibraryProjectionItem` requires.
-  - Items carry `duration` as `hh:mm:ss` in whole seconds and `durationSeconds` as a number when the catalog has a duration, `integratedLoudness` in LUFS when the loudness scan has measured it, `peakDb`, the true peak in dBTP, when the scan has measured it, and `dateAddedUtc` and `dateCreatedUtc`, the date added and the file's modified time as ISO UTC strings, when the catalog has them.
+  - Items carry `duration` as `hh:mm:ss` in whole seconds and `durationSeconds` as a number when the catalog has a duration, `integratedLoudness` in LUFS when the loudness scan has measured it, `peakDb`, the true peak in dBTP, when the scan has measured it, `dateAddedUtc` and `dateCreatedUtc`, the date added and the file's modified time as ISO UTC strings, when the catalog has them, and `title`, `year`, `genre`, `creator`, `album`, and `comment` once each is set.
     - A missing value is left out rather than sent as null.
   - Listed items include `hasThumbnail`, `thumbnailVersion`, `thumbnailWidth`, and `thumbnailHeight` for that page only.
   - Dimensions come from the item row when both are positive.
@@ -562,6 +572,15 @@ Reconnect/resync behavior:
   - No item ids, a flag that isn't `favorite` or `blacklist`, or a rating `POST /api/rating` refuses returns **400**.
   - Each request writes one `last.log` line with what it set, its counts, and its elapsed time.
   - The single favorite, blacklist, and rating routes write through the same code, one item at a time, and write no such line.
+- `POST /api/metadata` (`{ itemId, metadata, clientId? }`) changes one item's metadata, named by catalog id only, and `POST /api/bulk/metadata` (`{ itemIds, metadata, clientId? }`) the same fields on every named item in one write, skipping ids no item has.
+  - `metadata` names the fields to change, any of `title`, `year`, `genre`, `creator` (the creator or artist), `album` (the album or series), and `comment`: a field it names is set, text trimmed, or cleared with null or blank text, and a field it leaves out keeps its value.
+  - A year is a whole number from 1 to 9999.
+  - Each answers **400** for no item id, a `metadata` that isn't an object, a text field that isn't text or null, or another year, the last with "The year must be a whole number from 1 to 9999." as its `error`, and the single route **404** for an unknown id.
+  - The single route answers with the item's id, its `metadata`, all six fields, and the revision of the `itemMetadataChanged` it published, or the server's current revision when nothing changed; the bulk route answers `{ count }`, how many named items are in the library.
+  - Each publishes one `itemMetadataChanged` for the items it changed, when it changed any, and the bulk route `resyncRequired` in its place when it would list more than 1,000 items.
+  - The bulk route writes one `last.log` line with the fields it named, never their values, its counts, and its elapsed time, and the single route writes no such line.
+  - Editing metadata never touches an item's file.
+  - Name order uses the title, or else the file's name, and clearing the title goes back to the name; search matches the title as well as the file's name and path.
 
 ### Web runtime settings
 

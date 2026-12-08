@@ -35,6 +35,7 @@ internal static class LibraryListFilterParser
             MinRatingHalfStars = MinRating(element, "minRating"),
             AddedRange = DateRange(element, "addedRange"),
             CreatedRange = DateRange(element, "createdRange"),
+            YearRange = YearRange(element, "yearRange"),
             GlobalMatchMode = NullableBool(element, "globalMatchMode"),
             MinDuration = Duration(element, "minDuration"),
             MaxDuration = Duration(element, "maxDuration")
@@ -130,6 +131,40 @@ internal static class LibraryListFilterParser
         return property.ValueKind == JsonValueKind.Object && Day(property, "from") is { } from && Day(property, "to") is { } to
             ? FilterDateRange.Custom(from, to)
             : null;
+    }
+
+    /// <summary>
+    /// A year range: an object whose <c>from</c> and <c>to</c> are each a whole number or null, or left out, with
+    /// <c>to</c> on or after <c>from</c>. Anything else, such as an end that isn't a whole number, a range with neither
+    /// end, or one that ends before it starts, counts as missing, which is no limit. Locked to
+    /// shared/fixtures/filter-year-range.json.
+    /// </summary>
+    private static FilterYearRange? YearRange(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return YearEnd(property, "from", out var from) && YearEnd(property, "to", out var to) ? FilterYearRange.Of(from, to) : null;
+    }
+
+    /// <summary>Reads one end of a year range: false when it is there but not a whole number or null.</summary>
+    private static bool YearEnd(JsonElement range, string name, out int? year)
+    {
+        year = null;
+        if (!range.TryGetProperty(name, out var property) || property.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out var value))
+        {
+            year = value;
+            return true;
+        }
+
+        return false;
     }
 
     private static DateOnly? Day(JsonElement range, string name)

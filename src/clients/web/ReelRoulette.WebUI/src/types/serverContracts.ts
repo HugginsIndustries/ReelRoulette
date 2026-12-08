@@ -24,6 +24,7 @@ interface ServerEventSchemas {
   bulkItemStateChanged: "BulkItemStateChangedPayload";
   itemRatingChanged: "ItemRatingChangedPayload";
   bulkItemRatingChanged: "BulkItemRatingChangedPayload";
+  itemMetadataChanged: "ItemMetadataChangedPayload";
   itemsRemoved: "ItemsRemovedPayload";
   playbackRecorded: "PlaybackRecordedPayload";
   itemTagsChanged: "ItemTagsChangedPayload";

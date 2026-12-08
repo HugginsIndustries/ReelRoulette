@@ -344,6 +344,38 @@ public sealed class LibraryOperationsService
     }
 
     /// <summary>
+    /// Changes the item's metadata as <paramref name="update"/> says, and returns the item with its metadata before and
+    /// after, so the caller can tell whether it changed, or null for an item not in the library.
+    /// </summary>
+    public CatalogItemMetadataChange? SetMetadata(string itemId, ItemMetadataUpdate update)
+    {
+        return string.IsNullOrWhiteSpace(itemId) ? null : WriteItemsMetadata([itemId], update).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Changes the metadata of every named item as <paramref name="update"/> says, in one write, for a bulk request, and
+    /// returns each named item in the library with its metadata before and after. It writes one <c>last.log</c> line with
+    /// the fields named, the counts, and the elapsed time, and never the values, which are the user's own text.
+    /// </summary>
+    public IReadOnlyList<CatalogItemMetadataChange> SetItemsMetadata(IReadOnlyList<string> itemIds, ItemMetadataUpdate update)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var changes = WriteItemsMetadata(itemIds, update);
+        _serverLog.Append(
+            ServerLogLevel.Info,
+            $"Bulk metadata fields={update.Fields} count={changes.Count} changed={changes.Count(change => change.Changed)} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+        return changes;
+    }
+
+    private IReadOnlyList<CatalogItemMetadataChange> WriteItemsMetadata(IReadOnlyList<string> itemIds, ItemMetadataUpdate update)
+    {
+        lock (_lock)
+        {
+            return _catalog.Session.SetItemsMetadata(itemIds, update);
+        }
+    }
+
+    /// <summary>
     /// Deletes the file of each named item from disk and removes the items whose files it deleted, with their tags, in
     /// one write. <paramref name="removedItemIds"/> is the ids of the items it removed. An item whose file isn't on
     /// disk, or can't be deleted, stays and is listed in the response's failures; an id no item has is skipped.

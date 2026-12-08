@@ -671,7 +671,8 @@ describe("search and sort", () => {
         ["Duration", "Duration"],
         ["DateAdded", "Date added"],
         ["DateCreated", "Date created"],
-        ["Rating", "Rating"]
+        ["Rating", "Rating"],
+        ["Year", "Year"]
       ])
     );
 
@@ -683,6 +684,20 @@ describe("search and sort", () => {
     await click(directionButton());
     expect(library.queries()[2]).toMatchObject({ sortMode: "Rating", sortDescending: false, offset: 0 });
     expect(directionButton().textContent).toBe("Lowest → Highest");
+  });
+
+  it("the Year sort starts on Newest → Oldest, and the direction button reverses it", async () => {
+    const { library } = await mountLibrary(libraryItems(3));
+    await openLibrary();
+
+    fireEvent.change(sortSelect(), { target: { value: "Year" } });
+    await flush();
+    expect(library.queries()[1]).toMatchObject({ sortMode: "Year", sortDescending: true, offset: 0 });
+    expect(directionButton().textContent).toBe("Newest → Oldest");
+
+    await click(directionButton());
+    expect(library.queries()[2]).toMatchObject({ sortMode: "Year", sortDescending: false, offset: 0 });
+    expect(directionButton().textContent).toBe("Oldest → Newest");
   });
 
   it("the Date created sort starts on Newest → Oldest, and the direction button reverses it", async () => {

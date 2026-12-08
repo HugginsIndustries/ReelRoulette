@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 namespace ReelRoulette.Core.Library;
 
 /// <summary>
-/// The stored file name sort key. Comparing two keys byte by byte orders the names like
-/// <see cref="StringComparer.OrdinalIgnoreCase"/> (see <see cref="Compute"/>), so SQLite can sort names
-/// with an index instead of a managed collation.
+/// The stored name sort key, of an item's title, or else its file's name (see <see cref="ItemMetadata.SortName"/>).
+/// Comparing two keys byte by byte orders the names like <see cref="StringComparer.OrdinalIgnoreCase"/> (see
+/// <see cref="Compute"/>), so SQLite can sort names with an index instead of a managed collation.
 /// </summary>
 public static class LibraryCatalogNameSortKey
 {
@@ -27,17 +27,17 @@ public static class LibraryCatalogNameSortKey
     /// order would put supplementary characters such as emoji before U+E000-U+FFFF, where
     /// OrdinalIgnoreCase puts them after.
     /// </summary>
-    public static byte[] Compute(string fileName)
+    public static byte[] Compute(string name)
     {
-        ArgumentNullException.ThrowIfNull(fileName);
-        var bytes = new List<byte>(fileName.Length + 8);
-        for (var i = 0; i < fileName.Length; i++)
+        ArgumentNullException.ThrowIfNull(name);
+        var bytes = new List<byte>(name.Length + 8);
+        for (var i = 0; i < name.Length; i++)
         {
-            var current = fileName[i];
+            var current = name[i];
             uint codePoint = current;
-            if (char.IsHighSurrogate(current) && i + 1 < fileName.Length && char.IsLowSurrogate(fileName[i + 1]))
+            if (char.IsHighSurrogate(current) && i + 1 < name.Length && char.IsLowSurrogate(name[i + 1]))
             {
-                codePoint = (uint)char.ConvertToUtf32(current, fileName[i + 1]);
+                codePoint = (uint)char.ConvertToUtf32(current, name[i + 1]);
                 i++;
             }
 

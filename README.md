@@ -222,7 +222,7 @@ reel.example.com {
 - The **Library** tab shows your library as a grid of thumbnails, with how many are shown out of the total.
 - Tap a tile to play it.
 - **Search…** finds files whose name or folder contains the text.
-- The sort menu orders the grid by **Name**, **Last played**, **Play count**, **Duration**, **Date added**, **Date created**, or **Rating**, and the button beside it turns the order around.
+- The sort menu orders the grid by **Name**, **Last played**, **Play count**, **Duration**, **Date added**, **Date created**, **Rating**, or **Year**, and the button beside it turns the order around.
 - Hold Ctrl and scroll, or pinch with two fingers, to make the thumbnails bigger or smaller.
 - The **Filters:** and **Random:** lines sum up the filters and randomization options in use. Tap one to open its tab.
 - The **Preset:** menu applies a saved filter preset at once.

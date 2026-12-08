@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Auth;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
@@ -581,6 +582,70 @@ public sealed class BulkActionRouteTests : IDisposable
             Assert.Equal(changed, Assert.IsType<BulkItemStateChangedPayload>(payload).Items.Count));
     }
 
+    [Fact]
+    public void BulkMetadata_SetsTheNamedFieldsOnEveryItem_KeepingTheirOthers_AndPublishesOneEventWithTheChangedItems()
+    {
+        var ids = SeedItems(3);
+        var host = CatalogOpen.Host(_dataDir);
+        var operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
+        var state = new ServerStateService();
+        host.Session.SetItemsMetadata([ids[0]], new ItemMetadataUpdate(ItemMetadataFields.Title | ItemMetadataFields.Genre, new ItemMetadata { Title = "First", Genre = "Jazz" }));
+        host.Session.SetItemsMetadata([ids[1]], new ItemMetadataUpdate(ItemMetadataFields.Genre, new ItemMetadata { Genre = "Blues" }));
+        var json = $$"""{"itemIds":["{{ids[0]}}","missing","{{ids[1]}}"],"metadata":{"genre":"Jazz","year":1959},"clientId":"client-a"}""";
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Request<BulkItemMetadataRequest>(json)), "BulkItemMetadataRequest");
+
+        var result = ServerHostComposition.SetBulkMetadata(Request<BulkItemMetadataRequest>(json), state, operations);
+
+        Assert.Equal(2, BulkCount(result));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Assert.IsType<BulkChangeResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value)), "BulkChangeResponse");
+        var payload = Assert.IsType<ItemMetadataChangedPayload>(Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType == "itemMetadataChanged").Payload);
+        Assert.Equal(
+            [(ids[0], "First", 1959, "Jazz"), (ids[1], null, 1959, "Jazz")],
+            payload.Items.Select(item => (item.ItemId, item.Metadata.Title, item.Metadata.Year, item.Metadata.Genre)));
+        Assert.Equal("client-a", payload.ClientId);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "ItemMetadataChangedPayload");
+        Assert.Equal(ItemMetadata.None, host.Session.ReadListedItem(ids[2])!.Metadata);
+        Assert.Contains(LogLines(), line => line.Contains("Bulk metadata fields=Year, Genre count=2 changed=2", StringComparison.Ordinal));
+
+        // A write that changes no item publishes nothing.
+        ServerHostComposition.SetBulkMetadata(Request<BulkItemMetadataRequest>(json), state, operations);
+        Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType == "itemMetadataChanged");
+    }
+
+    [Theory]
+    [InlineData(null, """{"genre":"Jazz"}""", "itemIds is required")]
+    [InlineData("item-0000", """ "Jazz" """, "metadata must be an object")]
+    [InlineData("item-0000", """{"year":0}""", "The year must be a whole number from 1 to 9999.")]
+    public void BulkMetadata_RefusesNoIdsOrMetadataTheSingleRouteRefuses(string? itemId, string metadata, string error)
+    {
+        SeedItems(1);
+        var state = new ServerStateService();
+        var ids = itemId == null ? "[]" : $"[\"{itemId}\"]";
+
+        var result = ServerHostComposition.SetBulkMetadata(Request<BulkItemMetadataRequest>($$"""{"itemIds":{{ids}},"metadata":{{metadata}}}"""), state, CreateOperations());
+
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal(error, OpenApiSpec.ErrorReason(result));
+        Assert.Empty(state.GetReplayAfter(0).Events);
+    }
+
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(1001)]
+    public void BulkMetadata_PublishesItsEventUpToTheCap_AndResyncRequiredInItsPlacePastIt(int changed)
+    {
+        var ids = SeedItems(changed);
+        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var request = Request<BulkItemMetadataRequest>("""{"metadata":{"album":"Box set"}}""");
+        request.ItemIds = ids;
+
+        var result = ServerHostComposition.SetBulkMetadata(request, state, CreateOperations());
+
+        Assert.Equal(changed, BulkCount(result));
+        AssertListedOrReplaced(state, "itemMetadataChanged", changed, payload =>
+            Assert.Equal(changed, Assert.IsType<ItemMetadataChangedPayload>(payload).Items.Count));
+    }
+
     [Theory]
     [InlineData(1000)]
     [InlineData(1001)]
@@ -1054,6 +1119,11 @@ public sealed class BulkActionRouteTests : IDisposable
     }
 
     private string[] LogLines() => TestLog.Lines(_dataDir);
+
+    private static T Request<T>(string json)
+    {
+        return JsonSerializer.Deserialize<T>(json, OpenApiSpec.ServerJsonOptions)!;
+    }
 
     private static int BulkCount(IResult result)
     {

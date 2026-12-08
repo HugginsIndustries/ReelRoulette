@@ -61,6 +61,7 @@ flowchart LR
 
 - Own domain mutation rules, projection inputs, and persistence semantics.
 - Execute library operations, refresh pipeline behavior, and randomization/filter logic. Random eligibility is the library list filter, and each profile's random picks are kept in the catalog, which every device on the profile shares. Direct play reads one item and its source.
+- Each item's metadata is kept in its catalog row and never written to its file. The stored name sort key is the title's, or else the file name's, so name order reads one index whether or not an item has a title, and a file rename keeps a titled item's key.
 - Expose deterministic APIs for every client flow.
 
 ### Client Layers
@@ -135,7 +136,7 @@ Reconnect and recovery:
   - On it, the WebUI reloads the loaded library list, and the presets, the Filter tab while it shows, and the Tags tab while it shows without unsaved changes load again.
   - The Tags tab's save session stops waiting for item-tag events the resync may have replaced.
   - The player reads the playing item again (`POST /api/library/item`) for its favorite, blacklist, and rating.
-- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event grows past about 150 KB for every device and the history.
+- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
   - A tag rename's or delete's `itemTagsChanged` still lists every item that held the tag, since other devices take the rename from it to retarget their filters.
   - `ServerStateService` takes its revision and its `lastEventId` and `currentRevision` together.
 

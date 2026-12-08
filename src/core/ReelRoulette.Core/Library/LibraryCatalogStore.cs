@@ -179,6 +179,8 @@ public sealed class LibraryCatalogItem
     /// </summary>
     public DateTime? DateAddedUtc { get; init; }
 
+    public ItemMetadata Metadata { get; init; } = ItemMetadata.None;
+
     public IReadOnlyList<string> Tags { get; internal set; } = [];
 }
 
@@ -242,7 +244,7 @@ public enum LibraryCatalogVisibilityKind
 
 public static class LibraryCatalogStore
 {
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
 
     /// <summary>The default profile's fixed id. It always shows every source and can't be deleted.</summary>
     public const string DefaultProfileId = "default";
@@ -292,26 +294,34 @@ public static class LibraryCatalogStore
     internal const string NameSortKeyVersionKey = "name_sort_key_version";
 
     /// <summary>
-    /// The sort indexes a new catalog gets, with <see cref="RatingSortIndexesSql"/> and <see cref="DateSortIndexesSql"/>:
-    /// one index per sort mode and direction, each followed by the name key tie-break, so no sort reads the whole
-    /// library. The item id tie-break is left out to keep the indexes small: SQLite sorts only rows whose name ties
-    /// exactly. The expressions must match the list query's ORDER BY. A change here also needs an upgrade step that
-    /// makes the same change, since the shipped 2 to 3 step creates its own, <see cref="Schema3SortIndexesSql"/>.
+    /// The sort indexes a new catalog gets: one index per sort mode and direction, each followed by the name key
+    /// tie-break, so no sort reads the whole library. The item id tie-break is left out to keep the indexes small: SQLite
+    /// sorts only rows whose name ties exactly. The expressions must match the list query's ORDER BY. Each upgrade step
+    /// that changes the sort indexes runs its own copy of its SQL, as that version shipped it, so a change here also needs
+    /// a step that makes the same change.
     /// </summary>
     private const string SortIndexesSql = """
-        CREATE INDEX idx_items_name_sort ON items(file_name_sort_key);
-        CREATE INDEX idx_items_last_played_asc ON items(COALESCE(last_played_utc, 0), file_name_sort_key);
-        CREATE INDEX idx_items_last_played_desc ON items(COALESCE(last_played_utc, 0) DESC, file_name_sort_key);
-        CREATE INDEX idx_items_play_count_asc ON items(play_count, file_name_sort_key);
-        CREATE INDEX idx_items_play_count_desc ON items(play_count DESC, file_name_sort_key);
-        CREATE INDEX idx_items_duration_asc ON items(COALESCE(duration_ticks, 0), file_name_sort_key);
-        CREATE INDEX idx_items_duration_desc ON items(COALESCE(duration_ticks, 0) DESC, file_name_sort_key);
+        CREATE INDEX idx_items_name_sort ON items(name_sort_key);
+        CREATE INDEX idx_items_last_played_asc ON items(COALESCE(last_played_utc, 0), name_sort_key);
+        CREATE INDEX idx_items_last_played_desc ON items(COALESCE(last_played_utc, 0) DESC, name_sort_key);
+        CREATE INDEX idx_items_play_count_asc ON items(play_count, name_sort_key);
+        CREATE INDEX idx_items_play_count_desc ON items(play_count DESC, name_sort_key);
+        CREATE INDEX idx_items_duration_asc ON items(COALESCE(duration_ticks, 0), name_sort_key);
+        CREATE INDEX idx_items_duration_desc ON items(COALESCE(duration_ticks, 0) DESC, name_sort_key);
+        CREATE INDEX idx_items_rating_asc ON items(COALESCE(rating, 0), name_sort_key);
+        CREATE INDEX idx_items_rating_desc ON items(COALESCE(rating, 0) DESC, name_sort_key);
+        CREATE INDEX idx_items_date_created_asc ON items(COALESCE(last_write_time_utc, 0), name_sort_key);
+        CREATE INDEX idx_items_date_created_desc ON items(COALESCE(last_write_time_utc, 0) DESC, name_sort_key);
+        CREATE INDEX idx_items_date_added_asc ON items(COALESCE(date_added_utc, 0), name_sort_key);
+        CREATE INDEX idx_items_date_added_desc ON items(COALESCE(date_added_utc, 0) DESC, name_sort_key);
+        CREATE INDEX idx_items_year_asc ON items(COALESCE(year, 0), name_sort_key);
+        CREATE INDEX idx_items_year_desc ON items(COALESCE(year, 0) DESC, name_sort_key);
         """;
 
     /// <summary>
-    /// The sort indexes the 2 to 3 step creates, as v0.14.1 shipped them. They are history like the step
-    /// itself and never change, even when <see cref="SortIndexesSql"/> does: a later index could name a
-    /// column a schema 3 catalog doesn't have yet.
+    /// The sort indexes the 2 to 3 step creates, as v0.14.1 shipped them. Like every step's SQL, they are history and
+    /// never change, even when <see cref="SortIndexesSql"/> does: a later index could name a column a schema 3 catalog
+    /// doesn't have yet.
     /// </summary>
     private const string Schema3SortIndexesSql = """
         CREATE INDEX idx_items_name_sort ON items(file_name_sort_key);
@@ -325,25 +335,37 @@ public static class LibraryCatalogStore
         CREATE INDEX idx_items_date_added_desc ON items(COALESCE(last_write_time_utc, 0) DESC, file_name_sort_key);
         """;
 
-    /// <summary>
-    /// The rating sort's indexes, one per direction, as <see cref="SortIndexesSql"/> describes. A new catalog
-    /// gets them, and the 7 to 8 step adds them, so a later change to them needs a step and SQL of its own.
-    /// </summary>
-    private const string RatingSortIndexesSql = """
+    /// <summary>The rating sort's indexes, one per direction, as the 7 to 8 step adds them.</summary>
+    private const string Schema8RatingSortIndexesSql = """
         CREATE INDEX idx_items_rating_asc ON items(COALESCE(rating, 0), file_name_sort_key);
         CREATE INDEX idx_items_rating_desc ON items(COALESCE(rating, 0) DESC, file_name_sort_key);
         """;
 
     /// <summary>
-    /// The date sorts' indexes, one per direction, as <see cref="SortIndexesSql"/> describes: the date created, which
-    /// is the file's modified time, and the date added. A new catalog gets them, and the 8 to 9 step adds them, so a
-    /// later change to them needs a step and SQL of its own.
+    /// The date sorts' indexes, one per direction, as the 8 to 9 step adds them: the date created, which is the file's
+    /// modified time, and the date added.
     /// </summary>
-    private const string DateSortIndexesSql = """
+    private const string Schema9DateSortIndexesSql = """
         CREATE INDEX idx_items_date_created_asc ON items(COALESCE(last_write_time_utc, 0), file_name_sort_key);
         CREATE INDEX idx_items_date_created_desc ON items(COALESCE(last_write_time_utc, 0) DESC, file_name_sort_key);
         CREATE INDEX idx_items_date_added_asc ON items(COALESCE(date_added_utc, 0), file_name_sort_key);
         CREATE INDEX idx_items_date_added_desc ON items(COALESCE(date_added_utc, 0) DESC, file_name_sort_key);
+        """;
+
+    /// <summary>
+    /// The metadata columns and the year sort's indexes, one per direction, as the 13 to 14 step adds them, after it
+    /// renames the name key.
+    /// </summary>
+    private const string Schema14MetadataSql = """
+        ALTER TABLE items ADD COLUMN title TEXT NULL;
+        ALTER TABLE items ADD COLUMN title_fold TEXT NULL;
+        ALTER TABLE items ADD COLUMN year INTEGER NULL;
+        ALTER TABLE items ADD COLUMN genre TEXT NULL;
+        ALTER TABLE items ADD COLUMN creator TEXT NULL;
+        ALTER TABLE items ADD COLUMN album TEXT NULL;
+        ALTER TABLE items ADD COLUMN comment TEXT NULL;
+        CREATE INDEX idx_items_year_asc ON items(COALESCE(year, 0), name_sort_key);
+        CREATE INDEX idx_items_year_desc ON items(COALESCE(year, 0) DESC, name_sort_key);
         """;
 
     /// <summary>
@@ -455,6 +477,19 @@ public static class LibraryCatalogStore
 
     private static readonly string[] Schema9ItemColumns = [.. Schema7ItemColumns, "date_added_utc"];
 
+    private static readonly string[] Schema14ItemColumns =
+    [
+        .. Schema9ItemColumns.Where(column => column != "file_name_sort_key"),
+        "name_sort_key",
+        "title",
+        "title_fold",
+        "year",
+        "genre",
+        "creator",
+        "album",
+        "comment"
+    ];
+
     /// <summary>The tables and <c>items</c> columns a catalog at one schema version must have.</summary>
     private sealed record SchemaRequirements(string[] Tables, string[] ItemColumns);
 
@@ -472,7 +507,8 @@ public static class LibraryCatalogStore
         [10] = new(Schema10Tables, Schema9ItemColumns),
         [11] = new(Schema11Tables, Schema9ItemColumns),
         [12] = new(Schema12Tables, Schema9ItemColumns),
-        [13] = new(Schema12Tables, Schema9ItemColumns)
+        [13] = new(Schema12Tables, Schema9ItemColumns),
+        [14] = new(Schema12Tables, Schema14ItemColumns)
     };
 
     /// <summary>
@@ -492,7 +528,8 @@ public static class LibraryCatalogStore
         [9] = UpgradeSchema9To10,
         [10] = UpgradeSchema10To11,
         [11] = UpgradeSchema11To12,
-        [12] = UpgradeSchema12To13
+        [12] = UpgradeSchema12To13,
+        [13] = UpgradeSchema13To14
     };
 
     /// <summary>
@@ -731,15 +768,15 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, "ALTER TABLE items ADD COLUMN rating INTEGER NULL;");
     }
 
-    /// <summary>Schema version 7 to 8: adds the rating sort's indexes (see <see cref="RatingSortIndexesSql"/>).</summary>
+    /// <summary>Schema version 7 to 8: adds the rating sort's indexes (see <see cref="Schema8RatingSortIndexesSql"/>).</summary>
     private static void UpgradeSchema7To8(SqliteConnection connection, SqliteTransaction transaction)
     {
-        Execute(connection, transaction, RatingSortIndexesSql);
+        Execute(connection, transaction, Schema8RatingSortIndexesSql);
     }
 
     /// <summary>
     /// Schema version 8 to 9: adds each item's date added, set to its modified time, the closest date the catalog
-    /// has for a file it already holds, and the date sorts' indexes (see <see cref="DateSortIndexesSql"/>) in place
+    /// has for a file it already holds, and the date sorts' indexes (see <see cref="Schema9DateSortIndexesSql"/>) in place
     /// of the modified-time indexes that had the date added's names.
     /// </summary>
     private static void UpgradeSchema8To9(SqliteConnection connection, SqliteTransaction transaction)
@@ -748,7 +785,7 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, "UPDATE items SET date_added_utc = last_write_time_utc;");
         Execute(connection, transaction, "DROP INDEX IF EXISTS idx_items_date_added_asc;");
         Execute(connection, transaction, "DROP INDEX IF EXISTS idx_items_date_added_desc;");
-        Execute(connection, transaction, DateSortIndexesSql);
+        Execute(connection, transaction, Schema9DateSortIndexesSql);
     }
 
     /// <summary>
@@ -787,6 +824,19 @@ public static class LibraryCatalogStore
     private static void UpgradeSchema12To13(SqliteConnection connection, SqliteTransaction transaction)
     {
         Execute(connection, transaction, "ALTER TABLE sources ADD COLUMN media_types TEXT NOT NULL DEFAULT 'all';");
+    }
+
+    /// <summary>
+    /// Schema version 13 to 14: renames the name sort key to <c>name_sort_key</c>, since it now holds the key of the
+    /// item's title, or else its file's name, and adds each item's metadata (see <see cref="ItemMetadata"/>), none for
+    /// every item, with the year sort's indexes (see <see cref="Schema14MetadataSql"/>). With no title yet, every stored
+    /// key is already the file name's, and the rename carries the indexes on it along: SQLite renames a column within
+    /// every index that names it (https://www.sqlite.org/lang_altertable.html#alter_table_rename_column).
+    /// </summary>
+    private static void UpgradeSchema13To14(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, "ALTER TABLE items RENAME COLUMN file_name_sort_key TO name_sort_key;");
+        Execute(connection, transaction, Schema14MetadataSql);
     }
 
     private static string WithFlagModesWritten(string filterStateJson)
@@ -1312,10 +1362,17 @@ public static class LibraryCatalogStore
                 thumbnail_revision TEXT NULL,
                 thumbnail_width INTEGER NULL,
                 thumbnail_height INTEGER NULL,
-                file_name_sort_key BLOB NULL,
+                name_sort_key BLOB NULL,
                 loudness_analysis_version INTEGER NOT NULL DEFAULT 0,
                 rating INTEGER NULL,
-                date_added_utc INTEGER NULL
+                date_added_utc INTEGER NULL,
+                title TEXT NULL,
+                title_fold TEXT NULL,
+                year INTEGER NULL,
+                genre TEXT NULL,
+                creator TEXT NULL,
+                album TEXT NULL,
+                comment TEXT NULL
             );
             CREATE TABLE categories (
                 id TEXT PRIMARY KEY,
@@ -1358,8 +1415,6 @@ public static class LibraryCatalogStore
             CREATE INDEX idx_item_tags_name_fold ON item_tags(name_fold);
             """);
         Execute(connection, SortIndexesSql);
-        Execute(connection, RatingSortIndexesSql);
-        Execute(connection, DateSortIndexesSql);
         Execute(connection, transaction, ProfileTablesSql);
         Execute(connection, transaction, VisibilityTablesSql);
         Execute(connection, transaction, ProfileStateSql);

@@ -823,7 +823,7 @@ public sealed class LibraryListQueryTests
             Assert.True(operations.QueryLibrary(new LibraryQueryRequest { Limit = 10_000 }).Accepted);
             var unknownSort = operations.QueryLibrary(new LibraryQueryRequest { SortMode = "Size" });
             Assert.False(unknownSort.Accepted);
-            Assert.Equal("sortMode must be Name, LastPlayed, PlayCount, Duration, DateAdded, DateCreated, or Rating", unknownSort.Error);
+            Assert.Equal("sortMode must be Name, LastPlayed, PlayCount, Duration, DateAdded, DateCreated, Rating, or Year", unknownSort.Error);
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest
             {
                 FilterState = JsonSerializer.SerializeToElement(new[] { 1 })
@@ -1222,6 +1222,39 @@ public sealed class LibraryListQueryTests
             foreach (var query in new[] { "count: ", "candidates: " })
             {
                 Assert.Contains(plans, line => line.StartsWith(query, StringComparison.Ordinal) && line.Contains($"USING INDEX idx_items_date_{date}_", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    // The name sort and each direction of the year sort read their own index, and a year range reads the year's index
+    // rather than scanning the library, since both are written on the index's expression.
+    [Fact]
+    public void NameAndYearSortsAndTheYearRange_ReadTheirIndexes()
+    {
+        using var dir = new TempDirectory();
+        var session = Open(dir);
+        session.InsertSource("on", "/media", "On", true);
+        foreach (var (id, year) in new[] { ("a", 1990), ("b", 1995), ("c", 2000) })
+        {
+            Add(session, id, "on", id + ".mp4", id + ".mp4");
+            session.SetItemsMetadata([id], new ItemMetadataUpdate(ItemMetadataFields.Year | ItemMetadataFields.Title, new ItemMetadata { Year = year, Title = "Title " + id }));
+        }
+
+        foreach (var descending in new[] { false, true })
+        {
+            var name = QueryPlans(session, new FilterStateModel(), LibraryListSort.Name, descending);
+            Assert.Contains(name, line => line.StartsWith("page: ", StringComparison.Ordinal) && line.Contains("USING INDEX idx_items_name_sort", StringComparison.Ordinal));
+            var year = QueryPlans(session, new FilterStateModel(), LibraryListSort.Year, descending);
+            var index = descending ? "idx_items_year_desc" : "idx_items_year_asc";
+            Assert.Contains(year, line => line.StartsWith("page: ", StringComparison.Ordinal) && line.Contains($"USING INDEX {index}", StringComparison.Ordinal));
+        }
+
+        foreach (var range in new[] { FilterYearRange.Of(1990, 1995), FilterYearRange.Of(1995, null), FilterYearRange.Of(null, 1995) })
+        {
+            var plans = QueryPlans(session, new FilterStateModel { YearRange = range });
+            foreach (var query in new[] { "count: ", "candidates: " })
+            {
+                Assert.Contains(plans, line => line.StartsWith(query, StringComparison.Ordinal) && line.Contains("USING INDEX idx_items_year_", StringComparison.Ordinal));
             }
         }
     }

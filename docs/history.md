@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-07
 
+### M14a: Keep each item's metadata in the catalog, with the title in name order and search, a year filter and sort, and metadata writes
+
+- The Server and Contract slices landed together, since tests tie every route, filter field, sort name, and item field the server sends to `openapi.yaml`; the WebUI slice, with editing and where titles show, is still to come.
+- The catalog moved to schema version 14, adding each item's title, year, genre, creator, album, and comment with the year sort's indexes, and renaming `file_name_sort_key` to `name_sort_key`, since it now holds the title's key or else the file name's.
+- The upgrade took 143 to 156 ms over three runs on copies of the developer's 49,319-item catalog, on the CachyOS desktop on 2026-12-07, and grew it by 2.9 MB, from 111.7 to 114.6 MB, the two year indexes taking 2.69 MB each.
+- Name order uses the title, or else the file's name, and search matches the title as well as the file's name and path.
+- A year range, either end open, leaves out items without a year, as a date range leaves out files without a date, and the Year sort puts them first from oldest.
+- `POST /api/metadata` and `POST /api/bulk/metadata` change only the fields they name and publish one `itemMetadataChanged`, or `resyncRequired` past 1,000 items.
+- The Library tab already lists the Year sort, since the WebUI needs a label for every sort the contract offers.
+
 ### Chore: Start v0.16.0 at v0.16.0-dev.1
 
 - v0.16.0, Extended metadata, starts at v0.16.0-dev.1, after v0.15.1 was published on 2026-12-02.

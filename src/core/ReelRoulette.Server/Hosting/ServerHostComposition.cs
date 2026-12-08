@@ -299,6 +299,10 @@ public static class ServerHostComposition
 
         app.MapPost("/api/bulk/rating", SetBulkRating);
 
+        app.MapPost("/api/metadata", SetMetadata);
+
+        app.MapPost("/api/bulk/metadata", SetBulkMetadata);
+
         app.MapPost("/api/record-playback", RecordPlayback);
 
         app.MapPost("/api/playback/clear-stats", ClearPlaybackStats);
@@ -993,6 +997,86 @@ public static class ServerHostComposition
         }
 
         return Results.Ok(new BulkChangeResponse { Count = changes.Count });
+    }
+
+    /// <summary>
+    /// Changes an item's metadata, as the request's <c>metadata</c> names its fields, and publishes
+    /// <c>itemMetadataChanged</c> to every client, naming the one that made it, only when the metadata changed.
+    /// </summary>
+    internal static IResult SetMetadata(ItemMetadataRequest request, ServerStateService state, LibraryOperationsService operations)
+    {
+        if (string.IsNullOrWhiteSpace(request.ItemId))
+        {
+            return Results.BadRequest(new { error = "itemId is required" });
+        }
+
+        if (!ItemMetadataEdit.TryRead(request.Metadata, out var update, out var error))
+        {
+            return Results.BadRequest(new { error });
+        }
+
+        var change = operations.SetMetadata(request.ItemId, update!);
+        if (change == null)
+        {
+            return Results.NotFound(new { error = ItemNotInLibrary });
+        }
+
+        var revision = PublishMetadataChanges(state, [change], request.ClientId) ?? state.GetCurrentRevision();
+        return Results.Ok(new ItemMetadataResponse
+        {
+            ItemId = change.Id,
+            Metadata = ItemMetadataSnapshot.From(change.Metadata),
+            Revision = revision
+        });
+    }
+
+    /// <summary>
+    /// Changes the same metadata fields on every named item in one write, as the request's <c>metadata</c> names them,
+    /// and publishes one <c>itemMetadataChanged</c> for the items it changed, naming the client that made it, or
+    /// <c>resyncRequired</c> in its place past <see cref="ServerStateService.MaxEventItems"/> changed items.
+    /// </summary>
+    internal static IResult SetBulkMetadata(BulkItemMetadataRequest request, ServerStateService state, LibraryOperationsService operations)
+    {
+        if (!NamesAnyItem(request.ItemIds))
+        {
+            return Results.BadRequest(new { error = "itemIds is required" });
+        }
+
+        if (!ItemMetadataEdit.TryRead(request.Metadata, out var update, out var error))
+        {
+            return Results.BadRequest(new { error });
+        }
+
+        var changes = operations.SetItemsMetadata(request.ItemIds!, update!);
+        PublishMetadataChanges(state, changes, request.ClientId);
+        return Results.Ok(new BulkChangeResponse { Count = changes.Count });
+    }
+
+    /// <summary>
+    /// Publishes one <c>itemMetadataChanged</c> for the changes that changed an item, or <c>resyncRequired</c> in its
+    /// place past <see cref="ServerStateService.MaxEventItems"/> of them, and returns its revision, or null when no item
+    /// changed.
+    /// </summary>
+    private static long? PublishMetadataChanges(ServerStateService state, IReadOnlyList<CatalogItemMetadataChange> changes, string? clientId)
+    {
+        var changed = changes.Where(change => change.Changed).ToList();
+        if (changed.Count == 0)
+        {
+            return null;
+        }
+
+        return state.PublishListingItems("itemMetadataChanged", changed.Count, () => new ItemMetadataChangedPayload
+        {
+            Items = changed
+                .Select(change => new ItemMetadataChangedItem
+                {
+                    ItemId = change.Id,
+                    SourceId = change.SourceId,
+                    Metadata = ItemMetadataSnapshot.From(change.Metadata)
+                })
+                .ToList(),
+            ClientId = NormalizeOptionalIdentity(clientId)
+        }).Revision;
     }
 
     /// <summary>

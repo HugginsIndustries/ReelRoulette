@@ -77,7 +77,7 @@ ReelRoulette is a thin-client, API-first system:
 ### Domain execution (`src/core/ReelRoulette.Core` + server services)
 
 - API-authoritative library operations (sources, duplicates, auto-tag, playback stats, refresh pipeline).
-- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 13).
+- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 14).
   - A catalog at an older version from 2 is upgraded in place on open in one transaction, one step per version, and `last.log` records it:
     - Version 2 to 3 adds the stored file name sort key and the sort indexes and drops the item tag index that duplicates its primary key and the file name fold index that no query uses.
     - Version 3 to 4 adds each item's loudness analysis version, clears every stored peak, and marks every video as scanned under analysis version 1.
@@ -90,6 +90,7 @@ ReelRoulette is a thin-client, API-first system:
     - Version 10 to 11 adds whether new profiles show each tag, category, and preset, on for every one, and the tables of the profiles that differ, empty, so everything shows in every profile as before.
     - Version 11 to 12 adds each profile's settings, randomization options, and current filter, with every profile on the defaults, the tables of its random picks, empty, and each preset's kind, a filter preset for every one.
     - Version 12 to 13 adds each source's media types, `all` for every one.
+    - Version 13 to 14 renames the name sort key, keeping every stored key, since it now holds the key of the item's title or else its file's name, and adds each item's title, year, genre, creator, album, and comment, none for every item, with the year sort's indexes.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - An upgrade that cannot run leaves the catalog unchanged and is reported like a catalog that cannot be read.
   - A `library.db`, `library.db.previous`, or `library.db.incoming` that a newer version saved, or that cannot be opened or read at the moment, is left unchanged.
@@ -115,10 +116,11 @@ ReelRoulette is a thin-client, API-first system:
   - Backups are deferred and a backup in flight finishes first; then the catalog store's replace moves `library.db` aside, puts the upload, remapped and upgraded, in its place, and deletes the old file once the new one opens.
   - The server then reads the presets again, starts the refresh status over, and publishes `resyncRequired` (`libraryReplaced`), so every client reads the library again.
   - What each profile keeps, its random picks included, comes with the new library.
-- `POST /api/library/query` is the browse path: enabled sources, then filename or relative-path search, then filter, then sort, with `totalCount`, `searchBaselineCount`, and thumbnail layout fields on the returned page, including a `thumbnailVersion` that changes whenever the JPEG is written again.
+- `POST /api/library/query` is the browse path: enabled sources, then title, filename, or relative-path search, then filter, then sort, with `totalCount`, `searchBaselineCount`, and thumbnail layout fields on the returned page, including a `thumbnailVersion` that changes whenever the JPEG is written again.
   - `GET /api/thumbnail/{itemId}` sends an ETag and `Last-Modified`; requested with that version as `v`, it is cacheable as immutable, and otherwise it is `no-cache`.
   - Every sort mode and direction reads its own index.
   - Name order and name tie-breaks use the stored sort key, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system.
+  - The key is of the item's title, or else its file's name, so a title sorts in place of the name, and clearing it goes back to the name.
   - Both counts are cached until the next catalog write, so later pages, appends, and reloads of the same query do not count again.
   - A page holds up to 10,000 items.
   - Each request writes one `last.log` line with its elapsed time.
@@ -163,6 +165,10 @@ ReelRoulette is a thin-client, API-first system:
   - Item-tag writes find an item's rows by its primary key, never by the tag's index, so a write to every item takes about as long as the other bulk writes.
 - `POST /api/library/item-summary` answers how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by the same rule clear-stats clears them by, for the library menus.
 - `POST /api/rating` sets an item's rating, in stars, a multiple of 0.5 from 0.5 to 5, or clears it with null, refusing any other rating with 400, and changes neither favorite nor blacklist.
+- Each item has metadata kept in the catalog: a title, a year, a genre, a creator or artist, an album or series, and a comment, each none until set. Editing it never touches the item's file.
+  - `POST /api/metadata` changes one item's metadata and `POST /api/bulk/metadata` the same fields on many items in one write, skipping ids no item has. Each changes only the fields its `metadata` names, trimmed, clears a field named with null or blank text, and keeps the rest.
+  - A year is a whole number from 1 to 9999, and any other is refused with 400 and a sentence for the user.
+  - Each publishes one `itemMetadataChanged` with the items it changed, only when it changed any, and the bulk write a `last.log` line with the fields it named, never their values, and its counts.
 - A favorite clears blacklist, and a blacklist clears favorite.
 - Clear-stats clears every played row only with `allItems`, and an id list clears only those items; a request with neither, or both, is refused and clears nothing.
   - It answers `count`, how many of the named items are in the library, or every item with `allItems`, and publishes `resyncRequired` when it cleared any item's stats.
@@ -238,6 +244,10 @@ ReelRoulette is a thin-client, API-first system:
   - An item without that date is left out.
   - Core's preset comparison compares them by the choice, and the WebUI's Filter tab sets them.
   - The library query sorts by `DateAdded` and `DateCreated`, and library items carry `dateAddedUtc` and `dateCreatedUtc` when the catalog has them.
+- Filters can keep items by their year: `yearRange` keeps the items whose year falls from its `from` to its `to`, each included and either left open, in the library query, its counts, and random selection.
+  - An item without a year is left out, and a range that isn't one, such as one that ends before it starts, is no limit, by the rule `shared/fixtures/filter-year-range.json` locks.
+  - Core's preset comparison compares it by its two ends.
+  - The library query sorts by `Year`, with an item without a year as year 0, through the year's own indexes, and library items carry each metadata field once it's set.
 - Presets: each is a filter, settings, or randomization preset, with an id of its own, kept across renames. Names are unique, and the order is kept, within each kind.
   - A settings or randomization preset holds values that only the WebUI reads, so any object is taken.
   - Default isn't a preset: it has no id, so no route can update, rename, or delete it.
@@ -276,6 +286,7 @@ ReelRoulette is a thin-client, API-first system:
   - `itemStateChanged` also carries `previousIsFavorite` and `previousIsBlacklisted`, and `clientId`, the client whose favorite or blacklist request made the change, which the WebUI sends.
   - `itemRatingChanged`, published only when a rating changed, carries the item's id and path, its `rating` and `previousRating`, in stars or null for none, and the `clientId` of the rating request.
   - `bulkItemStateChanged` and `bulkItemRatingChanged` carry what the bulk request set, `count`, the named items in the library, the items that changed with their values before and after, and the request's `clientId`, and `itemsRemoved` the ids of the items delete files, duplicate apply, or a source's removal took out of the library.
+  - `itemMetadataChanged` carries each item the write changed, with its `sourceId` and all six metadata fields after the change, and the request's `clientId`.
   - Library items carry `durationSeconds` beside the `duration` string, and a rated item its `rating`, in stars from 0.5 to 5 in half-star steps.
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
   - They also carry the item's `rating`, in stars from 0.5 to 5 in half-star steps, or null for none.
@@ -293,7 +304,7 @@ ReelRoulette is a thin-client, API-first system:
   - Clients send refresh **settings** (for example enable/interval) and consume library state via API/SSE only (no authoritative client-side refresh stages or local ffprobe for catalog duration).
 - Replay-aware SSE envelope with reconnect recovery (`Last-Event-ID`, `resyncRequired`, authoritative requery).
   - The WebUI resumes its event stream with the last event ID, and takes the revision of a `resyncRequired` it receives.
-  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, though never a tag rename's or delete's `itemTagsChanged`, which other devices retarget their filters from, with `last.log` saying so.
+  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, though never a tag rename's or delete's `itemTagsChanged`, which other devices retarget their filters from, with `last.log` saying so.
     - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - A stream opened without a last event ID starts with a `streamOpened` event carrying the server's current revision, so a client that receives no other event still resumes from it, including from 0.
   - A last event ID ahead of the server's revision, as after a server restart, gets `resyncRequired`.
@@ -1441,7 +1452,7 @@ ReelRoulette is a thin-client, API-first system:
   - Joined by " · ", or "Pure random" with every option off.
   - It never names Remember plays for, and tapping or clicking it opens the Randomization tab.
 - Each line ends with a chevron, its text cut off with "…" before it, and tints faintly with the pointer over it on a device that can hover.
-- The controls, in order, are the preset dropdown and search, which share a row from a panel about 546 px wide and stack narrower, then sort with its direction (Name, Last played, Play count, Duration, Date added, Date created, and Rating, which starts on Highest → Lowest, with an unrated file as 0 stars).
+- The controls, in order, are the preset dropdown and search, which share a row from a panel about 546 px wide and stack narrower, then sort with its direction (Name, Last played, Play count, Duration, Date added, Date created, Rating, which starts on Highest → Lowest, with an unrated file as 0 stars, and Year, which starts on Newest → Oldest).
   - On a phone on its side the preset and search take the first row and sort spans the second.
   - They take the other tabs' field and button styles, and they and the two lines are 32 px high, on a phone on its side too, with the controls' text at 16 px.
   - They stay while the library loads, is empty, or fails.

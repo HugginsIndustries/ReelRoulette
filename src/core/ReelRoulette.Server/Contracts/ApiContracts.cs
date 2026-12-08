@@ -421,6 +421,61 @@ public sealed class BulkRatingRequest
     public string? ClientId { get; set; }
 }
 
+/// <summary>Changes one item's metadata.</summary>
+public sealed class ItemMetadataRequest
+{
+    public string ItemId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The fields to change, as an object: a field it names is set, or cleared with null or blank text, and a field it
+    /// leaves out keeps its value.
+    /// </summary>
+    public JsonElement? Metadata { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+/// <summary>Changes the same metadata fields on several items in one write.</summary>
+public sealed class BulkItemMetadataRequest
+{
+    public List<string>? ItemIds { get; set; }
+
+    /// <summary>The fields to change, as <see cref="ItemMetadataRequest.Metadata"/> describes.</summary>
+    public JsonElement? Metadata { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+/// <summary>An item's metadata, each field null when it isn't set.</summary>
+public sealed class ItemMetadataSnapshot
+{
+    public string? Title { get; set; }
+    public int? Year { get; set; }
+    public string? Genre { get; set; }
+    public string? Creator { get; set; }
+    public string? Album { get; set; }
+    public string? Comment { get; set; }
+
+    public static ItemMetadataSnapshot From(ItemMetadata metadata) => new()
+    {
+        Title = metadata.Title,
+        Year = metadata.Year,
+        Genre = metadata.Genre,
+        Creator = metadata.Creator,
+        Album = metadata.Album,
+        Comment = metadata.Comment
+    };
+}
+
+public sealed class ItemMetadataResponse
+{
+    public string ItemId { get; set; } = string.Empty;
+    public ItemMetadataSnapshot Metadata { get; set; } = new();
+
+    /// <summary>The revision of the event the change published, or the current revision when nothing changed.</summary>
+    public long Revision { get; set; }
+}
+
 public sealed class BulkChangeResponse
 {
     /// <summary>How many of the named items are in the library, each of which now has the requested state.</summary>
@@ -1090,6 +1145,25 @@ public sealed class BulkItemRating
 
     /// <summary>The rating before this change, in stars, or null for none.</summary>
     public double? PreviousRating { get; set; }
+}
+
+/// <summary>The items a metadata write changed, each with its metadata after the change.</summary>
+public sealed class ItemMetadataChangedPayload
+{
+    public List<ItemMetadataChangedItem> Items { get; set; } = [];
+
+    /// <summary>The client that made the change, when its request named one.</summary>
+    public string? ClientId { get; set; }
+}
+
+public sealed class ItemMetadataChangedItem
+{
+    public string ItemId { get; set; } = string.Empty;
+
+    /// <summary>The source the item is in, so a profile that hides it can leave the change out.</summary>
+    public string SourceId { get; set; } = string.Empty;
+
+    public ItemMetadataSnapshot Metadata { get; set; } = new();
 }
 
 public sealed class ItemsRemovedPayload

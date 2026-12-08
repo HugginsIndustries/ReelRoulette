@@ -7,6 +7,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
+- **Year sort:** the Library tab can sort by year, newest or oldest first.
+
 ### Changed
 
 ### Deprecated
