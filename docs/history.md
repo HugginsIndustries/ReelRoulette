@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-07
 
+### Docs: Plan Two Side Panels in v0.16.0, renamed Extended Metadata & Panels, and record the panels' design
+
+- Two Side Panels joined v0.16.0 right after Extended Metadata (the developer's: "i want it as the next milestone in v0.16.0 since this release is currently small anyway"), and File Metadata Sync took the next ID.
+- The release was renamed Extended Metadata & Panels (the developer's: "the release title can probably change to 'Extended Metadata & Panels'"), with a second sentence for the panels, and every release heading took title case, as the tracker now asks.
+- The tabs sit in up to two side panels, laid out by dragging tab icons and panels, with each device keeping its own layout and no setting, which brings back a panel on the left (the developer's: "this brings back the ability to have the panel on the left if desired, but in a smooth way that needs no setting").
+- The app gives Escape no job (the developer's: "i'd remove the esc keybinds too. i never use them. they only complicate things.", then "remove all escape"), and the number-key tab shortcuts go (the developer's: "the number-key shortcuts can be removed, i never use them anyway"); Android's back gesture still closes a dialog, and T and S stay.
+- The report put the milestone at about 1,200 to 1,600 lines of WebUI code and 1,500 to 2,000 of tests, with two panels needing about 1,200 px, so the iPad shows both in landscape and merges them in portrait.
+
 ### M14a: Keep each item's metadata in the catalog, with the title in name order and search, a year filter and sort, and metadata writes
 
 - The Server and Contract slices landed together, since tests tie every route, filter field, sort name, and item field the server sends to `openapi.yaml`; the WebUI slice, with editing and where titles show, is still to come.

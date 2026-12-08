@@ -2,9 +2,9 @@
 
 Planned work, release by release, with each milestone's scope, acceptance criteria, and evidence. Its format and upkeep rules are in the tracker skill.
 
-## v0.16.0 — Extended metadata
+## v0.16.0 — Extended Metadata & Panels
 
-Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files.
+Give each item a title, year, genre, creator, album or series, and comment, edited in the app, then sync them with the files. Lay the tabs out in two side panels.
 
 ### M14a - Extended Metadata
 
@@ -129,7 +129,171 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 
 - Reading metadata from media files and writing it back, which is File Metadata Sync.
 
-### M14b - File Metadata Sync
+### M14b - Two Side Panels
+
+- **Status**: ⏳ Planned
+- **Goal**: The tabs sit in up to two side panels, one on each side of the player, laid out by dragging tab icons and panels, with each device keeping its own layout.
+- **Design**: **Tabs sit in up to two side panels**, **Dragging a tab moves it**, **Dragging a panel moves it to the other side**, **A tab shows in its own panel**, **Each panel opens on its own**, **P hides or shows every panel**, **The player keeps its minimum width**, **Narrow screens merge the panels**, **Each device keeps its own layout**, and **Escape is the browser's**, in `docs/design.md`.
+
+#### Decisions
+
+- Two panels show from 1,200 px of viewport width, with a mouse or a touch screen, since two 360 px panels, two handles, the 400 px player, and the page's padding need 1,168 px with a mouse and 1,184 px on a touch screen.
+- From 800 to 1,199 px of viewport width the panels merge.
+- Below 800 px of viewport width, or on a touch screen under 500 px tall, the merged panel is the full-screen overlay, as the one panel is today.
+- The stage renders two panel frames, each holding its own tabs' pages, and a frame's side is its order on the stage, so swapping the panels moves no page.
+- Merged and as the overlay, only the frame holding the shown tab shows, with a tab row listing every tab, so merging and splitting move no page either.
+- Only a tab dragged to the other side moves its page to the other frame.
+- The layout is one device store record, read field by field: each side's tabs in order, whether it's open, its shown tab, and its width, and the merged panel's side and width.
+- The `panel.open`, `panel.tab`, and `panel.width` keys are no longer read.
+- The first layout keeps today's tab order, with the panel closed.
+- A tab a saved layout doesn't list joins the end of the right panel.
+- The merged panel has its own side and width, so moving or resizing it leaves the two panels' sides and widths as they were.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Two panels | ⏳ Planned | The layout and its memory, two panel frames with their handles and player buttons, the merged panel, every caller of the one panel moved onto them, and Escape and the number-key shortcuts gone, with the first layout looking as today. |
+| Dragging | ⏳ Planned | Dragging tab icons within a row and to the other side, dragging a panel by its grip to the other side, and dragging across the merged row's divider, by mouse and by touch. |
+
+#### Two panels slice
+
+**Scope**
+
+- A panel layout module in `src/panel/` holds the layout and its rules as pure functions:
+  - the mode for the viewport;
+  - showing a tab, and opening and closing a panel;
+  - reordering a side's tabs, moving a tab to the other side, swapping the panels' sides, and hiding a panel left without tabs;
+  - the widths.
+- The panel host (`src/panel/panelHost.ts`) keeps the layout on the device, and shows, hides, and measures the two frames from it, in place of one panel's state.
+- The host's async leave goes: the tab hooks' `leave`, `leaveShown`, and the `leaving` guard become a plain hide, since every tab's `leave` returns `true` (`src/state/appServices.ts`).
+- Two panel frames, each with its tab row, its Close, and a resize handle on its player-facing edge (`src/ui/Panel.tsx`, `src/ui/Stage.tsx`, `src/styles.css`).
+- While both panels show, a handle widens its panel until the player is at 400 px and then shrinks the other panel, down to 360 px, and both widths are remembered when the drag ends.
+- When the window narrows, both shown widths shrink by the same share of their width above 360 px, and the remembered widths stay, so widening brings them back.
+- The merged panel's tab row lists the left panel's tabs, a thin divider, and the right panel's tabs, each in its order. The divider's look is tried in the app.
+- A player button for each panel that has tabs (`src/ui/Player.tsx`):
+  - the right panel's where the panel button sits now;
+  - the left panel's at the top left, right of the bell, with the `left_panel_open` and `left_panel_close` icons;
+  - in merged and overlay modes, one button on the merged panel's side.
+- Each button's unsaved-changes dot covers its own panel's tabs (`src/state/appServices.ts`).
+- These callers keep working by **A tab shows in its own panel**:
+  - every `showTab` caller and `closeIfOverlay`;
+  - the Settings tab's shortcut list, which checks that Settings shows;
+  - the profile picker closing for the overlay;
+  - T, S, and P (`src/keyboard/shortcuts.ts`).
+- Auto-Pause's Always pauses while any panel is open, and Responsive while the overlay covers the player (`src/playback/autoPause.ts`).
+- Show layout measurements shows each panel's width and the mode (`src/ui/LayoutMeasurements.tsx`).
+- The app handles no Escape, as **Escape is the browser's** says:
+  - The stage's Escape goes: ending a selection, closing the panel, and leaving pseudo-fullscreen (`src/ui/Stage.tsx`).
+  - The Escape of the context menu (`src/ui/Menu.tsx`), the color picker (`src/ui/ColorPicker.tsx`), and `useLightDismiss` (`src/ui/LightDismiss.ts`) goes. `useLightDismiss` serves the profile picker, the bell's list, the rating's popover, the Selection actions menu, and the Log Viewer's filters.
+  - The in-app dialogs' Escape goes (`src/ui/Dialog.tsx`), and they keep the browser's own Escape from closing them, while Android's back gesture still closes them.
+- The number-key shortcuts that show each tab go, with their row in the shortcut list, and T, S, and P stay (`src/keyboard/shortcuts.ts`).
+- Until the Dragging slice, a device keeps the first layout, and tests seed the others.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the two panels, Escape, and the shortcuts, and `CHANGELOG.md`'s `[Unreleased]` has a line for the panels, one for Escape, and one for the number keys.
+
+**Traps**
+
+- The host has one open state, one tab, one mode, and one remembered width, kept under `panel.open`, `panel.tab`, and `panel.width` in the device store (`src/panel/panelHost.ts`, `src/state/deviceStore.ts`).
+- One panel beside the player needs 24 px of page padding, the 360 px panel, a 12 px handle with a mouse or 20 px on a touch screen, and the 400 px player: 796 or 804 px against the 800 px breakpoint.
+- The overlay is `position: fixed; inset: 0` on the panel (`src/styles.css`), so two panels in the overlay would stack.
+- The tab pages are rendered once and shown by `hidden`, so switching tabs renders no page again (`src/ui/Panel.tsx`).
+- The Library tab recreates its grid when its page remounts (`src/ui/LibraryOverlay.tsx`, `attachGrid` in `src/library/library.ts`), and its scroll position doesn't survive that (inferred).
+- The resize handle's drag measures from the stage's right edge (`PanelHandle` in `src/ui/Panel.tsx`).
+- The Tags tab follows the Library's selection live after Edit tags… on a selection (`src/tags/tagEditor.ts`), so it shows beside the Library as it changes.
+- The panel button sits at `right: 168px`, and the bell holds `left: 12px` (`src/styles.css`).
+- The panel button's dot covers the Filter, Tags, Randomization, and Settings tabs (`anyUnsaved` in `src/state/appServices.ts`).
+- The bundled Material Symbols font is the whole variable font, so `left_panel_open` and `left_panel_close` are there (`scripts/sync-shared-icon.mjs`).
+- The panel, its pages, its tabs, its Close, and its handle have single ids (`#panel`, `#panel-page-*`, `#panel-tab-*`, `#panel-close-btn`, `#panel-handle`), which Show layout measurements and about ten screen test files use, `test/screens/pageHarness.ts`'s helpers among them.
+- `test/panelHost.test.ts` has 20 tests and `test/screens/panel.test.ts` 40, and about 14 and 20 of them pin the one panel (inferred).
+- The page harness sets the viewport (`setViewport`), a touch pointer (`stubCoarsePointer`), which reaches only `matchMedia`, and the stylesheet (`useStylesheet`) (`test/screens/pageHarness.ts`).
+- The Library grid measures its own container, not the panel's width, and its scrollbar sits in the Library tab's own right padding (`src/library/libraryGridController.ts`), so it works on either side (inferred).
+- The number keys' bindings follow `PANEL_TABS`' order, and T and S open Tags and Settings (`src/keyboard/shortcuts.ts`).
+- The page already leaves Escape to the browser as a shortcut key (`isShortcutPress` in `src/keyboard/shortcuts.ts`).
+- The in-app dialog hears both Escape and the browser's `cancel` (`src/ui/Dialog.tsx`), and the color picker cancels its dialog's `cancel` after its own Escape (`src/ui/ColorPicker.tsx`).
+- Escape and Android's back gesture both reach a dialog as its `cancel` event, which the page can cancel to keep the dialog open (https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/cancel_event).
+- Chromium can skip a dialog's `cancel` and close it anyway when no user activation came between the dialog opening and the close request (https://groups.google.com/a/chromium.org/g/blink-dev/c/jM5au7yYzHM/m/5SWuXPMdAgAJ), so keeping a dialog open on Escape needs checking in Firefox, Chrome, and Safari (inferred).
+- On the iPad in landscape, 1,376 px wide, two panels share up to 912 px, so the player gets 472 px with both at 420 px and 592 px with both at 360 px, always under 600 px and narrow while both show (inferred, from the stylesheet's values).
+- On the iPad in portrait, 1,032 px wide, the panels merge, at 360 to 588 px (inferred).
+- The phone, 448 px wide in portrait, shows only the overlay in both orientations (inferred).
+- The desktop's monitors are 2,560 × 1,440 and 1,920 × 1,080 (measured: their display modes).
+- At 1,920 px the player gets 1,032 px beside two 420 px panels (inferred, at 100% scaling).
+
+**Acceptance**
+
+- The mode follows the viewport: two panels from 1,200 px, merged from 800 px, and the overlay below 800 px or on a touch screen under 500 px tall, in panel layout unit tests and panel screen tests.
+- Showing a tab, reordering, moving a tab to the other side, swapping the sides, and hiding a panel left without tabs give the layouts **Tabs sit in up to two side panels** and **A tab shows in its own panel** describe, in panel layout unit tests.
+- Both handles resize their panels within the player's minimum width, widening one shrinks the other, and a narrower window shrinks both and gives the remembered widths back when it widens, in panel layout unit tests and panel screen tests.
+- Merged, the tab row lists the left panel's tabs, the divider, and the right panel's tabs, each side in its order, and widening the window brings both panels back as they were, in panel screen tests.
+- Merging, splitting, and swapping keep each tab's page element, so no page remounts, in panel screen tests.
+- The device remembers the layout across a reload, and a saved layout without a tab shows it at the end of the right panel, in panel host tests.
+- Each panel's button opens and closes its own panel and shows while the panel has tabs, and its dot covers its own panel's tabs, in panel screen tests.
+- A menu, a link, or a shortcut that shows a tab shows it in its own panel and leaves the other as it is, in panel and keyboard screen tests.
+- P closes every open panel, and with none open opens every panel that has tabs, in keyboard screen tests.
+- Auto-Pause's Always pauses while either panel is open, in Auto-Pause tests.
+- Escape keeps an in-app dialog open, and a `cancel` without Escape, as Android's back gesture sends, still closes it, in dialog screen tests.
+- Show layout measurements shows each panel's width, in layout measurements screen tests.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone shows the panel looking and working as before.
+
+#### Dragging slice
+
+**Scope**
+
+- A drag controller in `src/ui/`, which admin's Edit Layout uses too, taken out of `track()` in `src/ui/Admin.tsx`: pointer capture, a start once the pointer moves past the start distance, a `pointercancel` that puts the dragged thing back, and swallowing the click that ends a drag.
+- The drop geometry in `src/reorder/reorder.ts` takes either axis, and the tag categories' and presets' reordering use it as before.
+- A tab icon drags by mouse and by touch, starting once the pointer moves, with no hold:
+  - It follows the pointer, lifted above its panel once it leaves its row, and the icons it passes slide aside.
+  - Dropped in its own row, it reorders the row, and dropped on the other panel's row, it moves there.
+  - Dropped on a zone along the other side of the player while that side has no panel, it opens a panel there with it.
+- Merged, a tab dragged across the divider moves to the other side's group.
+- A thin grip, about 12 px tall, along each panel's top edge drags the panel to the other side of the player, swapping with a panel there, and merged it moves the merged panel. The grip's look is tried in the app.
+- The tab rows and grips take `touch-action: none` and `-webkit-touch-callout: none`.
+- With reduced motion, the icons jump to their places, with no slide.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe dragging, and `CHANGELOG.md`'s panels line says how the layout is dragged.
+
+**Traps**
+
+- The reordering geometry (`dropIndex`, `rowShifts`, `draggedRowTop`) works on vertical boxes (`RowBox` in `src/reorder/reorder.ts`).
+- A reorder drag starts past `DRAG_START_DISTANCE`, 5 px (`src/reorder/reorder.ts`).
+- Admin's `track()` (`src/ui/Admin.tsx`) is the app's one 2-D drag loop, private to admin.
+- A touch lifts an admin card after `HOLD_TO_LIFT_MS`, 300 ms, which would beat WebUI Cleanup and Tooltips' 500 ms long-press tip on a tab.
+- With six tabs and Close in a 360 px panel, the tab row has 8 px to spare: 358 px inside the border, less the padding, the 44 px tabs and Close, and the gaps (`src/styles.css`), so neither a grip nor a wide divider fits in the row.
+- The tab row never scrolls, so `touch-action: none` on it takes nothing from the user.
+- No drag in the app swallows the click after it.
+- A tab is a button with `onClick`, so a mouse drag that ends on the tab it lifted would click it (inferred).
+- A long press acts on no tab, since `LONG_PRESS_SKIPS` includes `button` (`src/ui/menuOpener.ts`), and the panel has no menu surface.
+- The panel clips its contents (`overflow: hidden` on `.panel`), so a dragged icon has to lift out of it.
+- A touch drag started on a tab row keeps its target across the player, so the player's touch gestures on `#media-container` can't fire (inferred).
+- A mouse crossing the player shows its controls unless the drag captures the pointer (inferred).
+- The iPad's system edge gestures can cancel a pointer mid-drag (inferred).
+- happy-dom lays nothing out, so screen tests stub elements' boxes, as admin's tests do.
+- Nothing in `src/` uses `elementFromPoint`, which the stubs couldn't answer.
+- The library grid's tile animation uses the Web Animations API and `prefersReducedMotion` (`src/library/libraryGridController.ts`, `src/ui/reducedMotion.ts`).
+
+**Acceptance**
+
+- The drop geometry places a dragged item along either axis, in reorder unit tests.
+- Dragging a tab icon by mouse and by touch reorders its row and moves it to the other panel, in panel screen tests with mouse and touch pointers.
+- Dropping a tab on a side without a panel opens a panel there, and dragging out a panel's last tab hides that panel, in panel screen tests.
+- Merged, dragging a tab across the divider moves it to the other side's group, in panel screen tests.
+- A tap still switches tabs, and a drag doesn't click the tab it drops, in panel screen tests.
+- A cancelled pointer puts the tab back, in panel screen tests.
+- Dragging a panel's grip moves it to the other side, or swaps it with the panel there, and merged it moves the merged panel, in panel screen tests.
+- Admin's Edit Layout moves cards as before on the shared controller, and the tag categories and presets reorder as before, in their existing tests.
+- With reduced motion, nothing slides, in panel screen tests with reduced motion.
+- Dragging feels smooth by mouse on the desktop and by touch on the iPad and the phone, and the grip and the divider look right, checked in the spot check.
+- `npm run verify` passes, and a spot check in Firefox on the desktop, on the iPad in both orientations, and on the phone.
+
+#### Release checks
+
+- Manual: On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
+
+#### Not included
+
+- Animating the panels as they open and close, which is Animations.
+- Long-press tips on the tab icons, which is WebUI Cleanup and Tooltips.
+- The Info tab following a tile that's only selected or clicked for its menu.
+
+### M14c - File Metadata Sync
 
 - **Status**: ⏳ Planned
 - **Goal**: Import tags and metadata from media files and write them back, through the server. It may be dropped rather than built.
@@ -167,7 +331,7 @@ Give each item a title, year, genre, creator, album or series, and comment, edit
 - Ratings import and export by the rules above for each supported format, in format mapping tests.
 - Batch operations follow the conflict and error policy and report success and failure counts with reasons.
 
-## v0.17.0 — Playback sessions
+## v0.17.0 — Playback Sessions
 
 Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it.
 
@@ -387,6 +551,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 #### Traps
 
 - The catalog keeps only a play count and last-played time per item, so there is no history to chart yet.
+- A new tab joins the end of the right panel in each device's saved layout, as Two Side Panels decides.
 
 #### Acceptance
 
@@ -467,7 +632,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - With no event or ping for 45 seconds, the WebUI reopens its stream, and each ping restarts the wait, in server connection tests with fake timers.
 - `npm run verify` passes.
 
-## v0.18.0 — Structured log migration
+## v0.18.0 — Structured Log Migration
 
 Move every server and WebUI log to the structured API.
 
@@ -582,7 +747,7 @@ Move every server and WebUI log to the structured API.
 - Manual: One end-to-end flow shows a combined trace across the server and the WebUI.
 - Manual: A simulated log endpoint failure during normal use does not delay or interrupt any user action in the WebUI.
 
-## v0.19.0 — Library robustness and speed
+## v0.19.0 — Library Robustness and Speed
 
 Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share.
 
@@ -1360,7 +1525,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - The weak build check, which is New Logo and Icons, since it already changes that code.
 - Known bugs in the WebUI and the dev scripts, which `ISSUES.md` lists.
 
-## v0.21.0 — Interface polish
+## v0.21.0 — Interface Polish
 
 A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and smaller touches across the WebUI.
 
@@ -1383,7 +1548,8 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Elements that already use holding, a long press, or a drag keep their behavior:
   - Dragging presets and tag categories.
   - Moving and resizing cards in admin's Edit Layout.
-  - Resizing the panel.
+  - Resizing the panels.
+  - Dragging tab icons and panels.
   - The rating stars, the sliders, the loop markers, and the color picker.
   - Swiping a popup away.
   - The player's taps and swipes.
@@ -1407,9 +1573,10 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Outside text fields, the app already stops the browser's own menu (`src/ui/menuOpener.ts`) and text selection (`styles.css`) on a long press.
 - Safari's callout on a long press is turned off only on context menus' surfaces, drag handles, and the cards in admin's Edit Layout (`-webkit-touch-callout` in `styles.css`), so it may show on other elements (inferred).
 - Reordering presets and tag categories starts a drag on pointer down on a row's handle (`src/ui/Reorder.tsx`).
+- Dragging a tab icon starts once the pointer moves, with no hold, so a long press held still on a tab is free for its tip.
 - The drag handles, the loop markers, the color picker's square and hue bar, and admin's resize handles have both a tooltip and a drag.
 - The player's taps and swipes are handled in `src/playback/mediaGestures.ts`, which ignores the click the browser sends after a swipe or a handled tap.
-- A long press on a context menu's surface opens its menu, except on buttons, drag handles, the rating stars, the panel's resize handle, and the loop markers (`LONG_PRESS_SKIPS` in `src/ui/menuOpener.ts`).
+- A long press on a context menu's surface opens its menu, except on buttons, drag handles, the rating stars, the panels' resize handles, and the loop markers (`LONG_PRESS_SKIPS` in `src/ui/menuOpener.ts`).
 - A surface can count a button as part of itself (`pressOn`), so a long press on a tag category's name, a profile's name in the profile picker, or a Log Viewer line opens its menu, even when the button has a tooltip.
 - Some elements with a tooltip are on a menu's surface, so a long press opens their menu instead, such as a library tile, the header's now-playing name, Auto Tag's file rows, the update status in admin, and a turned-off source in the Filter tab.
 - A turned-off source's reason is also the tooltip of its menu's disabled Only this source, so it can be read on a touch screen there.
@@ -1435,7 +1602,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 ### M19b - Animations
 
 - **Status**: ⏳ Planned
-- **Goal**: The side panel, dialogs, the phone's full-screen overlays, and the bell's list open and close with short animations in one style across devices.
+- **Goal**: The side panels, dialogs, the phone's full-screen overlays, and the bell's list open and close with short animations in one style across devices.
 
 #### Slices
 
@@ -1448,9 +1615,9 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 **Scope**
 
-- Animations for the side panel opening and closing, dialogs, the phone's full-screen overlays, and the bell's list.
+- Animations for the side panels opening and closing, dialogs, the phone's full-screen overlays, and the bell's list.
 - One style across devices, each animation about 150 to 250 ms.
-- The app has both a smooth player resize and a snap beside the panel, behind a temporary Developer switch, for the user to choose between in the spot check.
+- The app has both a smooth player resize and a snap beside the panels, behind a temporary Developer switch, for the user to choose between in the spot check.
 - The switch is kept on the device, not in the profile, so it adds no profile setting and doesn't change the API contract.
 - The system's reduced-motion setting turns the animations off.
 - Closing has a timeout, so nothing stays open in a background tab.
@@ -1458,7 +1625,8 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 **Traps**
 
-- The side panel, dialogs, the phone's full-screen overlays, and the bell's list have no transition or animation in `src/styles.css`, so they open and close at once.
+- The side panels, dialogs, the phone's full-screen overlays, and the bell's list have no transition or animation in `src/styles.css`, so they open and close at once.
+- Opening the second panel narrows the first when the room beside the player is short, so a smooth resize can move both panels' edges (inferred).
 - Popups fade and slide in over 160 ms and field marks fade over 250 ms, and `prefers-reduced-motion` turns both off (`src/styles.css`).
 - `useFadeOut` keeps a fading element rendered for `FADE_MS`, 250 ms, on a timer rather than waiting for the animation to end, and removes it at once with reduced motion (`src/ui/FieldValidation.tsx`).
 - Browsers hold back animations, and the events that end them, in a background tab, so a close that waits for one can leave the element open (inferred).
@@ -1467,7 +1635,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 **Acceptance**
 
-- The side panel, dialogs, the phone's full-screen overlays, and the bell's list open and close animated, and at once with reduced motion, in WebUI tests of each with and without reduced motion.
+- The side panels, dialogs, the phone's full-screen overlays, and the bell's list open and close animated, and at once with reduced motion, in WebUI tests of each with and without reduced motion.
 - The animations look as the slice's plan describes, checked in the spot check.
 - The user compares the two resizes on the desktop, in Firefox, and on the iPad, and chooses one, in the spot check.
 - A close finishes at its timeout when its animation never ends, in WebUI tests of a close whose animation doesn't end.
@@ -1488,6 +1656,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Animations for other surfaces, such as collapsing sections and tab switches, which is Animation Settings and More Surfaces.
 - Settings that turn animations on or off or adjust them, which is Animation Settings and More Surfaces.
+- The motion of dragging tab icons and panels, which is Two Side Panels.
 
 ### M19c - Animation Settings and More Surfaces
 
@@ -1718,7 +1887,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Manual: In a desktop browser and on a phone, dragging the library grid's scrollbar to the end of a large library shows its last tiles without loading every page before them.
 - Manual: In a desktop browser, the timeline rail's labels follow the sort, and dragging along it jumps the grid to that point.
 
-## v0.22.0 — Face detection
+## v0.22.0 — Face Detection
 
 Detect faces in photos, then in videos.
 
@@ -1773,7 +1942,7 @@ Detect faces in photos, then in videos.
 
 - Recognition or identity, only after the detection baseline is stable, and only if separately approved.
 
-## v0.23.0 — Desktop app
+## v0.23.0 — Desktop App
 
 Wrap the WebUI in an optional desktop app for native folder browsing and Save as.
 

@@ -16,3 +16,19 @@ The product's lasting design decisions: what it does and why. How the code does 
 ## Player
 
 - **Ctrl+wheel is reserved for the app's zoom.** The player cancels every wheel event over it, Ctrl+wheel and pinch included, so the browser never zooms the page there. Ctrl+wheel will drive the app's own zoom once that's built.
+
+## Side panels
+
+- **Tabs sit in up to two side panels.** The tabs sit in a panel on the left or the right of the player, at most two panels, each showing one of its tabs at a time. Any tab can sit on either side.
+- **Dragging a tab moves it.** Tab icons drag smoothly, by mouse and by touch: within a row to reorder them, or to the other side of the player to move the tab there, which opens a panel on that side. Dragging out a panel's last tab hides that panel. A tap on a tab still switches to it.
+- **Dragging a panel moves it to the other side.** A thin grip along a panel's top edge drags the whole panel to the other side of the player, and dragged onto a side that already has a panel, the two swap sides.
+- **A tab shows in its own panel.** Showing a tab, from a menu, a link, or a shortcut, shows it in the panel that holds it, opening that panel, and leaves the other panel as it is.
+- **Each panel opens on its own.** Each panel has its own open and close button on the player, on its own side, and the button's unsaved-changes dot covers only its own panel's tabs.
+- **P hides or shows every panel.** While any panel is open, P closes every open panel; while none is, it opens every panel that has tabs.
+- **The player keeps its minimum width.** Both panels resize by their handles, and once the player is at its minimum width, widening one panel shrinks the other.
+- **Narrow screens merge the panels.** When the window is too narrow for two panels, they merge into one panel on the right. Its tab row lists the left panel's tabs, a thin divider, and the right panel's tabs, each side in its order, and dragging a tab across the divider moves it to the other side. The merged panel can be dragged to the left, and widening the window brings both panels back as they were. Below the width one panel needs, the merged panel covers the screen as an overlay.
+- **Each device keeps its own layout.** Which tabs sit on which side, their order, the panels' widths, and which panels are open stay on each device, and there's no setting for them: the layout is whatever the user drags. A device starts with every tab on the right.
+
+## Keyboard
+
+- **Escape is the browser's.** The app gives Escape no job: it closes no dialog, menu, popover, or panel, ends no selection, and leaves no pseudo-fullscreen. Each closes by its own buttons, a press outside it where it has one, or Android's back gesture for a dialog. The browser's own Escape still leaves fullscreen and works in text fields.
