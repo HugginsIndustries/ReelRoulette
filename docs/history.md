@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Point Title and Release Date's tag search at the saved patches
+
+- The dropped Genre and Creator Values branch's commits and its uncommitted Filter by this tag fix are saved as patches in its scratch folder, and Title and Release Date's Tag search slice points there, so the branch and its worktree could go (the developer's: "what about the two other nested sessions? they can be cleaned up, yeah?").
+
 ### M14b - Two Side Panels
 
 - The tabs sit in up to two side panels, one on each side of the player, arranged by dragging tab icons between rows or to the far side of the player and by a grip that swaps the panels' sides, with each device keeping its own layout and no setting (the developer's: "this brings back the ability to have the panel on the left if desired, but in a smooth way that needs no setting").

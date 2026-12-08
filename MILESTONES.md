@@ -26,7 +26,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 | --- | --- | --- |
 | Removal | ⏳ Planned | Genre, Creator or artist, Album or series, and Comment gone from Core, the server, the contract, the generated WebUI types, the Info tab, and the docs, with their catalog columns left for the Release date slice's step. |
 | Release date | ⏳ Planned | The catalog step, the release date in place of the year through Core, the server, the contract, and the Info tab, the year range matched against it, and the release date sort. |
-| Tag search | ⏳ Planned | A Search… field at the top of each tag category in the Filter tab, ported from branch `claude/genre-creator-values-ee3b01`. |
+| Tag search | ⏳ Planned | A Search… field at the top of each tag category in the Filter tab, ported from the dropped Genre and Creator Values branch's saved patches. |
 
 #### Removal slice
 
@@ -128,7 +128,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 **Scope**
 
 - Each tag category in the Filter tab has a Search… field at its top, which narrows its chips to the tags whose names hold the typed text, ignoring case and the text's own padding, while its header's count covers all its tags (`filter/filterDialogModel.ts`'s `filterTagCategories`, `filter/filterDialog.ts`, `ui/FilterDialog.tsx`, `styles.css`).
-- Each category's search is kept by its collapse key, as branch `claude/genre-creator-values-ee3b01` built it in commit `95930942`.
+- Each category's search is kept by its collapse key, as the dropped Genre and Creator Values branch built it in commit `95930942`, saved as `/home/christian/dev/ReelRoulette/artifacts/scratch/genre-creator-values-ee3b01/95930942-filter-webui.patch`.
 - Filter by this tag clears the search of each category it expands, as that branch's worktree's uncommitted change does.
 - `CONTEXT.md` and `docs/domain-inventory.md` describe the search, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
 
@@ -137,7 +137,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - `95930942`'s search hunks are interleaved with the genre and creator sections and with the renames of `FilterTagChip` to `FilterChip` and `toggleFilterTag` to `toggleFilterValue` and the `chipCounts` refactor, so the search is ported by hand onto main's `FilterTagChip` and inline counts (inferred).
 - On main, the files the search touches are byte-identical to `95930942`'s parent (measured: `git diff --stat`).
 - The search is about 50–60 lines of code and 35–40 lines of tests: one model test, one Filter screen test with its `searchField` helper, and the controller test for Filter by this tag (inferred: a count of the diff).
-- The Filter by this tag fix is uncommitted, only in `/home/christian/dev/ReelRoulette/.claude/worktrees/genre-creator-values-ee3b01`, which stays until this slice is ported.
+- The Filter by this tag fix was never committed, and is saved with that branch's other review fixes as `/home/christian/dev/ReelRoulette/artifacts/scratch/genre-creator-values-ee3b01/filter-review-fixes.uncommitted.patch`.
 - That fix's controller test names a genre section (`__filter_genres__`), so it needs trimming.
 - That change's `noun` prop on `TagCategory` serves only "Expand genres" and "Expand creators", so it isn't ported.
 - `TagCategory` renders every chip, limited only by collapsing.
