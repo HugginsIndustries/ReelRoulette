@@ -5,7 +5,7 @@ import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
 import { SOURCE_PATH_CHECK_MS } from "../../admin/adminModel";
 import { requestFailure, ServerUnreachableError } from "../../api/serverRequest";
 import { whenText } from "../../time/timeText";
-import { LOG_HELD_MAX, LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
+import { LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
 import { refreshStatus } from "../refreshStatus";
 import {
   buttonIn,
@@ -45,6 +45,7 @@ import {
   VERSION_ANSWER,
   type FetchCall,
   type MountedPage,
+  type MountOptions,
   type Reply
 } from "./pageHarness";
 
@@ -234,8 +235,8 @@ async function expectRangeFields(server: FakeServer, saveId: string, route: stri
 }
 
 /** Mounts the page against `server` and waits until it has found the server ready. */
-async function mountAdmin(server = serveAdmin(new FakeServer())): Promise<FakeServer> {
-  mountPage({ server });
+async function mountAdmin(server = serveAdmin(new FakeServer()), options: Omit<MountOptions, "server"> = {}): Promise<FakeServer> {
+  mountPage({ ...options, server });
   await pageReady(server);
   return server;
 }
@@ -2256,15 +2257,17 @@ describe("admin Log Viewer", () => {
   });
 
   it("reads its newest page again in place of adding to more than its most rows", async () => {
-    const log = Array.from({ length: LOG_HELD_MAX }, (_, index) => entry(LOG_HELD_MAX - index, `Old ${index}`));
+    // Fewer than the app's own, so the test runs quickly, and more than a page, so the page read again holds fewer rows than adding would.
+    const heldMax = LOG_PAGE + 50;
+    const log = Array.from({ length: heldMax }, (_, index) => entry(heldMax - index, `Old ${index}`));
     const server = serveLog(serveAdmin(new FakeServer()), () => log);
-    await mountAdmin(server);
+    await mountAdmin(server, { logHeldMax: heldMax });
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await openAdmin();
     measureRows();
     await click(screen.getByRole("tab", { name: "Activity" }));
     while (more() === "Loading older lines…") await scrollToEnd();
-    expect(messages()).toHaveLength(LOG_HELD_MAX);
+    expect(messages()).toHaveLength(heldMax);
 
     // Back at the top, it polls at once.
     log.push(entry(0, "One more"));

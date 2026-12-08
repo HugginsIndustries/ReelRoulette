@@ -1370,6 +1370,8 @@ export interface MountOptions {
   config?: Partial<RuntimeConfig>;
   /** Defaults to a Web Audio whose contexts start when resumed. */
   webAudio?: FakeWebAudio;
+  /** The most rows the Log Viewer's live polls add to: the app's own unless set. */
+  logHeldMax?: number;
 }
 
 /**
@@ -1427,7 +1429,7 @@ export function mountPage(options: MountOptions = {}): MountedPage {
   document.body.appendChild(root);
   const config: RuntimeConfig = { apiBaseUrl: API_BASE_URL, sseUrl: SSE_URL, ...options.config };
   const reloadPage = vi.fn<() => void>();
-  const dispose = renderApp(root, config, { reloadPage });
+  const dispose = renderApp(root, config, { reloadPage, logHeldMax: options.logHeldMax });
   mounted.push(dispose);
 
   const clientId = () => localStorage.getItem("rr_clientId") ?? "";

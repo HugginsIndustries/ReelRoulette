@@ -145,9 +145,11 @@ export interface LogViewerOptions {
   control: ControlRequests;
   /** A failed read: a notice, unless `quiet`, as for a poll, or the control token again when the session ended. */
   failed(what: string, error: unknown, quiet: boolean): void;
+  /** The most rows live polls add to before it reads its newest page again in their place: `LOG_HELD_MAX` in the app. */
+  heldMax: number;
 }
 
-export function createLogViewer({ control, failed }: LogViewerOptions): LogViewer {
+export function createLogViewer({ control, failed, heldMax }: LogViewerOptions): LogViewer {
   const rows = signal<readonly LogRow[] | null>(null);
   const filters = signal<LogFilters>(DEFAULT_FILTERS);
   const hasOlder = signal(false);
@@ -278,7 +280,7 @@ export function createLogViewer({ control, failed }: LogViewerOptions): LogViewe
       const before = rows.peek() ?? [];
       const held = withinWindow(before, asked.from);
       if (fresh.length === 0 && held.length === before.length) return;
-      if (fresh.length + held.length > LOG_HELD_MAX) {
+      if (fresh.length + held.length > heldMax) {
         await readAll(true);
         return;
       }

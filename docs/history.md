@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Bugfix: Keep the Log Viewer's most-rows test well inside its time limit in CI
+
+- The admin screen test of the Log Viewer's most held rows timed out in CI on two pushes in a row after drifting up (4,298 and 3,499 ms on green runs, then 5,223 and 5,052 ms against the 5-second limit), since it drew 5,000 rows and CI runs it about twice as slowly as the desktop.
+- The viewer takes its most held rows as a value the app passes, 5,000 as before, and the test checks the same rule with 250, taking 89 ms in place of 2,443 ms on the desktop (measured 2026-12-07); the next slowest tests are bound by real-time waits, not CPU, so they don't drift (the developer's: "Fix it now").
+
 ### Docs: The scratch folder's cleanup moves into the standard
 
 - `CLAUDE.md` drops its scratch override, since the user-level standard now lets every project's sessions delete their data copies and generated test data once they've served (the developer's: "record that into the standard in a way that makes sense for any project").

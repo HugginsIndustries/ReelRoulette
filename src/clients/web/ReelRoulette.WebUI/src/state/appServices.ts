@@ -1,5 +1,6 @@
 import { computed, type ReadonlySignal } from "@preact/signals";
 import { createAdmin, type Admin } from "../admin/admin";
+import { LOG_HELD_MAX } from "../admin/logViewer";
 import { createControlAccess, type ControlAccess } from "../api/controlAccess";
 import { getClientId, getClientType, getDeviceName, getSessionId } from "../api/coreApi";
 import { unauthorizedLogText } from "../api/serverRequest";
@@ -148,6 +149,8 @@ export interface AppServices {
 export interface AppServicesOptions {
   /** Reloads the page, as the update notice's tap does: the browser's own unless set. */
   reloadPage?: () => void;
+  /** The most rows the Log Viewer's live polls add to: `LOG_HELD_MAX` unless set, as tests set fewer to check it quickly. */
+  logHeldMax?: number;
 }
 
 export function createAppServices(config: RuntimeConfig, options: AppServicesOptions = {}): AppServices {
@@ -201,7 +204,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const saves = createProfileSaves({ api, dialogs, values, store });
   // Before every screen, so the profile list and the profile's values start loading first as the server becomes ready.
   const profileLoader = createProfileLoader({ store, api, connection, notifications, saves });
-  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection });
+  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax: options.logHeldMax ?? LOG_HELD_MAX });
   const panel = createPanelHost({ device });
   const relay = (level: string, message: string) => void api.relayLog(level, message);
   // Automatic's target, the library's baseline, loaded from the library stats.

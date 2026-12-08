@@ -148,6 +148,8 @@ export interface AdminOptions {
   device: DeviceStore;
   /** The server connection, whose source events and finished refreshes read the library's totals again while admin shows. */
   connection: Pick<ServerConnection, "on">;
+  /** The most rows the Log Viewer's live polls add to, as `createLogViewer` takes it. */
+  logHeldMax: number;
 }
 
 /** How often admin reads the server's status while it shows: its clients, its API events, and its library state. */
@@ -174,7 +176,7 @@ const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
 const EVERYWHERE = "ReelRoulette updates the library everywhere it's open.";
 const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, library: null, refresh: null, refreshSettings: null, backup: null };
 
-export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection }: AdminOptions): Admin {
+export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax }: AdminOptions): Admin {
   const control = createControlRequests(api);
   const layout = createAdminLayout({ device, dialogs });
   const open = signal(false);
@@ -185,7 +187,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   const controlRevision = signal(0);
   let timers: ReturnType<typeof setInterval>[] = [];
   let regaining = false;
-  const logViewer = createLogViewer({ control, failed });
+  const logViewer = createLogViewer({ control, failed, heldMax: logHeldMax });
   const duplicates = createDuplicateReview({ control, dialogs, device, done, failed });
   const transfer = createLibraryTransfer({ control, dialogs, done, failed });
 
