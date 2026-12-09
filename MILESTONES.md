@@ -8,7 +8,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 ### M14d - Tag Ids
 
-- **Status**: ⏳ Planned
+- **Status**: 🚧 In Progress
 - **Goal**: Every tag has an id that items, filters, presets, and profiles hold it by, so renaming or moving a tag changes only the tag, and a tag's name is unique only within its category, so different categories can use the same name.
 - **Design**: **A tag is known by its id**, **A tag's name is unique within its category**, **Tags merge within a category**, **Tag lists group by category**, and **A shared tag name shows its category in text**, in `docs/design.md`.
 
@@ -32,7 +32,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Storage server | ⏳ Planned | The schema step, the server keyed by tag id inside behind an interim adapter that keeps the contract's names in every route and event, and a tag's delete and merge in one transaction. |
+| Storage server | ✅ Complete | The schema step, the server keyed by tag id inside behind an interim adapter that keeps the contract's names in every route and event, and a tag's delete and merge in one transaction. |
 | Contract | ⏳ Planned | Tag ids across the contract and its events, the generated WebUI types, the WebUI keyed by tag id, and `docs/api.md`. |
 | Names within a category | ⏳ Planned | A tag's name unique within its category on the server and in the WebUI, merges within a category, Auto Tag's row per tag, tags grouped by category in the Info tab and Auto Tag, and a shared name's category in text. |
 
@@ -102,6 +102,32 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - Every existing route test and WebUI test passes unchanged through the adapter, presets' and profiles' stored filters included, apart from tests of the code this slice removes.
 - `dotnet test ReelRoulette.sln`, `npm run verify`, and SystemChecks pass.
 
+**Evidence**
+
+- Schema 14's step from 13 keys tags by id in place (`KeyTagsById` in `LibraryCatalogStore.cs`), and a new catalog writes the same tables (`TagTablesSql`, `TagIndexesSql`). `idx_tags_name_fold` goes too, since no read needs it: the session finds a name across 340 tags, and the unique index serves a name within a category. `RequirementsBySchemaVersion[14]` is unchanged, since the tables keep their names.
+- On copies of the developer's catalog, 2026-12-08 (measured, with the bundled e_sqlite3):
+  - schema 14's whole step from 13, the title and release date with the tag ids, took 268, 239, and 239 ms on three fresh copies;
+  - afterwards there were 340 tags with distinct GUID ids, 27,856 `item_tags` rows on 20,270 items, none naming no tag, 527 visibility rows, all 75 filter preset references tag ids, the 12 stale `categoryLocalMatchModes` keys gone, and `integrity_check` ok;
+  - none of the 22 filter presets holds the default filter or another's, by the server's own parser and comparison, so clearing the stale keys adds no case to the known issue.
+- The session reads and writes tags by id (`CreateTag`, `UpdateTag`, `DeleteTag`), and a delete's and a merge's rewrites of stored filters and a category delete's of stored filters and randomization run in their own transactions (`LibraryCatalogStoredValues.cs`). `FilterTagRevision`, the preset service's `RenameTag` and `RemoveTag`, and the profile service's `ReviseFilters` are gone.
+- `TagNameAdapter.cs` translates names and ids at every seam: the operations, playback, preset, and profile services, which map the contract to Core, so their tests pass with names too.
+- New tests, each shown failing with the code it guards broken and restored from a scratch copy:
+  - `TagIdWriteTests`: a rename and a move change only the tag's row; a merge keeps the survivor's id and visibility and moves the merged id in items and stored filters; a delete clears it everywhere; a delete or a merge whose filter rewrite fails changes nothing; merges and deletes leaving presets with one filter or the default land without `presetCatalogChanged`; a category delete clears its id from stored filters and randomization and publishes only `profilesChanged` and `tagCatalogChanged`;
+  - `FilterStateTests.StoredFilterMergeAndDelete_AgreeWithEveryCaseOfTheRetargetFixture`, which locks `LibraryCatalogStoredValues.ReplacingTag` and `RemovingTag` to `filter-tag-retarget.json` through the adapter's names, as the WebUI's `retargetTagFilter` is;
+  - `LibraryCatalogMigrationTests.Open_Schema13Catalog_KeysTagsById_InItemsVisibilityAndStoredFilters`, `PresetKindTests.TagMergesAndDeletes_LeaveTheirValuesAlone`, `TagNameAdapterTests`, and `LibraryOperationsServiceTests.UpsertTag_OfAnExistingTag_WithNoOtherCategory_IsRefused_AndChangesNothing`, with `TagEditorWrites_PersistWithoutBuildingTheCatalogDocument` now checking an upsert's move itself.
+- The C# tests of `profile-filter-projection.json` and `preset-filter-equality.json` read the fixtures' names through the adapter, so the fixtures and the WebUI's tests of them are unchanged.
+- Tests of removed code went: `FilterTagRevisionTests`, three preset tests of the preset service's tag rewrites (replaced by `TagIdWriteTests`), and the list query and session tests of Core's name folding, which now happens only in the adapter.
+- Changed expectations:
+  - a merge keeps the survivor's visibility (`RenamingATag_KeepsItsVisibility_AndAMergeKeepsTheVisibilityOfTheTagMergedInto`);
+  - a filter gives a tag's catalog spelling, as an item does (`ATagMerge_LeavesTheNewNameOnce_InPresetsAndInEachProfilesFilters`);
+  - the tag filter's query plans match from 2 tags to 27, since one tag in an AND group now reads the `tag_id` index in item order and needs no sort;
+  - two direct calls of the `DeleteCategory` route pass the preset service it now reloads, `FilterStateSchema_NamesEveryFieldTheParserReads` maps the parser's tag keys through the adapter's, and tests that read stored filters read them by name through the adapter;
+  - a random pick that can't read the library logs "Could not read the library's items or tags.", since the adapter's read joins the item count's.
+- `openapi.yaml`'s descriptions of rename-tag, delete-tag, delete-category, the profile filter, and `TagItemCount` say what this slice does, a change to comments only in the generated WebUI types.
+- `CatalogSeed` stores a seeded preset's tags by id at schema 14, as the API would, and a preset test that named tags its catalog lacked seeds them, since an unknown name now passes through exactly rather than ignoring case.
+- `dotnet build ReelRoulette.sln`; `dotnet test ReelRoulette.sln`, 1,181 Core and 63 ServerApp tests passed; SystemChecks passed; `npm run verify` passed, 3,428 WebUI tests, with the WebUI changed only in comments; `check-docs.ps1` passed (2026-12-08).
+- The developer's test of the branch at `fd575613` on a copy of their data, applying a tag preset and renaming one of its tags, passed: "Test passed" (2026-12-08). The review fixes after it change no behavior a user sees.
+
 #### Contract slice
 
 **Scope**
@@ -128,6 +154,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
   - tiles, the Info tab, and duplicate review show names from the tag catalog it already holds (`tags/tagCatalog.ts`);
   - held changes, the selection, the filter, profile visibility, Auto Tag's rows, and React keys use ids instead of folds;
   - on each `tagCatalogChanged`, it drops ids the catalog lacks, as Decisions says, and applies a merge's pairs to the same places and to its loaded items, the Tags tab's selection, and the Info tab, and re-queries the library when the applied filter names either id;
+  - on each `tagCatalogChanged`, it also drops category ids the catalog lacks from its applied filter's and the Filter tab's unsaved match modes and from the Randomization tab's held tag spread, since a category's delete clears them on the server without an event for them;
   - wherever tag names show, it skips an id the catalog lacks;
   - Filter by this tag sends the tag's id and expands only its own category (`filter/filterDialog.ts`);
   - Auto Tag's kept scan leaves the catalog by id instead of by name (`autoTagRowsLeftCatalog` in `tags/autoTagModel.ts`).

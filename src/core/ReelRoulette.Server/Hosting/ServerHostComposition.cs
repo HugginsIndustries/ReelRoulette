@@ -1632,9 +1632,9 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Renames a tag, merging it into one that has the new name, in presets and profiles' filters too, and refuses a tag
-    /// the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid either tag or a default
-    /// filter named the old one.
+    /// Renames a tag, merging it into one that has the new name, in presets and profiles' filters too, in one write, and
+    /// refuses a tag the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid either tag or a
+    /// default filter named the old one.
     /// </summary>
     internal static IResult RenameTag(
         RenameTagRequest request,
@@ -1651,25 +1651,14 @@ public static class ServerHostComposition
         var oldName = request.OldName.Trim();
         var newName = request.NewName.Trim();
         List<string> changedItemIds = [];
-        // Each profile's filters take the new name, as presets do, within the one profilesChanged.
         var renamed = profiles.WriteTrackingVisibility(
-            () =>
-            {
-                if (!operations.RenameTag(request, out changedItemIds))
-                {
-                    return false;
-                }
-
-                profiles.ReviseFilters("tag rename", root => FilterTagRevision.RenameTag(root, oldName, newName));
-                return true;
-            },
+            () => presets.WriteChangingFilters(() => operations.RenameTag(request, out changedItemIds)),
             clientId: null);
         if (!renamed)
         {
             return TagChangeRefused($"There's no tag named \"{oldName}\".");
         }
 
-        _ = presets.RenameTag(oldName, newName);
         if (changedItemIds.Count > 0 && !string.Equals(oldName, newName, StringComparison.Ordinal))
         {
             // Every item, past the event cap too, since other devices retarget their filters from this event.
@@ -1687,9 +1676,9 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Deletes a tag from the catalog, every item, presets, and profiles' filters, and refuses one that neither the
-    /// catalog nor an item has. It publishes <c>profilesChanged</c> too when a profile hid the tag or a default
-    /// filter named it.
+    /// Deletes a tag from the catalog, every item, presets, and profiles' filters, in one write, and refuses one the
+    /// catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid the tag or a default filter named
+    /// it.
     /// </summary>
     internal static IResult DeleteTag(
         DeleteTagRequest request,
@@ -1705,25 +1694,14 @@ public static class ServerHostComposition
 
         var name = request.Name.Trim();
         List<string> changedItemIds = [];
-        // Each profile's filters lose the tag, as presets do, within the one profilesChanged.
         var deleted = profiles.WriteTrackingVisibility(
-            () =>
-            {
-                if (!operations.DeleteTag(request, out changedItemIds))
-                {
-                    return false;
-                }
-
-                profiles.ReviseFilters("tag delete", root => FilterTagRevision.RemoveTag(root, name));
-                return true;
-            },
+            () => presets.WriteChangingFilters(() => operations.DeleteTag(request, out changedItemIds)),
             clientId: null);
         if (!deleted)
         {
             return TagChangeRefused($"There's no tag named \"{name}\".");
         }
 
-        _ = presets.RemoveTag(name);
         if (changedItemIds.Count > 0)
         {
             // Every item, past the event cap too, since other devices retarget their filters from this event.
@@ -1740,12 +1718,14 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Deletes a category, moving its tags to Uncategorized, and refuses one the catalog doesn't have. It publishes
-    /// <c>profilesChanged</c> too when a profile hid the category.
+    /// Deletes a category, moving its tags to Uncategorized and removing its id from stored filters and randomization
+    /// settings, and refuses one the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid the
+    /// category or a default filter had its match mode.
     /// </summary>
     internal static IResult DeleteCategory(
         DeleteCategoryRequest request,
         ServerStateService state,
+        LibraryPresetService presets,
         LibraryOperationsService operations,
         LibraryProfileService profiles)
     {
@@ -1754,7 +1734,7 @@ public static class ServerHostComposition
             return Results.BadRequest(new { error = "categoryId is required" });
         }
 
-        return profiles.WriteTrackingVisibility(() => operations.DeleteCategory(request), clientId: null)
+        return profiles.WriteTrackingVisibility(() => presets.WriteChangingFilters(() => operations.DeleteCategory(request)), clientId: null)
             ? ReplyWithTagCatalog(state, operations, "deleteCategory")
             : TagChangeRefused("That category doesn't exist.");
     }
@@ -1828,7 +1808,8 @@ public static class ServerHostComposition
     /// </summary>
     internal static IResult ApplyAutoTags(AutoTagApplyRequest request, LibraryOperationsService operations, ServerStateService state)
     {
-        var response = operations.ApplyAutoTags(request, out var applied);
+        var response = operations.ApplyAutoTags(request);
+        var applied = response.Applied;
         // Each applied entry is a tag that gained at least one file.
         if (applied.Count > 0)
         {

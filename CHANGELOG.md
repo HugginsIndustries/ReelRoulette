@@ -20,6 +20,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Show names on tiles:** Settings' Show file names on tiles is now Show names on tiles, since a tile shows a file's title when it has one.
 - **Info tab:** its rows and its library's cards alternate shades, so a line reads across at a glance.
 - **New tags and presets:** adding a tag, a tag category, or a preset no longer asks which profiles show it. It shows in every profile, and its edit dialog's **Show in** can hide it from chosen profiles afterwards.
+- **Merging tags:** renaming a tag to another tag's name, which merges the two, keeps the other tag's **Show in**, rather than showing the merged tag in every profile.
 
 ### Deprecated
 

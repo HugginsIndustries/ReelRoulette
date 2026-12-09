@@ -18,8 +18,8 @@ public sealed class RandomizationItem
     public IReadOnlyList<RandomizationTag> Tags { get; set; } = [];
 }
 
-/// <summary>A file's tag: its folded name, compared ordinally, and its category's id, compared ignoring case.</summary>
-public readonly record struct RandomizationTag(string Key, string CategoryId);
+/// <summary>A file's tag: its id, compared ordinally, and its category's id, compared ignoring case.</summary>
+public readonly record struct RandomizationTag(string TagId, string CategoryId);
 
 public enum TagSpreadValue
 {

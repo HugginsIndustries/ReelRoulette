@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14d: Store tags by id, with each tag's delete and merge in one transaction
+
+- Schema 14's step from 13, extended in place as v0.16.0's one upgrade step, gives each tag a GUID id, keys item tags and tag visibility by it with a unique name within each category, and rewrites stored preset and profile filters from tag names to ids, dropping names that are no tag and deleted categories' leftover ids.
+- Core and the server work by tag id, while one interim adapter keeps the API's tag names in every route and event until the Contract slice, so the WebUI and its tests are unchanged.
+- A rename changes one row; a delete and a merge each run in one transaction across items, visibility, presets, and profile filters, so the preset rewrite no longer runs after and outside the profile write, and a merge keeps the surviving tag's own Show in (the developer's: "Its own").
+- The whole step took 239 to 268 ms on fresh copies of the developer's catalog, leaving 340 tags with ids, 27,856 item tags, every preset reference an id, and no two presets made equal (measured, 2026-12-08).
+- The developer's spot check on a copy, applying a tag preset and renaming one of its tags, passed ("Test passed").
+
 ### Chore: Always run run-server.ps1's server on a fresh copy of the live data
 
 - `run-server.ps1` always runs the server on a fresh copy made by `copy-live-data.sh`, from the main checkout as from a worktree, and deletes it when the server stops, so main's source can never open or upgrade the developer's library while its release's upgrade step is still changing (the developer's: "Make them").

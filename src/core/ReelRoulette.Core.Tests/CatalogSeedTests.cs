@@ -90,8 +90,11 @@ public sealed class CatalogSeedTests
             Assert.Equal(
                 [("people", "People", 1), ("uncategorized", "Uncategorized", int.MaxValue)],
                 snapshot.Categories.Select(category => (category.Id, category.Name, category.SortOrder)));
-            var tag = Assert.Single(snapshot.Tags);
-            Assert.Equal(("Alice", "alice", "people"), (tag.Name, tag.NameFold, tag.CategoryId));
+            // The item's tag no seeded tag names becomes a tag in Uncategorized, as the upgrade to tag ids makes one.
+            Assert.Equal(
+                [("Alice", "alice", "people"), ("Extra", "extra", "uncategorized")],
+                snapshot.Tags.Select(tag => (tag.Name, tag.NameFold, tag.CategoryId)));
+            Assert.All(snapshot.Tags, tag => Assert.True(Guid.TryParse(tag.Id, out _)));
 
             var item = Assert.Single(snapshot.Items);
             Assert.Equal("item-1", item.Id);
@@ -115,7 +118,7 @@ public sealed class CatalogSeedTests
             Assert.Equal(played.AddDays(-2), item.FingerprintLastUtc);
             Assert.Equal(3, item.FingerprintStatus);
             Assert.Equal(("rev", 320, 180), (item.ThumbnailRevision, item.ThumbnailWidth, item.ThumbnailHeight));
-            Assert.Equal(["Alice", "Extra"], item.Tags);
+            Assert.Equal(["Alice", "Extra"], snapshot.TagNames(item));
 
             var preset = Assert.Single(opened.Session!.ReadPresets());
             Assert.Equal(("night-id", "Night", """{"favoritesMode":"only"}"""), (preset.Id, preset.Name, preset.ContentJson));

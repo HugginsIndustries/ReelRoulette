@@ -37,7 +37,65 @@ public sealed class FilterStateTests : IDisposable
         }
     }
 
-    // Each side is read as the server reads a filter state, and compared both ways round. The WebUI reads the same fixture.
+    // The server's counterpart of the WebUI's retarget: the catalog holds the case's tags, the filter's names become their
+    // ids, and the change runs as the server runs it, a merge when another tag has the new name and otherwise a rename,
+    // which changes only the tag, or a delete. Each list then names the expected tags, read in the catalog after it. A
+    // list's ids compare in the order each first comes, since the filter reads one id there once however often it is.
+    [Fact]
+    public void StoredFilterMergeAndDelete_AgreeWithEveryCaseOfTheRetargetFixture()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllText(OpenApiSpec.RepoPath("shared", "fixtures", "filter-tag-retarget.json")));
+        var cases = fixture.RootElement.EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        foreach (var testCase in cases)
+        {
+            var name = testCase.GetProperty("name").GetString();
+            var tags = testCase.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()!).ToList();
+            var renamed = testCase.TryGetProperty("rename", out var rename);
+            var oldName = renamed ? rename.GetProperty("oldName").GetString()! : testCase.GetProperty("delete").GetString()!;
+            var before = CatalogOf(tags.Append(oldName).Select(tag => (tag.Trim(), "people")));
+            var filterJson = new JsonObject { ["selectedTags"] = new JsonArray([.. tags.Select(tag => JsonValue.Create(tag))]) };
+            filterJson["excludedTags"] = filterJson["selectedTags"]!.DeepClone();
+            var filter = JsonNode.Parse(before.FilterToIds(filterJson.ToJsonString()))!.AsObject();
+            var oldId = before.IdOf(oldName)!;
+            var idsBefore = Lists(filter);
+
+            TagNameAdapter after;
+            bool changed;
+            if (!renamed)
+            {
+                changed = LibraryCatalogStoredValues.RemovingTag(oldId)(filter);
+                after = new TagNameAdapter([.. before.Tags.Where(tag => tag.Id != oldId)]);
+            }
+            else if (before.IdOf(rename.GetProperty("newName").GetString()!) is { } intoId && intoId != oldId)
+            {
+                changed = LibraryCatalogStoredValues.ReplacingTag(oldId, intoId)(filter);
+                after = new TagNameAdapter([.. before.Tags.Where(tag => tag.Id != oldId)]);
+            }
+            else
+            {
+                changed = false;
+                var newName = rename.GetProperty("newName").GetString()!;
+                after = new TagNameAdapter([.. before.Tags.Select(tag => tag.Id == oldId
+                    ? new LibraryCatalogTag { Id = tag.Id, Name = newName, NameFold = LibraryCatalogStore.Fold(newName), CategoryId = tag.CategoryId }
+                    : tag)]);
+            }
+
+            var expected = after.Ids(testCase.GetProperty("expected").EnumerateArray().Select(tag => tag.GetString()!)).Distinct().ToList();
+            foreach (var (list, ids) in Lists(filter))
+            {
+                Assert.True(expected.SequenceEqual(ids.Distinct()), $"{name}: {list} is {string.Join(",", after.Names(ids))}.");
+            }
+
+            Assert.True(changed == !idsBefore.SelectMany(list => list.Ids).SequenceEqual(Lists(filter).SelectMany(list => list.Ids)), $"{name}: changed is {changed}.");
+        }
+
+        static List<(string List, List<string> Ids)> Lists(JsonObject filter) =>
+            [.. new[] { "includedTagIds", "excludedTagIds" }.Select(list => (list, filter[list]!.AsArray().Select(id => id!.GetValue<string>()).ToList()))];
+    }
+
+    // Each side is read as the server reads a filter state, its tag names taken as the ids of a catalog holding each name
+    // once, ignoring case, and compared both ways round. The WebUI reads the same fixture, comparing the names.
     [Fact]
     public void Comparison_AgreesWithEveryCaseOfTheSharedFixture()
     {
@@ -47,17 +105,21 @@ public sealed class FilterStateTests : IDisposable
         foreach (var testCase in cases)
         {
             var name = testCase.GetProperty("name").GetString();
-            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("left"), out var left, out var leftError), $"{name}: {leftError}");
-            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("right"), out var right, out var rightError), $"{name}: {rightError}");
+            var tags = CatalogOf(new[] { "left", "right" }
+                .SelectMany(side => new[] { "selectedTags", "excludedTags" }.SelectMany(list => LibraryListFilterParser.Strings(testCase.GetProperty(side), list)))
+                .Select(tag => (tag, "people")));
+            Assert.True(LibraryListFilterParser.TryParse(tags.FilterToIds(testCase.GetProperty("left")), out var left, out var leftError), $"{name}: {leftError}");
+            Assert.True(LibraryListFilterParser.TryParse(tags.FilterToIds(testCase.GetProperty("right")), out var right, out var rightError), $"{name}: {rightError}");
             var same = testCase.GetProperty("same").GetBoolean();
             Assert.True(same == FilterStateComparison.SameFilter(left!, right!), $"{name}: expected same={same}.");
             Assert.True(same == FilterStateComparison.SameFilter(right!, left!), $"{name}, the other way round: expected same={same}.");
         }
     }
 
-    // Each filter is read as the server reads a filter state, projected for a profile that hides the case's tags and
-    // categories, and compared with the expected filter: its tag lists in order, its match modes, its sources in order,
-    // and the whole filter as presets compare filters.
+    // Each filter is read as the server reads a filter state, its tag names as the case's tags' ids, projected for a
+    // profile that hides the case's tags and categories, and compared with the expected filter: its tag lists in order,
+    // its match modes, its sources in order, and the whole filter as presets compare filters. The WebUI reads the same
+    // fixture, by name.
     [Fact]
     public void ProfileProjection_AgreesWithEveryCaseOfTheSharedFixture()
     {
@@ -67,29 +129,23 @@ public sealed class FilterStateTests : IDisposable
         foreach (var testCase in cases)
         {
             var name = testCase.GetProperty("name").GetString();
-            var catalogTags = testCase.GetProperty("tags").EnumerateArray()
-                .Select(tag => new LibraryCatalogTag
-                {
-                    Name = tag.GetProperty("name").GetString()!,
-                    NameFold = LibraryCatalogStore.Fold(tag.GetProperty("name").GetString()!),
-                    CategoryId = tag.GetProperty("categoryId").GetString()!
-                })
-                .ToList();
+            var tags = CatalogOf(testCase.GetProperty("tags").EnumerateArray()
+                .Select(tag => (tag.GetProperty("name").GetString()!, tag.GetProperty("categoryId").GetString()!)));
             var profile = LibraryProfileView.Of(new LibraryCatalogProfile
             {
                 Hidden = new LibraryCatalogHidden
                 {
-                    TagNames = [.. testCase.GetProperty("hiddenTags").EnumerateArray().Select(tag => tag.GetString()!)],
+                    TagIds = tags.Ids(testCase.GetProperty("hiddenTags").EnumerateArray().Select(tag => tag.GetString()!)),
                     CategoryIds = [.. testCase.GetProperty("hiddenCategoryIds").EnumerateArray().Select(id => id.GetString()!)]
                 }
             });
-            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("filter"), out var filter, out var filterError), $"{name}: {filterError}");
-            Assert.True(LibraryListFilterParser.TryParse(testCase.GetProperty("expected"), out var expected, out var expectedError), $"{name}: {expectedError}");
+            Assert.True(LibraryListFilterParser.TryParse(tags.FilterToIds(testCase.GetProperty("filter")), out var filter, out var filterError), $"{name}: {filterError}");
+            Assert.True(LibraryListFilterParser.TryParse(tags.FilterToIds(testCase.GetProperty("expected")), out var expected, out var expectedError), $"{name}: {expectedError}");
 
-            var projected = ProfileFilterProjection.Apply(filter!, catalogTags, profile);
+            var projected = ProfileFilterProjection.Apply(filter!, tags.Tags, profile);
 
-            Assert.True(expected!.SelectedTags.SequenceEqual(projected.SelectedTags), $"{name}: selected {string.Join(",", projected.SelectedTags)}.");
-            Assert.True(expected.ExcludedTags.SequenceEqual(projected.ExcludedTags), $"{name}: excluded {string.Join(",", projected.ExcludedTags)}.");
+            Assert.True(expected!.IncludedTagIds.SequenceEqual(projected.IncludedTagIds), $"{name}: included {string.Join(",", tags.Names(projected.IncludedTagIds))}.");
+            Assert.True(expected.ExcludedTagIds.SequenceEqual(projected.ExcludedTagIds), $"{name}: excluded {string.Join(",", tags.Names(projected.ExcludedTagIds))}.");
             Assert.True(
                 DescribeModes(expected.CategoryLocalMatchModes) == DescribeModes(projected.CategoryLocalMatchModes),
                 $"{name}: modes {DescribeModes(projected.CategoryLocalMatchModes)}.");
@@ -584,4 +640,16 @@ public sealed class FilterStateTests : IDisposable
         "excluded" => FlagFilterModeValue.Excluded,
         var other => throw new InvalidOperationException($"Unknown expected mode '{other}'.")
     };
+
+    /// <summary>A catalog holding each of the names once, ignoring case, in its category, each tag's id made from its name.</summary>
+    private static TagNameAdapter CatalogOf(IEnumerable<(string Name, string CategoryId)> tags) =>
+        new([.. tags
+            .DistinctBy(tag => LibraryCatalogStore.Fold(tag.Name))
+            .Select(tag => new LibraryCatalogTag
+            {
+                Id = "tag-" + LibraryCatalogStore.Fold(tag.Name),
+                Name = tag.Name,
+                NameFold = LibraryCatalogStore.Fold(tag.Name),
+                CategoryId = tag.CategoryId
+            })]);
 }

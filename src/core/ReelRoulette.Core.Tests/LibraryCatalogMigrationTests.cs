@@ -49,16 +49,14 @@ public sealed class LibraryCatalogMigrationTests
             ],
             tags: [new SeedTag("Ann")],
             presets: [NightPreset(version)]);
-        var before = LibraryCatalogStore.Read(Path.Combine(dir.Path, "library.db"));
+        var before = CatalogSeed.DescribeItems(Path.Combine(dir.Path, "library.db"));
 
         var opened = CatalogOpen.Open(dir.Path);
 
         Assert.Equal(LibraryCatalogOpenStatus.Opened, opened.Status);
         Assert.Equal(version, opened.MigratedFromSchemaVersion);
         Assert.Equal(DescribeNewCatalog(), CatalogSeedTests.DescribeSchema(opened.Session!.DatabasePath));
-        Assert.Equal(
-            before.Items.Select(item => (item.Id, item.FileName, item.MediaType, item.PlayCount, string.Join("|", item.Tags))),
-            opened.Snapshot()!.Items.Select(item => (item.Id, item.FileName, item.MediaType, item.PlayCount, string.Join("|", item.Tags))));
+        Assert.Equal(before, CatalogSeed.DescribeItems(opened.Session.DatabasePath));
         Assert.Equal(
             new Dictionary<string, DateTime?> { ["a"] = Modified, ["b"] = null },
             CatalogSeed.ReadDatesAdded(opened.Session.DatabasePath));
@@ -184,6 +182,8 @@ public sealed class LibraryCatalogMigrationTests
         CatalogSeed.WriteSchemaVersion(
             dir.Path,
             4,
+            categories: [new SeedCategory("people", "People", 0)],
+            tags: [new SeedTag("Ann", "people"), new SeedTag("Bob", "people")],
             presets:
             [
                 new SeedPreset("Old favorites", """{"favoritesOnly":true,"excludeBlacklisted":false,"onlyNeverPlayed":true,"audioFilter":1,"minDuration":"00:01:30","maxDuration":null,"selectedTags":["Ann"],"excludedTags":["Bob"],"categoryLocalMatchModes":{"people":1},"globalMatchMode":null,"tagMatchMode":0,"onlyKnownDuration":true,"onlyKnownLoudness":false,"mediaTypeFilter":1,"includedSourceIds":["s1"]}"""),
@@ -199,8 +199,8 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(["Old favorites", "Old plain", "Modes", "Null"], presets.Select(preset => preset.Name));
         Assert.All(presets, preset => Assert.False(string.IsNullOrEmpty(preset.Id)));
         Assert.Equal(presets.Count, presets.Select(preset => preset.Id).Distinct(StringComparer.Ordinal).Count());
-        AssertFiltersAsBefore(presets[0].ContentJson, FlagFilterModeValue.Only, FlagFilterModeValue.Off);
-        AssertFiltersAsBefore(presets[1].ContentJson, FlagFilterModeValue.Off, FlagFilterModeValue.Excluded);
+        AssertFiltersAsBefore(opened.Session, presets[0].ContentJson, FlagFilterModeValue.Only, FlagFilterModeValue.Off);
+        AssertFiltersAsBefore(opened.Session, presets[1].ContentJson, FlagFilterModeValue.Off, FlagFilterModeValue.Excluded);
         Assert.Equal("""{"favoritesMode":"excluded","blacklistedMode":"only"}""", presets[2].ContentJson);
         Assert.Equal("null", presets[3].ContentJson);
     }
@@ -309,12 +309,76 @@ public sealed class LibraryCatalogMigrationTests
         Assert.All(opened.Snapshot()!.Items, item => Assert.Equal(ItemMetadata.None, opened.Session.ReadListedItem(item.Id)!.Metadata));
     }
 
+    // The 13 to 14 step keys tags by id. An item tag no tag has becomes a tag in Uncategorized, and a visibility row of no
+    // tag goes. Stored filters hold their tags by id, by the catalog's fold, a name no tag has dropped, and they and
+    // stored randomization settings lose the ids of categories the catalog doesn't have; a value that isn't an object stays.
+    [Fact]
+    public void Open_Schema13Catalog_KeysTagsById_InItemsVisibilityAndStoredFilters()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.WriteSchemaVersion(
+            dir.Path,
+            13,
+            sources: [new SeedSource("on", "/media", "On")],
+            categories: [new SeedCategory("people", "People", 0)],
+            tags: [new SeedTag("Ann", "people"), new SeedTag("Bob")],
+            items:
+            [
+                new SeedItem("a", "/media/a.mp4") { SourceId = "on", Tags = ["ann", "Orphan"] },
+                new SeedItem("b", "/media/b.mp4") { SourceId = "on", Tags = ["BOB"] }
+            ],
+            presets:
+            [
+                new SeedPreset("Night", """{"selectedTags":["ann","Gone"],"excludedTags":["BOB"],"categoryLocalMatchModes":{"people":1,"deleted":1}}""", "night"),
+                new SeedPreset("Null", "null", "null")
+            ]);
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(dir.Path, "library.db")};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO presets (position, name, name_fold, content, id, kind)
+                VALUES (2, 'Spread', 'spread', '{"spreadByTags":true,"tagSpread":"byCategory","spreadCategoryIds":["people","deleted"]}', 'spread', 'randomization');
+                INSERT INTO profiles (id, position, name, name_fold, color, follows_all_sources, default_filter, current_filter, randomization)
+                VALUES ('kids', 1, 'Kids', 'kids', '#3e7bfa', 1, '{"selectedTags":["Bob"]}', '{"excludedTags":["Ann"],"categoryLocalMatchModes":{"deleted":0}}', '{"spreadCategoryIds":["deleted"]}');
+                INSERT INTO tag_differing_profiles VALUES ('ann', 'kids'), ('ghost', 'kids');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var opened = CatalogOpen.Open(dir.Path);
+
+        Assert.True(opened.Status == LibraryCatalogOpenStatus.Opened, opened.FailureError?.ToString());
+        Assert.Equal(13, opened.MigratedFromSchemaVersion);
+        var session = opened.Session!;
+        var tags = session.ReadTags();
+        Assert.Equal(
+            [("Ann", "people"), ("Bob", "uncategorized"), ("Orphan", "uncategorized")],
+            tags.Select(tag => (tag.Name, tag.CategoryId)));
+        Assert.All(tags, tag => Assert.True(Guid.TryParse(tag.Id, out _), tag.Id));
+        Assert.Equal(3, tags.Select(tag => tag.Id).Distinct().Count());
+        var (ann, bob) = (session.TagId("Ann"), session.TagId("Bob"));
+        Assert.Equal(["a a.mp4 0 0 Ann|Orphan", "b b.mp4 0 0 Bob"], CatalogSeed.DescribeItems(session.DatabasePath));
+        Assert.Equal([ann], session.ReadProfile("kids")!.Hidden.TagIds);
+        Assert.Equal(1L, Scalar(session.DatabasePath, "SELECT COUNT(*) FROM tag_differing_profiles;"));
+
+        var presets = session.ReadPresets().ToDictionary(preset => preset.Id, preset => preset.ContentJson);
+        AssertJson($$"""{"categoryLocalMatchModes":{"people":1},"includedTagIds":["{{ann}}"],"excludedTagIds":["{{bob}}"]}""", presets["night"]);
+        Assert.Equal("null", presets["null"]);
+        AssertJson("""{"spreadByTags":true,"tagSpread":"byCategory","spreadCategoryIds":["people"]}""", presets["spread"]);
+        var kids = session.ReadProfile("kids")!;
+        AssertJson($$"""{"includedTagIds":["{{bob}}"]}""", kids.DefaultFilterJson!);
+        var state = session.ReadProfileState("kids")!;
+        AssertJson($$"""{"categoryLocalMatchModes":{},"excludedTagIds":["{{ann}}"]}""", state.Filter!.FilterJson);
+        AssertJson("""{"spreadCategoryIds":[]}""", state.Randomization.Json);
+    }
+
     [Fact]
     public void Open_Schema2Catalog_MigratesInPlaceWithEveryKeyFilled()
     {
         using var dir = new TempDirectory();
         SeedSchema2(dir.Path);
-        var before = LibraryCatalogStore.Read(Path.Combine(dir.Path, "library.db"));
+        var before = CatalogSeed.DescribeItems(Path.Combine(dir.Path, "library.db"));
 
         var opened = CatalogOpen.Open(dir.Path);
 
@@ -331,10 +395,7 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal("1", ReadMeta(databasePath, "name_sort_key_version"));
         Assert.Equal(0, opened.Session.Revision);
         Assert.Equal(DescribeNewCatalog(), CatalogSeedTests.DescribeSchema(databasePath));
-        var after = opened.Snapshot()!;
-        Assert.Equal(
-            before.Items.Select(item => (item.Id, item.FileName, item.PlayCount, string.Join("|", item.Tags))),
-            after.Items.Select(item => (item.Id, item.FileName, item.PlayCount, string.Join("|", item.Tags))));
+        Assert.Equal(before, CatalogSeed.DescribeItems(databasePath));
         AssertUpgradedNightPreset(Assert.Single(opened.Session.ReadPresets()));
         Assert.DoesNotContain(Directory.GetFiles(dir.Path).Select(Path.GetFileName), name => name!.StartsWith("library.db.", StringComparison.Ordinal));
 
@@ -378,7 +439,7 @@ public sealed class LibraryCatalogMigrationTests
         Assert.DoesNotContain("file_name_sort_key", ReadItemColumns(databasePath));
         Assert.Contains("idx_item_tags_item_id", ReadIndexNames(databasePath));
         Assert.Contains("idx_items_file_name_fold", ReadIndexNames(databasePath));
-        Assert.Equal(3, LibraryCatalogStore.Read(databasePath).Items.Count);
+        Assert.Equal(3, CatalogSeed.DescribeItems(databasePath).Count);
 
         var opened = CatalogOpen.Open(dir.Path);
 
@@ -539,8 +600,8 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal("""{"favoritesMode":"only","blacklistedMode":"excluded"}""", preset.ContentJson);
     }
 
-    /// <summary>The filter the old-shape presets above held, with its modes written and the old fields gone.</summary>
-    private static void AssertFiltersAsBefore(string filterStateJson, FlagFilterModeValue favorites, FlagFilterModeValue blacklisted)
+    /// <summary>The filter the old-shape presets above held, with its modes written, its tags by id, and the old fields gone.</summary>
+    private static void AssertFiltersAsBefore(LibraryCatalogSession session, string filterStateJson, FlagFilterModeValue favorites, FlagFilterModeValue blacklisted)
     {
         Assert.DoesNotContain("favoritesOnly", filterStateJson, StringComparison.Ordinal);
         Assert.DoesNotContain("excludeBlacklisted", filterStateJson, StringComparison.Ordinal);
@@ -551,8 +612,8 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(AudioFilterModeValue.WithAudioOnly, filter.AudioFilter);
         Assert.Equal(TimeSpan.FromSeconds(90), filter.MinDuration);
         Assert.Null(filter.MaxDuration);
-        Assert.Equal(["Ann"], filter.SelectedTags);
-        Assert.Equal(["Bob"], filter.ExcludedTags);
+        Assert.Equal([session.TagId("Ann")], filter.IncludedTagIds);
+        Assert.Equal([session.TagId("Bob")], filter.ExcludedTagIds);
         Assert.Equal(TagMatchModeValue.Or, Assert.Single(filter.CategoryLocalMatchModes!, pair => pair.Key == "people").Value);
         Assert.Null(filter.GlobalMatchMode);
         Assert.True(filter.OnlyKnownDuration);
@@ -631,6 +692,23 @@ public sealed class LibraryCatalogMigrationTests
         }
 
         return values;
+    }
+
+    /// <summary>That the JSON holds the same values as <paramref name="expected"/>, whatever the order of its keys.</summary>
+    private static void AssertJson(string expected, string actual) =>
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(Sorted(expected), Sorted(actual)), actual);
+
+    private static System.Text.Json.Nodes.JsonNode? Sorted(string json)
+    {
+        static System.Text.Json.Nodes.JsonNode? Sort(System.Text.Json.Nodes.JsonNode? node) => node switch
+        {
+            System.Text.Json.Nodes.JsonObject value => new System.Text.Json.Nodes.JsonObject(
+                value.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => KeyValuePair.Create(pair.Key, Sort(pair.Value)))),
+            System.Text.Json.Nodes.JsonArray array => new System.Text.Json.Nodes.JsonArray([.. array.Select(Sort)]),
+            _ => node?.DeepClone()
+        };
+
+        return Sort(System.Text.Json.Nodes.JsonNode.Parse(json));
     }
 
     private static object? Scalar(string databasePath, string sql)

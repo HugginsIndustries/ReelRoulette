@@ -399,7 +399,7 @@ public sealed class BulkActionRouteTests : IDisposable
 
         var catalog = LibraryCatalogStoreRead();
         Assert.Equal(["gone", "kept", "locked"], catalog.Items.Select(item => item.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["Night"], catalog.Items.Single(item => item.Id == "locked").Tags);
+        Assert.Equal(["Night"], catalog.TagNames(catalog.Items.Single(item => item.Id == "locked")));
         Assert.Equal(0, CountItemTagRows("first"));
         Assert.Equal(1, CountItemTagRows("locked"));
 

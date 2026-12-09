@@ -175,9 +175,8 @@ public sealed class LibraryListQueryTests
         session.InsertSource("extra", "/extra", "Extra", true);
         session.UpsertCategory("people", "People", 1);
         session.UpsertCategory("place", "Place", 2);
-        session.UpsertTag("Ann", "people");
-        session.UpsertTag("Bob", "people");
-        session.UpsertTag("Home", "place");
+        session.TagIds(["Ann", "Bob"], "people");
+        session.TagIds(["Home"], "place");
         Add(session, "ann-home", "on", "ann-home.mp4", "ann-home.mp4", tags: ["Ann", "Home"]);
         Add(session, "ann-bob", "on", "ann-bob.mp4", "ann-bob.mp4", tags: ["Ann", "Bob"]);
         Add(session, "bob-home", "on", "bob-home.mp4", "bob-home.mp4", tags: ["Bob", "Home"]);
@@ -193,7 +192,7 @@ public sealed class LibraryListQueryTests
             Filter = new FilterStateModel
             {
                 BlacklistedMode = FlagFilterModeValue.Excluded,
-                SelectedTags = ["Ann", "Bob", "Home"],
+                IncludedTagIds = Ids(session, "Ann", "Bob", "Home"),
                 GlobalMatchMode = true,
                 CategoryLocalMatchModes = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -210,7 +209,7 @@ public sealed class LibraryListQueryTests
             Filter = new FilterStateModel
             {
                 BlacklistedMode = FlagFilterModeValue.Off,
-                SelectedTags = ["Ann", "Bob", "Home"],
+                IncludedTagIds = Ids(session, "Ann", "Bob", "Home"),
                 GlobalMatchMode = false,
                 CategoryLocalMatchModes = new Dictionary<string, TagMatchModeValue>
                 {
@@ -250,7 +249,7 @@ public sealed class LibraryListQueryTests
         session.InsertSource("on", "/media", "On", true);
         session.InsertSource("off", "/other", "Off", false);
         session.UpsertCategory("people", "People", 1);
-        session.UpsertTag("Ann", "people");
+        session.TagIds(["Ann"], "people");
         var played = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
         Add(session, "video", "on", "video.mp4", "video.mp4", favorite: true, tags: ["Ann"]);
         Add(session, "photo", "on", "photo.jpg", "photo.jpg", favorite: true, playCount: 3, lastPlayed: played, mediaType: 1, tags: ["Ann"]);
@@ -264,7 +263,7 @@ public sealed class LibraryListQueryTests
         {
             FavoritesMode = FlagFilterModeValue.Only,
             BlacklistedMode = FlagFilterModeValue.Excluded,
-            SelectedTags = ["Ann"]
+            IncludedTagIds = Ids(session, "Ann")
         };
         var listed = session.QueryList(new LibraryListRequest { Filter = filter, Limit = 50 });
         var eligible = Candidates(session, filter);
@@ -282,7 +281,7 @@ public sealed class LibraryListQueryTests
         {
             FavoritesMode = FlagFilterModeValue.Only,
             BlacklistedMode = FlagFilterModeValue.Excluded,
-            SelectedTags = ["Ann"],
+            IncludedTagIds = Ids(session, "Ann"),
             MediaTypeFilter = MediaTypeFilterValue.VideosOnly
         };
         var listedVideos = session.QueryList(new LibraryListRequest { Filter = videosOnly, Limit = 50 });
@@ -303,12 +302,12 @@ public sealed class LibraryListQueryTests
         var session = Open(dir);
         session.InsertSource("on", "/media", "On", true);
         Assert.True(session.UpsertCategory("people", "People", 1));
-        Assert.True(session.UpsertTag("Ann", "people"));
-        Assert.True(session.UpsertTag("Beach", null));
+        Assert.True(session.CreateTag("ann-id", "Ann", "people"));
+        Assert.True(session.CreateTag("beach-id", "Beach", null));
         var added = new DateTime(2026, 5, 6, 7, 8, 9, DateTimeKind.Utc);
         var written = new DateTime(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 
-        // Inserting an item writes its tags as they are, so Orphan is on the item but not in the tag catalog.
+        // The item holds its tags in another order than the catalog added them, so the candidate's tags follow the item.
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "full",
@@ -319,7 +318,7 @@ public sealed class LibraryListQueryTests
             DateAddedUtc = added,
             LastWriteTimeUtc = written,
             RatingHalfStars = 7,
-            Tags = ["Orphan", "Ann", "Beach"]
+            TagIds = ["beach-id", "ann-id"]
         }));
         Add(session, "bare", "on", "bare.mp4", "bare.mp4");
 
@@ -340,9 +339,8 @@ public sealed class LibraryListQueryTests
         Assert.Empty(withTags[0].Tags);
         Assert.Equal(
             [
-                new RandomizationTag("orphan", string.Empty),
-                new RandomizationTag("ann", "people"),
-                new RandomizationTag("beach", LibraryCatalogStore.UncategorizedCategoryId)
+                new RandomizationTag("beach-id", LibraryCatalogStore.UncategorizedCategoryId),
+                new RandomizationTag("ann-id", "people")
             ],
             withTags[1].Tags);
         Assert.Equal(added, withTags[1].DateAddedUtc);
@@ -408,11 +406,9 @@ public sealed class LibraryListQueryTests
         session.InsertSource("on", "/media", "On", true);
         session.UpsertCategory("people", "People", 1);
         session.UpsertCategory("place", "Place", 2);
-        session.UpsertTag("Ann", "people");
-        session.UpsertTag("Bob", "people");
-        session.UpsertTag("Home", "place");
-        session.UpsertTag("Misc", null);
-        session.UpsertTag("Spare", null);
+        session.TagIds(["Ann", "Bob"], "people");
+        session.TagIds(["Home"], "place");
+        session.TagIds(["Misc", "Spare", "Loose"]);
         Add(session, "ann-home", "on", "ann-home.mp4", "ann-home.mp4", tags: ["Ann", "Home"]);
         Add(session, "ann-bob", "on", "ann-bob.mp4", "ann-bob.mp4", tags: ["Ann", "Bob"]);
         Add(session, "bob-home", "on", "bob-home.mp4", "bob-home.mp4", tags: ["Bob", "Home"]);
@@ -423,20 +419,20 @@ public sealed class LibraryListQueryTests
         Add(session, "loose-ann", "on", "loose-ann.mp4", "loose-ann.mp4", tags: ["Loose", "Ann"]);
         Add(session, "plain", "on", "plain.mp4", "plain.mp4");
 
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["home"] }, "ann-home", "bob-home");
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Home") }, "ann-home", "bob-home");
         AssertBoth(
             session,
-            new FilterStateModel { ExcludedTags = ["bob"] },
+            new FilterStateModel { ExcludedTagIds = Ids(session, "Bob") },
             "ann", "ann-home", "loose-ann", "misc", "misc-spare", "plain", "spare-ann");
         AssertBoth(
             session,
-            new FilterStateModel { SelectedTags = ["Ann"], ExcludedTags = ["Home"] },
+            new FilterStateModel { IncludedTagIds = Ids(session, "Ann"), ExcludedTagIds = Ids(session, "Home") },
             "ann", "ann-bob", "loose-ann", "spare-ann");
         AssertBoth(
             session,
             new FilterStateModel
             {
-                SelectedTags = ["Ann", "Bob", "Home"],
+                IncludedTagIds = Ids(session, "Ann", "Bob", "Home"),
                 GlobalMatchMode = true,
                 CategoryLocalMatchModes = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -449,7 +445,7 @@ public sealed class LibraryListQueryTests
             session,
             new FilterStateModel
             {
-                SelectedTags = ["Ann", "Bob", "Home"],
+                IncludedTagIds = Ids(session, "Ann", "Bob", "Home"),
                 GlobalMatchMode = false,
                 CategoryLocalMatchModes = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -460,12 +456,12 @@ public sealed class LibraryListQueryTests
             "ann-bob", "ann-home", "bob-home");
 
         // Uncategorized tags form one group keyed by the Uncategorized id.
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Misc", "Spare"] }, "misc-spare");
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Misc", "Spare") }, "misc-spare");
         AssertBoth(
             session,
             new FilterStateModel
             {
-                SelectedTags = ["Misc", "Spare", "Ann"],
+                IncludedTagIds = Ids(session, "Misc", "Spare", "Ann"),
                 GlobalMatchMode = true,
                 CategoryLocalMatchModes = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -474,87 +470,57 @@ public sealed class LibraryListQueryTests
             },
             "spare-ann");
 
-        // A tag first added by an item edit joins the tag table as Uncategorized, so Loose and Ann are two groups
-        // that the global mode combines.
+        // An Uncategorized tag and a tag in a category are two groups, which the global mode combines.
         AssertBoth(
             session,
-            new FilterStateModel { SelectedTags = ["Loose", "Ann"], GlobalMatchMode = false },
+            new FilterStateModel { IncludedTagIds = Ids(session, "Loose", "Ann"), GlobalMatchMode = false },
             "ann", "ann-bob", "ann-home", "loose-ann", "spare-ann");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Loose", "Ann"], GlobalMatchMode = true }, "loose-ann");
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Loose", "Ann"), GlobalMatchMode = true }, "loose-ann");
     }
 
     [Fact]
-    public void TagFilter_MatchesTagsByFold_ForTrickyNamesAndEdgeCases()
+    public void TagFilter_HandlesRepeatedUnheldAndUnknownTags_AndLargeGroups()
     {
         using var dir = new TempDirectory();
         var session = Open(dir);
         session.InsertSource("on", "/media", "On", true);
         session.UpsertCategory("people", "People", 1);
         session.UpsertCategory("crowd", "Crowd", 2);
-        session.UpsertTag("Ann", "people");
-        session.UpsertTag("Bob", "people");
-        session.UpsertTag("Zed", "people");
-        var crowd = Enumerable.Range(1, 27).Select(i => $"Person{i:00}").ToList();
-        foreach (var name in crowd)
-        {
-            session.UpsertTag(name, "crowd");
-        }
-
-        // Item tags keep the name they were written with, so an item can hold a catalog tag in another case.
+        session.TagIds(["Ann", "Bob", "Zed"], "people");
+        string[] crowd = [.. Enumerable.Range(1, 27).Select(i => $"Person{i:00}")];
+        var crowdIds = session.TagIds(crowd, "crowd").ToList();
         Add(session, "ann", "on", "ann.mp4", "ann.mp4", tags: ["Ann"]);
-        Add(session, "ann-upper", "on", "ann-upper.mp4", "ann-upper.mp4", tags: ["ANN"]);
-        Add(session, "ann-bob", "on", "ann-bob.mp4", "ann-bob.mp4", tags: ["ann", "Bob"]);
-        Add(session, "kelvin", "on", "kelvin.mp4", "kelvin.mp4", tags: ["K"]);
-        Add(session, "k", "on", "k.mp4", "k.mp4", tags: ["k"]);
-        Add(session, "final-sigma", "on", "final-sigma.mp4", "final-sigma.mp4", tags: ["ς"]);
-        Add(session, "sigma", "on", "sigma.mp4", "sigma.mp4", tags: ["σ"]);
-        Add(session, "capital-sigma", "on", "capital-sigma.mp4", "capital-sigma.mp4", tags: ["Σ"]);
-        Add(session, "dz-title", "on", "dz-title.mp4", "dz-title.mp4", tags: ["ǅ"]);
-        Add(session, "dz-upper", "on", "dz-upper.mp4", "dz-upper.mp4", tags: ["Ǆ"]);
-        Add(session, "strasse-sharp", "on", "strasse-sharp.mp4", "strasse-sharp.mp4", tags: ["Straße"]);
-        Add(session, "strasse-upper", "on", "strasse-upper.mp4", "strasse-upper.mp4", tags: ["STRASSE"]);
+        Add(session, "ann-bob", "on", "ann-bob.mp4", "ann-bob.mp4", tags: ["Ann", "Bob"]);
+        Add(session, "bob", "on", "bob.mp4", "bob.mp4", tags: ["Bob"]);
         Add(session, "crowd-all", "on", "crowd-all.mp4", "crowd-all.mp4", tags: crowd);
-        Add(session, "crowd-one", "on", "crowd-one.mp4", "crowd-one.mp4", tags: ["person07"]);
+        Add(session, "crowd-one", "on", "crowd-one.mp4", "crowd-one.mp4", tags: ["Person07"]);
         Add(session, "plain", "on", "plain.mp4", "plain.mp4");
-        string[] everything =
-        [
-            "ann", "ann-bob", "ann-upper", "capital-sigma", "crowd-all", "crowd-one", "dz-title", "dz-upper",
-            "final-sigma", "k", "kelvin", "plain", "sigma", "strasse-sharp", "strasse-upper"
-        ];
+        string[] everything = ["ann", "ann-bob", "bob", "crowd-all", "crowd-one", "plain"];
         var peopleOr = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase) { ["people"] = TagMatchModeValue.Or };
+        const string unknown = "no-such-tag";
 
-        // Tags match by the name fold the catalog identifies them by, whatever case each item holds.
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["ann"] }, "ann", "ann-bob", "ann-upper");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["k"] }, "k", "kelvin");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["K"] }, "k", "kelvin");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["σ"] }, "capital-sigma", "sigma");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["ς"] }, "final-sigma");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["ǆ"] }, "dz-title", "dz-upper");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["STRASSE"] }, "strasse-upper");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["straße"] }, "strasse-sharp");
+        // A tag named twice counts once in an AND group.
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Ann", "Ann") }, "ann", "ann-bob");
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Ann", "Bob", "Ann") }, "ann-bob");
 
-        // Names that fold alike count once in an AND group.
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Ann", "ANN"] }, "ann", "ann-bob", "ann-upper");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["ann", "BOB"] }, "ann-bob");
+        // A tag no item holds empties an AND group and is ignored by an OR group.
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Ann", "Zed") });
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = Ids(session, "Ann", "Zed"), CategoryLocalMatchModes = peopleOr }, "ann", "ann-bob");
 
-        // A tag no item holds empties an AND group and is ignored by an OR group and by exclusion.
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Ann", "Zed"] });
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Ann", "Zed"], CategoryLocalMatchModes = peopleOr }, "ann", "ann-bob", "ann-upper");
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Ann", "Nobody"], GlobalMatchMode = true });
-        AssertBoth(session, new FilterStateModel { SelectedTags = ["Ann", "Nobody"], GlobalMatchMode = false }, "ann", "ann-bob", "ann-upper");
-        AssertBoth(session, new FilterStateModel { ExcludedTags = ["Nobody"] }, everything);
+        // A tag id the catalog doesn't have is a group of its own that no item matches: it empties a global AND and is
+        // ignored by a global OR and by exclusion.
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = [.. Ids(session, "Ann"), unknown], GlobalMatchMode = true });
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = [.. Ids(session, "Ann"), unknown], GlobalMatchMode = false }, "ann", "ann-bob");
+        AssertBoth(session, new FilterStateModel { ExcludedTagIds = [unknown] }, everything);
 
-        // Exclusion matches by fold too.
-        AssertBoth(
-            session,
-            new FilterStateModel { ExcludedTags = ["ANN", "k"] },
-            everything.Except(["ann", "ann-bob", "ann-upper", "k", "kelvin"]).ToArray());
+        // Exclusion leaves out an item holding any of the tags.
+        AssertBoth(session, new FilterStateModel { ExcludedTagIds = Ids(session, "Ann", "Person07") }, "bob", "plain");
 
         // 27 tags in one group.
         var crowdOr = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase) { ["crowd"] = TagMatchModeValue.Or };
-        AssertBoth(session, new FilterStateModel { SelectedTags = crowd, CategoryLocalMatchModes = crowdOr }, "crowd-all", "crowd-one");
-        AssertBoth(session, new FilterStateModel { SelectedTags = crowd }, "crowd-all");
-        AssertBoth(session, new FilterStateModel { ExcludedTags = crowd }, everything.Except(["crowd-all", "crowd-one"]).ToArray());
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = crowdIds, CategoryLocalMatchModes = crowdOr }, "crowd-all", "crowd-one");
+        AssertBoth(session, new FilterStateModel { IncludedTagIds = crowdIds }, "crowd-all");
+        AssertBoth(session, new FilterStateModel { ExcludedTagIds = crowdIds }, everything.Except(["crowd-all", "crowd-one"]).ToArray());
     }
 
     [Fact]
@@ -565,34 +531,29 @@ public sealed class LibraryListQueryTests
         session.InsertSource("on", "/media", "On", true);
         session.UpsertCategory("people", "People", 1);
         session.UpsertCategory("place", "Place", 2);
-        string[] people = ["Ann", "Bob", "Cy", "K", "σ"];
-        string[] places = ["Home", "Park", "Straße", "ǅ"];
-        foreach (var name in people)
-        {
-            session.UpsertTag(name, "people");
-        }
+        string[] people = ["Ann", "Bob", "Cy", "Dee", "Eve"];
+        string[] places = ["Home", "Park", "Shop", "Yard"];
+        string[] uncategorized = ["Misc", "Extra", "Spare"];
+        session.TagIds(people, "people");
+        session.TagIds(places, "place");
+        session.TagIds(uncategorized);
+        string[] pool = [.. people, .. places, .. uncategorized];
+        var catalogTags = session.ReadTags();
+        var idByName = catalogTags.ToDictionary(tag => tag.Name, tag => tag.Id, StringComparer.Ordinal);
 
-        foreach (var name in places)
-        {
-            session.UpsertTag(name, "place");
-        }
-
-        // These become Uncategorized catalog tags when an item first gets them.
-        string[] pool = [.. people, .. places, "Misc", "ς", "STRASSE", "k"];
         var random = new Random(20261007);
         var ids = new List<string>();
         for (var i = 0; i < 60; i++)
         {
             var id = $"item-{i:00}";
             ids.Add(id);
-            var tags = Enumerable.Range(0, random.Next(0, 5)).Select(_ => VaryCase(pool[random.Next(pool.Length)], random)).ToList();
+            var tags = Enumerable.Range(0, random.Next(0, 5)).Select(_ => pool[random.Next(pool.Length)]).ToList();
             Add(session, id, "on", $"{id}.mp4", $"{id}.mp4", tags: tags);
         }
 
-        var catalogTags = session.ReadTagEditor(null).Tags;
-        var itemTags = ids.ToDictionary(id => id, id => session.ReadListedItem(id)!.Tags.ToList(), StringComparer.Ordinal);
+        var itemTags = ids.ToDictionary(id => id, id => session.ReadListedItem(id)!.TagIds.ToList(), StringComparer.Ordinal);
         string[] modeKeys = ["people", "PLACE", "uncategorized", string.Empty, "missing"];
-        string[] extras = ["Nobody", " ", "ann", "PARK"];
+        string[] extras = ["no-such-tag", "other-missing-tag", " "];
         for (var run = 0; run < 400; run++)
         {
             var modes = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase);
@@ -604,8 +565,8 @@ public sealed class LibraryListQueryTests
             var filter = new FilterStateModel
             {
                 BlacklistedMode = FlagFilterModeValue.Off,
-                SelectedTags = Enumerable.Range(0, random.Next(0, 7)).Select(_ => RandomTag(random)).ToList(),
-                ExcludedTags = Enumerable.Range(0, random.Next(0, 3)).Select(_ => RandomTag(random)).ToList(),
+                IncludedTagIds = Enumerable.Range(0, random.Next(0, 7)).Select(_ => RandomTagId(random)).ToList(),
+                ExcludedTagIds = Enumerable.Range(0, random.Next(0, 3)).Select(_ => RandomTagId(random)).ToList(),
                 CategoryLocalMatchModes = random.Next(4) == 0 ? null : modes,
                 GlobalMatchMode = random.Next(3) switch { 0 => null, 1 => true, _ => false }
             };
@@ -619,41 +580,26 @@ public sealed class LibraryListQueryTests
             }
         }
 
-        string RandomTag(Random random) => random.Next(6) == 0
+        string RandomTagId(Random random) => random.Next(6) == 0
             ? extras[random.Next(extras.Length)]
-            : VaryCase(pool[random.Next(pool.Length)], random);
-
-        static string VaryCase(string name, Random random) => random.Next(3) switch
-        {
-            0 => name.ToUpperInvariant(),
-            1 => name.ToLowerInvariant(),
-            _ => name
-        };
+            : idByName[pool[random.Next(pool.Length)]];
     }
 
     [Fact]
-    public void TagFilter_QueryPlans_AreTheSameFor1And27Tags_WithNoCorrelatedSubqueries()
+    public void TagFilter_QueryPlans_AreTheSameFor2And27Tags_WithNoCorrelatedSubqueries()
     {
         using var dir = new TempDirectory();
         var session = Open(dir);
         session.InsertSource("on", "/media", "On", true);
         session.UpsertCategory("people", "People", 1);
         session.UpsertCategory("place", "Place", 2);
-        var people = Enumerable.Range(1, 27).Select(i => $"Person{i:00}").ToList();
-        var places = Enumerable.Range(1, 27).Select(i => $"Place{i:00}").ToList();
-        foreach (var name in people)
-        {
-            session.UpsertTag(name, "people");
-        }
-
-        foreach (var name in places)
-        {
-            session.UpsertTag(name, "place");
-        }
-
+        string[] personNames = [.. Enumerable.Range(1, 27).Select(i => $"Person{i:00}")];
+        string[] placeNames = [.. Enumerable.Range(1, 27).Select(i => $"Place{i:00}")];
+        var people = session.TagIds(personNames, "people").ToList();
+        var places = session.TagIds(placeNames, "place").ToList();
         for (var i = 0; i < 27; i++)
         {
-            Add(session, $"item-{i:00}", "on", $"item-{i:00}.mp4", $"item-{i:00}.mp4", tags: [people[i], places[i]]);
+            Add(session, $"item-{i:00}", "on", $"item-{i:00}.mp4", $"item-{i:00}.mp4", tags: [personNames[i], placeNames[i]]);
         }
 
         var anyMode = new Dictionary<string, TagMatchModeValue>(StringComparer.OrdinalIgnoreCase)
@@ -661,58 +607,58 @@ public sealed class LibraryListQueryTests
             ["people"] = TagMatchModeValue.Or,
             ["place"] = TagMatchModeValue.Or
         };
-        // Two-group shapes take one tag from each group at the low end and 27 across both at the high end.
-        List<string> TwoGroups(int count) => count == 1 ? [people[0], places[0]] : [.. people.Take(14), .. places.Take(13)];
+        // A single tag in an AND group reads the tag index in item order and needs no sort for its grouping, so the low
+        // end is two tags: two from each group for the two-group shapes, and 27 across both groups at the high end.
+        List<string> TwoGroups(int count) => count == 2 ? [.. people.Take(2), .. places.Take(2)] : [.. people.Take(14), .. places.Take(13)];
         (string Shape, Func<int, FilterStateModel> Filter)[] shapes =
         [
-            ("one group, local OR", count => new FilterStateModel { SelectedTags = people.Take(count).ToList(), CategoryLocalMatchModes = anyMode }),
-            ("one group, local AND", count => new FilterStateModel { SelectedTags = people.Take(count).ToList() }),
-            ("two groups, global AND", count => new FilterStateModel { SelectedTags = TwoGroups(count), CategoryLocalMatchModes = anyMode, GlobalMatchMode = true }),
-            ("two groups, global OR", count => new FilterStateModel { SelectedTags = TwoGroups(count), GlobalMatchMode = false }),
-            ("excluded", count => new FilterStateModel { ExcludedTags = people.Take(count).ToList() })
+            ("one group, local OR", count => new FilterStateModel { IncludedTagIds = people.Take(count).ToList(), CategoryLocalMatchModes = anyMode }),
+            ("one group, local AND", count => new FilterStateModel { IncludedTagIds = people.Take(count).ToList() }),
+            ("two groups, global AND", count => new FilterStateModel { IncludedTagIds = TwoGroups(count), CategoryLocalMatchModes = anyMode, GlobalMatchMode = true }),
+            ("two groups, global OR", count => new FilterStateModel { IncludedTagIds = TwoGroups(count), GlobalMatchMode = false }),
+            ("excluded", count => new FilterStateModel { ExcludedTagIds = people.Take(count).ToList() })
         ];
 
         foreach (var (shape, filter) in shapes)
         {
-            var one = QueryPlans(session, filter(1));
+            var few = QueryPlans(session, filter(2));
             var many = QueryPlans(session, filter(27));
-            Assert.True(one.SequenceEqual(many), $"{shape}: 1 tag [{string.Join(" | ", one)}] vs 27 tags [{string.Join(" | ", many)}]");
+            Assert.True(few.SequenceEqual(many), $"{shape}: 2 tags [{string.Join(" | ", few)}] vs 27 tags [{string.Join(" | ", many)}]");
             Assert.DoesNotContain(many, line => line.Contains("CORRELATED", StringComparison.Ordinal));
-            Assert.Contains(many, line => line.Contains("idx_item_tags_name_fold", StringComparison.Ordinal));
+            Assert.Contains(many, line => line.Contains("idx_item_tags_tag_id", StringComparison.Ordinal));
         }
     }
 
     /// <summary>
-    /// The rule the tag filter applies, written out over each item's stored tags: each category group of
-    /// selected tags needs any (local OR) or all (local AND) of its tags, the groups combine by the global
-    /// mode, and an item with an excluded tag is left out. Tags compare by name fold.
+    /// The rule the tag filter applies, written out over each item's stored tag ids: each category group of included
+    /// tags needs any (local OR) or all (local AND) of its tags, the groups combine by the global mode, and an item with
+    /// an excluded tag is left out. Tag ids the catalog doesn't have form a group of their own, which no item holds.
     /// </summary>
     private static IEnumerable<string> ReferenceMatches(
         FilterStateModel filter,
         IReadOnlyList<LibraryCatalogTag> catalogTags,
         IReadOnlyDictionary<string, List<string>> itemTags)
     {
+        var categoryByTag = catalogTags.ToDictionary(tag => tag.Id, tag => tag.CategoryId, StringComparer.Ordinal);
         var groups = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var tag in filter.SelectedTags.Where(tag => !string.IsNullOrWhiteSpace(tag)))
+        foreach (var tagId in filter.IncludedTagIds.Where(tagId => !string.IsNullOrWhiteSpace(tagId)))
         {
-            var fold = LibraryCatalogStore.Fold(tag);
-            var category = catalogTags.FirstOrDefault(candidate => candidate.NameFold == fold)?.CategoryId ?? string.Empty;
-            if (!groups.TryGetValue(category, out var folds))
+            var category = categoryByTag.GetValueOrDefault(tagId, string.Empty);
+            if (!groups.TryGetValue(category, out var group))
             {
-                folds = new HashSet<string>(StringComparer.Ordinal);
-                groups[category] = folds;
+                group = new HashSet<string>(StringComparer.Ordinal);
+                groups[category] = group;
             }
 
-            folds.Add(fold);
+            group.Add(tagId);
         }
 
-        var excluded = filter.ExcludedTags
-            .Where(tag => !string.IsNullOrWhiteSpace(tag))
-            .Select(LibraryCatalogStore.Fold)
+        var excluded = filter.ExcludedTagIds
+            .Where(tagId => !string.IsNullOrWhiteSpace(tagId))
             .ToHashSet(StringComparer.Ordinal);
-        foreach (var (itemId, tags) in itemTags)
+        foreach (var (itemId, tagIds) in itemTags)
         {
-            var held = tags.Select(LibraryCatalogStore.Fold).ToHashSet(StringComparer.Ordinal);
+            var held = tagIds.ToHashSet(StringComparer.Ordinal);
             if (held.Overlaps(excluded))
             {
                 continue;
@@ -898,6 +844,7 @@ public sealed class LibraryListQueryTests
         using var dir = new TempDirectory();
         var session = Open(dir);
         session.InsertSource("on", "/media", "On", true);
+        session.TagIds(["x"]);
         Add(session, "tagged", "on", "a.mp4", "a.mp4", tags: ["x"]);
         Add(session, "plain", "on", "b.mp4", "b.mp4");
         Assert.True(session.SetThumbnail("tagged", "r1", 320, 180));
@@ -976,7 +923,7 @@ public sealed class LibraryListQueryTests
         session.InsertSource("on", "/media", "On", true);
         session.InsertSource("off", "/other", "Off", false);
         session.UpsertCategory("people", "People", 1);
-        session.UpsertTag("Ann", "people");
+        session.TagIds(["Ann"], "people");
         var played = new DateTime(2024, 3, 2, 4, 5, 6, DateTimeKind.Utc);
         Add(session, "quiet", "on", "quiet.mp4", "quiet.mp4", hasAudio: true, tags: ["Ann"]);
         Add(session, "mid", "on", "mid.mp4", "mid.mp4", hasAudio: true);
@@ -1008,7 +955,7 @@ public sealed class LibraryListQueryTests
         Assert.Equal(4, byId.PlayCount);
         Assert.Equal(played, byId.LastPlayedUtc);
         Assert.Equal(-14.0, byId.IntegratedLoudness);
-        Assert.Equal(["Ann"], byId.Tags);
+        Assert.Equal(["Ann"], session.TagNames(byId.TagIds));
 
         Assert.Null(session.ReadListedItem("/media/keep.mp4"));
         Assert.Null(session.ReadListedItem("missing"));
@@ -1392,6 +1339,10 @@ public sealed class LibraryListQueryTests
         return CatalogOpen.Open(dir.Path).Session!;
     }
 
+    /// <summary>The ids of the catalog's tags of these names, in their order.</summary>
+    private static List<string> Ids(LibraryCatalogSession session, params string[] names) => [.. names.Select(session.TagId)];
+
+    /// <summary>Adds an item holding the catalog's tags of the names in <paramref name="tags"/>, which must exist.</summary>
     private static void Add(
         LibraryCatalogSession session,
         string id,
@@ -1428,7 +1379,7 @@ public sealed class LibraryListQueryTests
         }));
         if (tags is { Count: > 0 })
         {
-            Assert.True(session.ApplyItemTagEdits([id], tags, [], out _));
+            Assert.True(session.ApplyItemTagEdits([id], Ids(session, [.. tags]), []));
         }
     }
 

@@ -41,8 +41,11 @@ public sealed class FilterStateModel
     public AudioFilterModeValue AudioFilter { get; set; } = AudioFilterModeValue.PlayAll;
     public TimeSpan? MinDuration { get; set; }
     public TimeSpan? MaxDuration { get; set; }
-    public List<string> SelectedTags { get; set; } = new();
-    public List<string> ExcludedTags { get; set; } = new();
+    /// <summary>The ids of the tags an item must hold, by the match modes.</summary>
+    public List<string> IncludedTagIds { get; set; } = new();
+
+    /// <summary>The ids of the tags an item must not hold.</summary>
+    public List<string> ExcludedTagIds { get; set; } = new();
     public Dictionary<string, TagMatchModeValue>? CategoryLocalMatchModes { get; set; }
     public bool? GlobalMatchMode { get; set; }
     public bool OnlyKnownDuration { get; set; }

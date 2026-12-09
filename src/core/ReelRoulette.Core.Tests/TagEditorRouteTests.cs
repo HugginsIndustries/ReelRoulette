@@ -58,7 +58,7 @@ public sealed class TagEditorRouteTests : IDisposable
     [Fact]
     public void DeleteCategory_RefusesACategoryTheCatalogDoesntHave()
     {
-        var result = ServerHostComposition.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, _state, _operations, _profiles);
+        var result = ServerHostComposition.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, _state, new LibraryPresetService(_state), _operations, _profiles);
 
         AssertRefused(result, "That category doesn't exist.");
     }

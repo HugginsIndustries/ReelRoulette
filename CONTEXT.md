@@ -233,7 +233,9 @@ ReelRoulette is a thin-client, API-first system:
 - Opening the catalog does not read it whole.
 - The source list and source changes read and write catalog rows, so an added source is listed and can be changed without a restart.
 - The tag table is the catalog's tag list.
-  - An item can still hold a tag name that is not in that table.
+  - Items, tag visibility, and stored filters hold a tag by its id, so a rename or a move changes only the tag's row, while the API still names tags.
+  - A tag's delete or merge changes its items, its visibility, and every preset's and profile's filter in one write.
+  - A category's delete removes its id from stored filters' match modes and stored randomization settings in its own write.
 - `POST /api/play/{itemId}` (persisted library **id** only): returns `PlaybackItemResponse`, the item a random pick carries, records playback server-side, and emits `playbackRecorded` on SSE, unless its body's `recordPlayback` is false, which answers the same without either; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
   - The play read is that item and its source.
   - Direct play does not block blacklisted items; callers must not double-call `record-playback` for the same start.

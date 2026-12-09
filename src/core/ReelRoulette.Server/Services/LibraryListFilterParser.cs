@@ -53,8 +53,8 @@ internal static class LibraryListFilterParser
             model.MediaTypeFilter = media;
         }
 
-        model.SelectedTags.AddRange(Strings(element, "selectedTags"));
-        model.ExcludedTags.AddRange(Strings(element, "excludedTags"));
+        model.IncludedTagIds.AddRange(Strings(element, "includedTagIds"));
+        model.ExcludedTagIds.AddRange(Strings(element, "excludedTagIds"));
         model.IncludedSourceIds.AddRange(Strings(element, "includedSourceIds"));
         var modes = TokenMap(element, "categoryLocalMatchModes");
         if (modes.Count > 0)

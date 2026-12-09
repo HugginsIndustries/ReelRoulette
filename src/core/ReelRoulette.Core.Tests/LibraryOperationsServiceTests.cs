@@ -348,9 +348,10 @@ public sealed class LibraryOperationsServiceTests
             // Ids are matched exactly, so an id in another casing names no item.
             Assert.True(changed);
             Assert.Equal(["item-1"], resolvedItemIds);
-            var items = LoadLibrary(appDataRoot).Items.ToDictionary(item => item.Id);
-            Assert.Equal(["newTag"], items["item-1"].Tags);
-            Assert.Equal(["old"], items["item-2"].Tags);
+            var library = LoadLibrary(appDataRoot);
+            var items = library.Items.ToDictionary(item => item.Id);
+            Assert.Equal(["newTag"], library.TagNames(items["item-1"]));
+            Assert.Equal(["old"], library.TagNames(items["item-2"]));
         }
         finally
         {
@@ -392,7 +393,7 @@ public sealed class LibraryOperationsServiceTests
             Assert.Equal("cat-1", tagA.CategoryId);
 
             var item = Assert.Single(root.Items);
-            var itemTag = Assert.Single(item.Tags);
+            var itemTag = Assert.Single(root.TagNames(item));
             Assert.Equal("TagA", itemTag);
         }
         finally
@@ -513,7 +514,10 @@ public sealed class LibraryOperationsServiceTests
             Assert.True(changed);
             Assert.True(catalogChanged);
             Assert.True(service.UpsertCategory(new UpsertCategoryRequest { Id = "places", Name = "Places", SortOrder = 2 }));
-            Assert.True(service.UpsertTag(new UpsertTagRequest { Name = "Fresh", CategoryId = "places" }));
+            var fresh = host.Session.TagId("Fresh");
+            Assert.True(service.UpsertTag(new UpsertTagRequest { Name = "fresh", CategoryId = "places" }));
+            // The tag of that name moves, keeping its id and its own spelling.
+            Assert.Equal((fresh, "Fresh", "places"), host.Session.ReadTags().Where(tag => tag.Id == fresh).Select(tag => (tag.Id, tag.Name, tag.CategoryId)).Single());
             Assert.True(service.RenameTag(new RenameTagRequest { OldName = "Fresh", NewName = "Newer", NewCategoryId = "places" }));
             var applied = service.ApplyAutoTags(new AutoTagApplyRequest
             {
@@ -524,7 +528,7 @@ public sealed class LibraryOperationsServiceTests
             Assert.Equal(["item-2"], appliedRow.ChangedItemIds);
 
             var model = service.GetTagEditorModel(new TagEditorModelRequest { ItemIds = ["item-1", "missing"] });
-            Assert.Equal(["Newer"], host.Session.ReadListedItem("item-1")!.Tags);
+            Assert.Equal(["Newer"], host.Session.TagNames(host.Session.ReadListedItem("item-1")!.TagIds));
             Assert.Contains(model.Categories, category => category.Id == "places" && category.Name == "Places");
             Assert.Contains(model.Tags, tag => tag.Name == "Newer" && tag.CategoryId == "places");
             Assert.Contains(model.Tags, tag => tag.Name == "Old");
@@ -536,7 +540,36 @@ public sealed class LibraryOperationsServiceTests
             var afterDelete = service.GetTagEditorModel(new TagEditorModelRequest { ItemIds = ["item-1"] });
             Assert.DoesNotContain(afterDelete.Tags, tag => tag.Name == "Newer");
             Assert.DoesNotContain(afterDelete.Categories, category => category.Id == "places");
-            Assert.Empty(host.Session.ReadListedItem("item-1")!.Tags);
+            Assert.Empty(host.Session.ReadListedItem("item-1")!.TagIds);
+        }
+        finally
+        {
+            if (Directory.Exists(appDataRoot))
+            {
+                Directory.Delete(appDataRoot, recursive: true);
+            }
+        }
+    }
+
+    // An upsert of a tag the catalog has moves it only to another category named, so a blank one changes nothing.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("people")]
+    public void UpsertTag_OfAnExistingTag_WithNoOtherCategory_IsRefused_AndChangesNothing(string? categoryId)
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            CatalogSeed.Write(appDataRoot, categories: [new SeedCategory("people", "People", 1)], tags: [new SeedTag("Old", "people")]);
+            var host = LibraryCatalogHost.Open(appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
+            var revision = host.Session.Revision;
+
+            Assert.False(service.UpsertTag(new UpsertTagRequest { Name = " old ", CategoryId = categoryId }));
+
+            Assert.Equal(revision, host.Session.Revision);
+            Assert.Equal([("Old", "people")], host.Session.ReadTags().Select(tag => (tag.Name, tag.CategoryId)));
         }
         finally
         {
@@ -581,8 +614,8 @@ public sealed class LibraryOperationsServiceTests
             Assert.DoesNotContain(root.Tags, tag => string.Equals(tag.Name, "TagB", StringComparison.OrdinalIgnoreCase));
 
             var item = Assert.Single(root.Items);
-            Assert.DoesNotContain("TagA", item.Tags, StringComparer.OrdinalIgnoreCase);
-            Assert.DoesNotContain("TagB", item.Tags, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain("TagA", root.TagNames(item), StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain("TagB", root.TagNames(item), StringComparer.OrdinalIgnoreCase);
         }
         finally
         {

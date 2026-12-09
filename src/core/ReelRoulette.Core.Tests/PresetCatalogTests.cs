@@ -259,72 +259,6 @@ public sealed class PresetCatalogTests : IDisposable
         AssertUnchanged(presets, before, revision);
     }
 
-    // A tag rename onto another tag's name, or a tag delete, can leave presets with one filter, or with the default
-    // filter. Neither is refused, and each preset keeps its id. The tag routes publish the tag catalog's change, so
-    // these publish no preset change.
-    [Fact]
-    public void TagRenameAndDelete_LeavingPresetsWithOneFilterOrTheDefaultFilter_StillLand()
-    {
-        CatalogSeed.Write(
-            _tempDir,
-            presets: [new SeedPreset("Bob", """{"selectedTags":["Bob"]}"""), new SeedPreset("Robert", """{"selectedTags":["Robert"]}""")]);
-        var presets = Restarted();
-        var ids = presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Id).ToList();
-        var revision = _state.GetCurrentRevision();
-
-        Assert.True(presets.RenameTag("bob", "Robert"));
-        Assert.Equal(
-            Describe([(ids[0], "Bob", """{"selectedTags":["Robert"]}"""), (ids[1], "Robert", """{"selectedTags":["Robert"]}""")]),
-            Describe(presets));
-        Assert.Equal(Describe(presets), Describe(Restarted()));
-
-        Assert.True(presets.RemoveTag("robert"));
-        Assert.Equal(
-            Describe([(ids[0], "Bob", """{"selectedTags":[]}"""), (ids[1], "Robert", """{"selectedTags":[]}""")]),
-            Describe(presets));
-        Assert.Equal(Describe(presets), Describe(Restarted()));
-        Assert.Empty(PresetEvents(revision));
-    }
-
-    [Fact]
-    public void TagRenameAndDelete_ChangeTheIncludedAndExcludedTags()
-    {
-        CatalogSeed.Write(_tempDir, presets: [new SeedPreset("Ann", """{"selectedTags":["Ann"],"excludedTags":["ann","Bob"]}""")]);
-        var presets = Restarted();
-        var id = Assert.Single(presets.GetPresets(LibraryPresetKind.Filter)).Id;
-
-        Assert.True(presets.RenameTag("ann", "Anne"));
-        Assert.Equal(Describe([(id, "Ann", """{"selectedTags":["Anne"],"excludedTags":["Anne","Bob"]}""")]), Describe(Restarted()));
-
-        Assert.True(presets.RemoveTag("Anne"));
-        Assert.Equal(Describe([(id, "Ann", """{"selectedTags":[],"excludedTags":["Bob"]}""")]), Describe(Restarted()));
-    }
-
-    // Another write holds the catalog past the preset write's busy timeout, so the catalog keeps the presets it had. The
-    // server still changes the presets it holds, as the tag rename and delete landed, and last.log says each wasn't saved.
-    [Fact]
-    public void TagRenameAndDelete_WhosePresetWriteFails_WriteALastLogWarning()
-    {
-        var log = new ServerLogService(_tempDir);
-        var presets = SeededPresets(out var ids, log);
-        var before = Describe(presets);
-
-        using (CatalogSeed.HoldWriteLock(Path.Combine(_tempDir, LibraryCatalogStore.DatabaseFileName)))
-        {
-            Assert.True(presets.RenameTag("ann", "Anne"));
-            Assert.True(presets.RemoveTag("Bob"));
-        }
-
-        Assert.Equal(
-            Describe([(ids[0], "Night", NightFilter), (ids[1], "Clips", ClipsFilter), (ids[2], "Ann", """{"selectedTags":["Anne"]}""")]),
-            Describe(presets));
-        Assert.Equal(before, Describe(Restarted()));
-        var warnings = Warnings();
-        Assert.Equal(2, warnings.Count);
-        Assert.Contains("Preset filters changed by a tag rename were not saved", warnings[0], StringComparison.Ordinal);
-        Assert.Contains("Preset filters changed by a tag delete were not saved", warnings[1], StringComparison.Ordinal);
-    }
-
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))
@@ -340,7 +274,10 @@ public sealed class PresetCatalogTests : IDisposable
     /// <summary>A server with a catalog holding Night, Clips, and Ann, in that order, and their ids.</summary>
     private LibraryPresetService SeededPresets(out List<string> ids, ServerLogService? log = null)
     {
-        CatalogSeed.Write(_tempDir, presets: Names.Select((name, index) => new SeedPreset(name, Filters[index])));
+        CatalogSeed.Write(
+            _tempDir,
+            tags: [new SeedTag("Ann"), new SeedTag("Bob")],
+            presets: Names.Select((name, index) => new SeedPreset(name, Filters[index])));
         var presets = Restarted(log);
         ids = presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Id).ToList();
         Assert.Equal(3, ids.Distinct(StringComparer.Ordinal).Count());

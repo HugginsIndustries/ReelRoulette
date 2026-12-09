@@ -98,7 +98,7 @@ public sealed class ServerLogEventTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, "Could not count the library's items.")]
+    [InlineData(true, "Could not read the library's items or tags.")]
     [InlineData(false, "Could not query the library's eligible items.")]
     public void APickThatCantReadTheLibrary_IsLoggedWithoutItsPath(bool countFails, string message)
     {

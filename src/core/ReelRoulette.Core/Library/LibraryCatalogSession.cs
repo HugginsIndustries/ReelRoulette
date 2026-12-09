@@ -217,8 +217,8 @@ public sealed class LibraryCatalogSession
     /// <summary>
     /// The items random selection picks from: the list filter over enabled sources and the profile's sources
     /// (<see cref="LibraryListRequest.Profile"/>), plus the media type, with only the columns selection reads, in no set
-    /// order. With <paramref name="includeTags"/>, each item also gets the tags the profile shows, each with its category
-    /// from the tag catalog, or none for a tag the catalog doesn't have. Everything comes from one read.
+    /// order. With <paramref name="includeTags"/>, each item also gets the tags the profile shows, each with its category.
+    /// Everything comes from one read.
     /// </summary>
     public List<RandomizationItem> QueryRandomCandidates(
         FilterStateModel filter,
@@ -271,8 +271,7 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Reads every item's tags once and gives each candidate its own, in their order, with each tag's category from the
-    /// first catalog tag of its fold, as the filter matches them, or none when the catalog has no such tag. Tags the
+    /// Reads every item's tags once and gives each candidate its own, in their order, each with its category. Tags the
     /// profile hides, itself or through their category, are left out, so tag spread never counts them.
     /// </summary>
     private static void AttachRandomizationTags(
@@ -281,33 +280,22 @@ public sealed class LibraryCatalogSession
         List<RandomizationItem> items,
         LibraryProfileView? profile)
     {
-        var categoryByFold = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var tag in catalogTags)
-        {
-            categoryByFold.TryAdd(tag.NameFold, tag.CategoryId);
-        }
-
-        Dictionary<string, List<string>> foldsByItem;
-        using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "SELECT item_id, name_fold FROM item_tags ORDER BY item_id, position;";
-            foldsByItem = LibraryCatalogStore.ReadGroups(command);
-        }
-
+        var categoryByTag = catalogTags.ToDictionary(tag => tag.Id, tag => tag.CategoryId, StringComparer.Ordinal);
+        var tagsByItem = ReadAllItemTags(connection);
         foreach (var item in items)
         {
-            if (!foldsByItem.TryGetValue(item.Id, out var folds))
+            if (!tagsByItem.TryGetValue(item.Id, out var tagIds))
             {
                 continue;
             }
 
-            var tags = new List<RandomizationTag>(folds.Count);
-            foreach (var fold in folds)
+            var tags = new List<RandomizationTag>(tagIds.Count);
+            foreach (var tagId in tagIds)
             {
-                var categoryId = categoryByFold.GetValueOrDefault(fold, string.Empty);
-                if (profile?.HidesTag(fold, categoryId) != true)
+                var categoryId = categoryByTag.GetValueOrDefault(tagId, string.Empty);
+                if (profile?.HidesTag(tagId, categoryId) != true)
                 {
-                    tags.Add(new RandomizationTag(fold, categoryId));
+                    tags.Add(new RandomizationTag(tagId, categoryId));
                 }
             }
 
@@ -424,13 +412,13 @@ public sealed class LibraryCatalogSession
                 connection,
                 transaction,
                 requested,
-                "SELECT name_fold, MIN(name), COUNT(DISTINCT item_id) FROM item_tags WHERE item_id IN ({0}) GROUP BY name_fold;",
+                "SELECT tag_id, COUNT(*) FROM item_tags WHERE item_id IN ({0}) GROUP BY tag_id;",
                 command =>
                 {
                     using var reader = command.ExecuteReader();
                     while (reader.Read())
                     {
-                        details.ReadTag(reader.GetString(0), reader.GetString(1), reader.GetInt32(2));
+                        details.ReadTag(reader.GetString(0), reader.GetInt32(1));
                     }
                 });
         }
@@ -452,7 +440,7 @@ public sealed class LibraryCatalogSession
         private readonly SharedField<long> _hasAudio = new();
         private readonly SharedField<string> _releaseDate = new();
         private readonly SharedField<string> _title = new();
-        private readonly Dictionary<string, (string Name, int Count)> _tags = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _tagCounts = new(StringComparer.Ordinal);
 
         public void Read(SqliteDataReader reader, int first)
         {
@@ -479,10 +467,9 @@ public sealed class LibraryCatalogSession
             }
         }
 
-        public void ReadTag(string fold, string name, int count)
+        public void ReadTag(string tagId, int count)
         {
-            var (shown, seen) = _tags.GetValueOrDefault(fold, (name, 0));
-            _tags[fold] = (string.CompareOrdinal(name, shown) < 0 ? name : shown, seen + count);
+            _tagCounts[tagId] = _tagCounts.GetValueOrDefault(tagId) + count;
         }
 
         /// <summary>The figures for <paramref name="count"/> items, which every shared field and shared tag is checked against.</summary>
@@ -499,7 +486,7 @@ public sealed class LibraryCatalogSession
             HasAudio = Number(_hasAudio, _videoCount),
             ReleaseDate = Text(_releaseDate, count),
             Title = Text(_title, count),
-            SharedTags = [.. _tags.Values.Where(tag => tag.Count == count).Select(tag => tag.Name).Order(StringComparer.Ordinal)]
+            SharedTagIds = [.. _tagCounts.Where(tag => tag.Value == count).Select(tag => tag.Key)]
         };
     }
 
@@ -591,23 +578,20 @@ public sealed class LibraryCatalogSession
         return stats;
     }
 
-    /// <summary>The names of the catalog's tags that Auto Tag matches: those the profile shows, itself and through its category.</summary>
-    public IReadOnlyList<string> ReadAutoTagNames(LibraryProfileView? profile = null)
+    /// <summary>The catalog's tags that Auto Tag matches: those the profile shows, itself and through its category.</summary>
+    public IReadOnlyList<LibraryCatalogTag> ReadAutoTagTags(LibraryProfileView? profile = null)
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name, name_fold, category_id FROM tags ORDER BY position;";
-        using var reader = command.ExecuteReader();
-        var names = new List<string>();
-        while (reader.Read())
-        {
-            if (!reader.IsDBNull(0) && profile?.HidesTag(reader.GetString(1), reader.GetString(2)) != true)
-            {
-                names.Add(reader.GetString(0));
-            }
-        }
+        return ReadCatalogTags(connection)
+            .Where(tag => profile?.HidesTag(tag.Id, tag.CategoryId) != true)
+            .ToList();
+    }
 
-        return names;
+    /// <summary>Every tag in the catalog, in the order they were added.</summary>
+    public IReadOnlyList<LibraryCatalogTag> ReadTags()
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        return ReadCatalogTags(connection);
     }
 
     /// <summary>
@@ -645,9 +629,9 @@ public sealed class LibraryCatalogSession
         var tags = ReadAllItemTags(connection);
         foreach (var item in items)
         {
-            if (tags.TryGetValue(item.Id, out var names))
+            if (tags.TryGetValue(item.Id, out var tagIds))
             {
-                item.Tags.AddRange(names);
+                item.TagIds.AddRange(tagIds);
             }
         }
 
@@ -656,7 +640,7 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// The items a duplicate scan compares: every item, those in enabled sources, or those in one source, with each
-    /// item's tag names in the catalog's order.
+    /// item's tag ids in the order the item gained them.
     /// </summary>
     public IReadOnlyList<CatalogDuplicateScanItem> ReadDuplicateScanItems(CatalogDuplicateScanScope scope, string? sourceId)
     {
@@ -707,7 +691,7 @@ public sealed class LibraryCatalogSession
             using var command = connection.CreateCommand();
             BindScope(command);
             command.CommandText = $"""
-                SELECT item_tags.item_id, item_tags.name
+                SELECT item_tags.item_id, item_tags.tag_id
                 FROM item_tags
                 JOIN items ON items.id = item_tags.item_id
                 {where}
@@ -716,9 +700,9 @@ public sealed class LibraryCatalogSession
             var tags = LibraryCatalogStore.ReadGroups(command);
             foreach (var item in items)
             {
-                if (tags.TryGetValue(item.Id, out var names))
+                if (tags.TryGetValue(item.Id, out var tagIds))
                 {
-                    item.Tags.AddRange(names);
+                    item.TagIds.AddRange(tagIds);
                 }
             }
         }
@@ -1264,46 +1248,6 @@ public sealed class LibraryCatalogSession
                 ("$unchanged", filter is { Unchanged: true } ? 1 : 0)) > 0);
     }
 
-    /// <summary>
-    /// Replaces each profile's current filter with what <paramref name="revise"/> gives for it, where null keeps it.
-    /// False, changing nothing, when it keeps them all.
-    /// </summary>
-    public bool ReviseProfileFilters(Func<string, string?> revise)
-    {
-        ArgumentNullException.ThrowIfNull(revise);
-        return Commit((connection, transaction) =>
-        {
-            var filters = new List<(string Id, string Filter)>();
-            using (var read = connection.CreateCommand())
-            {
-                read.Transaction = transaction;
-                read.CommandText = "SELECT id, current_filter FROM profiles WHERE current_filter IS NOT NULL;";
-                using var reader = read.ExecuteReader();
-                while (reader.Read())
-                {
-                    filters.Add((reader.GetString(0), reader.GetString(1)));
-                }
-            }
-
-            var changed = false;
-            foreach (var (id, filter) in filters)
-            {
-                if (revise(filter) is { } revised)
-                {
-                    LibraryCatalogStore.Execute(
-                        connection,
-                        transaction,
-                        "UPDATE profiles SET current_filter = $filter WHERE id = $id;",
-                        ("$id", id),
-                        ("$filter", revised));
-                    changed = true;
-                }
-            }
-
-            return changed;
-        });
-    }
-
     /// <summary>The <c>profiles</c> column of one kind's values, with the preset they came from in <c>{column}_preset_id</c>.</summary>
     private static string ValuesColumn(LibraryPresetKind kind) => kind switch
     {
@@ -1509,7 +1453,7 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Sets whether new profiles show a tag (by name), a category, or a preset, and which other profiles show it: each
+    /// Sets whether new profiles show a tag, a category, or a preset, by its id, and which other profiles show it: each
     /// profile besides the default whose choice in <paramref name="shownProfileIds"/> differs from new profiles' gets a
     /// row. False, changing nothing, when the catalog doesn't have it.
     /// </summary>
@@ -1521,7 +1465,7 @@ public sealed class LibraryCatalogSession
     {
         ArgumentNullException.ThrowIfNull(shownProfileIds);
         var table = VisibilityTable.Of(kind);
-        var lookup = kind == LibraryCatalogVisibilityKind.Tag ? LibraryCatalogStore.Fold(key.Trim()) : key.Trim();
+        var lookup = key.Trim();
         var shown = shownProfileIds.ToHashSet(StringComparer.Ordinal);
         return Commit((connection, transaction) =>
         {
@@ -1586,7 +1530,7 @@ public sealed class LibraryCatalogSession
             var differs = profileId == null
                 ? "0"
                 : $"EXISTS (SELECT 1 FROM {table.Rows} AS d WHERE d.{table.RowsKey} = {table.Table}.{table.Key}{table.Collate} AND d.profile_id = $profile)";
-            command.CommandText = $"SELECT {table.Listed} FROM {table.Table} WHERE shows_in_new_profiles = {differs} ORDER BY position;";
+            command.CommandText = $"SELECT {table.Key} FROM {table.Table} WHERE shows_in_new_profiles = {differs} ORDER BY position;";
             if (profileId != null)
             {
                 command.Parameters.AddWithValue("$profile", profileId);
@@ -1604,7 +1548,7 @@ public sealed class LibraryCatalogSession
 
         return new LibraryCatalogHidden
         {
-            TagNames = Read(LibraryCatalogVisibilityKind.Tag),
+            TagIds = Read(LibraryCatalogVisibilityKind.Tag),
             CategoryIds = Read(LibraryCatalogVisibilityKind.Category),
             PresetIds = Read(LibraryCatalogVisibilityKind.Preset)
         };
@@ -1612,7 +1556,7 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// The rows that make a profile hide what its <see cref="LibraryCatalogProfile.Hidden"/> names, by each one's own
-    /// visibility, and show the rest. The default profile shows everything and has none; names the catalog doesn't have
+    /// visibility, and show the rest. The default profile shows everything and has none; ids the catalog doesn't have
     /// are ignored.
     /// </summary>
     private static void WriteProfileVisibility(SqliteConnection connection, SqliteTransaction transaction, LibraryCatalogProfile profile)
@@ -1622,7 +1566,7 @@ public sealed class LibraryCatalogSession
             return;
         }
 
-        WriteKind(LibraryCatalogVisibilityKind.Tag, profile.Hidden.TagNames.Select(LibraryCatalogStore.Fold).ToHashSet(StringComparer.Ordinal));
+        WriteKind(LibraryCatalogVisibilityKind.Tag, profile.Hidden.TagIds.ToHashSet(StringComparer.Ordinal));
         WriteKind(LibraryCatalogVisibilityKind.Category, profile.Hidden.CategoryIds.ToHashSet(StringComparer.OrdinalIgnoreCase));
         WriteKind(LibraryCatalogVisibilityKind.Preset, profile.Hidden.PresetIds.ToHashSet(StringComparer.Ordinal));
 
@@ -1664,7 +1608,7 @@ public sealed class LibraryCatalogSession
         }
     }
 
-    /// <summary>Deletes the rows of the profiles that differ for one tag (by fold), category, or preset.</summary>
+    /// <summary>Deletes the rows of the profiles that differ for one tag, category, or preset.</summary>
     private static void DeleteDifferingProfiles(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -1695,14 +1639,14 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Where one kind's visibility is kept: its table and key, whose rows the profiles that differ have, and what lists
-    /// it as hidden: a tag's name, keyed by its fold, or a category's or preset's id. Category ids compare ignoring case.
+    /// Where one kind's visibility is kept: its table and id, and the table of the rows the profiles that differ have.
+    /// Category ids compare ignoring case.
     /// </summary>
-    private sealed record VisibilityTable(string Table, string Key, string Listed, string Rows, string RowsKey, string Collate)
+    private sealed record VisibilityTable(string Table, string Key, string Rows, string RowsKey, string Collate)
     {
-        private static readonly VisibilityTable Tags = new("tags", "name_fold", "name", "tag_differing_profiles", "name_fold", string.Empty);
-        private static readonly VisibilityTable Categories = new("categories", "id", "id", "category_differing_profiles", "category_id", " COLLATE NOCASE");
-        private static readonly VisibilityTable Presets = new("presets", "id", "id", "preset_differing_profiles", "preset_id", string.Empty);
+        private static readonly VisibilityTable Tags = new("tags", "id", "tag_differing_profiles", "tag_id", string.Empty);
+        private static readonly VisibilityTable Categories = new("categories", "id", "category_differing_profiles", "category_id", " COLLATE NOCASE");
+        private static readonly VisibilityTable Presets = new("presets", "id", "preset_differing_profiles", "preset_id", string.Empty);
 
         public static VisibilityTable Of(LibraryCatalogVisibilityKind kind) => kind switch
         {
@@ -2014,7 +1958,7 @@ public sealed class LibraryCatalogSession
                 return false;
             }
 
-            WriteItemTags(connection, transaction, item.Id, item.Tags);
+            WriteItemTags(connection, transaction, item.Id, item.TagIds);
             return true;
         });
     }
@@ -2656,49 +2600,29 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Creates a tag, shown in every profile, or moves an existing one to the category named. False when the tag exists
-    /// and no other category is named.
+    /// Creates a tag, shown in every profile, with the id whoever creates it gives it. False, changing nothing, when the
+    /// catalog has a tag of that id or of that name, ignoring case, since names are unique across the library.
     /// </summary>
-    public bool UpsertTag(string name, string? categoryId)
+    public bool CreateTag(string id, string name, string? categoryId)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
         {
             return false;
         }
 
+        var tagId = id.Trim();
         var trimmed = name.Trim();
         var fold = LibraryCatalogStore.Fold(trimmed);
-        var categorySpecified = !string.IsNullOrWhiteSpace(categoryId);
         var category = LibraryCatalogStore.NormalizeCategoryId(categoryId);
         return Commit((connection, transaction) =>
         {
             EnsureUncategorized(connection, transaction);
-            var position = ScalarInt(connection, transaction, "SELECT position FROM tags WHERE name_fold = $fold;", ("$fold", fold));
-            if (position == null)
-            {
-                var next = NextPosition(connection, transaction, "tags");
-                LibraryCatalogStore.Execute(
+            if (ScalarString(
                     connection,
                     transaction,
-                    "INSERT INTO tags (position, name, name_fold, category_id) VALUES ($position, $name, $fold, $category);",
-                    ("$position", next),
-                    ("$name", trimmed),
-                    ("$fold", fold),
-                    ("$category", category));
-                return true;
-            }
-
-            if (!categorySpecified)
-            {
-                return false;
-            }
-
-            var existingCategory = ScalarString(
-                connection,
-                transaction,
-                "SELECT category_id FROM tags WHERE position = $position;",
-                ("$position", position.Value));
-            if (string.Equals(existingCategory, category, StringComparison.OrdinalIgnoreCase))
+                    "SELECT id FROM tags WHERE id = $id OR name_fold = $fold LIMIT 1;",
+                    ("$id", tagId),
+                    ("$fold", fold)) != null)
             {
                 return false;
             }
@@ -2706,119 +2630,87 @@ public sealed class LibraryCatalogSession
             return LibraryCatalogStore.Execute(
                 connection,
                 transaction,
-                "UPDATE tags SET category_id = $category WHERE position = $position;",
-                ("$position", position.Value),
+                """
+                INSERT INTO tags (id, position, name, name_fold, category_id)
+                SELECT $id, COALESCE(MAX(position), -1) + 1, $name, $fold, $category FROM tags;
+                """,
+                ("$id", tagId),
+                ("$name", trimmed),
+                ("$fold", fold),
                 ("$category", category)) > 0;
         });
     }
 
-    public bool RenameTag(string oldName, string newName, string? newCategoryId)
+    public bool UpdateTag(string id, string name, string? categoryId)
     {
-        return RenameTag(oldName, newName, newCategoryId, out _);
+        return UpdateTag(id, name, categoryId, out _);
     }
 
     /// <summary>
-    /// Renames a tag, merging it into the tag that has the new name, if any, and moving it to the new category when one
-    /// is named, as a rename to the same name does alone, writing no item's row. Its visibility follows it, and a merge
-    /// leaves the tag shown in every profile, with no profile differing, so it shows everywhere rather than vanishing.
+    /// Renames a tag, moves it to the category named, or both, changing only its own row; with no category named it
+    /// stays where it is. When another tag has the new name, ignoring case, the tag merges into that one, which keeps its
+    /// id and its own visibility, takes the new name, and moves to the category of the two that isn't Uncategorized, the
+    /// older one's when neither is: every item and stored filter that held the merged tag holds that one instead, an
+    /// item holding both keeping one, all in one transaction. False when the catalog doesn't have the tag.
     /// <paramref name="changedItemIds"/> are the items that held it.
     /// </summary>
-    public bool RenameTag(string oldName, string newName, string? newCategoryId, out List<string> changedItemIds)
+    public bool UpdateTag(string id, string name, string? categoryId, out List<string> changedItemIds)
     {
         changedItemIds = [];
-        if (string.IsNullOrWhiteSpace(oldName) || string.IsNullOrWhiteSpace(newName))
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
         {
             return false;
         }
 
-        var trimmed = newName.Trim();
-        var oldFold = LibraryCatalogStore.Fold(oldName.Trim());
-        var newFold = LibraryCatalogStore.Fold(trimmed);
+        var tagId = id.Trim();
+        var trimmed = name.Trim();
+        var fold = LibraryCatalogStore.Fold(trimmed);
         var affected = new List<string>();
         var changed = Commit((connection, transaction) =>
         {
-            var sourceRows = ReadTagsByFold(connection, transaction, oldFold);
-            if (sourceRows.Count == 0)
+            var tags = ReadCatalogTags(connection, transaction);
+            var tag = tags.FirstOrDefault(row => row.Id == tagId);
+            if (tag == null)
             {
                 return false;
             }
 
-            affected.AddRange(ReadItemIdsForTagFold(connection, transaction, oldFold));
-
-            var source = sourceRows[0];
-            var sourceCategory = newCategoryId != null
-                ? LibraryCatalogStore.NormalizeCategoryId(newCategoryId)
-                : source.CategoryId;
-            var collapsing = new List<CatalogTag> { new(source.Position, sourceCategory) };
-            foreach (var row in ReadTagsByFold(connection, transaction, newFold))
+            affected.AddRange(ReadItemIdsForTag(connection, transaction, tagId));
+            var category = categoryId != null ? LibraryCatalogStore.NormalizeCategoryId(categoryId) : tag.CategoryId;
+            var into = tags.FirstOrDefault(row => row.NameFold == fold && row.Id != tagId);
+            if (into == null)
             {
-                if (row.Position == source.Position)
-                {
-                    continue;
-                }
-
-                collapsing.Add(row);
-            }
-
-            var merging = collapsing.Count > 1 && !string.Equals(oldFold, newFold, StringComparison.Ordinal);
-            collapsing.Sort(static (left, right) => left.Position.CompareTo(right.Position));
-            var winnerCategory = WinningCategory(collapsing);
-            var changed = LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                "DELETE FROM tags WHERE name_fold = $fold AND position != $position;",
-                ("$fold", newFold),
-                ("$position", source.Position)) > 0;
-            changed |= LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                "UPDATE tags SET name = $name, name_fold = $fold, category_id = $category WHERE position = $position;",
-                ("$position", source.Position),
-                ("$name", trimmed),
-                ("$fold", newFold),
-                ("$category", winnerCategory)) > 0;
-            if (merging)
-            {
-                DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, oldFold);
-                DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, newFold);
-                LibraryCatalogStore.Execute(
+                return LibraryCatalogStore.Execute(
                     connection,
                     transaction,
-                    "UPDATE tags SET shows_in_new_profiles = 1 WHERE position = $position;",
-                    ("$position", source.Position));
-            }
-            else
-            {
-                LibraryCatalogStore.Execute(
-                    connection,
-                    transaction,
-                    "UPDATE tag_differing_profiles SET name_fold = $fold WHERE name_fold = $old;",
-                    ("$fold", newFold),
-                    ("$old", oldFold));
+                    "UPDATE tags SET name = $name, name_fold = $fold, category_id = $category WHERE id = $id;",
+                    ("$id", tagId),
+                    ("$name", trimmed),
+                    ("$fold", fold),
+                    ("$category", category)) > 0;
             }
 
-            changed |= LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                "UPDATE item_tags SET name = $name, name_fold = $fold WHERE name_fold = $old AND name <> $name;",
-                ("$name", trimmed),
-                ("$fold", newFold),
-                ("$old", oldFold)) > 0;
-            // The unary plus keeps the lookup of each item's kept row on the primary key, never on
-            // idx_item_tags_name_fold, which would scan every row holding the tag for each row.
-            changed |= LibraryCatalogStore.Execute(
+            // The tags list in the order they were added, so the older one's category wins between two that aren't Uncategorized.
+            var merged = tags.IndexOf(tag) < tags.IndexOf(into)
+                ? WinningCategory([category, into.CategoryId])
+                : WinningCategory([into.CategoryId, category]);
+            LibraryCatalogStore.Execute(
                 connection,
                 transaction,
                 """
-                DELETE FROM item_tags
-                WHERE name_fold = $fold
-                  AND position > (
-                    SELECT MIN(keep.position)
-                    FROM item_tags AS keep
-                    WHERE keep.item_id = item_tags.item_id AND +keep.name_fold = item_tags.name_fold);
+                DELETE FROM item_tags WHERE tag_id = $from AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = $into);
+                UPDATE item_tags SET tag_id = $into WHERE tag_id = $from;
+                DELETE FROM tags WHERE id = $from;
+                UPDATE tags SET name = $name, name_fold = $fold, category_id = $category WHERE id = $into;
                 """,
-                ("$fold", newFold)) > 0;
-            return changed;
+                ("$from", tagId),
+                ("$into", into.Id),
+                ("$name", trimmed),
+                ("$fold", fold),
+                ("$category", merged));
+            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, tagId);
+            LibraryCatalogStoredValues.Revise(connection, transaction, LibraryCatalogStoredValues.ReplacingTag(tagId, into.Id), reviseRandomization: null);
+            return true;
         });
         if (changed)
         {
@@ -2828,28 +2720,37 @@ public sealed class LibraryCatalogSession
         return changed;
     }
 
-    public bool DeleteTag(string name)
+    public bool DeleteTag(string id)
     {
-        return DeleteTag(name, out _);
+        return DeleteTag(id, out _);
     }
 
-    public bool DeleteTag(string name, out List<string> changedItemIds)
+    /// <summary>
+    /// Deletes a tag from the catalog, every item, visibility, and every stored filter, in one transaction. False when
+    /// the catalog doesn't have it. <paramref name="changedItemIds"/> are the items that held it.
+    /// </summary>
+    public bool DeleteTag(string id, out List<string> changedItemIds)
     {
         changedItemIds = [];
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(id))
         {
             return false;
         }
 
-        var fold = LibraryCatalogStore.Fold(name.Trim());
+        var tagId = id.Trim();
         var affected = new List<string>();
         var removed = Commit((connection, transaction) =>
         {
-            affected.AddRange(ReadItemIdsForTagFold(connection, transaction, fold));
-            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, fold);
-            var deleted = LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM tags WHERE name_fold = $fold;", ("$fold", fold)) > 0;
-            deleted |= LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM item_tags WHERE name_fold = $fold;", ("$fold", fold)) > 0;
-            return deleted;
+            if (LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM tags WHERE id = $id;", ("$id", tagId)) == 0)
+            {
+                return false;
+            }
+
+            affected.AddRange(ReadItemIdsForTag(connection, transaction, tagId));
+            LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM item_tags WHERE tag_id = $id;", ("$id", tagId));
+            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, tagId);
+            LibraryCatalogStoredValues.Revise(connection, transaction, LibraryCatalogStoredValues.RemovingTag(tagId), reviseRandomization: null);
+            return true;
         });
         if (removed)
         {
@@ -2861,7 +2762,8 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// Deletes a category and its visibility, moving its tags, which keep their own, to the category named or
-    /// Uncategorized. Uncategorized itself can't be deleted.
+    /// Uncategorized, and removes its id from stored filters' match modes and stored randomization settings' tag spread,
+    /// in one transaction. Uncategorized itself can't be deleted.
     /// </summary>
     public bool DeleteCategory(string categoryId, string? newCategoryId)
     {
@@ -2889,6 +2791,15 @@ public sealed class LibraryCatalogSession
                 "UPDATE tags SET category_id = $target WHERE category_id = $source COLLATE NOCASE;",
                 ("$target", targetId),
                 ("$source", sourceId)) > 0;
+            if (changed)
+            {
+                LibraryCatalogStoredValues.Revise(
+                    connection,
+                    transaction,
+                    LibraryCatalogStoredValues.RemovingCategory(sourceId),
+                    LibraryCatalogStoredValues.RemovingSpreadCategory(sourceId));
+            }
+
             return changed;
         });
     }
@@ -2918,23 +2829,7 @@ public sealed class LibraryCatalogSession
             }
         }
 
-        var tags = new List<LibraryCatalogTag>();
-        using (var command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = "SELECT name, name_fold, category_id FROM tags;";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                tags.Add(new LibraryCatalogTag
-                {
-                    Name = reader.GetString(0),
-                    NameFold = reader.GetString(1),
-                    CategoryId = reader.GetString(2)
-                });
-            }
-        }
-
+        var tags = ReadCatalogTags(connection, transaction);
         var (tagCounts, itemCount) = ReadTagItemCounts(connection, transaction, DistinctIds(identifiers));
         transaction.Rollback();
         return new CatalogTagEditorRead
@@ -2946,10 +2841,7 @@ public sealed class LibraryCatalogSession
         };
     }
 
-    /// <summary>
-    /// Each tag the named items hold, compared ignoring case, with how many of them hold it and the name one of them
-    /// holds it by, and how many of the named items are in the library.
-    /// </summary>
+    /// <summary>Each tag the named items hold, with how many of them hold it, and how many of the named items are in the library.</summary>
     private static (List<CatalogTagItemCount> TagCounts, int ItemCount) ReadTagItemCounts(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -2958,77 +2850,58 @@ public sealed class LibraryCatalogSession
         var itemCount = CountItems(connection, transaction, ids);
 
         // Ids are distinct, so each chunk counts its own items and the chunks' counts add up.
-        var byFold = new Dictionary<string, (string Name, int Count)>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         ForEachIdChunk(
             connection,
             transaction,
             ids,
-            """
-            SELECT name_fold, MIN(name), COUNT(DISTINCT item_tags.item_id)
-            FROM item_tags
-            WHERE item_id IN ({0})
-            GROUP BY name_fold;
-            """,
+            "SELECT tag_id, COUNT(*) FROM item_tags WHERE item_id IN ({0}) GROUP BY tag_id;",
             command =>
             {
                 using var reader = command.ExecuteReader();
                 while (reader.Read())
                 {
-                    var fold = reader.GetString(0);
-                    var name = reader.GetString(1);
-                    var count = reader.GetInt32(2);
-                    byFold[fold] = byFold.TryGetValue(fold, out var existing)
-                        ? (string.CompareOrdinal(existing.Name, name) <= 0 ? existing.Name : name, existing.Count + count)
-                        : (name, count);
+                    var tagId = reader.GetString(0);
+                    counts[tagId] = counts.GetValueOrDefault(tagId) + reader.GetInt32(1);
                 }
             });
-        return (byFold.Values.Select(entry => new CatalogTagItemCount(entry.Name, entry.Count)).ToList(), itemCount);
+        return (counts.Select(entry => new CatalogTagItemCount(entry.Key, entry.Value)).ToList(), itemCount);
     }
 
-    public bool ApplyItemTagEdits(
-        IReadOnlyList<string> identifiers,
-        IReadOnlyList<string> addTags,
-        IReadOnlyList<string> removeTags,
-        out bool catalogChanged)
+    public bool ApplyItemTagEdits(IReadOnlyList<string> identifiers, IReadOnlyList<string> addTagIds, IReadOnlyList<string> removeTagIds)
     {
-        return ApplyItemTagEdits(identifiers, addTags, removeTags, out catalogChanged, out _, out _);
+        return ApplyItemTagEdits(identifiers, addTagIds, removeTagIds, out _, out _);
     }
 
     /// <summary>
+    /// Adds and removes tags, by id, on every named item in one write, leaving out a tag the catalog doesn't have.
     /// <paramref name="resolvedItemIds"/> is the catalog id of each named item that is in the catalog, in request order,
     /// also when nothing changed, so a caller can tell items that already had the tags from items no longer there.
     /// <paramref name="changedItemCount"/> is how many of them gained or lost a tag.
     /// </summary>
     public bool ApplyItemTagEdits(
         IReadOnlyList<string> identifiers,
-        IReadOnlyList<string> addTags,
-        IReadOnlyList<string> removeTags,
-        out bool catalogChanged,
+        IReadOnlyList<string> addTagIds,
+        IReadOnlyList<string> removeTagIds,
         out List<string> resolvedItemIds,
         out int changedItemCount)
     {
-        catalogChanged = false;
         resolvedItemIds = [];
         changedItemCount = 0;
         var ids = DistinctIds(identifiers);
-        var adds = DistinctTagNames(addTags);
-        var removes = DistinctTagNames(removeTags);
+        var adds = DistinctIds(addTagIds);
+        var removes = DistinctIds(removeTagIds);
         if (ids.Count == 0)
         {
             return false;
         }
 
-        var insertedCatalog = false;
         var resolved = new List<string>();
         var changedItems = 0;
         var committed = Commit((connection, transaction) =>
         {
-            foreach (var add in adds)
-            {
-                insertedCatalog |= InsertCatalogTagIfMissing(connection, transaction, add);
-            }
-
             using var writer = new ItemTagWriter(connection, transaction);
+            var known = adds.Where(writer.IsTag).ToList();
             foreach (var itemId in ids)
             {
                 if (!writer.IsInCatalog(itemId))
@@ -3043,7 +2916,7 @@ public sealed class LibraryCatalogSession
                     itemChanged |= writer.RemoveTag(itemId, remove);
                 }
 
-                foreach (var add in adds)
+                foreach (var add in known)
                 {
                     itemChanged |= writer.AddTagIfMissing(itemId, add);
                 }
@@ -3054,30 +2927,31 @@ public sealed class LibraryCatalogSession
                 }
             }
 
-            return insertedCatalog || changedItems > 0;
+            return changedItems > 0;
         });
-        catalogChanged = committed && insertedCatalog;
         resolvedItemIds = resolved;
         changedItemCount = committed ? changedItems : 0;
         return committed;
     }
 
+    /// <summary>
+    /// Adds each assignment's tag to the items at its paths that don't have it, in one write, leaving out a tag the
+    /// catalog doesn't have, and answers, for each tag that gained an item, the items that gained it.
+    /// </summary>
     public CatalogAutoTagApplyResult ApplyAutoTagAssignments(IReadOnlyList<CatalogAutoTagAssignment> assignments)
     {
         var applied = new List<CatalogAutoTagAppliedAssignment>();
         var committed = Commit((connection, transaction) =>
         {
-            var changed = false;
             using var writer = new ItemTagWriter(connection, transaction);
             foreach (var assignment in assignments)
             {
-                if (string.IsNullOrWhiteSpace(assignment.TagName))
+                var tagId = assignment.TagId.Trim();
+                if (tagId.Length == 0 || !writer.IsTag(tagId))
                 {
                     continue;
                 }
 
-                var tagName = assignment.TagName.Trim();
-                changed |= InsertCatalogTagIfMissing(connection, transaction, tagName);
                 var changedIds = new List<string>();
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var itemPath in assignment.ItemPaths)
@@ -3088,41 +2962,25 @@ public sealed class LibraryCatalogSession
                     }
 
                     var itemId = ResolveItemByPath(connection, transaction, itemPath);
-                    if (itemId == null)
+                    if (itemId != null && writer.AddTagIfMissing(itemId, tagId))
                     {
-                        continue;
+                        changedIds.Add(itemId);
                     }
-
-                    if (!writer.AddTagIfMissing(itemId, tagName))
-                    {
-                        continue;
-                    }
-
-                    changed = true;
-                    changedIds.Add(itemId);
                 }
 
                 if (changedIds.Count > 0)
                 {
                     applied.Add(new CatalogAutoTagAppliedAssignment
                     {
-                        TagName = tagName,
+                        TagId = tagId,
                         ChangedItemIds = changedIds
                     });
                 }
             }
 
-            return changed;
+            return applied.Count > 0;
         });
-        if (!committed)
-        {
-            return new CatalogAutoTagApplyResult();
-        }
-
-        return new CatalogAutoTagApplyResult
-        {
-            Applied = applied
-        };
+        return committed ? new CatalogAutoTagApplyResult { Applied = applied } : new CatalogAutoTagApplyResult();
     }
 
     /// <summary>
@@ -3132,6 +2990,7 @@ public sealed class LibraryCatalogSession
     private sealed class ItemTagWriter : IDisposable
     {
         private readonly SqliteCommand _findItem;
+        private readonly SqliteCommand _findCatalogTag;
         private readonly SqliteCommand _deleteTag;
         private readonly SqliteCommand _findTag;
         private readonly SqliteCommand _lastPosition;
@@ -3140,30 +2999,27 @@ public sealed class LibraryCatalogSession
         public ItemTagWriter(SqliteConnection connection, SqliteTransaction transaction)
         {
             _findItem = Create(connection, transaction, "SELECT id FROM items WHERE id = $item LIMIT 1;", ("$item", SqliteType.Text));
-
-            // The unary plus keeps SQLite on the primary key: without sqlite_stat1 it picks idx_item_tags_name_fold,
-            // which scans every row holding the tag for each item.
+            _findCatalogTag = Create(connection, transaction, "SELECT 1 FROM tags WHERE id = $tag;", ("$tag", SqliteType.Text));
             _deleteTag = Create(
                 connection,
                 transaction,
-                "DELETE FROM item_tags WHERE item_id = $item AND +name_fold = $fold;",
+                "DELETE FROM item_tags WHERE item_id = $item AND tag_id = $tag;",
                 ("$item", SqliteType.Text),
-                ("$fold", SqliteType.Text));
+                ("$tag", SqliteType.Text));
             _findTag = Create(
                 connection,
                 transaction,
-                "SELECT position FROM item_tags WHERE item_id = $item AND +name_fold = $fold;",
+                "SELECT 1 FROM item_tags WHERE item_id = $item AND tag_id = $tag;",
                 ("$item", SqliteType.Text),
-                ("$fold", SqliteType.Text));
+                ("$tag", SqliteType.Text));
             _lastPosition = Create(connection, transaction, "SELECT MAX(position) FROM item_tags WHERE item_id = $item;", ("$item", SqliteType.Text));
             _insertTag = Create(
                 connection,
                 transaction,
-                "INSERT INTO item_tags (item_id, position, name, name_fold) VALUES ($item, $position, $name, $fold);",
+                "INSERT INTO item_tags (item_id, tag_id, position) VALUES ($item, $tag, $position);",
                 ("$item", SqliteType.Text),
-                ("$position", SqliteType.Integer),
-                ("$name", SqliteType.Text),
-                ("$fold", SqliteType.Text));
+                ("$tag", SqliteType.Text),
+                ("$position", SqliteType.Integer));
         }
 
         /// <summary>
@@ -3176,20 +3032,26 @@ public sealed class LibraryCatalogSession
             return _findItem.ExecuteScalar() != null;
         }
 
-        /// <summary>Removes the tag, compared ignoring case, from the item, and returns whether it had it.</summary>
-        public bool RemoveTag(string itemId, string name)
+        /// <summary>Whether the catalog has a tag of exactly this id.</summary>
+        public bool IsTag(string tagId)
+        {
+            _findCatalogTag.Parameters["$tag"].Value = tagId;
+            return _findCatalogTag.ExecuteScalar() != null;
+        }
+
+        /// <summary>Removes the tag from the item, and returns whether it had it.</summary>
+        public bool RemoveTag(string itemId, string tagId)
         {
             _deleteTag.Parameters["$item"].Value = itemId;
-            _deleteTag.Parameters["$fold"].Value = LibraryCatalogStore.Fold(name);
+            _deleteTag.Parameters["$tag"].Value = tagId;
             return _deleteTag.ExecuteNonQuery() > 0;
         }
 
-        /// <summary>Adds the tag after the item's other tags unless it has it, compared ignoring case, and returns whether it added it.</summary>
-        public bool AddTagIfMissing(string itemId, string name)
+        /// <summary>Adds the tag after the item's other tags unless it has it, and returns whether it added it.</summary>
+        public bool AddTagIfMissing(string itemId, string tagId)
         {
-            var fold = LibraryCatalogStore.Fold(name);
             _findTag.Parameters["$item"].Value = itemId;
-            _findTag.Parameters["$fold"].Value = fold;
+            _findTag.Parameters["$tag"].Value = tagId;
             if (_findTag.ExecuteScalar() != null)
             {
                 return false;
@@ -3198,15 +3060,15 @@ public sealed class LibraryCatalogSession
             _lastPosition.Parameters["$item"].Value = itemId;
             var last = _lastPosition.ExecuteScalar();
             _insertTag.Parameters["$item"].Value = itemId;
+            _insertTag.Parameters["$tag"].Value = tagId;
             _insertTag.Parameters["$position"].Value = last is null or DBNull ? 0 : Convert.ToInt32(last, CultureInfo.InvariantCulture) + 1;
-            _insertTag.Parameters["$name"].Value = name;
-            _insertTag.Parameters["$fold"].Value = fold;
             return _insertTag.ExecuteNonQuery() > 0;
         }
 
         public void Dispose()
         {
             _findItem.Dispose();
+            _findCatalogTag.Dispose();
             _deleteTag.Dispose();
             _findTag.Dispose();
             _lastPosition.Dispose();
@@ -3352,29 +3214,20 @@ public sealed class LibraryCatalogSession
         };
     }
 
-    private static List<string> ReadItemIdsForTagFold(SqliteConnection connection, SqliteTransaction transaction, string fold)
+    /// <summary>The items that hold the tag, in the order of their ids.</summary>
+    private static List<string> ReadItemIdsForTag(SqliteConnection connection, SqliteTransaction transaction, string tagId)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT DISTINCT item_id FROM item_tags WHERE name_fold = $fold;";
-        command.Parameters.AddWithValue("$fold", fold);
+        command.CommandText = "SELECT item_id FROM item_tags WHERE tag_id = $tag ORDER BY item_id;";
+        command.Parameters.AddWithValue("$tag", tagId);
         using var reader = command.ExecuteReader();
         var ids = new List<string>();
         while (reader.Read())
         {
-            if (reader.IsDBNull(0))
-            {
-                continue;
-            }
-
-            var id = reader.GetString(0);
-            if (!string.IsNullOrWhiteSpace(id))
-            {
-                ids.Add(id);
-            }
+            ids.Add(reader.GetString(0));
         }
 
-        ids.Sort(StringComparer.Ordinal);
         return ids;
     }
 
@@ -3463,55 +3316,20 @@ public sealed class LibraryCatalogSession
         public string NextSavepoint() => "catalog_save_" + _savepoints++;
     }
 
-    private static void WriteItemTags(SqliteConnection connection, SqliteTransaction transaction, string itemId, IReadOnlyList<string> tags)
+    /// <summary>Gives a new item its tags, in order, each once, leaving out an id no tag has.</summary>
+    private static void WriteItemTags(SqliteConnection connection, SqliteTransaction transaction, string itemId, IReadOnlyList<string> tagIds)
     {
         var position = 0;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var name in tags)
+        foreach (var tagId in tagIds.Distinct(StringComparer.Ordinal))
         {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                continue;
-            }
-
-            var trimmed = name.Trim();
-            var fold = LibraryCatalogStore.Fold(trimmed);
-            if (!seen.Add(fold))
-            {
-                continue;
-            }
-
-            LibraryCatalogStore.Execute(
+            position += LibraryCatalogStore.Execute(
                 connection,
                 transaction,
-                "INSERT INTO item_tags (item_id, position, name, name_fold) VALUES ($item, $position, $name, $fold);",
+                "INSERT INTO item_tags (item_id, tag_id, position) SELECT $item, id, $position FROM tags WHERE id = $tag;",
                 ("$item", itemId),
-                ("$position", position),
-                ("$name", trimmed),
-                ("$fold", fold));
-            position++;
+                ("$tag", tagId),
+                ("$position", position));
         }
-    }
-
-    private static bool InsertCatalogTagIfMissing(SqliteConnection connection, SqliteTransaction transaction, string name)
-    {
-        EnsureUncategorized(connection, transaction);
-        var fold = LibraryCatalogStore.Fold(name);
-        var existing = ScalarInt(connection, transaction, "SELECT position FROM tags WHERE name_fold = $fold;", ("$fold", fold));
-        if (existing != null)
-        {
-            return false;
-        }
-
-        var next = NextPosition(connection, transaction, "tags");
-        return LibraryCatalogStore.Execute(
-            connection,
-            transaction,
-            "INSERT INTO tags (position, name, name_fold, category_id) VALUES ($position, $name, $fold, $category);",
-            ("$position", next),
-            ("$name", name),
-            ("$fold", fold),
-            ("$category", LibraryCatalogStore.UncategorizedCategoryId)) > 0;
     }
 
     private static bool EnsureUncategorized(SqliteConnection connection, SqliteTransaction transaction)
@@ -3550,27 +3368,6 @@ public sealed class LibraryCatalogSession
         return (current ?? -1) + 1;
     }
 
-    private static List<string> DistinctTagNames(IReadOnlyList<string> tags)
-    {
-        var names = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var tag in tags)
-        {
-            if (string.IsNullOrWhiteSpace(tag))
-            {
-                continue;
-            }
-
-            var trimmed = tag.Trim();
-            if (seen.Add(trimmed))
-            {
-                names.Add(trimmed);
-            }
-        }
-
-        return names;
-    }
-
     private static int? ScalarInt(SqliteConnection connection, SqliteTransaction transaction, string sql, params (string Name, object Value)[] parameters)
     {
         var value = Scalar(connection, transaction, sql, parameters);
@@ -3602,30 +3399,16 @@ public sealed class LibraryCatalogSession
         return command.ExecuteScalar();
     }
 
-    private readonly record struct CatalogTag(int Position, string CategoryId);
-
-    private static List<CatalogTag> ReadTagsByFold(SqliteConnection connection, SqliteTransaction transaction, string fold)
+    /// <summary>
+    /// The category a merge leaves its tag in: the first of <paramref name="categoryIds"/>, the older tag's first, unless
+    /// it is Uncategorized and a later one isn't.
+    /// </summary>
+    private static string WinningCategory(IReadOnlyList<string> categoryIds)
     {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT position, category_id FROM tags WHERE name_fold = $fold ORDER BY position;";
-        command.Parameters.AddWithValue("$fold", fold);
-        using var reader = command.ExecuteReader();
-        var rows = new List<CatalogTag>();
-        while (reader.Read())
+        var winner = LibraryCatalogStore.NormalizeCategoryId(categoryIds[0]);
+        for (var i = 1; i < categoryIds.Count; i++)
         {
-            rows.Add(new CatalogTag(reader.GetInt32(0), reader.GetString(1)));
-        }
-
-        return rows;
-    }
-
-    private static string WinningCategory(List<CatalogTag> tags)
-    {
-        var winner = LibraryCatalogStore.NormalizeCategoryId(tags[0].CategoryId);
-        for (var i = 1; i < tags.Count; i++)
-        {
-            var candidate = LibraryCatalogStore.NormalizeCategoryId(tags[i].CategoryId);
+            var candidate = LibraryCatalogStore.NormalizeCategoryId(categoryIds[i]);
             var winnerUncategorized = string.Equals(winner, LibraryCatalogStore.UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase);
             var candidateUncategorized = string.Equals(candidate, LibraryCatalogStore.UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase);
             if (winnerUncategorized && !candidateUncategorized)
@@ -3672,27 +3455,24 @@ public sealed class LibraryCatalogSession
     private static Dictionary<string, List<string>> ReadAllItemTags(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT item_id, name FROM item_tags ORDER BY item_id, position;";
+        command.CommandText = "SELECT item_id, tag_id FROM item_tags ORDER BY item_id, position;";
         return LibraryCatalogStore.ReadGroups(command);
     }
 
-    private static List<LibraryCatalogTag> ReadCatalogTags(SqliteConnection connection)
+    /// <summary>
+    /// Every tag, in the order they were added, within <paramref name="transaction"/>, or else the connection's pending
+    /// one, which a new command takes.
+    /// </summary>
+    private static List<LibraryCatalogTag> ReadCatalogTags(SqliteConnection connection, SqliteTransaction? transaction = null)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name, name_fold, category_id FROM tags ORDER BY position;";
-        using var reader = command.ExecuteReader();
-        var tags = new List<LibraryCatalogTag>();
-        while (reader.Read())
+        if (transaction != null)
         {
-            tags.Add(new LibraryCatalogTag
-            {
-                Name = reader.GetString(0),
-                NameFold = reader.GetString(1),
-                CategoryId = reader.GetString(2)
-            });
+            command.Transaction = transaction;
         }
 
-        return tags;
+        command.CommandText = LibraryCatalogStore.TagRowsSql;
+        return LibraryCatalogStore.ReadTagRows(command);
     }
 
     /// <summary>The metadata columns from <paramref name="first"/>: title and release date.</summary>
@@ -3762,14 +3542,14 @@ public sealed class LibraryCatalogSession
         }
 
         using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT item_id, name FROM item_tags WHERE item_id IN ({string.Join(", ", names)}) ORDER BY item_id, position;";
+        command.CommandText = $"SELECT item_id, tag_id FROM item_tags WHERE item_id IN ({string.Join(", ", names)}) ORDER BY item_id, position;";
         args.Bind(command);
         var tagsByItem = LibraryCatalogStore.ReadGroups(command);
         foreach (var item in items)
         {
-            if (tagsByItem.TryGetValue(item.Id, out var tags))
+            if (tagsByItem.TryGetValue(item.Id, out var tagIds))
             {
-                item.Tags = tags;
+                item.TagIds = tagIds;
             }
         }
     }
@@ -3789,7 +3569,7 @@ public sealed class LibraryCatalogSession
             ["mediaType"] = item.MediaType,
             ["fingerprintAlgorithm"] = item.FingerprintAlgorithm,
             ["fingerprintVersion"] = item.FingerprintVersion,
-            ["tags"] = new JsonArray(item.Tags.Select(tag => (JsonNode)tag).ToArray())
+            ["tagIds"] = new JsonArray(item.TagIds.Select(tagId => (JsonNode)tagId).ToArray())
         };
         if (item.DurationTicks is long ticks)
         {
@@ -4071,7 +3851,7 @@ public sealed class CatalogTagEditorRead
     public int ItemCount { get; init; }
 }
 
-public readonly record struct CatalogTagItemCount(string Name, int ItemCount);
+public readonly record struct CatalogTagItemCount(string TagId, int ItemCount);
 
 public sealed class CatalogLibraryStats
 {
@@ -4168,8 +3948,8 @@ public sealed class CatalogItemDetails
     public CatalogSharedText ReleaseDate { get; init; }
     public CatalogSharedText Title { get; init; }
 
-    /// <summary>The tags every one of the items has, by name.</summary>
-    public IReadOnlyList<string> SharedTags { get; init; } = [];
+    /// <summary>The ids of the tags every one of the items has.</summary>
+    public IReadOnlyList<string> SharedTagIds { get; init; } = [];
 }
 
 /// <summary>The flag a bulk change sets or clears.</summary>
@@ -4269,7 +4049,7 @@ public sealed class CatalogAutoTagScanItem
     public string FullPath { get; init; } = string.Empty;
     public string RelativePath { get; init; } = string.Empty;
     public string FileName { get; init; } = string.Empty;
-    public List<string> Tags { get; init; } = [];
+    public List<string> TagIds { get; init; } = [];
 }
 
 public sealed class CatalogDuplicateScanItem
@@ -4285,7 +4065,7 @@ public sealed class CatalogDuplicateScanItem
     public int? RatingHalfStars { get; init; }
     public DateTime? LastWriteTimeUtc { get; init; }
     public long? FileSizeBytes { get; init; }
-    public List<string> Tags { get; init; } = [];
+    public List<string> TagIds { get; init; } = [];
 }
 
 public sealed class CatalogNameSortKeyWork
@@ -4354,13 +4134,13 @@ public sealed record CatalogItemMove(
 
 public sealed class CatalogAutoTagAssignment
 {
-    public string TagName { get; init; } = string.Empty;
+    public string TagId { get; init; } = string.Empty;
     public IReadOnlyList<string> ItemPaths { get; init; } = [];
 }
 
 public sealed class CatalogAutoTagAppliedAssignment
 {
-    public string TagName { get; init; } = string.Empty;
+    public string TagId { get; init; } = string.Empty;
     public List<string> ChangedItemIds { get; init; } = [];
 }
 

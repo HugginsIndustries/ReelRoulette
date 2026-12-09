@@ -862,8 +862,8 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var host = OpenCatalog();
         Assert.True(host.Session.UpsertCategory("people", "People", 1));
         Assert.True(host.Session.UpsertCategory("places", "Places", 2));
-        Assert.True(host.Session.UpsertTag("X", "people"));
-        Assert.True(host.Session.UpsertTag("Y", "places"));
+        host.Session.TagIds(["X"], "people");
+        host.Session.TagIds(["Y"], "places");
         InsertItem(host, "a", "on", "/media/one/a.mp4", tags: ["X"]);
         InsertItem(host, "b", "on", "/media/one/b.mp4", tags: ["X"]);
         InsertItem(host, "c", "on", "/media/one/c.mp4", tags: ["Y"]);
@@ -1341,7 +1341,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             DateAddedUtc = added,
             LastWriteTimeUtc = created,
             RatingHalfStars = rating,
-            Tags = tags ?? []
+            TagIds = tags == null ? [] : host.Session.TagIds([.. tags])
         }));
     }
 

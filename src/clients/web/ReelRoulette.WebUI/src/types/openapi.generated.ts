@@ -550,8 +550,8 @@ export interface paths {
          * @description Replaces the current filter. One sent as `unchanged`, whose filter preset the library has, is stored as that
          *     preset has it now, so a page that hasn't heard of the preset's update, or that leaves out the conditions its
          *     profile hides, can't save an older or a shorter filter as the preset's own. Null puts the profile on its default
-         *     filter, as it is whenever a page reads it. A tag rename or delete rewrites the stored filter, as it rewrites
-         *     presets. Publishes nothing.
+         *     filter, as it is whenever a page reads it. A tag's merge or delete changes the stored filter, as it changes
+         *     presets, and a category's delete removes its match mode. Publishes nothing.
          */
         post: operations["postProfileFilter"];
         delete?: never;
@@ -1405,11 +1405,12 @@ export interface paths {
         put?: never;
         /**
          * Rename tag and optionally move category
-         * @description Renames the tag in the catalog and on every item, merging it into a tag with the new name, and publishes one
-         *     `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
-         *     from it. A rename to the same name, as for a move to another category, writes no item's row and publishes no
-         *     `itemTagsChanged`. The tag keeps its visibility, a merge shows the result in every profile, and the route
-         *     publishes `profilesChanged` too when a profile hid either tag or a default filter named the old one.
+         * @description Renames the tag, changing only the tag, or merges it into a tag with the new name, so every item, preset, and
+         *     profile filter that held it holds that tag instead, in one write. It publishes one `itemTagsChanged` listing
+         *     every item that held it, however many, since other devices retarget their filters from it. A rename to the same
+         *     name, as for a move to another category, publishes no `itemTagsChanged`. The tag keeps its visibility, a merge
+         *     keeps the visibility of the tag it merges into, and the route publishes `profilesChanged` too when a profile hid
+         *     either tag or a default filter named the old one.
          */
         post: operations["postTagEditorRenameTag"];
         delete?: never;
@@ -1429,9 +1430,9 @@ export interface paths {
         put?: never;
         /**
          * Delete a tag
-         * @description Deletes the tag from the catalog and every item, and publishes one `itemTagsChanged` listing every item that
-         *     held it, however many, since other devices retarget their filters from it, and `profilesChanged` too when a
-         *     profile hid the tag or a default filter named it.
+         * @description Deletes the tag from the catalog, every item, presets, and profile filters, in one write, and publishes one
+         *     `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
+         *     from it, and `profilesChanged` too when a profile hid the tag or a default filter named it.
          */
         post: operations["postTagEditorDeleteTag"];
         delete?: never;
@@ -1451,7 +1452,9 @@ export interface paths {
         put?: never;
         /**
          * Delete a category and optionally reassign tags
-         * @description Its tags keep their own visibility. Publishes `profilesChanged` too when a profile hid the category.
+         * @description Its tags keep their own visibility, and its id leaves the match modes of presets' and profiles' filters and the
+         *     tag spread of their randomization settings, in one write. Publishes `profilesChanged` too when a profile hid the
+         *     category or a default filter had its match mode.
          */
         post: operations["postTagEditorDeleteCategory"];
         delete?: never;
@@ -3083,11 +3086,11 @@ export interface components {
             itemCount: number;
         };
         TagItemCount: {
-            /** @description The tag's name as the items hold it. */
+            /** @description The tag's name. */
             name: string;
             /**
              * Format: int32
-             * @description How many of the requested items hold the tag, compared ignoring case.
+             * @description How many of the requested items hold the tag.
              */
             itemCount: number;
         };
@@ -6943,7 +6946,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Neither the tag list nor any item has the tag. */
+            /** @description The library has no tag of that name. */
             409: {
                 headers: {
                     [name: string]: unknown;

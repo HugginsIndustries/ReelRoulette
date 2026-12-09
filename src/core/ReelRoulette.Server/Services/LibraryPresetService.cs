@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
@@ -12,7 +11,8 @@ namespace ReelRoulette.Server.Services;
 /// one kind's order, and publishes <c>presetCatalogChanged</c> within one lock, so events follow the order of the
 /// writes. Names are unique and presets ordered within their kind. No filter preset can hold the default filter or
 /// another's, while the server never reads what a settings or randomization preset holds. Default, which every kind
-/// has, is not a preset and has no id here.
+/// has, is not a preset and has no id here. A filter preset's filter is held and stored with its tags by id, and taken
+/// and given with them by name (see <see cref="TagNameAdapter"/>).
 /// </summary>
 public sealed class LibraryPresetService
 {
@@ -56,7 +56,8 @@ public sealed class LibraryPresetService
     {
         lock (_lock)
         {
-            return _presets.Select(Clone).ToList();
+            var tags = ReadTags();
+            return _presets.Select(preset => Given(preset, tags)).ToList();
         }
     }
 
@@ -74,6 +75,7 @@ public sealed class LibraryPresetService
         var trimmed = name?.Trim() ?? string.Empty;
         lock (_lock)
         {
+            content = Taken(kind, content);
             var refused = RefuseName(kind, trimmed, exceptId: null) ?? RefuseContent(kind, content, exceptId: null);
             if (refused != null)
             {
@@ -119,6 +121,7 @@ public sealed class LibraryPresetService
                 return PresetNotFound();
             }
 
+            content = Taken(preset.Kind, content);
             if (preset.Kind == LibraryPresetKind.Filter &&
                 profile is { HidesTags: true } or { SourceIds: not null } &&
                 content is { ValueKind: JsonValueKind.Object } posted &&
@@ -128,7 +131,7 @@ public sealed class LibraryPresetService
                     posted,
                     preset.Content,
                     profile,
-                    _catalog.Session.ReadTagEditor(null).Tags,
+                    _catalog.Session.ReadTags(),
                     [.. _catalog.Session.ReadSources().Select(source => source.Id)]);
             }
 
@@ -226,31 +229,24 @@ public sealed class LibraryPresetService
     }
 
     /// <summary>
-    /// Renames the tag in every filter preset's included and excluded tags, publishing nothing. A tag rename is never
-    /// refused for the filters it leaves.
+    /// Runs a catalog write that can change what filter presets hold, such as a tag's delete or merge or a category's
+    /// delete, within the preset lock, and then reads the presets from the catalog again, publishing nothing: pages take
+    /// such a change from the tag catalog's own events.
     /// </summary>
-    public bool RenameTag(string oldName, string newName)
+    public T WriteChangingFilters<T>(Func<T> write)
     {
-        if (string.IsNullOrWhiteSpace(oldName) || string.IsNullOrWhiteSpace(newName))
+        ArgumentNullException.ThrowIfNull(write);
+        lock (_lock)
         {
-            return false;
+            try
+            {
+                return write();
+            }
+            finally
+            {
+                Reload();
+            }
         }
-
-        return ReviseFilters("tag rename", root => FilterTagRevision.RenameTag(root, oldName, newName));
-    }
-
-    /// <summary>
-    /// Removes the tag from every filter preset's included and excluded tags, publishing nothing. A tag delete is never
-    /// refused for the filters it leaves, even the default filter or another preset's.
-    /// </summary>
-    public bool RemoveTag(string tagName)
-    {
-        if (string.IsNullOrWhiteSpace(tagName))
-        {
-            return false;
-        }
-
-        return ReviseFilters("tag delete", root => FilterTagRevision.RemoveTag(root, tagName));
     }
 
     /// <summary>
@@ -285,6 +281,26 @@ public sealed class LibraryPresetService
         {
             _logger.LogWarning(ex, "Failed to read the presets from the catalog.");
         }
+    }
+
+    /// <summary>The catalog's tags, or none without a library, as in tests, where filters keep their tags as they are.</summary>
+    private TagNameAdapter ReadTags() =>
+        _catalog is { HasLibrary: true } ? TagNameAdapter.Read(_catalog.Session) : new TagNameAdapter([]);
+
+    /// <summary>What a request posts for a preset of this kind, a filter's tags by id, as the preset holds it.</summary>
+    private JsonElement? Taken(LibraryPresetKind kind, JsonElement? content) =>
+        kind == LibraryPresetKind.Filter ? ReadTags().FilterToIds(content) : content;
+
+    /// <summary>A copy of the preset as requests get it, a filter's tags by name.</summary>
+    private static StoredPreset Given(StoredPreset preset, TagNameAdapter tags)
+    {
+        var given = Clone(preset);
+        if (preset.Kind == LibraryPresetKind.Filter && tags.FilterToNames(preset.Content) is { } content)
+        {
+            given.Content = content;
+        }
+
+        return given;
     }
 
     private static JsonElement ParseContent(string json)
@@ -381,7 +397,7 @@ public sealed class LibraryPresetService
         {
             Status = PresetWriteStatus.Done,
             PresetId = preset?.Id,
-            Preset = preset == null ? null : Clone(preset)
+            Preset = preset == null ? null : Given(preset, ReadTags())
         };
     }
 
@@ -415,56 +431,6 @@ public sealed class LibraryPresetService
 
         _serverLog?.Append(ServerLogLevel.Warn, $"Preset {change} was not saved: {reason}");
         return PresetRefused(PresetWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
-    }
-
-    /// <summary>
-    /// Changes each filter preset that <paramref name="revise"/> changes, in one catalog write, keeping its id. A failed
-    /// write gets a last.log warning naming <paramref name="change"/>, and the presets still change.
-    /// </summary>
-    private bool ReviseFilters(string change, Func<JsonObject, bool> revise)
-    {
-        lock (_lock)
-        {
-            var revised = new List<(StoredPreset Preset, JsonElement Filter)>();
-            foreach (var preset in _presets.Where(preset => preset.Kind == LibraryPresetKind.Filter))
-            {
-                if (FilterTagRevision.Revise(preset.Content.GetRawText(), revise) is { } root)
-                {
-                    revised.Add((preset, JsonSerializer.SerializeToElement(root)));
-                }
-            }
-
-            if (revised.Count == 0)
-            {
-                return false;
-            }
-
-            try
-            {
-                if (_catalog is { HasLibrary: true })
-                {
-                    var session = _catalog.Session;
-                    session.RunInTransaction(() =>
-                    {
-                        foreach (var (preset, filter) in revised)
-                        {
-                            session.UpdatePresetContent(preset.Id, filter.GetRawText());
-                        }
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                _serverLog?.Append(ServerLogLevel.Warn, $"Preset filters changed by a {change} were not saved: {ex.Message}");
-            }
-
-            foreach (var (preset, filter) in revised)
-            {
-                preset.Content = filter;
-            }
-
-            return true;
-        }
     }
 }
 

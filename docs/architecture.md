@@ -62,6 +62,7 @@ flowchart LR
 - Own domain mutation rules, projection inputs, and persistence semantics.
 - Execute library operations, refresh pipeline behavior, and randomization/filter logic. Random eligibility is the library list filter, and each profile's random picks are kept in the catalog, which every device on the profile shares. Direct play reads one item and its source.
 - Each item's metadata is kept in its catalog row and never written to its file. The stored name sort key is the title's, or else the file name's, so name order reads one index whether or not an item has a title, and a file rename keeps a titled item's key.
+- The catalog holds a tag by its id in items, visibility, presets, and profiles' filters, so a rename or a move changes only the tag's row, and a delete or a merge changes what holds the tag in one write. The API still names tags: `TagNameAdapter` (`ReelRoulette.Server/Services`) translates names and ids at every route and event that carries a tag, exactly while names are unique across the library.
 - Expose deterministic APIs for every client flow.
 
 ### Client Layers
@@ -74,7 +75,7 @@ flowchart LR
 - Each profile keeps its settings, randomization options, and current filter with its preset in the catalog, and the WebUI reads them as a page loads and as it switches profile. It saves the current filter as it changes, and the settings and options when their tab's Apply is pressed. Each device keeps only what belongs to it, such as the volume, the panels' layout, and the active profile.
   - No play goes out, and none is counted, until the page holds its active profile's values.
   - A page doesn't follow another page's change to them until it reloads or switches profile.
-  - A preset's update, and a tag's rename or delete, reaches the current filters that use it in the catalog, so the next page load has it.
+  - A preset's update, and a tag's delete or merge, reaches the current filters that use it in the catalog, so the next page load has it.
   - While the page is open, a preset event or a resync reloads the presets, and when another device changes the filter of the preset the page has applied unchanged, the page applies the new filter.
 - Clients issue command/query calls through APIs and project state from API plus SSE.
 - WebUI side panels: the tabs sit in up to two panels, one on each side of the player, merged into one below 1,200 px of viewport width and the full-screen overlay below 800 px.

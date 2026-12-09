@@ -10,16 +10,16 @@ namespace ReelRoulette.Server.Services;
 /// </summary>
 internal static class ProfilePresetUpdate
 {
-    private const string SelectedTags = "selectedTags";
-    private const string ExcludedTags = "excludedTags";
+    private const string IncludedTagIds = "includedTagIds";
+    private const string ExcludedTagIds = "excludedTagIds";
     private const string CategoryModes = "categoryLocalMatchModes";
     private const string Sources = "includedSourceIds";
 
     /// <summary>
-    /// <paramref name="posted"/>, an object, with the stored conditions on each tag the profile hides, itself or through
-    /// its category, on each hidden category's match mode, and on each source of the catalog the profile hides. An empty
-    /// source list, stored or posted, means every source, and a result that names every source of the catalog is
-    /// written as an empty list. Sources are left as posted when the profile hides none.
+    /// <paramref name="posted"/>, an object holding its tags by id, with the stored conditions on each tag the profile
+    /// hides, itself or through its category, on each hidden category's match mode, and on each source of the catalog the
+    /// profile hides. An empty source list, stored or posted, means every source, and a result that names every source of
+    /// the catalog is written as an empty list. Sources are left as posted when the profile hides none.
     /// </summary>
     public static JsonElement KeepHiddenConditions(
         JsonElement posted,
@@ -32,9 +32,9 @@ internal static class ProfilePresetUpdate
         var kept = stored.ValueKind == JsonValueKind.Object ? stored : JsonSerializer.SerializeToElement(new { });
         if (profile.HidesTags)
         {
-            var hidden = profile.HiddenTagFoldsIn(catalogTags);
-            KeepTags(root, posted, kept, SelectedTags, hidden);
-            KeepTags(root, posted, kept, ExcludedTags, hidden);
+            var hidden = profile.HiddenTagIdsIn(catalogTags);
+            KeepTags(root, posted, kept, IncludedTagIds, hidden);
+            KeepTags(root, posted, kept, ExcludedTagIds, hidden);
             KeepModes(root, kept, profile.HiddenCategoryIds);
         }
 
@@ -50,11 +50,10 @@ internal static class ProfilePresetUpdate
     }
 
     /// <summary>The posted tags the profile shows, then the stored ones it hides.</summary>
-    private static void KeepTags(JsonObject root, JsonElement posted, JsonElement stored, string name, HashSet<string> hiddenFolds)
+    private static void KeepTags(JsonObject root, JsonElement posted, JsonElement stored, string name, HashSet<string> hiddenTagIds)
     {
-        bool Hidden(string tag) => hiddenFolds.Contains(LibraryCatalogStore.Fold(tag));
-        var tags = LibraryListFilterParser.Strings(posted, name).Where(tag => !Hidden(tag))
-            .Concat(LibraryListFilterParser.Strings(stored, name).Where(Hidden))
+        var tags = LibraryListFilterParser.Strings(posted, name).Where(tagId => !hiddenTagIds.Contains(tagId))
+            .Concat(LibraryListFilterParser.Strings(stored, name).Where(hiddenTagIds.Contains))
             .ToList();
         if (tags.Count > 0 || root.ContainsKey(name))
         {

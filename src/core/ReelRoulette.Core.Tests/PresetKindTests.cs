@@ -127,18 +127,20 @@ public sealed class PresetKindTests : IDisposable
         Assert.Empty(Hidden(kids));
     }
 
-    // A tag change rewrites only filters, so values that happen to look like one stay as they are.
+    // A tag's merge or delete rewrites only filters, so values that happen to look like one stay as they are.
     [Theory]
     [MemberData(nameof(ValueKinds))]
-    public void TagRenamesAndDeletes_LeaveTheirValuesAlone(LibraryPresetKind kind)
+    public void TagMergesAndDeletes_LeaveTheirValuesAlone(LibraryPresetKind kind)
     {
-        const string values = """{"selectedTags":["Ann"]}""";
+        var session = _host.Session;
+        var tagIds = session.TagIds(["Ann", "Bob"]);
+        var values = $$"""{"includedTagIds":["{{tagIds[0]}}"],"excludedTagIds":["{{tagIds[1]}}"]}""";
         var preset = Create(kind, "Night", values);
 
-        Assert.False(_presets.RenameTag("Ann", "Anne"));
-        Assert.False(_presets.RemoveTag("Ann"));
+        Assert.True(session.UpdateTag(tagIds[0], "Bob", categoryId: null));
+        Assert.True(session.DeleteTag(tagIds[1]));
 
-        AssertPresets(kind, (preset, "Night", values));
+        Assert.Equal(values, session.ReadPresets().Single(stored => stored.Id == preset).ContentJson);
     }
 
     public void Dispose()

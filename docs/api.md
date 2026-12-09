@@ -378,11 +378,12 @@ Reconnect/resync behavior:
   - An empty source list, stored or posted, means every source, and a result naming every source in the catalog, turned on or off, is stored as an empty list; sources are stored as posted when the profile hides none.
   - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
   - No `profileId`, the default profile's, or one the library doesn't have stores the filter as posted.
-- Tag rename and delete update the filter presets that hold the tag, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
-  - Names compare trimmed and ignoring case. Each tag list a rename changes keeps one entry for the new name, where the first entry with either name was, so a merge never leaves it twice.
-  - A rename to the same name, as a move to another category sends, changes no filter.
-  - `shared/fixtures/filter-tag-retarget.json`, which the server and the WebUI both read, locks this rule.
-- When their preset write fails, the presets the server holds still change, and `last.log` gets a warning.
+- The catalog holds a filter preset's tags by id, and the routes take and answer them by name, so a tag's rename or move changes no preset, and presets answer with the tag's name as it is now.
+- A tag's merge and delete change the filter presets that hold the tag in the tag's own write, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
+  - Each tag list a merge changes keeps one entry for the tag merged into, where the first entry of either tag was, so a merge never leaves it twice.
+  - `shared/fixtures/filter-tag-retarget.json` locks this rule, which the server's change to the filters it stores and the WebUI's retarget of the filters it holds both follow.
+  - A merge or delete the catalog doesn't take changes nothing: the tag, its files, presets, and profiles' filters stay as they were.
+- A category's delete removes its id from filter presets' `categoryLocalMatchModes` and randomization presets' `spreadCategoryIds` in the same write, publishing no `presetCatalogChanged`.
 - Presets live in a catalog table, and core settings stay in `core-settings.json`.
 
 #### Profiles
@@ -398,7 +399,7 @@ Reconnect/resync behavior:
 - An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list or anything hidden for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
 - A write the catalog doesn't take answers **500**, changes and publishes nothing, and writes a `last.log` warning.
 - Each write publishes `profilesChanged` with every profile and the request's `clientId`.
-- Tag rename and delete rewrite each profile's default filter as they rewrite presets, and publish one `profilesChanged` when that or what a profile hides changed, with a null `clientId`.
+- A tag's merge and delete change each profile's default filter as they change presets, and a category's delete removes its id from it and from the profile's randomization options; each publishes one `profilesChanged`, with a null `clientId`, when what a profile shows of them changed, a rename of a tag a profile hides or a default filter holds included.
 - Profiles live in catalog tables, so they travel with catalog export, import, and backups.
 - Each profile keeps its settings, its randomization options, and its current filter for the devices that use it. Every profile starts with the defaults and no current filter.
   - `GET /api/profiles/{profileId}/state` answers `ProfileStateResponse`: `settings` and `randomization`, each `{ presetId, values, unchanged }`, and `filter`, `{ filterState, presetId, unchanged }`, or null for the profile's default filter.
@@ -415,7 +416,7 @@ Reconnect/resync behavior:
   - The two saves answer 200 with no body.
   - None of these writes publishes an event, and neither `GET /api/profiles` nor `profilesChanged` carries what they write. A page reads the state only as it loads, as it switches profile, and after a read that failed, so it doesn't follow another page's change until then.
   - A profile the library doesn't have is **404**. A `kind` that isn't one of the two, values that aren't an object, or a filter whose `filterState` is missing or isn't one is **400**. A write the catalog doesn't take is **500**.
-  - A tag rename or delete rewrites each profile's current filter, as it rewrites presets, and publishes nothing for it.
+  - A tag's merge or delete changes each profile's current filter, as it changes presets, and publishes nothing for it.
 - `POST /api/library/query`, `POST /api/library/query-ids`, `POST /api/random`, `POST /api/random/cycle`, and `POST /api/autotag/scan` take an optional `profileId` in their body, and `GET /api/library/stats` as a query parameter, and keep to that profile's sources, together with enabled sources and the filter.
   - A filter naming only sources the profile hides finds nothing.
   - No `profileId`, or one the library doesn't have, as for a profile another device deleted, is the default profile, which shows every source, and `last.log` gets one line the first time each such id comes.
@@ -431,7 +432,7 @@ Reconnect/resync behavior:
   - It makes every change in one write, skipping one the library doesn't have, answers 200 with no body, and publishes one `profilesChanged`.
   - It answers **404** when the library has none of them, with the reason for the first, **400** for no changes or any with another `kind`, which makes none of them, and **500** for a write the catalog doesn't take.
 - A profile's create and update take `hiddenTags`, by name, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and names the library doesn't have are ignored.
-- A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility, while a deleted category's tags keep their own.
+- A tag rename keeps its visibility, a rename that merges a tag into another keeps that tag's own visibility, and deleting a tag, category, preset, or profile deletes its visibility, while a deleted category's tags keep their own.
   - The rename, delete, and preset delete routes publish `profilesChanged` too when what a profile hides changed.
 - In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, and `POST /api/random/cycle` leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
   - `shared/fixtures/profile-filter-projection.json` locks this rule.

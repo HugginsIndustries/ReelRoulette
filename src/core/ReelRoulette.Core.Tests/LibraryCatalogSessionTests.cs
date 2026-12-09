@@ -43,13 +43,14 @@ public sealed class LibraryCatalogSessionTests
             FullPath = "/clips/a.mp4",
             FileName = "a.mp4"
         }));
-        Assert.True(session.ApplyItemTagEdits(["item-1"], ["Café"], [], out _));
+        var cafe = session.TagIds(["Café"]);
+        Assert.True(session.ApplyItemTagEdits(["item-1"], cafe, []));
 
         var other = new LibraryCatalogSession(session.DatabasePath);
         Assert.True(other.SetSourceEnabled("source-1", true));
 
         var catalog = LibraryCatalogStore.Read(session.DatabasePath);
-        Assert.Equal(["Café"], Assert.Single(catalog.Items).Tags);
+        Assert.Equal(cafe, Assert.Single(catalog.Items).TagIds);
         Assert.True(Assert.Single(catalog.Sources).IsEnabled);
     }
 
@@ -83,110 +84,110 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
-    public void InsertItem_TrimsAndDedupesTags_SoLaterRemoveMatches()
+    public void InsertItem_KeepsEachTagIdOnce_AndLeavesOutAnIdNoTagHas_SoLaterRemoveMatches()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
+        var tagIds = session.TagIds(["Café", "Night"]);
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "item-1",
             FullPath = "/clips/a.mp4",
             FileName = "a.mp4",
-            Tags = [" Café ", "café"]
+            TagIds = [tagIds[0], "missing", tagIds[0], tagIds[1]]
         }));
 
-        Assert.Equal(["Café"], Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Items).Tags);
+        Assert.Equal(tagIds, Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Items).TagIds);
 
-        Assert.True(session.ApplyItemTagEdits(["item-1"], [], ["café"], out _));
-        Assert.Empty(Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Items).Tags);
+        Assert.True(session.ApplyItemTagEdits(["item-1"], [], [tagIds[0]]));
+        Assert.Equal([tagIds[1]], Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Items).TagIds);
     }
 
     [Fact]
-    public void RenameTag_OntoExistingName_MergesCatalogAndItemTags()
+    public void UpdateTag_OntoAnotherTagsName_MergesIntoThatTag_AndItsItems()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("foo", "alpha"));
-        Assert.True(session.UpsertTag("bar", "beta"));
+        Assert.True(session.CreateTag("foo-id", "foo", "alpha"));
+        Assert.True(session.CreateTag("bar-id", "bar", "beta"));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "only-foo",
             FullPath = "/clips/foo.mp4",
             FileName = "foo.mp4",
-            Tags = ["foo"]
+            TagIds = ["foo-id"]
         }));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "only-bar",
             FullPath = "/clips/bar.mp4",
             FileName = "bar.mp4",
-            Tags = ["bar"]
+            TagIds = ["bar-id"]
         }));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "both",
             FullPath = "/clips/both.mp4",
             FileName = "both.mp4",
-            Tags = ["foo", "bar"]
+            TagIds = ["foo-id", "bar-id"]
         }));
 
-        Assert.True(session.RenameTag("foo", "bar", null));
+        Assert.True(session.UpdateTag("foo-id", "Bar", null));
 
+        // The tag merged into keeps its id, takes the name as typed, and the older tag's category.
         var catalog = LibraryCatalogStore.Read(session.DatabasePath);
         var tag = Assert.Single(catalog.Tags);
-        Assert.Equal("bar", tag.Name);
-        Assert.Equal("alpha", tag.CategoryId);
+        Assert.Equal(("bar-id", "Bar", "alpha"), (tag.Id, tag.Name, tag.CategoryId));
         var items = catalog.Items.ToDictionary(item => item.Id);
-        Assert.Equal(["bar"], items["only-foo"].Tags);
-        Assert.Equal(["bar"], items["only-bar"].Tags);
-        Assert.Equal(["bar"], items["both"].Tags);
+        Assert.Equal(["bar-id"], items["only-foo"].TagIds);
+        Assert.Equal(["bar-id"], items["only-bar"].TagIds);
+        Assert.Equal(["bar-id"], items["both"].TagIds);
     }
 
     [Fact]
-    public void RenameTag_OntoEarlierName_KeepsEarlierCategory()
+    public void UpdateTag_OntoEarlierName_KeepsEarlierCategory()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("bar", "beta"));
-        Assert.True(session.UpsertTag("foo", "alpha"));
+        Assert.True(session.CreateTag("bar-id", "bar", "beta"));
+        Assert.True(session.CreateTag("foo-id", "foo", "alpha"));
 
-        Assert.True(session.RenameTag("foo", "bar", null));
+        Assert.True(session.UpdateTag("foo-id", "bar", null));
 
         var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("bar", tag.Name);
-        Assert.Equal("beta", tag.CategoryId);
+        Assert.Equal(("bar-id", "bar", "beta"), (tag.Id, tag.Name, tag.CategoryId));
     }
 
     [Fact]
-    public void RenameTag_UncategorizedLosesToRealCategory_InEitherOrder()
+    public void UpdateTag_Merging_UncategorizedLosesToRealCategory_InEitherOrder()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("foo", null));
-        Assert.True(session.UpsertTag("bar", "beta"));
+        Assert.True(session.CreateTag("foo-id", "foo", null));
+        Assert.True(session.CreateTag("bar-id", "bar", "beta"));
 
-        Assert.True(session.RenameTag("foo", "bar", null));
+        Assert.True(session.UpdateTag("foo-id", "bar", null));
 
         var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
         Assert.Equal("beta", tag.CategoryId);
 
         using var other = new TempDirectory();
         var later = CatalogOpen.Open(other.Path).Session!;
-        Assert.True(later.UpsertTag("bar", null));
-        Assert.True(later.UpsertTag("foo", "alpha"));
+        Assert.True(later.CreateTag("bar-id", "bar", null));
+        Assert.True(later.CreateTag("foo-id", "foo", "alpha"));
 
-        Assert.True(later.RenameTag("foo", "bar", null));
+        Assert.True(later.UpdateTag("foo-id", "bar", null));
 
         var kept = Assert.Single(LibraryCatalogStore.Read(later.DatabasePath).Tags);
         Assert.Equal("alpha", kept.CategoryId);
     }
 
     [Fact]
-    public void ApplyItemTagEdits_CreatesMissingCatalogTag_AndLeavesExistingCategoryAndSpelling()
+    public void ApplyItemTagEdits_LeavesOutAnAddIdNoTagHas_AndCreatesNoTag()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("Café", "beta"));
+        Assert.True(session.CreateTag("cafe-id", "Café", "beta"));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "item-1",
@@ -194,113 +195,73 @@ public sealed class LibraryCatalogSessionTests
             FileName = "a.mp4"
         }));
 
-        Assert.True(session.ApplyItemTagEdits(["item-1"], [" café ", "New"], [], out _));
+        Assert.True(session.ApplyItemTagEdits(["item-1"], ["missing", "cafe-id"], []));
 
         var catalog = LibraryCatalogStore.Read(session.DatabasePath);
-        Assert.Equal(["café", "New"], Assert.Single(catalog.Items).Tags);
-        Assert.Equal(2, catalog.Tags.Count);
-        var existing = Assert.Single(catalog.Tags, tag => string.Equals(tag.Name, "Café", StringComparison.Ordinal));
-        Assert.Equal("beta", existing.CategoryId);
-        var created = Assert.Single(catalog.Tags, tag => tag.Name == "New");
-        Assert.Equal("uncategorized", created.CategoryId);
+        Assert.Equal(["cafe-id"], Assert.Single(catalog.Items).TagIds);
+        var tag = Assert.Single(catalog.Tags);
+        Assert.Equal(("cafe-id", "Café", "beta"), (tag.Id, tag.Name, tag.CategoryId));
+
+        // Only an id no tag has changes nothing, though the item is still found.
+        var revision = session.Revision;
+        Assert.False(session.ApplyItemTagEdits(["item-1"], ["missing"], [], out var resolved, out var changedCount));
+        Assert.Equal(["item-1"], resolved);
+        Assert.Equal(0, changedCount);
+        Assert.Equal(revision, session.Revision);
+        Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
     }
 
     [Fact]
-    public void ApplyItemTagEdits_WhenItemAlreadyHasTag_FillsMissingCatalogRow()
+    public void ApplyItemTagEdits_WhenItemAlreadyHasTag_ChangesNothing_AndStillResolvesTheItem()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
+        var cafe = session.TagIds(["Café"]);
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "item-1",
             FullPath = "/clips/a.mp4",
             FileName = "a.mp4",
-            Tags = ["Café"]
+            TagIds = cafe
         }));
         var revision = session.Revision;
 
-        Assert.True(session.ApplyItemTagEdits(["item-1"], ["café"], [], out _));
+        Assert.False(session.ApplyItemTagEdits(["item-1"], cafe, [], out var resolved, out var changedCount));
 
-        var catalog = LibraryCatalogStore.Read(session.DatabasePath);
-        Assert.Equal(["Café"], Assert.Single(catalog.Items).Tags);
-        var tag = Assert.Single(catalog.Tags);
-        Assert.Equal("café", tag.Name);
-        Assert.Equal("uncategorized", tag.CategoryId);
-        Assert.Equal(revision + 1, session.Revision);
-    }
-
-    [Fact]
-    public void UpsertTag_BlankCategory_KeepsExistingSpellingAndRevision()
-    {
-        using var dir = new TempDirectory();
-        var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("Foo", "beta"));
-        var revision = session.Revision;
-
-        Assert.False(session.UpsertTag("foo", null));
-
-        var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("Foo", tag.Name);
-        Assert.Equal("beta", tag.CategoryId);
+        Assert.Equal(["item-1"], resolved);
+        Assert.Equal(0, changedCount);
+        Assert.Equal(cafe, Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Items).TagIds);
         Assert.Equal(revision, session.Revision);
     }
 
     [Fact]
-    public void UpsertTag_SameCategory_DifferentSpelling_ChangesNothing()
+    public void CreateTag_WithAnIdOrANameAnotherTagHas_IgnoringCase_InAnyCategory_ChangesNothing()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("Foo", "beta"));
+        Assert.True(session.CreateTag("foo-id", "Foo", "beta"));
         var revision = session.Revision;
 
-        Assert.False(session.UpsertTag("foo", "beta"));
+        Assert.False(session.CreateTag("other-id", "foo", null));
+        Assert.False(session.CreateTag("other-id", "foo", "beta"));
+        Assert.False(session.CreateTag("other-id", " FOO ", "alpha"));
+        Assert.False(session.CreateTag("foo-id", "Bar", "beta"));
 
         var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("Foo", tag.Name);
-        Assert.Equal("beta", tag.CategoryId);
+        Assert.Equal(("foo-id", "Foo", "beta"), (tag.Id, tag.Name, tag.CategoryId));
         Assert.Equal(revision, session.Revision);
     }
 
     [Fact]
-    public void UpsertTag_DifferentCategory_UpdatesCategoryOnly()
-    {
-        using var dir = new TempDirectory();
-        var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("Foo", "beta"));
-
-        Assert.True(session.UpsertTag("foo", "alpha"));
-
-        var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("Foo", tag.Name);
-        Assert.Equal("alpha", tag.CategoryId);
-    }
-
-    [Fact]
-    public void UpsertTag_BlankCategory_KeepsExistingCategoryAndLeavesRevision()
-    {
-        using var dir = new TempDirectory();
-        var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("foo", "beta"));
-        var revision = session.Revision;
-
-        Assert.False(session.UpsertTag("foo", null));
-
-        var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("foo", tag.Name);
-        Assert.Equal("beta", tag.CategoryId);
-        Assert.Equal(revision, session.Revision);
-    }
-
-    [Fact]
-    public void UpsertTag_BlankCategory_OnNewTag_StoresUncategorized()
+    public void CreateTag_BlankCategory_StoresUncategorized()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
 
-        Assert.True(session.UpsertTag("foo", "  "));
+        Assert.True(session.CreateTag("foo-id", "foo", "  "));
+        Assert.True(session.CreateTag("bar-id", "bar", null));
 
-        var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("uncategorized", tag.CategoryId);
+        Assert.All(LibraryCatalogStore.Read(session.DatabasePath).Tags, tag => Assert.Equal("uncategorized", tag.CategoryId));
     }
 
     [Fact]
@@ -388,90 +349,98 @@ public sealed class LibraryCatalogSessionTests
             FileName = "two.mp4"
         }));
         Assert.True(session.UpsertCategory("people", "People", 1));
-        Assert.True(session.UpsertTag("Old", "people"));
+        Assert.True(session.CreateTag("old-id", "Old", "people"));
+        Assert.True(session.CreateTag("new-id", "New", "people"));
 
-        Assert.True(session.ApplyItemTagEdits(["item-1", "ITEM-2"], ["New"], ["Old"], out var catalogChanged));
-        Assert.True(catalogChanged);
-        Assert.True(session.RenameTag("New", "Fresh", "people"));
-        Assert.True(session.DeleteTag("Fresh"));
-        Assert.True(session.UpsertTag("Auto", "people"));
+        Assert.True(session.ApplyItemTagEdits(["item-1", "ITEM-2"], ["new-id"], ["old-id"]));
+        Assert.True(session.UpdateTag("new-id", "Fresh", "people"));
+        Assert.True(session.DeleteTag("new-id"));
+        Assert.True(session.CreateTag("auto-id", "Auto", "people"));
         var applied = session.ApplyAutoTagAssignments(
         [
-            new CatalogAutoTagAssignment { TagName = "Auto", ItemPaths = ["/clips/one.mp4"] }
+            new CatalogAutoTagAssignment { TagId = "auto-id", ItemPaths = ["/clips/one.mp4"] }
         ]);
 
         Assert.Equal(["item-1"], Assert.Single(applied.Applied).ChangedItemIds);
-        Assert.Equal(["Auto"], session.ReadListedItem("item-1")!.Tags);
+        Assert.Equal(["auto-id"], session.ReadListedItem("item-1")!.TagIds);
     }
 
     [Fact]
-    public void RenameAndDelete_ReturnTheItemIdsThatHadTheTag_WithoutBuildingTheCatalogDocument()
+    public void UpdateAndDelete_ReturnTheItemIdsThatHadTheTag_WithoutBuildingTheCatalogDocument()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("Night", null));
-        Assert.True(session.UpsertTag("Day", null));
+        Assert.True(session.CreateTag("night-id", "Night", null));
+        Assert.True(session.CreateTag("day-id", "Day", null));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "kept",
             FullPath = "/clips/kept.mp4",
             FileName = "kept.mp4",
-            Tags = ["Night"]
+            TagIds = ["night-id"]
         }));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "other",
             FullPath = "/clips/other.mp4",
             FileName = "other.mp4",
-            Tags = ["Day"]
+            TagIds = ["day-id"]
         }));
 
-        // A change of case alone is written to the item's row too.
-        Assert.True(session.RenameTag("Night", "night", null, out var recased));
+        // A change of case alone renames the tag, which the item still holds.
+        Assert.True(session.UpdateTag("night-id", "night", null, out var recased));
         Assert.Equal(["kept"], recased);
-        Assert.Equal(["night"], session.ReadListedItem("kept")!.Tags);
+        Assert.Equal(["night"], session.TagNames(session.ReadListedItem("kept")!.TagIds));
 
-        Assert.True(session.RenameTag("night", "Late", null, out var renamed));
+        Assert.True(session.UpdateTag("night-id", "Late", null, out var renamed));
         Assert.Equal(["kept"], renamed);
-        Assert.False(session.RenameTag("Missing", "Nope", null, out var missingRename));
-        Assert.Empty(missingRename);
+        Assert.False(session.UpdateTag("missing", "Nope", null, out var missingUpdate));
+        Assert.Empty(missingUpdate);
 
-        Assert.True(session.DeleteTag("Late", out var deleted));
+        Assert.True(session.DeleteTag("night-id", out var deleted));
         Assert.Equal(["kept"], deleted);
-        Assert.False(session.DeleteTag("Missing", out var missingDelete));
+        Assert.False(session.DeleteTag("missing", out var missingDelete));
         Assert.Empty(missingDelete);
     }
 
     [Fact]
-    public void RenameTag_ToTheSameNameInAnotherCategory_MovesTheTag_WritingNoItemTagRow()
+    public void UpdateTag_MoveOrRename_WritesNoItemTagRow()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.UpsertTag("Night", "mood"));
+        Assert.True(session.CreateTag("night-id", "Night", "mood"));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "kept",
             FullPath = "/clips/kept.mp4",
             FileName = "kept.mp4",
-            Tags = ["Night"]
+            TagIds = ["night-id"]
         }));
-        // Refuses any write to an item's row.
+        // Refuses any write to an item's tag rows.
         using (var connection = new SqliteConnection($"Data Source={Path.Combine(dir.Path, LibraryCatalogStore.DatabaseFileName)};Pooling=False"))
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TRIGGER no_item_write BEFORE UPDATE ON item_tags BEGIN SELECT RAISE(ABORT, 'an item row was written'); END;";
+            command.CommandText = """
+                CREATE TRIGGER no_item_update BEFORE UPDATE ON item_tags BEGIN SELECT RAISE(ABORT, 'an item row was written'); END;
+                CREATE TRIGGER no_item_insert BEFORE INSERT ON item_tags BEGIN SELECT RAISE(ABORT, 'an item row was written'); END;
+                CREATE TRIGGER no_item_delete BEFORE DELETE ON item_tags BEGIN SELECT RAISE(ABORT, 'an item row was written'); END;
+                """;
             command.ExecuteNonQuery();
         }
 
-        Assert.True(session.RenameTag("Night", "Night", "places"));
+        Assert.True(session.UpdateTag("night-id", "Night", "places"));
+        var moved = Assert.Single(session.ReadTagEditor(null).Tags);
+        Assert.Equal(("night-id", "Night", "places"), (moved.Id, moved.Name, moved.CategoryId));
 
-        Assert.Equal("places", Assert.Single(session.ReadTagEditor(null).Tags).CategoryId);
-        Assert.Equal(["Night"], session.ReadListedItem("kept")!.Tags);
+        Assert.True(session.UpdateTag("night-id", "Late", null));
+        var renamed = Assert.Single(session.ReadTagEditor(null).Tags);
+        Assert.Equal(("night-id", "Late", "places"), (renamed.Id, renamed.Name, renamed.CategoryId));
+        Assert.Equal(["night-id"], session.ReadListedItem("kept")!.TagIds);
     }
 
     [Fact]
-    public void ApplyAutoTagAssignments_ReportsChangedItemIdsPerTag()
+    public void ApplyAutoTagAssignments_ReportsChangedItemIdsPerTag_AndLeavesOutAnIdNoTagHas()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
@@ -487,19 +456,24 @@ public sealed class LibraryCatalogSessionTests
             FullPath = "/clips/two.mp4",
             FileName = "two.mp4"
         }));
-        Assert.True(session.ApplyItemTagEdits(["item-1"], ["Cat"], [], out _));
+        Assert.True(session.CreateTag("cat-id", "Cat", null));
+        Assert.True(session.CreateTag("dog-id", "Dog", null));
+        Assert.True(session.ApplyItemTagEdits(["item-1"], ["cat-id"], []));
 
         var applied = session.ApplyAutoTagAssignments(
         [
-            new CatalogAutoTagAssignment { TagName = "Cat", ItemPaths = ["/clips/one.mp4", "/clips/two.mp4"] },
-            new CatalogAutoTagAssignment { TagName = "Dog", ItemPaths = ["/clips/two.mp4"] }
+            new CatalogAutoTagAssignment { TagId = "cat-id", ItemPaths = ["/clips/one.mp4", "/clips/two.mp4"] },
+            new CatalogAutoTagAssignment { TagId = "dog-id", ItemPaths = ["/clips/two.mp4"] },
+            new CatalogAutoTagAssignment { TagId = "missing", ItemPaths = ["/clips/one.mp4"] }
         ]);
 
         Assert.Equal(2, applied.Applied.Count);
-        var cat = Assert.Single(applied.Applied, row => row.TagName == "Cat");
+        var cat = Assert.Single(applied.Applied, row => row.TagId == "cat-id");
         Assert.Equal(["item-2"], cat.ChangedItemIds);
-        var dog = Assert.Single(applied.Applied, row => row.TagName == "Dog");
+        var dog = Assert.Single(applied.Applied, row => row.TagId == "dog-id");
         Assert.Equal(["item-2"], dog.ChangedItemIds);
+        Assert.Equal(["cat-id"], session.ReadListedItem("item-1")!.TagIds);
+        Assert.Equal(2, session.ReadTags().Count);
     }
 
     [Fact]
@@ -701,7 +675,7 @@ public sealed class LibraryCatalogSessionTests
                 LastPlayedUtc = index == 500 ? latestPlay : added,
                 DateAddedUtc = added,
                 RatingHalfStars = index < 10 ? 7 : null,
-                Tags = index % 2 == 0 ? ["Beach", "Sunset"] : ["beach"],
+                Tags = index % 2 == 0 ? ["Beach", "Sunset"] : ["Beach"],
                 Metadata = new ItemMetadata
                 {
                     ReleaseDate = index == 500 ? new DateOnly(2020, 6, 1) : new DateOnly(2019, 6, 1),
@@ -732,13 +706,13 @@ public sealed class LibraryCatalogSessionTests
         Assert.Equal(new CatalogSharedText(true, null), details.Title);
         Assert.Equal(new CatalogSharedNumber(true, null), details.RatingHalfStars);
         Assert.Equal(new CatalogSharedNumber(false, null), details.DateCreatedUtc);
-        // A tag in any casing is one tag, which every item has; Sunset only the even ones.
-        Assert.Equal(["Beach"], details.SharedTags);
+        // Every item has Beach; Sunset only the even ones.
+        Assert.Equal(["Beach"], session.TagNames(details.SharedTagIds));
 
         var (one, itsDetails) = session.SummarizeItemsWithDetails(["item-500"]);
         Assert.Equal(1, one.Count);
         Assert.Equal((new CatalogSharedText(false, "2020-06-01"), new CatalogSharedText(false, "rock")), (itsDetails.ReleaseDate, itsDetails.Title));
-        Assert.Equal(["Beach", "Sunset"], itsDetails.SharedTags);
+        Assert.Equal(["Beach", "Sunset"], session.TagNames(itsDetails.SharedTagIds).Order(StringComparer.Ordinal));
 
         var (none, noDetails) = session.SummarizeItemsWithDetails([]);
         Assert.Equal(default, none);
@@ -837,13 +811,14 @@ public sealed class LibraryCatalogSessionTests
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
         const string path = "/clips/one.mp4";
+        var night = session.TagIds(["Night"]);
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "item-1",
             FullPath = path,
             FileName = "one.mp4",
             PlayCount = 2,
-            Tags = ["Night"]
+            TagIds = night
         }));
         var revision = session.Revision;
 
@@ -857,13 +832,13 @@ public sealed class LibraryCatalogSessionTests
         Assert.Empty(session.SetItemsFlag([path], CatalogItemFlag.Blacklist, true));
         Assert.Null(session.RecordPlayback(path));
         Assert.Equal(new CatalogPlaybackStatsClear(0, 0), session.ClearPlaybackStats([path]));
-        Assert.False(session.ApplyItemTagEdits([path], [], ["Night"], out _, out var resolved, out _));
+        Assert.False(session.ApplyItemTagEdits([path], [], night, out var resolved, out _));
         Assert.Empty(resolved);
 
         Assert.Equal(revision, session.Revision);
         var item = session.ReadListedItem("item-1")!;
         Assert.Equal((false, false, 2), (item.IsFavorite, item.IsBlacklisted, item.PlayCount));
-        Assert.Equal(["Night"], item.Tags);
+        Assert.Equal(night, item.TagIds);
     }
 
     [Fact]
@@ -873,6 +848,7 @@ public sealed class LibraryCatalogSessionTests
         var session = CatalogOpen.Open(dir.Path).Session!;
         Assert.True(session.InsertSource("gone", "/gone", "Gone", true));
         Assert.True(session.InsertSource("kept", "/kept", "Kept", true));
+        var night = session.TagIds(["Night"]);
         foreach (var (id, source) in new[] { ("gone-1", "gone"), ("gone-2", "GONE"), ("kept-1", "kept") })
         {
             Assert.True(session.InsertItem(new LibraryCatalogItem
@@ -881,7 +857,7 @@ public sealed class LibraryCatalogSessionTests
                 SourceId = source,
                 FullPath = $"/{source}/{id}.mp4",
                 FileName = $"{id}.mp4",
-                Tags = ["Night"]
+                TagIds = night
             }));
         }
 
@@ -901,7 +877,7 @@ public sealed class LibraryCatalogSessionTests
         Assert.Equal("kept", Assert.Single(catalog.Sources).Id);
         var item = Assert.Single(catalog.Items);
         Assert.Equal("kept-1", item.Id);
-        Assert.Equal(["Night"], item.Tags);
+        Assert.Equal(night, item.TagIds);
         var profiles = session.ReadProfiles().ToDictionary(profile => profile.Id, profile => profile.SourceIds);
         Assert.Equal(["kept"], profiles["both"]);
         Assert.Empty(profiles["only-gone"]);
@@ -931,7 +907,8 @@ public sealed class LibraryCatalogSessionTests
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
         Assert.True(session.InsertSource("source-1", "/clips", "Clips", true));
-        foreach (var (id, tags) in new[] { ("tagged", new[] { "Night" }), ("plain", Array.Empty<string>()) })
+        var night = session.TagIds(["Night"]);
+        foreach (var (id, tags) in new[] { ("tagged", night), ("plain", Array.Empty<string>()) })
         {
             Assert.True(session.InsertItem(new LibraryCatalogItem
             {
@@ -942,7 +919,7 @@ public sealed class LibraryCatalogSessionTests
                 ThumbnailRevision = $"rev-{id}",
                 ThumbnailWidth = 320,
                 ThumbnailHeight = 180,
-                Tags = tags
+                TagIds = tags
             }));
         }
 
@@ -957,11 +934,11 @@ public sealed class LibraryCatalogSessionTests
                 Assert.Equal(180, item.ThumbnailHeight);
             }
 
-            Assert.Equal(listed[id].Tags, single.Tags);
+            Assert.Equal(listed[id].TagIds, single.TagIds);
         }
 
-        Assert.Equal(["Night"], listed["tagged"].Tags);
-        Assert.Empty(listed["plain"].Tags);
+        Assert.Equal(night, listed["tagged"].TagIds);
+        Assert.Empty(listed["plain"].TagIds);
     }
 
     private sealed class TempDirectory : IDisposable

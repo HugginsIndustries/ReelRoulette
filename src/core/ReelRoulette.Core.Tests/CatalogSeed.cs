@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.Core.Tests;
 
@@ -14,9 +15,13 @@ internal sealed record SeedSource(
 
 internal sealed record SeedCategory(string Id, string Name, int SortOrder);
 
-internal sealed record SeedTag(string Name, string CategoryId = "uncategorized");
+/// <summary>A tag, with its id from schema version 14. Without one, the seed gives it a new id.</summary>
+internal sealed record SeedTag(string Name, string CategoryId = "uncategorized", string? Id = null);
 
-/// <summary>A preset, with its id from schema version 5. Without one, the seed gives it a new id.</summary>
+/// <summary>
+/// A preset, with its id from schema version 5. Without one, the seed gives it a new id. Its filter names its tags; from
+/// schema version 14 the seed stores them by id, as the API would.
+/// </summary>
 internal sealed record SeedPreset(string Name, string FilterStateJson = "{}", string? Id = null);
 
 internal sealed record SeedItem(string Id, string FullPath)
@@ -66,6 +71,10 @@ internal sealed record SeedItem(string Id, string FullPath)
     /// <summary>The item's metadata, written from schema version 14, whose name sort key is the title's when it has one.</summary>
     public ItemMetadata Metadata { get; init; } = ItemMetadata.None;
 
+    /// <summary>
+    /// The item's tags by name. From schema version 14 each is the seeded tag of its name, ignoring case, or else a new
+    /// tag in Uncategorized, as the 13 to 14 step makes one.
+    /// </summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
 }
 
@@ -189,8 +198,37 @@ internal static class CatalogSeed
                     ("$sort", category.SortOrder));
             }
 
-            foreach (var (tag, position) in (tags ?? []).Select((row, index) => (row, index)))
+            var tagRows = (tags ?? []).ToList();
+            if (schemaVersion >= 14)
             {
+                // Each item tag name no seeded tag has becomes a tag in Uncategorized, after the seeded ones.
+                foreach (var name in (items ?? []).SelectMany(item => item.Tags))
+                {
+                    if (!tagRows.Any(tag => Fold(tag.Name) == Fold(name)))
+                    {
+                        tagRows.Add(new SeedTag(name));
+                    }
+                }
+            }
+
+            var tagIdByFold = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (tag, position) in tagRows.Select((row, index) => (row, index)))
+            {
+                if (schemaVersion >= 14)
+                {
+                    var id = tag.Id ?? Guid.NewGuid().ToString();
+                    tagIdByFold.TryAdd(Fold(tag.Name), id);
+                    Execute(
+                        connection,
+                        "INSERT INTO tags (id, position, name, name_fold, category_id) VALUES ($id, $position, $name, $fold, $category);",
+                        ("$id", id),
+                        ("$position", position),
+                        ("$name", tag.Name),
+                        ("$fold", Fold(tag.Name)),
+                        ("$category", tag.CategoryId));
+                    continue;
+                }
+
                 Execute(
                     connection,
                     "INSERT INTO tags (position, name, name_fold, category_id) VALUES ($position, $name, $fold, $category);",
@@ -268,6 +306,21 @@ internal static class CatalogSeed
                     ("$titleFold", title == null ? null : Fold(title)),
                     ("$releaseDate", item.Metadata.ReleaseDate is { } releaseDate ? FilterDateRange.DayText(releaseDate) : null));
 
+                if (schemaVersion >= 14)
+                {
+                    foreach (var (tagId, tagPosition) in item.Tags.Select(name => tagIdByFold[Fold(name)]).Distinct().Select((row, index) => (row, index)))
+                    {
+                        Execute(
+                            connection,
+                            "INSERT INTO item_tags (item_id, tag_id, position) VALUES ($item, $tag, $position);",
+                            ("$item", item.Id),
+                            ("$tag", tagId),
+                            ("$position", tagPosition));
+                    }
+
+                    continue;
+                }
+
                 foreach (var (name, tagPosition) in item.Tags.Select((row, index) => (row, index)))
                 {
                     Execute(
@@ -280,18 +333,28 @@ internal static class CatalogSeed
                 }
             }
 
+            var seededTags = new TagNameAdapter([.. tagRows
+                .DistinctBy(tag => Fold(tag.Name))
+                .Select(tag => new LibraryCatalogTag
+                {
+                    Id = tagIdByFold.GetValueOrDefault(Fold(tag.Name), string.Empty),
+                    Name = tag.Name,
+                    NameFold = Fold(tag.Name),
+                    CategoryId = tag.CategoryId
+                })]);
             foreach (var (preset, position) in (presets ?? []).Select((row, index) => (row, index)))
             {
                 if (schemaVersion >= 5)
                 {
                     var content = schemaVersion >= 12 ? "content" : "filter_state";
+                    var filterState = schemaVersion >= 14 ? seededTags.FilterToIds(preset.FilterStateJson) : preset.FilterStateJson;
                     Execute(
                         connection,
                         $"INSERT INTO presets (position, name, name_fold, {content}, id) VALUES ($position, $name, $fold, $filter, $id);",
                         ("$position", position),
                         ("$name", preset.Name),
                         ("$fold", Fold(preset.Name)),
-                        ("$filter", preset.FilterStateJson),
+                        ("$filter", filterState),
                         ("$id", preset.Id ?? Guid.NewGuid().ToString()));
                     continue;
                 }
@@ -519,6 +582,55 @@ internal static class CatalogSeed
         return (shown, Convert.ToInt32(count.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    /// <summary>
+    /// Each item as "id file name media type play count tag|tag", its tags by name in its order, in catalog order, read
+    /// with SQL from a catalog at any shipped schema version: before version 14 an item tag held its own name, and from
+    /// it, its tag's id.
+    /// </summary>
+    public static List<string> DescribeItems(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        var tags = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT 1 FROM pragma_table_info('item_tags') WHERE name = 'tag_id';";
+            var byId = command.ExecuteScalar() != null;
+            command.CommandText = byId
+                ? "SELECT item_tags.item_id, tags.name FROM item_tags JOIN tags ON tags.id = item_tags.tag_id ORDER BY item_tags.item_id, item_tags.position;"
+                : "SELECT item_id, name FROM item_tags ORDER BY item_id, position;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var itemId = reader.GetString(0);
+                if (!tags.TryGetValue(itemId, out var names))
+                {
+                    names = [];
+                    tags[itemId] = names;
+                }
+
+                names.Add(reader.GetString(1));
+            }
+        }
+
+        using var items = connection.CreateCommand();
+        items.CommandText = "SELECT id, file_name, media_type, play_count FROM items ORDER BY position;";
+        using var rows = items.ExecuteReader();
+        var described = new List<string>();
+        while (rows.Read())
+        {
+            var id = rows.GetString(0);
+            described.Add($"{id} {rows.GetString(1)} {rows.GetInt32(2)} {rows.GetInt32(3)} {string.Join("|", tags.GetValueOrDefault(id) ?? [])}");
+        }
+
+        return described;
+    }
+
     /// <summary>The catalog store's case fold; a test keeps the two in step.</summary>
     public static string Fold(string value) => value.ToLowerInvariant();
 
@@ -681,7 +793,8 @@ internal static class CatalogSeed
 
     /// <summary>
     /// Schema version 14 renamed the name sort key, which every sort index names, and added each item's metadata, as the
-    /// last columns of its row, and the release date sort's indexes.
+    /// last columns of its row, and the release date sort's indexes, and keyed the tag tables by tag id, each tag's name
+    /// unique within its category.
     /// </summary>
     private const string Schema14 = Schema13 + "\n" +
         """
@@ -691,6 +804,30 @@ internal static class CatalogSeed
         ALTER TABLE items ADD COLUMN release_date TEXT NULL;
         CREATE INDEX idx_items_release_date_asc ON items(COALESCE(release_date, ''), name_sort_key);
         CREATE INDEX idx_items_release_date_desc ON items(COALESCE(release_date, '') DESC, name_sort_key);
+        DROP TABLE item_tags;
+        DROP TABLE tag_differing_profiles;
+        DROP TABLE tags;
+        CREATE TABLE tags (
+            id TEXT PRIMARY KEY,
+            position INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            name_fold TEXT NOT NULL,
+            category_id TEXT NOT NULL,
+            shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE item_tags (
+            item_id TEXT NOT NULL,
+            tag_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (item_id, tag_id)
+        ) WITHOUT ROWID;
+        CREATE TABLE tag_differing_profiles (
+            tag_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (tag_id, profile_id)
+        );
+        CREATE UNIQUE INDEX idx_tags_category_name_fold ON tags(category_id, name_fold);
+        CREATE INDEX idx_item_tags_tag_id ON item_tags(tag_id);
         """;
 
     private const string ProfileStateSchema =

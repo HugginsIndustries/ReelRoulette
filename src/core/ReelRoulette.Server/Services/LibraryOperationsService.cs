@@ -31,9 +31,6 @@ public sealed class LibraryQueryOutcome
 
 public sealed class LibraryOperationsService
 {
-    private const string UncategorizedCategoryId = "uncategorized";
-    private const string UncategorizedCategoryName = "Uncategorized";
-
     // The reasons duplicate apply gives a file it didn't delete.
     private const string SameFileAsKeptReason = "It is the same file as the one to keep.";
     private const string KeptFileUnavailableReason =
@@ -77,12 +74,14 @@ public sealed class LibraryOperationsService
         }
 
         LibraryCatalogItem? item;
+        TagNameAdapter tags;
         lock (_lock)
         {
             item = _catalog.Session.ReadListedItem(identifier);
+            tags = TagNameAdapter.Read(_catalog.Session);
         }
 
-        return item == null ? null : LibraryCatalogSession.ToItemJson(item);
+        return item == null ? null : tags.ItemToNames(LibraryCatalogSession.ToItemJson(item));
     }
 
     /// <summary>
@@ -115,14 +114,16 @@ public sealed class LibraryOperationsService
             return LibraryQueryOutcome.Reject($"limit must be from 1 through {LibraryQueryLimits.MaxLimit}");
         }
 
-        if (!LibraryListFilterParser.TryParse(request.FilterState, out var filter, out var filterError))
-        {
-            return LibraryQueryOutcome.Reject(filterError!);
-        }
-
         LibraryListResult page;
+        TagNameAdapter tags;
         lock (_lock)
         {
+            tags = TagNameAdapter.Read(_catalog.Session);
+            if (!LibraryListFilterParser.TryParse(tags.FilterToIds(request.FilterState), out var filter, out var filterError))
+            {
+                return LibraryQueryOutcome.Reject(filterError!);
+            }
+
             page = _catalog.Session.QueryList(new LibraryListRequest
             {
                 Search = request.Search,
@@ -138,7 +139,7 @@ public sealed class LibraryOperationsService
         var items = new JsonArray();
         foreach (var item in page.Items)
         {
-            var node = LibraryCatalogSession.ToItemJson(item);
+            var node = tags.ItemToNames(LibraryCatalogSession.ToItemJson(item));
             if (item.ThumbnailWidth is > 0 && item.ThumbnailHeight is > 0)
             {
                 node["thumbnailWidth"] = item.ThumbnailWidth.Value;
@@ -172,14 +173,14 @@ public sealed class LibraryOperationsService
     {
         var stopwatch = Stopwatch.StartNew();
         request ??= new LibraryIdsQueryRequest();
-        if (!LibraryListFilterParser.TryParse(request.FilterState, out var filter, out error))
-        {
-            return null;
-        }
-
         List<string> ids;
         lock (_lock)
         {
+            if (!LibraryListFilterParser.TryParse(TagNameAdapter.Read(_catalog.Session).FilterToIds(request.FilterState), out var filter, out error))
+            {
+                return null;
+            }
+
             ids = _catalog.Session.QueryListIds(new LibraryListRequest
             {
                 Search = request.Search,
@@ -214,11 +215,13 @@ public sealed class LibraryOperationsService
         var withDetails = request?.Details == true;
         CatalogItemSummary summary;
         CatalogItemDetails? details = null;
+        TagNameAdapter? tags = null;
         lock (_lock)
         {
             if (withDetails)
             {
                 (summary, details) = _catalog.Session.SummarizeItemsWithDetails(itemIds);
+                tags = TagNameAdapter.Read(_catalog.Session);
             }
             else
             {
@@ -235,11 +238,11 @@ public sealed class LibraryOperationsService
             FavoriteCount = summary.FavoriteCount,
             BlacklistedCount = summary.BlacklistedCount,
             PlayedCount = summary.PlayedCount,
-            Details = details == null ? null : DetailsResponse(details)
+            Details = details == null ? null : DetailsResponse(details, tags!)
         };
     }
 
-    private static LibraryItemSummaryDetails DetailsResponse(CatalogItemDetails details) => new()
+    private static LibraryItemSummaryDetails DetailsResponse(CatalogItemDetails details, TagNameAdapter tags) => new()
     {
         PlayCount = details.PlayCount,
         LastPlayedUtc = details.LastPlayedUtc,
@@ -251,7 +254,7 @@ public sealed class LibraryOperationsService
         HasAudio = Shared(details.HasAudio, hasAudio => hasAudio != 0),
         ReleaseDate = Shared(details.ReleaseDate, FilterDateRange.ParseDay),
         Title = Shared(details.Title),
-        Tags = [.. details.SharedTags]
+        Tags = [.. tags.Names(details.SharedTagIds).Order(StringComparer.Ordinal)]
     };
 
     /// <summary>A shared number field as the contract carries it, its value converted when there is one.</summary>
@@ -443,6 +446,7 @@ public sealed class LibraryOperationsService
         lock (_lock)
         {
             var read = _catalog.Session.ReadTagEditor(request?.ItemIds);
+            var tags = new TagNameAdapter(read.Tags);
             var categories = read.Categories
                 .Select(MapCategory)
                 .Where(category => !string.IsNullOrWhiteSpace(category.Name))
@@ -458,13 +462,13 @@ public sealed class LibraryOperationsService
                     .Select(tag => new TagSnapshot
                     {
                         Name = tag.Name,
-                        CategoryId = NormalizeCategoryId(tag.CategoryId)
+                        CategoryId = LibraryCatalogStore.NormalizeCategoryId(tag.CategoryId)
                     })
                     .Where(tag => !string.IsNullOrWhiteSpace(tag.Name))
                     .OrderBy(tag => tag.Name, TagNameComparer.Instance)
                     .ToList(),
                 TagCounts = read.TagCounts
-                    .Select(tag => new TagItemCount { Name = tag.Name, ItemCount = tag.ItemCount })
+                    .Select(tag => new TagItemCount { Name = tags.NameOrId(tag.TagId), ItemCount = tag.ItemCount })
                     .OrderBy(tag => tag.Name, TagNameComparer.Instance)
                     .ToList(),
                 ItemCount = read.ItemCount
@@ -483,29 +487,56 @@ public sealed class LibraryOperationsService
     }
 
     /// <summary>
-    /// Adds and removes tags on every named item in one write. <paramref name="resolvedItemIds"/> is each named item in
-    /// the library, also when nothing changed. It writes one <c>last.log</c> line with the counts and the elapsed time.
+    /// Adds and removes tags on every named item in one write, first creating in Uncategorized an added tag the catalog
+    /// doesn't have (<paramref name="catalogChanged"/>). <paramref name="resolvedItemIds"/> is each named item in the
+    /// library, also when nothing changed. It writes one <c>last.log</c> line with the counts and the elapsed time.
     /// </summary>
     public bool ApplyItemTags(ApplyItemTagsRequest request, out bool catalogChanged, out List<string> resolvedItemIds)
     {
         var stopwatch = Stopwatch.StartNew();
-        bool committed;
-        int changedItemCount;
-        lock (_lock)
+        var created = false;
+        var applied = false;
+        List<string> resolved = [];
+        var changedItemCount = 0;
+        if (request.ItemIds.Any(id => !string.IsNullOrWhiteSpace(id)))
         {
-            committed = _catalog.Session.ApplyItemTagEdits(
-                request.ItemIds,
-                request.AddTags,
-                request.RemoveTags,
-                out catalogChanged,
-                out resolvedItemIds,
-                out changedItemCount);
+            lock (_lock)
+            {
+                var session = _catalog.Session;
+                var tags = TagNameAdapter.Read(session);
+                session.RunInTransaction(() =>
+                {
+                    var addTagIds = new List<string>();
+                    foreach (var name in request.AddTags.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim())
+                                 .DistinctBy(LibraryCatalogStore.Fold, StringComparer.Ordinal))
+                    {
+                        if (tags.IdOf(name) is { } tagId)
+                        {
+                            addTagIds.Add(tagId);
+                            continue;
+                        }
+
+                        var newId = Guid.NewGuid().ToString();
+                        if (session.CreateTag(newId, name, categoryId: null))
+                        {
+                            addTagIds.Add(newId);
+                            created = true;
+                        }
+                    }
+
+                    var removeTagIds = request.RemoveTags.Where(name => !string.IsNullOrWhiteSpace(name)).Select(tags.IdOf).OfType<string>().ToList();
+                    applied = session.ApplyItemTagEdits(request.ItemIds, addTagIds, removeTagIds, out resolved, out changedItemCount);
+                });
+            }
         }
+
+        catalogChanged = created;
+        resolvedItemIds = resolved;
 
         _serverLog.Append(
             ServerLogLevel.Info,
             $"Apply item tags adds={request.AddTags.Count} removes={request.RemoveTags.Count} count={resolvedItemIds.Count} changed={changedItemCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
-        return committed;
+        return applied || created;
     }
 
     /// <summary>Creates or renames a category. A new one shows in every profile.</summary>
@@ -522,7 +553,10 @@ public sealed class LibraryOperationsService
         }
     }
 
-    /// <summary>Creates a tag, or moves one to another category. A new one shows in every profile.</summary>
+    /// <summary>
+    /// Creates a tag, shown in every profile, or moves the tag of that name to the category named. False when the tag
+    /// exists and no other category is named.
+    /// </summary>
     public bool UpsertTag(UpsertTagRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -532,7 +566,20 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.UpsertTag(request.Name.Trim(), request.CategoryId);
+            var session = _catalog.Session;
+            var tags = TagNameAdapter.Read(session);
+            var tag = tags.IdOf(request.Name) is { } id ? tags.Tags.First(row => row.Id == id) : null;
+            if (tag == null)
+            {
+                return session.CreateTag(Guid.NewGuid().ToString(), request.Name, request.CategoryId);
+            }
+
+            return !string.IsNullOrWhiteSpace(request.CategoryId) &&
+                !string.Equals(
+                    LibraryCatalogStore.NormalizeCategoryId(tag.CategoryId),
+                    LibraryCatalogStore.NormalizeCategoryId(request.CategoryId),
+                    StringComparison.OrdinalIgnoreCase) &&
+                session.UpdateTag(tag.Id, tag.Name, request.CategoryId);
         }
     }
 
@@ -551,7 +598,9 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.RenameTag(request.OldName, request.NewName, request.NewCategoryId, out changedItemIds);
+            var session = _catalog.Session;
+            return TagNameAdapter.Read(session).IdOf(request.OldName) is { } id &&
+                session.UpdateTag(id, request.NewName, request.NewCategoryId, out changedItemIds);
         }
     }
 
@@ -570,7 +619,8 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.DeleteTag(request.Name, out changedItemIds);
+            var session = _catalog.Session;
+            return TagNameAdapter.Read(session).IdOf(request.Name) is { } id && session.DeleteTag(id, out changedItemIds);
         }
     }
 
@@ -657,6 +707,7 @@ public sealed class LibraryOperationsService
             }
 
             var list = _catalog.Session.ReadDuplicateScanItems(scope, sourceId);
+            var tags = TagNameAdapter.Read(_catalog.Session);
             var readyItems = list.Where(IsReadyFingerprint).ToList();
             var readyById = readyItems.ToDictionary(item => item.Id, StringComparer.Ordinal);
             var groups = FingerprintDuplicateHelper.BuildExactDuplicateGroups(readyItems.Select(item => new FingerprintDuplicateItem
@@ -688,7 +739,7 @@ public sealed class LibraryOperationsService
                         IsFavorite = item.IsFavorite,
                         IsBlacklisted = item.IsBlacklisted,
                         PlayCount = item.PlayCount,
-                        Tags = item.Tags.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                        Tags = tags.Names(item.TagIds).Order(StringComparer.OrdinalIgnoreCase).ToList(),
                         Rating = ItemRating.ToStars(item.RatingHalfStars),
                         DateCreatedUtc = item.LastWriteTimeUtc,
                         FileSizeBytes = item.FileSizeBytes
@@ -873,11 +924,11 @@ public sealed class LibraryOperationsService
     {
         lock (_lock)
         {
-            var tags = _catalog.Session.ReadAutoTagNames(profile)
-                .Select(name => name.Trim())
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(name => name, TagNameComparer.Instance)
+            var tags = _catalog.Session.ReadAutoTagTags(profile)
+                .Select(tag => (tag.Id, Name: tag.Name.Trim()))
+                .Where(tag => !string.IsNullOrWhiteSpace(tag.Name))
+                .DistinctBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(tag => tag.Name, TagNameComparer.Instance)
                 .ToList();
 
             var scanItems = _catalog.Session.ReadAutoTagScanItems(
@@ -885,7 +936,7 @@ public sealed class LibraryOperationsService
                 profile);
 
             var response = new AutoTagScanResponse();
-            foreach (var tagName in tags)
+            foreach (var (tagId, tagName) in tags)
             {
                 var matches = scanItems
                     .Where(item => ItemMatchesTag(item, tagName))
@@ -899,7 +950,7 @@ public sealed class LibraryOperationsService
                 {
                     TagName = tagName,
                     TotalMatchedCount = matches.Count,
-                    WouldChangeCount = matches.Count(item => !ItemHasTag(item, tagName))
+                    WouldChangeCount = matches.Count(item => !item.TagIds.Contains(tagId))
                 };
 
                 foreach (var item in matches)
@@ -914,7 +965,7 @@ public sealed class LibraryOperationsService
                         ItemId = item.Id,
                         FullPath = item.FullPath,
                         DisplayPath = item.RelativePath,
-                        NeedsChange = !ItemHasTag(item, tagName)
+                        NeedsChange = !item.TagIds.Contains(tagId)
                     });
                 }
 
@@ -928,15 +979,13 @@ public sealed class LibraryOperationsService
         }
     }
 
+    /// <summary>
+    /// Adds each assignment's tag to its items in one write, first creating in Uncategorized a tag the catalog doesn't
+    /// have, and answers, for each tag that gained an item, the items that gained it.
+    /// </summary>
     public AutoTagApplyResponse ApplyAutoTags(AutoTagApplyRequest request)
     {
-        return ApplyAutoTags(request, out _);
-    }
-
-    public AutoTagApplyResponse ApplyAutoTags(AutoTagApplyRequest request, out List<CatalogAutoTagAppliedAssignment> applied)
-    {
         var response = new AutoTagApplyResponse();
-        applied = [];
         if (request.Assignments.Count == 0)
         {
             return response;
@@ -944,21 +993,38 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            var result = _catalog.Session.ApplyAutoTagAssignments(request.Assignments
-                .Select(assignment => new CatalogAutoTagAssignment
+            var session = _catalog.Session;
+            var tags = TagNameAdapter.Read(session);
+            var createdByFold = new Dictionary<string, string>(StringComparer.Ordinal);
+            var createdNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            CatalogAutoTagApplyResult result = new();
+            session.RunInTransaction(() =>
+            {
+                var assignments = new List<CatalogAutoTagAssignment>();
+                foreach (var assignment in request.Assignments.Where(assignment => !string.IsNullOrWhiteSpace(assignment.TagName)))
                 {
-                    TagName = assignment.TagName,
-                    ItemPaths = assignment.ItemPaths
-                })
-                .ToList());
+                    var name = assignment.TagName.Trim();
+                    var tagId = tags.IdOf(name) ?? createdByFold.GetValueOrDefault(LibraryCatalogStore.Fold(name));
+                    if (tagId == null)
+                    {
+                        tagId = Guid.NewGuid().ToString();
+                        session.CreateTag(tagId, name, categoryId: null);
+                        createdByFold[LibraryCatalogStore.Fold(name)] = tagId;
+                        createdNames[tagId] = name;
+                    }
+
+                    assignments.Add(new CatalogAutoTagAssignment { TagId = tagId, ItemPaths = assignment.ItemPaths });
+                }
+
+                result = session.ApplyAutoTagAssignments(assignments);
+            });
             response.Applied = result.Applied
                 .Select(row => new AutoTagAppliedAssignment
                 {
-                    TagName = row.TagName,
+                    TagName = createdNames.GetValueOrDefault(row.TagId) ?? tags.NameOrId(row.TagId),
                     ChangedItemIds = row.ChangedItemIds
                 })
                 .ToList();
-            applied = result.Applied;
         }
 
         return response;
@@ -1017,34 +1083,21 @@ public sealed class LibraryOperationsService
                item.RelativePath.Replace('\\', '/').Contains(tagName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool ItemHasTag(CatalogAutoTagScanItem item, string tagName) =>
-        item.Tags.Any(tag => string.Equals(tag, tagName, StringComparison.OrdinalIgnoreCase));
-
     /// <summary>Sets or clears one item's flag, and returns the item's flag change, or null when the item isn't in the library.</summary>
     private CatalogItemFlagChange? SetItemFlag(string itemId, CatalogItemFlag flag, bool value)
     {
         return string.IsNullOrWhiteSpace(itemId) ? null : WriteItemsFlag([itemId], flag, value).FirstOrDefault();
     }
 
-    private static string NormalizeCategoryId(string? categoryId)
-    {
-        if (string.IsNullOrWhiteSpace(categoryId))
-        {
-            return UncategorizedCategoryId;
-        }
-
-        return categoryId.Trim();
-    }
-
     private static TagCategorySnapshot MapCategory(LibraryCatalogCategory category)
     {
-        var id = NormalizeCategoryId(category.Id);
-        if (string.Equals(id, UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase))
+        var id = LibraryCatalogStore.NormalizeCategoryId(category.Id);
+        if (string.Equals(id, LibraryCatalogStore.UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase))
         {
             return new TagCategorySnapshot
             {
-                Id = UncategorizedCategoryId,
-                Name = UncategorizedCategoryName,
+                Id = LibraryCatalogStore.UncategorizedCategoryId,
+                Name = LibraryCatalogStore.UncategorizedCategoryName,
                 SortOrder = int.MaxValue
             };
         }
@@ -1059,15 +1112,15 @@ public sealed class LibraryOperationsService
 
     private static void EnsureUncategorizedSnapshot(List<TagCategorySnapshot> categories)
     {
-        if (categories.Any(category => string.Equals(category.Id, UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase)))
+        if (categories.Any(category => string.Equals(category.Id, LibraryCatalogStore.UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }
 
         categories.Add(new TagCategorySnapshot
         {
-            Id = UncategorizedCategoryId,
-            Name = UncategorizedCategoryName,
+            Id = LibraryCatalogStore.UncategorizedCategoryId,
+            Name = LibraryCatalogStore.UncategorizedCategoryName,
             SortOrder = int.MaxValue
         });
     }

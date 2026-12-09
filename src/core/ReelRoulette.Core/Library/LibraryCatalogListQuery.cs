@@ -198,7 +198,7 @@ internal static class LibraryCatalogListSql
         AppendDateRange(where, "items.date_added_utc", filter.AddedRange, clock, args);
         AppendDateRange(where, "items.last_write_time_utc", filter.CreatedRange, clock, args);
         AppendReleasedRange(where, filter.ReleasedRange, clock, args);
-        AppendSelectedTags(where, filter, catalogTags, args);
+        AppendIncludedTags(where, filter, catalogTags, args);
         AppendExcludedTags(where, filter, args);
 
         if (filter.MediaTypeFilter == MediaTypeFilterValue.VideosOnly)
@@ -299,44 +299,40 @@ internal static class LibraryCatalogListSql
     }
 
     /// <summary>
-    /// Selected tags become one set of item ids for the whole filter. Each category group is the items that
+    /// Included tags become one set of item ids for the whole filter. Each category group is the items that
     /// hold any (local OR) or all (local AND) of its tags, and the groups intersect (global AND) or unite
     /// (global OR). Each item is checked against the set once, so the cost does not grow with the number of
     /// tags. The unary plus keeps SQLite from starting the query from the set, so a page can still walk the
-    /// sort index. Tags match by name fold, as the catalog identifies them.
+    /// sort index. A tag id the catalog doesn't have is a group of its own, which no item matches.
     /// </summary>
-    private static void AppendSelectedTags(
+    private static void AppendIncludedTags(
         StringBuilder where,
         FilterStateModel filter,
         IReadOnlyList<LibraryCatalogTag> catalogTags,
         SqlArgs args)
     {
-        var selected = filter.SelectedTags.Where(tag => !string.IsNullOrWhiteSpace(tag)).ToList();
+        var selected = filter.IncludedTagIds.Where(tagId => !string.IsNullOrWhiteSpace(tagId)).Distinct(StringComparer.Ordinal).ToList();
         if (selected.Count == 0)
         {
             return;
         }
 
-        var foldsByCategory = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var selectedTag in selected)
+        var categoryByTag = catalogTags.ToDictionary(tag => tag.Id, tag => tag.CategoryId, StringComparer.Ordinal);
+        var tagsByCategory = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tagId in selected)
         {
-            var fold = LibraryCatalogStore.Fold(selectedTag);
-            var tag = catalogTags.FirstOrDefault(candidate => string.Equals(candidate.NameFold, fold, StringComparison.Ordinal));
-            var categoryId = tag == null ? string.Empty : tag.CategoryId;
-            if (!foldsByCategory.TryGetValue(categoryId, out var group))
+            var categoryId = categoryByTag.GetValueOrDefault(tagId, string.Empty);
+            if (!tagsByCategory.TryGetValue(categoryId, out var group))
             {
                 group = [];
-                foldsByCategory[categoryId] = group;
+                tagsByCategory[categoryId] = group;
             }
 
-            if (!group.Contains(fold, StringComparer.Ordinal))
-            {
-                group.Add(fold);
-            }
+            group.Add(tagId);
         }
 
         var sets = new List<string>();
-        foreach (var pair in foldsByCategory)
+        foreach (var pair in tagsByCategory)
         {
             var localOr = filter.CategoryLocalMatchModes != null &&
                           filter.CategoryLocalMatchModes.TryGetValue(pair.Key, out var mode) &&
@@ -352,9 +348,8 @@ internal static class LibraryCatalogListSql
 
     private static void AppendExcludedTags(StringBuilder where, FilterStateModel filter, SqlArgs args)
     {
-        var excluded = filter.ExcludedTags
-            .Where(tag => !string.IsNullOrWhiteSpace(tag))
-            .Select(LibraryCatalogStore.Fold)
+        var excluded = filter.ExcludedTagIds
+            .Where(tagId => !string.IsNullOrWhiteSpace(tagId))
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (excluded.Count == 0)
@@ -367,17 +362,17 @@ internal static class LibraryCatalogListSql
         where.Append(')');
     }
 
-    private static string ItemsWithAnyTag(IReadOnlyList<string> folds, SqlArgs args)
+    private static string ItemsWithAnyTag(IReadOnlyList<string> tagIds, SqlArgs args)
     {
-        var names = string.Join(", ", folds.Select(fold => args.Add(fold)));
-        return $"SELECT item_id FROM item_tags WHERE name_fold IN ({names})";
+        var ids = string.Join(", ", tagIds.Select(tagId => args.Add(tagId)));
+        return $"SELECT item_id FROM item_tags WHERE tag_id IN ({ids})";
     }
 
-    /// <summary>The items that hold every one of the folds: those whose matching tags cover as many distinct folds.</summary>
-    private static string ItemsWithAllTags(IReadOnlyList<string> folds, SqlArgs args)
+    /// <summary>The items that hold every one of the tags: those whose matching tags cover as many distinct tags.</summary>
+    private static string ItemsWithAllTags(IReadOnlyList<string> tagIds, SqlArgs args)
     {
-        return ItemsWithAnyTag(folds, args) +
-               string.Create(CultureInfo.InvariantCulture, $" GROUP BY item_id HAVING COUNT(DISTINCT name_fold) = {folds.Count}");
+        return ItemsWithAnyTag(tagIds, args) +
+               string.Create(CultureInfo.InvariantCulture, $" GROUP BY item_id HAVING COUNT(DISTINCT tag_id) = {tagIds.Count}");
     }
 
     internal sealed class SqlArgs

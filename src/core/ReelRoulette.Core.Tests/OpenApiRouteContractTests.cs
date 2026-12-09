@@ -50,7 +50,11 @@ public sealed class OpenApiRouteContractTests : IDisposable
     [Fact]
     public void FilterStateSchema_NamesEveryFieldTheParserReads()
     {
-        var read = ReadFilterParserFields();
+        // The parser reads a filter's tag lists by id, under the keys the tag name adapter gives the contract's lists.
+        var read = new SortedSet<string>(
+            ReadFilterParserFields().Select(field =>
+                TagNameAdapter.FilterTagKeys.FirstOrDefault(key => key.Stored == field).Contract ?? field),
+            StringComparer.Ordinal);
         Assert.Contains("favoritesMode", read);
         Assert.Contains("categoryLocalMatchModes", read);
 

@@ -334,7 +334,8 @@ function catalogRetargetStep(payload: IncomingItemTags): TagSaveStep | null {
  * changed either. Names compare trimmed and folded, as the catalog does. Each list that held a renamed tag keeps one
  * entry for the new name, where the first entry with either name was. A rename to the same name, as a move to another
  * category sends, changes nothing, while one that only changes the case rewrites the entry. Its counterpart is the
- * server's FilterTagRevision, and both are locked to shared/fixtures/filter-tag-retarget.json.
+ * server's merge and delete of a tag in the filters it stores (ReplacingTag and RemovingTag in
+ * LibraryCatalogStoredValues), and both are locked to shared/fixtures/filter-tag-retarget.json.
  */
 export function retargetTagFilter(selected: string[], excluded: string[], step: TagSaveStep): boolean {
   if (step.kind === "rename-tag") {

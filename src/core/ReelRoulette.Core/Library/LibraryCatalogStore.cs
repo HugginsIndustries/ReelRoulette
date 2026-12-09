@@ -131,6 +131,9 @@ public sealed class LibraryCatalogCategory
 
 public sealed class LibraryCatalogTag
 {
+    /// <summary>The tag's own id, which items, visibility, and stored filters hold it by, kept across renames and moves.</summary>
+    public string Id { get; init; } = string.Empty;
+
     public string Name { get; init; } = string.Empty;
     public string NameFold { get; init; } = string.Empty;
     public string CategoryId { get; init; } = string.Empty;
@@ -181,7 +184,8 @@ public sealed class LibraryCatalogItem
 
     public ItemMetadata Metadata { get; init; } = ItemMetadata.None;
 
-    public IReadOnlyList<string> Tags { get; internal set; } = [];
+    /// <summary>The ids of the tags the item holds, in the order it gained them.</summary>
+    public IReadOnlyList<string> TagIds { get; internal set; } = [];
 }
 
 public sealed class LibraryCatalogPreset
@@ -227,8 +231,7 @@ public sealed class LibraryCatalogHidden
 {
     public static LibraryCatalogHidden Nothing { get; } = new();
 
-    /// <summary>The tags' names as the catalog has them.</summary>
-    public IReadOnlyList<string> TagNames { get; init; } = [];
+    public IReadOnlyList<string> TagIds { get; init; } = [];
 
     public IReadOnlyList<string> CategoryIds { get; init; } = [];
     public IReadOnlyList<string> PresetIds { get; init; } = [];
@@ -289,8 +292,8 @@ public static class LibraryCatalogStore
 
     private const string CreatingFileName = "library.db.creating";
     private const string RefusedFileName = "library.db.refused";
-    internal const string UncategorizedCategoryId = "uncategorized";
-    internal const string UncategorizedCategoryName = "Uncategorized";
+    public const string UncategorizedCategoryId = "uncategorized";
+    public const string UncategorizedCategoryName = "Uncategorized";
     internal const string NameSortKeyVersionKey = "name_sort_key_version";
 
     /// <summary>
@@ -388,9 +391,10 @@ public static class LibraryCatalogStore
         """;
 
     /// <summary>
-    /// The visibility tables, which a new catalog gets and the 10 to 11 step adds: the profiles that differ from each
-    /// tag's, category's, and preset's choice for new profiles, kept as <c>shows_in_new_profiles</c> beside each. A
-    /// later change to them needs a step and SQL of its own.
+    /// The visibility tables, which the 10 to 11 step adds: the profiles that differ from each tag's, category's, and
+    /// preset's choice for new profiles, kept as <c>shows_in_new_profiles</c> beside each. The 13 to 14 step keys the tag
+    /// table by tag id (see <see cref="TagTablesSql"/>), and a new catalog takes the other two from here. A later change to
+    /// them needs a step and SQL of its own.
     /// </summary>
     private const string VisibilityTablesSql = """
         CREATE TABLE tag_differing_profiles (
@@ -398,6 +402,9 @@ public static class LibraryCatalogStore
             profile_id TEXT NOT NULL,
             PRIMARY KEY (name_fold, profile_id)
         );
+        """ + CategoryAndPresetVisibilityTablesSql;
+
+    private const string CategoryAndPresetVisibilityTablesSql = """
         CREATE TABLE category_differing_profiles (
             category_id TEXT NOT NULL,
             profile_id TEXT NOT NULL,
@@ -408,6 +415,40 @@ public static class LibraryCatalogStore
             profile_id TEXT NOT NULL,
             PRIMARY KEY (preset_id, profile_id)
         );
+        """;
+
+    /// <summary>
+    /// The tag tables keyed by tag id, which a new catalog gets and the 13 to 14 step builds in place of the tables that
+    /// named a tag by its folded name: the tags, each item's tags in the order the item gained them, and each tag's
+    /// differing profiles. A tag's name is unique within its category, ignoring case. <paramref name="suffix"/> names the
+    /// tables the step copies into before it renames them. A later change to them needs a step and SQL of its own.
+    /// </summary>
+    private static string TagTablesSql(string suffix = "") => $"""
+        CREATE TABLE tags{suffix} (
+            id TEXT PRIMARY KEY,
+            position INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            name_fold TEXT NOT NULL,
+            category_id TEXT NOT NULL,
+            shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE item_tags{suffix} (
+            item_id TEXT NOT NULL,
+            tag_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (item_id, tag_id)
+        ) WITHOUT ROWID;
+        CREATE TABLE tag_differing_profiles{suffix} (
+            tag_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (tag_id, profile_id)
+        );
+        """;
+
+    /// <summary>The indexes of <see cref="TagTablesSql"/>'s tables, created once they have their names.</summary>
+    private const string TagIndexesSql = """
+        CREATE UNIQUE INDEX idx_tags_category_name_fold ON tags(category_id, name_fold);
+        CREATE INDEX idx_item_tags_tag_id ON item_tags(tag_id);
         """;
 
     /// <summary>
@@ -824,12 +865,129 @@ public static class LibraryCatalogStore
     /// <see cref="ItemMetadata"/>), none for every item, with the release date sort's indexes (see
     /// <see cref="Schema14MetadataSql"/>). With no title yet, every stored key is already the file name's, and the rename
     /// carries the indexes on it along: SQLite renames a column within every index that names it
-    /// (https://www.sqlite.org/lang_altertable.html#alter_table_rename_column).
+    /// (https://www.sqlite.org/lang_altertable.html#alter_table_rename_column). Then it keys tags by id (see
+    /// <see cref="KeyTagsById"/>).
     /// </summary>
     private static void UpgradeSchema13To14(SqliteConnection connection, SqliteTransaction transaction)
     {
         Execute(connection, transaction, "ALTER TABLE items RENAME COLUMN file_name_sort_key TO name_sort_key;");
         Execute(connection, transaction, Schema14MetadataSql);
+        KeyTagsById(connection, transaction);
+    }
+
+    /// <summary>
+    /// Part of the 13 to 14 step: gives every tag a new id and builds <see cref="TagTablesSql"/>'s tables from the ones
+    /// that named a tag by its folded name, since a key can't be changed in place
+    /// (https://www.sqlite.org/lang_altertable.html#otheralter). An item tag no tag has first becomes a tag in
+    /// Uncategorized, where the catalog put a tag it lacked, so every item keeps its tags, and visibility rows of no tag
+    /// go. Stored filters then hold their tags by id (see <see cref="LibraryCatalogStoredValues.NamingTagsById"/>), and
+    /// stored filters and randomization settings lose the ids of categories the catalog doesn't have.
+    /// </summary>
+    private static void KeyTagsById(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var missing = new List<(string Fold, string Name)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = """
+                SELECT name_fold, MIN(name) FROM item_tags
+                WHERE name_fold NOT IN (SELECT name_fold FROM tags)
+                GROUP BY name_fold;
+                """;
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                missing.Add((reader.GetString(0), reader.GetString(1)));
+            }
+        }
+
+        // Every catalog has Uncategorized, which can't be deleted.
+        foreach (var (fold, name) in missing)
+        {
+            Execute(
+                connection,
+                transaction,
+                """
+                INSERT INTO tags (position, name, name_fold, category_id)
+                SELECT COALESCE(MAX(position), -1) + 1, $name, $fold, $category FROM tags;
+                """,
+                ("$name", name),
+                ("$fold", fold),
+                ("$category", UncategorizedCategoryId));
+        }
+
+        Execute(connection, transaction, TagTablesSql("_new"));
+        var positions = new List<long>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT position FROM tags;";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                positions.Add(reader.GetInt64(0));
+            }
+        }
+
+        foreach (var position in positions)
+        {
+            Execute(
+                connection,
+                transaction,
+                """
+                INSERT INTO tags_new (id, position, name, name_fold, category_id, shows_in_new_profiles)
+                SELECT $id, position, name, name_fold, category_id, shows_in_new_profiles FROM tags WHERE position = $position;
+                """,
+                ("$id", Guid.NewGuid().ToString()),
+                ("$position", position));
+        }
+
+        Execute(connection, transaction, """
+            INSERT INTO item_tags_new (item_id, tag_id, position)
+            SELECT item_tags.item_id, tags_new.id, MIN(item_tags.position)
+            FROM item_tags JOIN tags_new ON tags_new.name_fold = item_tags.name_fold
+            GROUP BY item_tags.item_id, tags_new.id;
+            INSERT INTO tag_differing_profiles_new (tag_id, profile_id)
+            SELECT DISTINCT tags_new.id, tag_differing_profiles.profile_id
+            FROM tag_differing_profiles JOIN tags_new ON tags_new.name_fold = tag_differing_profiles.name_fold;
+            DROP TABLE item_tags;
+            DROP TABLE tag_differing_profiles;
+            DROP TABLE tags;
+            ALTER TABLE tags_new RENAME TO tags;
+            ALTER TABLE item_tags_new RENAME TO item_tags;
+            ALTER TABLE tag_differing_profiles_new RENAME TO tag_differing_profiles;
+            """);
+        Execute(connection, transaction, TagIndexesSql);
+
+        var idByFold = new Dictionary<string, string>(StringComparer.Ordinal);
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT name_fold, id FROM tags ORDER BY position;";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                idByFold.TryAdd(reader.GetString(0), reader.GetString(1));
+            }
+        }
+
+        var categoryIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT id FROM categories;";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                categoryIds.Add(reader.GetString(0));
+            }
+        }
+
+        LibraryCatalogStoredValues.Revise(
+            connection,
+            transaction,
+            LibraryCatalogStoredValues.NamingTagsById(idByFold, categoryIds),
+            LibraryCatalogStoredValues.KeepingSpreadCategories(categoryIds));
     }
 
     private static string WithFlagModesWritten(string filterStateJson)
@@ -1370,20 +1528,6 @@ public static class LibraryCatalogStore
                 sort_order INTEGER NOT NULL,
                 shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
             );
-            CREATE TABLE tags (
-                position INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                name_fold TEXT NOT NULL,
-                category_id TEXT NOT NULL,
-                shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
-            );
-            CREATE TABLE item_tags (
-                item_id TEXT NOT NULL,
-                position INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                name_fold TEXT NOT NULL,
-                PRIMARY KEY (item_id, position)
-            );
             CREATE TABLE presets (
                 position INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -1400,12 +1544,12 @@ public static class LibraryCatalogStore
             CREATE INDEX idx_sources_root_path_fold ON sources(root_path_fold);
             CREATE INDEX idx_items_full_path_fold ON items(full_path_fold);
             CREATE INDEX idx_items_relative_path_fold ON items(relative_path_fold);
-            CREATE INDEX idx_tags_name_fold ON tags(name_fold);
-            CREATE INDEX idx_item_tags_name_fold ON item_tags(name_fold);
             """);
         Execute(connection, SortIndexesSql);
+        Execute(connection, transaction, TagTablesSql());
+        Execute(connection, transaction, TagIndexesSql);
         Execute(connection, transaction, ProfileTablesSql);
-        Execute(connection, transaction, VisibilityTablesSql);
+        Execute(connection, transaction, CategoryAndPresetVisibilityTablesSql);
         Execute(connection, transaction, ProfileStateSql);
 
         Execute(
@@ -1799,16 +1943,26 @@ public static class LibraryCatalogStore
     private static List<LibraryCatalogTag> ReadTagRows(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name, name_fold, category_id FROM tags ORDER BY position;";
+        command.CommandText = TagRowsSql;
+        return ReadTagRows(command);
+    }
+
+    /// <summary>Every tag with its id, name, fold, and category, in the order they were added.</summary>
+    internal const string TagRowsSql = "SELECT id, name, name_fold, category_id FROM tags ORDER BY position;";
+
+    /// <summary>The tags <see cref="TagRowsSql"/> reads.</summary>
+    internal static List<LibraryCatalogTag> ReadTagRows(SqliteCommand command)
+    {
         using var reader = command.ExecuteReader();
         var rows = new List<LibraryCatalogTag>();
         while (reader.Read())
         {
             rows.Add(new LibraryCatalogTag
             {
-                Name = reader.GetString(0),
-                NameFold = reader.GetString(1),
-                CategoryId = reader.GetString(2)
+                Id = reader.GetString(0),
+                Name = reader.GetString(1),
+                NameFold = reader.GetString(2),
+                CategoryId = reader.GetString(3)
             });
         }
 
@@ -1820,7 +1974,7 @@ public static class LibraryCatalogStore
         Dictionary<string, List<string>> tagsByItem;
         using (var tagCommand = connection.CreateCommand())
         {
-            tagCommand.CommandText = "SELECT item_id, name FROM item_tags ORDER BY item_id, position;";
+            tagCommand.CommandText = "SELECT item_id, tag_id FROM item_tags ORDER BY item_id, position;";
             tagsByItem = ReadGroups(tagCommand);
         }
 
@@ -1870,7 +2024,7 @@ public static class LibraryCatalogStore
                 ThumbnailRevision = !reader.IsDBNull(25) ? reader.GetString(25) : null,
                 ThumbnailWidth = !reader.IsDBNull(26) ? reader.GetInt32(26) : null,
                 ThumbnailHeight = !reader.IsDBNull(27) ? reader.GetInt32(27) : null,
-                Tags = tagsByItem.TryGetValue(id, out var names) ? names : []
+                TagIds = tagsByItem.TryGetValue(id, out var tagIds) ? tagIds : []
             });
         }
 
@@ -1900,7 +2054,7 @@ public static class LibraryCatalogStore
         return groups;
     }
 
-    internal static string NormalizeCategoryId(string? categoryId)
+    public static string NormalizeCategoryId(string? categoryId)
     {
         return string.IsNullOrWhiteSpace(categoryId) ? UncategorizedCategoryId : categoryId.Trim();
     }

@@ -45,6 +45,8 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 12 brings each profile's settings, randomization options, and current filter as columns of `profiles`, its random picks in `profile_picks` and `profile_recent_picks`, and each preset's `kind`, with `filter_state` renamed `content`.
     - Version 13 brings `media_types` on `sources`, `all` for every one.
     - Version 14 brings each item's `title` with its fold and `release_date`, with the release date sort's indexes, and renames `file_name_sort_key` to `name_sort_key`, keeping every stored key.
+    - Version 14 also keys tags by id: `tags.id`, unique `(category_id, name_fold)`, `item_tags` keyed `(item_id, tag_id)`, and `tag_differing_profiles` by `tag_id`, with an item tag no tag had made a tag in Uncategorized.
+    - Its stored filters hold their tags by id as `includedTagIds` and `excludedTagIds`, a name that was no tag dropped, and they and stored randomization settings lose the ids of categories the catalog doesn't have.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
   - Search matches the folded title, file name, and relative path with `instr`, and the `ReleaseDate` sort and a filter's released range read the release date's indexes.
@@ -59,15 +61,15 @@ Core/server domain services own business rules and persisted state semantics.
   - The ids-only query, random candidates, library stats' totals, and Auto Tag's scan take the profile too, as a `LibraryProfileView` of its sources and the tags and categories it hides, or none for everything.
   - `LibraryCatalogListSql.BuildWhere` reads a filter through `ProfileFilterProjection` (`ReelRoulette.Core/Filtering`), which leaves out its conditions on the tags the profile hides, the rule `shared/fixtures/profile-filter-projection.json` locks; random candidates carry only the tags the profile shows, and Auto Tag matches only those.
   - The session writes visibility with the tag, category, preset, and profile writes that change it, in their transactions, and reads what each profile, and a profile added later, hides.
-  - The filter's tags become one set of item ids that each item is checked against once, so a filter costs the same with one tag or many; tags match by name fold.
+  - The filter's tags become one set of item ids that each item is checked against once, so a filter costs the same with one tag or many; tags match by id, grouped by their categories, and an id the catalog lacks matches nothing.
   - Random eligibility uses that filter without search, plus the request's video and photo options, and reads each eligible item's id, path, play count, last played, date added, modified time, and rating, and every item's tags in one read only while Spread by tags is on; the picked item is read by id.
   - Each profile's random picks are read for each pick and cycle read, and a pick saves only the picks it dropped and the one it added (`ReadRandomPicks`, `SaveRandomPick`).
   - `LibraryProfileState.cs` holds what a profile keeps for its devices, and `LibraryProfileValues.Merge` changes only the values a save names, within groups too, and `Same` compares them, both matching the WebUI's, locked to `shared/fixtures/profile-values.json`. `LibraryPresetKind.cs` names the kinds of preset.
   - Direct play reads one item and its source.
   - Tag-editor model reads and tag-editor writes (item tags, categories, tags, and auto-tag apply) update those rows.
   - The source list reads those rows, and enabling, disabling, and updating a source, its name and media types in one write, update its row.
-  - The tag table is the catalog's tag list.
-  - An item can still hold a tag name that is not in that table.
+  - The tag table is the catalog's tag list, and items, visibility, and stored filters hold a tag by its id.
+  - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `retargetTagFilter` to `shared/fixtures/filter-tag-retarget.json`), and a category's delete removes its id from stored filters and randomization settings.
   - Favorite, blacklist, rating, metadata, record-playback, and clear-stats update those rows.
   - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by clear-stats' own rule, in chunks of ids.
   - Library stats are one SQL pass grouped by source id and media type and include the loudness baseline and the count of rated items.
@@ -124,7 +126,8 @@ Core/server domain services own business rules and persisted state semantics.
   - Updating a preset gives its new values or filter to the profiles using it unchanged, in the session's same write (`UpdatePresetContent`).
   - Each preset has an id of its own, which `PresetResponse.id` carries, and creating, updating, renaming, reordering, or deleting one through its route under `/api/presets/` writes only that preset and publishes `presetCatalogChanged`.
   - a filter preset holding the default filter or another's by Core's `FilterStateComparison`, or a preset with another of its kind's name, is refused, and a write that throws or changes no catalog row is not saved, changes nothing, answers 500, and gets a `last.log` warning.
-  - Tag rename and delete update the filter presets that hold the tag, through `FilterTagRevision`, which profiles' filters share, and are never refused for the filters they leave, and a failed preset write of theirs gets a `last.log` warning.
+  - A filter preset's filter is held and stored with its tags by id, and taken and given by name through `TagNameAdapter`.
+  - A tag's delete or merge, and a category's delete, change the presets that hold it in the catalog's own write, run within the preset lock, after which the service reads its presets again; neither is refused for the filters it leaves.
   - A preset update in a profile keeps the stored conditions on what the profile hides, through `ProfilePresetUpdate`, and the refusals above apply to the filter as it would be stored.
 - `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`
   - the source list, the typed folder check, and add, update, enable and disable, and remove, read from and written to catalog rows on every call, each change publishing its event (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) and writing to `last.log`.
@@ -137,11 +140,11 @@ Core/server domain services own business rules and persisted state semantics.
   - A new profile takes the default profile's default filter.
   - It resolves a request's profile to a `LibraryProfileView` of what it shows: every source and tag for no profile or an id the catalog doesn't have, which gets one `last.log` line the first time it comes, and every source for a profile that follows all sources.
   - It writes visibility, that of a list of tags, categories, and presets in one write with one event, and what a profile hides, refused on the default profile, and publishes `profilesChanged` once after a tag, category, preset, or source write that changed what a profile hides, a profile's chosen sources, or a profile's default filter.
-  - A tag rename or delete rewrites each profile's default and current filters as presets are rewritten (`ReviseFilters`), and only a default filter's change is published.
+  - Profiles hold hidden tags and filters' tags by id, taken and given by name through `TagNameAdapter`, and a tag's delete or merge changes their default and current filters in the catalog's own write, publishing `profilesChanged` when what the profile list shows changed.
   - It reads what each profile keeps for its devices, its settings, randomization options, and current filter, with whether each kind's values are still exactly their preset's, or Default's. It changes only the values a save names, or replaces every one and remembers the preset they came from, and stores a current filter saved as its preset's own as that preset has it now, publishing nothing.
-- `src/core/ReelRoulette.Server/Services/FilterTagRevision.cs`
-  - a tag rename's or delete's rewrite of a stored filter's included and excluded tags, which presets and profiles' filters take alike, locked with the WebUI's `retargetTagFilter` to `shared/fixtures/filter-tag-retarget.json`.
-  - Names compare trimmed and folded, as in the catalog, and each list a rename changes keeps one entry for the new name.
+- `src/core/ReelRoulette.Server/Services/TagNameAdapter.cs`
+  - the API's tag names to the catalog's tag ids and back, by the catalog's fold, in filters (`selectedTags` and `excludedTags` to `includedTagIds` and `excludedTagIds`, each key where it was), items, hidden tags, visibility, the tag editor's routes, Auto Tag, and summaries, exact while tag names are unique across the library.
+  - A name no tag has passes through as itself, and an id no tag has goes back out as itself.
 - `src/core/ReelRoulette.Server/Services/CoreSettingsService.cs`
   - core-owned runtime settings persistence/flow where applicable.
 
@@ -1083,7 +1086,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Each reload, but not a further page, tells the library, which checks the selection.
   - Tag save writes the tiles loaded now, updates the stored filter when a tag is renamed or deleted, and reloads that window once when a tag filter can change which files are shown.
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`
-  - pending-only tag-editor save plan, the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `FilterTagRevision` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
+  - pending-only tag-editor save plan, the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `ReplacingTag` and `RemovingTag` in `LibraryCatalogStoredValues` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
   - An incoming rename or delete retargets that filter before the reload.
   - A rename or delete event for a wider set of files still applies.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryBrowseModel.ts`

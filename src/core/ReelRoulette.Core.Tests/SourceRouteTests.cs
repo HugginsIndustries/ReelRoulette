@@ -409,7 +409,7 @@ public sealed class SourceRouteTests : IDisposable
         Assert.Equal("src-kept", Assert.Single(sources.GetSources()).Id);
         var item = Assert.Single(LibraryCatalogStore.Read(host.Session.DatabasePath).Items);
         Assert.Equal("kept-a", item.Id);
-        Assert.Equal(["Night"], item.Tags);
+        Assert.Equal(["Night"], host.Session.TagNames(item.TagIds));
         var chosen = profiles.GetProfiles().ToDictionary(profile => profile.Id);
         Assert.Equal(["src-kept"], chosen[both].SourceIds);
         Assert.Empty(chosen[onlyGone].SourceIds);

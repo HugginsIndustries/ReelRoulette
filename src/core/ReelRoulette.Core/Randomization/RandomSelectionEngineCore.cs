@@ -438,10 +438,10 @@ public static class RandomSelectionEngineCore
                     continue;
                 }
 
-                if (!tagIndex.TryGetValue(tag.Key, out var index))
+                if (!tagIndex.TryGetValue(tag.TagId, out var index))
                 {
                     index = fileCounts.Count;
-                    tagIndex[tag.Key] = index;
+                    tagIndex[tag.TagId] = index;
                     fileCounts.Add(0);
                 }
 

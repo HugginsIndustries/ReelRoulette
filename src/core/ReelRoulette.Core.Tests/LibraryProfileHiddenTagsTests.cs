@@ -113,8 +113,9 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     [Fact]
     public void RandomCandidates_CarryOnlyTheTagsTheProfileShows()
     {
-        static List<string> Tags(IEnumerable<RandomizationItem> items) =>
-            items.OrderBy(item => item.Id, StringComparer.Ordinal).Select(item => $"{item.Id}:{string.Join("|", item.Tags.Select(tag => $"{tag.Key}@{tag.CategoryId}"))}").ToList();
+        var names = _host.Session.ReadTags().ToDictionary(tag => tag.Id, tag => tag.Name);
+        List<string> Tags(IEnumerable<RandomizationItem> items) =>
+            items.OrderBy(item => item.Id, StringComparer.Ordinal).Select(item => $"{item.Id}:{string.Join("|", item.Tags.Select(tag => $"{LibraryCatalogStore.Fold(names[tag.TagId])}@{tag.CategoryId}"))}").ToList();
 
         var kids = _host.Session.QueryRandomCandidates(new FilterStateModel(), includeTags: true, profile: _profiles.ResolveView(_kids));
         var everything = _host.Session.QueryRandomCandidates(new FilterStateModel(), includeTags: true);
@@ -216,7 +217,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
 
     /// <summary>The preset's filter state as the catalog stores it, compact.</summary>
     private string Stored(string presetId) =>
-        JsonSerializer.Serialize(JsonDocument.Parse(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).ContentJson).RootElement);
+        JsonSerializer.Serialize(JsonDocument.Parse(_host.Session.FilterByName(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).ContentJson)!).RootElement);
 
     private List<string> Sources(string presetId)
     {

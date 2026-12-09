@@ -171,7 +171,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     }
 
     [Fact]
-    public void RenamingATag_KeepsItsVisibility_AndAMergeShowsTheResultEverywhere()
+    public void RenamingATag_KeepsItsVisibility_AndAMergeKeepsTheVisibilityOfTheTagMergedInto()
     {
         SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", false, [_kids], null);
 
@@ -183,12 +183,12 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_travel], null);
         Assert.Equal(["tag Bob"], Hides(_kids));
 
-        // Anna, which new profiles don't show, keeps its row and takes Bob's name.
+        // Anna, which new profiles don't show, merges into Bob, which keeps its own visibility and takes the name typed.
         Assert.True(_operations.RenameTag(new RenameTagRequest { OldName = "Anna", NewName = "bob" }));
-        Assert.Empty(Hides(_kids));
+        Assert.Equal(["tag bob"], Hides(_kids));
         Assert.Empty(Hides(_travel));
         Assert.Empty(NewProfilesHide());
-        Assert.Equal(0, CatalogSeed.ReadVisibility(DatabasePath).DifferingRows);
+        Assert.Equal(1, CatalogSeed.ReadVisibility(DatabasePath).DifferingRows);
     }
 
     [Fact]
@@ -234,7 +234,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(1, Published());
         ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Anna" }, _state, _presets, _operations, _profiles);
         Assert.Equal(2, Published());
-        ServerHostComposition.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, _state, _operations, _profiles);
+        ServerHostComposition.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, _state, _presets, _operations, _profiles);
         Assert.Equal(3, Published());
         ServerHostComposition.DeletePreset(_clips, null, _presets, _profiles);
         Assert.Equal(3, Published());
@@ -301,7 +301,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         _profiles.SetVisibility([new(kind, id, showsInNewProfiles, profileIds)], clientId);
 
     /// <summary>A profile's default filter as the catalog keeps it, or null for the built-in one.</summary>
-    private string? DefaultFilterOf(string profileId) => _host.Session.ReadProfile(profileId)!.DefaultFilterJson;
+    private string? DefaultFilterOf(string profileId) => _host.Session.FilterByName(_host.Session.ReadProfile(profileId)!.DefaultFilterJson);
 
     /// <summary>What a profile hides, as "kind name" lines in order, presets by name.</summary>
     private List<string> Hides(string profileId) => Describe(_host.Session.ReadProfile(profileId)!.Hidden);
@@ -311,7 +311,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     private List<string> Describe(LibraryCatalogHidden hidden)
     {
         var presetNames = _presets.GetPresets(LibraryPresetKind.Filter).ToDictionary(preset => preset.Id, preset => preset.Name);
-        return hidden.TagNames.Select(name => "tag " + name)
+        return _host.Session.TagNames(hidden.TagIds).Select(name => "tag " + name)
             .Concat(hidden.CategoryIds.Select(id => "category " + id))
             .Concat(hidden.PresetIds.Select(id => "preset " + presetNames.GetValueOrDefault(id, id)))
             .Order(StringComparer.Ordinal)

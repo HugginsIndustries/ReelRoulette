@@ -4,13 +4,13 @@ namespace ReelRoulette.Core.Filtering;
 
 /// <summary>
 /// Whether two filters are the same filter, as presets compare them: no preset may hold the default filter or
-/// another preset's. The WebUI's copy is <c>filterStatesEqualForPresetMatch</c> in filterStateModel.ts. Locked to
-/// shared/fixtures/preset-filter-equality.json.
+/// another preset's. The WebUI's copy is <c>filterStatesEqualForPresetMatch</c> in filterStateModel.ts, which compares
+/// tags by name, ignoring case, as the server maps names to these ids. Locked to shared/fixtures/preset-filter-equality.json.
 /// </summary>
 public static class FilterStateComparison
 {
     /// <summary>
-    /// Tags compare as sets ignoring case, and source ids as sets with case counting, so a list naming every source
+    /// Tag ids and source ids compare as sets with case counting, so a list naming every source
     /// differs from all sources. An unset global match mode is AND, a category's AND match mode counts as no entry,
     /// durations compare in whole seconds, and a date range compares by its choice, so Last 30 days differs from a
     /// custom range of the same days.
@@ -44,9 +44,9 @@ public static class FilterStateComparison
             filter.AudioFilter,
             filter.MediaTypeFilter,
             GlobalMatchMode = filter.GlobalMatchMode ?? true,
-            SelectedTags = Tags(filter.SelectedTags),
-            ExcludedTags = Tags(filter.ExcludedTags),
-            IncludedSourceIds = filter.IncludedSourceIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
+            IncludedTagIds = Ids(filter.IncludedTagIds),
+            ExcludedTagIds = Ids(filter.ExcludedTagIds),
+            IncludedSourceIds = Ids(filter.IncludedSourceIds),
             CategoryLocalMatchModes = (filter.CategoryLocalMatchModes ?? [])
                 .Where(pair => pair.Value != TagMatchModeValue.And)
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal),
@@ -58,9 +58,9 @@ public static class FilterStateComparison
         });
     }
 
-    private static IEnumerable<string> Tags(IEnumerable<string> tags)
+    private static IEnumerable<string> Ids(IEnumerable<string> ids)
     {
-        return tags.Select(tag => tag.ToUpperInvariant()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        return ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
     }
 
     private static double? WholeSeconds(TimeSpan? duration)

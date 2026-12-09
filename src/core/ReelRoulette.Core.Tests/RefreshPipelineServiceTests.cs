@@ -491,7 +491,8 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.True(service.TryStartManual().Accepted);
         var final = await TestWait.ForRefreshToCompleteAsync(service);
 
-        var itemList = LoadCatalog(scope.RootPath).Items;
+        var catalog = LoadCatalog(scope.RootPath);
+        var itemList = catalog.Items;
         Assert.Equal(
             ["item-existing", "item-kept-1", "item-kept-2"],
             itemList.Select(item => item.Id).Order(StringComparer.Ordinal));
@@ -500,7 +501,7 @@ public sealed partial class RefreshPipelineServiceTests
             Assert.True(kept.IsFavorite);
             Assert.Equal(3, kept.PlayCount);
             Assert.Equal(lastPlayed, kept.LastPlayedUtc);
-            Assert.Contains("Keep", kept.Tags);
+            Assert.Contains("Keep", catalog.TagNames(kept));
         }
 
         Assert.Equal(1, final.Stages.SourceRefresh.Removed);
@@ -1807,7 +1808,7 @@ public sealed partial class RefreshPipelineServiceTests
         var kept = Assert.Single(items, item => item.Id == "kept-1");
         var added = Assert.Single(items, item => item.FullPath == addedPath);
         Assert.True(kept.IsFavorite);
-        Assert.Contains("Keep", kept.Tags);
+        Assert.Contains("Keep", host.Session.TagNames(kept.TagIds));
         AssertStoredMediaColumns(kept);
         AssertStoredMediaColumns(added);
         Assert.Equal((1, 1), (completed.Stages.SourceRefresh.Added, completed.Stages.SourceRefresh.Removed));
@@ -1881,7 +1882,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.True(service.TryStartManual().Accepted);
         await service.FingerprintWriteEntered.WaitAsync(TestWait.Limit);
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-1"], CatalogItemFlag.Favorite, true)).Changed);
-        Assert.True(host.Session.ApplyItemTagEdits(["hold-1"], ["Night"], [], out _));
+        Assert.True(host.Session.ApplyItemTagEdits(["hold-1"], host.Session.TagIds(["Night"]), []));
         hold.TrySetResult();
 
         await TestWait.ForRefreshToCompleteAsync(service);
@@ -1891,7 +1892,7 @@ public sealed partial class RefreshPipelineServiceTests
         var item = Assert.Single(LibraryCatalogStore.Read(host.Session.DatabasePath).Items);
         Assert.Equal(1, item.FingerprintStatus);
         Assert.False(string.IsNullOrWhiteSpace(item.Fingerprint));
-        Assert.Contains("Night", item.Tags);
+        Assert.Contains("Night", host.Session.TagNames(item.TagIds));
     }
 
     [Fact]
@@ -2093,7 +2094,7 @@ public sealed partial class RefreshPipelineServiceTests
         var run = service.RunThumbnailStageAsync(CancellationToken.None);
         await service.ThumbnailWriteEntered.WaitAsync(TestWait.Limit);
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-a"], CatalogItemFlag.Favorite, true)).Changed);
-        Assert.True(host.Session.ApplyItemTagEdits(["hold-a"], ["Night"], [], out _));
+        Assert.True(host.Session.ApplyItemTagEdits(["hold-a"], host.Session.TagIds(["Night"]), []));
         Assert.NotNull(host.Session.RecordPlayback("hold-a"));
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-b"], CatalogItemFlag.Blacklist, true)).Changed);
         hold.TrySetResult();
@@ -2105,7 +2106,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.False(first.IsBlacklisted);
         Assert.Equal(1, first.PlayCount);
         var holdA = Assert.Single(LibraryCatalogStore.Read(host.Session.DatabasePath).Items, item => item.Id == "hold-a");
-        Assert.Contains("Night", holdA.Tags);
+        Assert.Contains("Night", host.Session.TagNames(holdA.TagIds));
         var second = host.Session.ReadItemState("hold-b");
         Assert.NotNull(second);
         Assert.True(second!.IsBlacklisted);

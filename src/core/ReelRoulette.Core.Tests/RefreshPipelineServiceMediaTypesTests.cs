@@ -31,7 +31,7 @@ public sealed partial class RefreshPipelineServiceTests
             new[] { "in-all" + other, "kept" + taken, "new" + taken }.Order(StringComparer.Ordinal),
             items.Values.Select(item => item.FileName).Order(StringComparer.Ordinal));
         Assert.True(items["kept"].IsFavorite);
-        Assert.Equal(["Sea"], items["kept"].Tags);
+        Assert.Equal(["Sea"], library.Session.TagNames(items["kept"].TagIds));
         Assert.True(File.Exists(library.PathOf("one", "folder/removed" + other)));
         Assert.True(File.Exists(library.PathOf("one", "new" + other)));
         Assert.Equal((0, 0, 0, 0, 0), Counts(await RefreshSourcesAsync(service)));

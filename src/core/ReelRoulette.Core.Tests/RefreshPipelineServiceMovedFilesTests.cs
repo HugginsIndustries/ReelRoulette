@@ -64,7 +64,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Equal(
             (TimeSpan.FromSeconds(90).Ticks, true, -18.5, -1.5),
             (moved.DurationTicks, moved.HasAudio, moved.IntegratedLoudness, moved.PeakDb));
-        Assert.Equal(["Sea", "Trip"], moved.Tags);
+        Assert.Equal(["Sea", "Trip"], library.Session.TagNames(moved.TagIds));
         Assert.Equal((favorite.ThumbnailRevision, 480, 270), (moved.ThumbnailRevision, moved.ThumbnailWidth, moved.ThumbnailHeight));
         Assert.Equal("thumbnail", await File.ReadAllTextAsync(thumbnail));
         Assert.Equal([new KeyValuePair<string, DateTime>("favorite", played)], library.Session.ReadRandomPicks(LibraryCatalogStore.DefaultProfileId).Picks);

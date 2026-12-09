@@ -363,10 +363,11 @@ public sealed class LibraryProfileStateTests : IDisposable
         ServerHostComposition.RenameTag(new RenameTagRequest { OldName = " Bob ", NewName = " Robert " }, _state, _presets, operations, _profiles);
 
         var restarted = new LibraryPresetService(_state, _host).GetPresets(LibraryPresetKind.Filter);
+        // A filter holds a tag by id, so it gives the tag's name as the catalog spells it.
         Assert.Equal(
-            [merged, """{"selectedTags":["robert"],"excludedTags":["Robert"]}"""],
+            [merged, """{"selectedTags":["Robert"],"excludedTags":["Robert"]}"""],
             restarted.Select(preset => preset.Content.GetRawText()));
-        Assert.Equal(merged, _host.Session.ReadProfiles().Single(profile => profile.Id == _kids).DefaultFilterJson);
+        Assert.Equal(merged, _host.Session.FilterByName(_host.Session.ReadProfiles().Single(profile => profile.Id == _kids).DefaultFilterJson));
         Assert.Equal(merged, _profiles.ReadState(_kids)!.Filter!.FilterJson);
     }
 
