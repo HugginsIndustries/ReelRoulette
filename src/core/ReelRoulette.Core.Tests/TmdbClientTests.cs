@@ -128,6 +128,25 @@ public sealed class TmdbClientTests
             movie.Tags.Select(group => (group.Category, string.Join("|", group.Names))));
     }
 
+    [Theory]
+    [InlineData("/1E5baAaEse26fej7uHcjOgEE2t2.jpg", "/1E5baAaEse26fej7uHcjOgEE2t2.jpg")]
+    [InlineData("/a_b-c.png", "/a_b-c.png")]
+    [InlineData("1E5baAaEse26fej7uHcjOgEE2t2.jpg", null)]
+    [InlineData("/../poster.jpg", null)]
+    [InlineData("/..", null)]
+    [InlineData("/sub/poster.jpg", null)]
+    [InlineData("/poster.jpg?size=original", null)]
+    [InlineData("/poster.jpg\n", null)]
+    [InlineData("https://example.com/poster.jpg", null)]
+    [InlineData("/", null)]
+    [InlineData(" ", null)]
+    public async Task Map_KeepsAPosterPathOnlyWhenItsASlashAndAFileName(string posterPath, string? kept)
+    {
+        var movie = TmdbMovieMapping.Map(await Details(StubTmdb.Movie("Arrival", "2016-11-10", posterPath: posterPath)), Arrival);
+
+        Assert.Equal(kept, movie.PosterPath);
+    }
+
     [Fact]
     public async Task Map_TakesEveryDirector_AndNoOtherCrew()
     {

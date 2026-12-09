@@ -20,6 +20,7 @@ import {
   sourceStatsLine,
   TMDB_NO_TOKEN_REASON,
   TMDB_NOTICE,
+  TMDB_SAVED_TOKEN_PLACEHOLDER,
   TMDB_TYPE_TOKEN_REASON,
   tmdbTokenLine,
   updateView
@@ -621,8 +622,9 @@ function SourceDialog(props: {
 // ---- TMDB ----
 
 /**
- * The server owner's TMDB API Read Access Token, saved and cleared, and shown only as whether one is set, then TMDB's
- * credit: its logo, smaller than ReelRoulette's own and linking to TMDB, and its notice.
+ * The server owner's TMDB API Read Access Token, saved and cleared, and shown only as whether one is set, in the line
+ * under it and as a row of dots in the empty field, then TMDB's credit: its logo, smaller than ReelRoulette's own and
+ * linking to TMDB, and its notice.
  */
 export function TmdbCard({ cardRef }: { cardRef: CardRef }) {
   const { admin } = useApp();
@@ -649,6 +651,7 @@ export function TmdbCard({ cardRef }: { cardRef: CardRef }) {
             id="admin-tmdb-token"
             inputType="password"
             fieldClass="text-field"
+            placeholder={tmdb?.tokenSet ? TMDB_SAVED_TOKEN_PLACEHOLDER : undefined}
             value={token}
             problem={null}
             flagged={false}

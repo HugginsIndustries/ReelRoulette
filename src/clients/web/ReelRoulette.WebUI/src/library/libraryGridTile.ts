@@ -1,10 +1,18 @@
 import { MENU_TARGET_CLASS } from "../ui/menuModel";
 
 export function buildThumbnailUrl(apiBaseUrl: string, itemId: string, version: string | null = null): string {
+  return buildItemImageUrl(apiBaseUrl, "thumbnail", itemId, version);
+}
+
+export function buildPosterUrl(apiBaseUrl: string, itemId: string, version: string): string {
+  return buildItemImageUrl(apiBaseUrl, "poster", itemId, version);
+}
+
+function buildItemImageUrl(apiBaseUrl: string, route: "thumbnail" | "poster", itemId: string, version: string | null): string {
   const normalizedBase = apiBaseUrl.replace(/\/+$/, "");
   const encodedId = encodeURIComponent(itemId);
-  const url = new URL(`/api/thumbnail/${encodedId}`, `${normalizedBase}/`);
-  // The server lets the browser keep a thumbnail requested at its current version until it changes.
+  const url = new URL(`/api/${route}/${encodedId}`, `${normalizedBase}/`);
+  // The server lets the browser keep an image requested at its current version until it changes.
   if (version) {
     url.searchParams.set("v", version);
   }
@@ -24,8 +32,8 @@ export interface GridTileView {
   tileHeight: number;
   /** The item's title, or else its file's name without the extension, in its name bar and its tooltip. */
   name: string;
-  /** Null for an item without a thumbnail. */
-  thumbnailUrl: string | null;
+  /** The movie's poster's URL while the tile shows it, or else the thumbnail's, or null for an item without one. */
+  imageUrl: string | null;
   isFavorite: boolean;
   isBlacklisted: boolean;
 }
@@ -54,11 +62,11 @@ function filledIcon(name: string, className = "material-symbol-icon is-filled"):
   return icon;
 }
 
-function thumbnailImage(url: string): HTMLImageElement {
+function tileImage(url: string): HTMLImageElement {
   const image = document.createElement("img");
   image.className = "library-grid-tile-image";
   image.alt = "";
-  // A thumbnail can't be dragged in any browser, so a long press opens its tile's menu; the stylesheet's
+  // A tile's image can't be dragged in any browser, so a long press opens its tile's menu; the stylesheet's
   // `-webkit-user-drag: none` covers Safari's own image drag too.
   image.setAttribute("draggable", "false");
   // Set before the source, so the browser waits to load it until it nears the view.
@@ -71,7 +79,7 @@ function thumbnailImage(url: string): HTMLImageElement {
 /**
  * Every tile has the playing icon, which the stylesheet shows only on the playing tile, so the grid can move it
  * without changing the tiles. The name is the whole tile's tooltip, and shows in the name bar with the Settings
- * tab's option. The check icon sits beside the thumbnail rather than on it, so a selected tile's thumbnail is inset
+ * tab's option. The check icon sits beside the image rather than on it, so a selected tile's image is inset
  * and dims on its own while the icon stays put; the stylesheet shows it while selecting or with the pointer over the
  * tile.
  */
@@ -116,12 +124,12 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
     media.insertBefore(badge, playingIcon);
   }
 
-  function showThumbnail(url: string | null): void {
+  function showImage(url: string | null): void {
     if (!url) {
       image?.remove();
       image = null;
     } else if (!image) {
-      image = thumbnailImage(url);
+      image = tileImage(url);
       scrim.append(image);
     } else {
       image.src = url;
@@ -139,8 +147,8 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
       element.title = next.name;
       nameBar.textContent = next.name;
     }
-    if (shown?.thumbnailUrl !== next.thumbnailUrl) {
-      showThumbnail(next.thumbnailUrl);
+    if (shown?.imageUrl !== next.imageUrl) {
+      showImage(next.imageUrl);
     }
     if (shown?.isFavorite !== next.isFavorite || shown?.isBlacklisted !== next.isBlacklisted) {
       showBadge(next.isFavorite, next.isBlacklisted);

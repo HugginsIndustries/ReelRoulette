@@ -126,20 +126,28 @@ Core/server domain services own business rules and persisted state semantics.
   - There is no thumbnail file-count or byte cap.
   - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap.
   - `TryHoldRuns` holds refreshes back for an import or a source's move, a refresh started meanwhile refused with the hold's own sentence.
-  - The TMDB stage, between `nameSortKeys` and `fingerprintScan`, has `TmdbMetadataService` fetch the movies due, and keeps how it went.
+  - The TMDB stage, between `nameSortKeys` and `fingerprintScan`, has `TmdbMetadataService` fetch the movies due with their posters, download the posters missing, and remove those it no longer keeps, and keeps how it went.
   - Overlap guards, status snapshots, duration/loudness scans (loudness one video at a time, with each result's loudness analysis version), server-scheduled **auto-refresh**, and **list-query thumbnail metadata enrichment** at serve time stay here.
 - `src/core/ReelRoulette.Server/Services/TmdbMetadataService.cs`
   - TMDB's fetch of movies' metadata, one per server, for the refresh's TMDB stage and for the fetch of named items, whatever their fetch state; its gate sends one request at a time between them.
   - A refresh fetches a movie never fetched, whose path names another TMDB id or edition, or fetched more than six months ago.
   - A 404 or another failure for one movie counts as failed and fetching goes on; no token, a refused token (401), TMDB unreachable (no connection, the time limit, or three server errors in a row), or three 429s for one movie, each after a 10-second wait, stop it.
   - Each written movie publishes `tagCatalogChanged` when it added a tag or a category, then `itemTagsChanged` with its own tags, then `itemMetadataChanged`, each only for what changed.
+  - Each movie's write downloads its poster after it, or removes the poster when TMDB has none or the movie was fetched for another TMDB id before; a poster TMDB doesn't find, or one that isn't a JPEG, fails alone, and TMDB unreachable, three 429s, or three server errors in a row stop it.
+  - A refresh then downloads the posters missing for the movies it didn't fetch, while a token is saved, and removes, holding the gate, each poster whose item isn't a movie in an enabled source of movies with a poster path, and each one older than six months.
   - The token's save checks it with TMDB: a refused one isn't saved, and one TMDB can't check is saved unchecked.
   - Its `last.log` lines hold counts, status codes, exception types, and elapsed times.
+- `src/core/ReelRoulette.Server/Services/MoviePosterStore.cs`
+  - the movies' posters in the thumbnails folder's `movie-posters/`, one JPEG for each movie named by its item's id: saves one only when it decodes whole as a JPEG, in one move, and removes one.
+  - answers each poster's version, size, and write time from an index of the folder it builds on first use and keeps as it saves and removes, and adds a list query's poster fields from it.
+- `src/core/ReelRoulette.Server/Services/ServedImage.cs`
+  - the version in a served image's URL, thumbnails' and posters', from its file's write time and length.
 - `src/core/ReelRoulette.Server/Services/TmdbClient.cs` and `TmdbMovieMapping.cs`
   - TMDB's API through the named `tmdb` client, registered without its loggers: a movie's details with its credits in English, and the token's check, each answered as an outcome, with the token as `Authorization: Bearer`, a user agent naming ReelRoulette and its version, and a 15-second limit of its own.
-  - What a movie takes from TMDB's answer and its path: its title, its release date when it reads as a day, its genres, directors, and collection, and its path's edition, each left empty or unreadable cleared.
+  - A movie's poster at `w342` from TMDB's image base, through the same client, with the user agent and the limit but no token.
+  - What a movie takes from TMDB's answer and its path: its title, its release date when it reads as a day, its genres, directors, and collection, and its path's edition, each left empty or unreadable cleared, and its poster path only when it's a `/` and a file name.
 - `src/core/ReelRoulette.Server/Services/LibraryChangeEvents.cs`
-  - publishes `itemMetadataChanged`, `itemTagsChanged`, and `tagCatalogChanged`, for the routes that change them and TMDB's fetch.
+  - publishes `itemMetadataChanged`, `itemTagsChanged`, and `tagCatalogChanged`, for the routes that change them and TMDB's fetch, and `itemPostersChanged` (`PublishPosters`) for TMDB's fetch.
 - `src/core/ReelRoulette.Server/Services/MovedFileMatching.cs`
   - the one rule that pairs a refresh's missing items with the files they moved to, within a source and between sources, the one rule for which items a file could be by type and size, and what the refresh reads of a file it found.
 - `src/core/ReelRoulette.Server/Services/ServerStateService.cs`
@@ -186,6 +194,7 @@ Boundary:
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.
+  - `GET /api/thumbnail/{itemId}` and `GET /api/poster/{itemId}`, which serve an item's thumbnail and its poster through one handler, refusing an id that isn't a file name, and the library query, which adds each item's thumbnail and poster fields.
   - `POST /api/library/tmdb-fetch`, which has `TmdbMetadataService` fetch the named items' movies and answers its counts and problem, and `GET` and `POST /control/tmdb-settings`, which answer whether the TMDB token is set, never the token, and save it once TMDB accepts it or can't check it, refusing one TMDB refuses with 400.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
   - the source routes but `GET /api/sources`, the library export, the import routes, and the backup list, admin actions accepted by the same check (`RefuseNonAdmin`).
@@ -446,7 +455,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
       - Custom's values under it only while Custom is chosen, settings' fields of the field validation pattern, each with its hint.
       - Reset to Medium, which shows Medium's values again in the fields, all kept by the compression service.
     - Player controls' Hide player controls, radio buttons named by their choice, with its line under it, and under Timeout only Hide after, a setting's field of the field validation pattern, and Keep visible while paused, a checkbox, all kept by the player's controls.
-    - Appearance's Theme, Ambient mode with its hint and its Ambient mode settings, a `details` group closed at first whose sliders are named by their labels with the value shown beside them, and Reset to defaults, then Show names on tiles and Show seconds, each a checkbox with its hint.
+    - Appearance's Theme, Ambient mode with its hint and its Ambient mode settings, a `details` group closed at first whose sliders are named by their labels with the value shown beside them, and Reset to defaults, then Show names on tiles, Show movie posters, kept by the Library, and Show seconds, each a checkbox with its hint.
     - Notifications' Show popups and Popup settings, a `details` group closed at first, whose Other devices kind names favorite, blacklist, rating, and preset changes, its controls each disabled with their fieldset while Show popups is off, a Position or Show for change showing the sample popup, and a request from the bell's list opening it and scrolling to Show popups.
     - Panel's Auto-Pause, radio buttons named by their choice, with its line under it.
     - Keyboard shortcuts, a `details` section closed at first that opens from its heading, listing the shortcuts' table with each key as a `kbd`, which a request from H opens and scrolls to.
@@ -928,6 +937,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the controls, whether they are collapsed, the Filters line's parts, the Random line's text, totals, direction label, and body as signals.
     - "Running without a library." with the server's message, in place of the grid, while it has no library.
     - search with its wait, sort.
+    - Show movie posters, which it keeps in the profile and hands to the grid, and the reload `itemPostersChanged` asks for.
     - nothing queried, neither a query started over nor the first page when the tab opens, until the server is ready, nor while it has no library.
     - fill from the grid's coverage while open.
     - favorite, playback, rating, refresh, resync, preset pick, followed filter, profile switch, and profile source events, each query with the active profile's `profileId`, a switch ending a selection, and favorite and rating events leaving out the items in sources the profile hides.
@@ -1131,12 +1141,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryBrowseModel.ts`
   - the sort modes, typed from the contract's, each with its name in the sort list and its direction labels, the sort and search text held by the Library tab, and the text of its count line, "{matching} / {total} shown", and of the selection bar's count, "{n} / {matching} selected", or "{n} selected" while the match count isn't known.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridLayout.ts`
+  - which picture a tile shows (`shownPoster`): a movie's poster while Show movie posters is on and it has one, and its thumbnail otherwise, at whose shape the item's tile is laid out.
   - justified-row layout (`getAspectRatio`, `buildRows`), aiming for the row height it is given, from 120 to 300 px and 160 by default, each row from 0.625 to 1.5 times that high, with tiles one gap apart across a row and between rows, 2, 3, or 4 px as the row height it aims for sets it (`tileGap`), and the gap, each row's height, and each tile's edges on whole device pixels.
   - the controller places the scroller's scrollbar in the tab's right margin and lays the rows out to the scroller's width less the right padding that keeps the tiles' width.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridTile.ts`
-  - one item's grid tile element, changed in place only where it differs: the item's name, its title or else its file name without the extension, as the tile's tooltip and in its name bar, thumbnail URL builder, filled favorite and blacklist badges, the playing icon every tile has, which shows only on the playing tile, the check icon beside the thumbnail, with its tooltip and selected mark, the shared `menu-surface` class every tile carries, and the class that rings the tile a menu acts on alone.
+  - one item's grid tile element, changed in place only where it differs: the item's name, its title or else its file name without the extension, as the tile's tooltip and in its name bar, its image, the thumbnail and poster URL builders, filled favorite and blacklist badges, the playing icon every tile has, which shows only on the playing tile, the check icon beside the image, with its tooltip and selected mark, the shared `menu-surface` class every tile carries, and the class that rings the tile a menu acts on alone.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridRows.ts`
-  - the rows in view, kept by their place in the layout, with each item's tile kept by item id and moved into whichever row holds it, so scrolling, patches, further pages, reloads, and width changes create only the rows and tiles coming into view; an item loaded twice gets a tile in each place. The playing, selected, and menu marks change only the tiles whose mark differs, and tiles coming into view start marked.
+  - the rows in view, kept by their place in the layout, with each item's tile kept by item id and moved into whichever row holds it, so scrolling, patches, further pages, reloads, and width changes create only the rows and tiles coming into view; an item loaded twice gets a tile in each place. The playing, selected, and menu marks change only the tiles whose mark differs, and tiles coming into view start marked. Each tile shows the image `shownPoster` picks.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridVirtualizer.ts`
   - row offset index, visible-window calculation (900px overscan), the row holding an item, and the height of the last loaded page.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridZoom.ts`

@@ -26,16 +26,18 @@ export interface LibraryGridVirtualizerState {
   offsetIndex: GridOffsetIndex;
 }
 
+/** The items' rows, each tile at the shape of what it shows: a movie's poster while `showPosters` is on, or its thumbnail. */
 export function buildGridRowsFromItems(
   items: readonly LibraryProjectionItem[],
   layoutWidth: number,
   targetRowHeight: number,
-  devicePixelRatio: number
+  devicePixelRatio: number,
+  showPosters: boolean
 ): LibraryGridRowLayout[] {
   if (items.length === 0) {
     return [];
   }
-  const aspects = buildItemAspectRatios(items);
+  const aspects = buildItemAspectRatios(items, showPosters);
   return buildRows(aspects, 0, aspects.length, layoutWidth, targetRowHeight, devicePixelRatio);
 }
 
@@ -148,9 +150,10 @@ export function createVirtualizerState(
   items: readonly LibraryProjectionItem[],
   layoutWidth: number,
   targetRowHeight: number,
-  devicePixelRatio: number
+  devicePixelRatio: number,
+  showPosters: boolean
 ): LibraryGridVirtualizerState {
-  const rows = buildGridRowsFromItems(items, layoutWidth, targetRowHeight, devicePixelRatio);
+  const rows = buildGridRowsFromItems(items, layoutWidth, targetRowHeight, devicePixelRatio, showPosters);
   return {
     rows,
     offsetIndex: rebuildOffsetIndex(rows)

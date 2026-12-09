@@ -594,7 +594,7 @@ function PlayerControlsSettings() {
 }
 
 function AppearanceSettings() {
-  const { settings } = useApp();
+  const { settings, library } = useApp();
   return (
     <>
       <Choices id="settings-theme" label="Theme" choices={THEME_OPTIONS} value={settings.theme.value} onChange={settings.setTheme} />
@@ -605,6 +605,13 @@ function AppearanceSettings() {
         hint="Hovering a tile shows its name either way."
         checked={settings.tileNames.value}
         onChange={settings.setTileNames}
+      />
+      <Checkbox
+        id="settings-movie-posters"
+        label="Show movie posters"
+        hint="Movie tiles show their TMDB poster in place of a frame of the video."
+        checked={library.moviePosters.value}
+        onChange={library.setMoviePosters}
       />
       <Checkbox
         id="settings-show-seconds"

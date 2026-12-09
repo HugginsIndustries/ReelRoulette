@@ -9,7 +9,7 @@ const view: GridTileView = {
   tileWidth: 320,
   tileHeight: 200,
   name: "clip.mp4",
-  thumbnailUrl: THUMBNAIL,
+  imageUrl: THUMBNAIL,
   isFavorite: false,
   isBlacklisted: false
 };
@@ -63,7 +63,7 @@ describe("grid tile", () => {
   });
 
   it("has no image without a thumbnail, keeping the scrim", () => {
-    const { element } = createGridTile("item-1", { ...view, thumbnailUrl: null }, false);
+    const { element } = createGridTile("item-1", { ...view, imageUrl: null }, false);
 
     expect(element.querySelector("img")).toBeNull();
     expect(element.querySelector(".library-grid-tile-scrim")).not.toBeNull();
@@ -162,18 +162,18 @@ describe("grid tile update", () => {
     const tile = createGridTile("item-1", view, false);
     const image = tile.element.querySelector("img")!;
 
-    tile.update({ ...view, thumbnailUrl: "http://localhost:51301/api/thumbnail/item-1?v=3c-2b" });
+    tile.update({ ...view, imageUrl: "http://localhost:51301/api/thumbnail/item-1?v=3c-2b" });
 
     expect(tile.element.querySelector("img")).toBe(image);
     expect(image.getAttribute("src")).toBe("http://localhost:51301/api/thumbnail/item-1?v=3c-2b");
   });
 
   it("adds and removes the image as the item gains and loses its thumbnail", () => {
-    const tile = createGridTile("item-1", { ...view, thumbnailUrl: null }, false);
+    const tile = createGridTile("item-1", { ...view, imageUrl: null }, false);
 
     tile.update(view);
     expect(tile.element.querySelector("img")?.getAttribute("src")).toBe(THUMBNAIL);
-    tile.update({ ...view, thumbnailUrl: null });
+    tile.update({ ...view, imageUrl: null });
     expect(tile.element.querySelector("img")).toBeNull();
   });
 

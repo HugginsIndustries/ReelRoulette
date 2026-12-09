@@ -11,6 +11,7 @@ import {
 import { createLibraryGridRows, type LibraryGridRows, type ShownTile } from "./libraryGridRows";
 import {
   createVirtualizerState,
+  findFirstVisibleRowIndexForOffset,
   findRowIndexForItem,
   findVisibleRowRange,
   measureTrailingItemsHeight,
@@ -62,6 +63,11 @@ export interface LibraryGridController {
   setMenuItemId(itemId: string | null): void;
   /** Marks the selected items' tiles, as `isSelected` says, on the tiles shown and on those shown later. */
   setSelection(isSelected: (itemId: string) => boolean): void;
+  /**
+   * Whether movies' tiles show their posters, which lays the tiles out again at once, or, while the grid is hidden, as it
+   * next shows, keeping the first item in view at the view's top.
+   */
+  setShowPosters(showPosters: boolean): void;
   measureCoverage(): LibraryGridCoverage | null;
   flushDeferredLayout(): void;
   destroy(): void;
@@ -71,6 +77,8 @@ export interface LibraryGridOptions {
   onCoverage?: (coverage: LibraryGridCoverage) => void;
   /** The row height the rows aim for, a whole number of pixels from 120 to 300. Defaults to 160. */
   rowHeight?: number;
+  /** Whether movies' tiles show their posters at first. Defaults to off. */
+  showPosters?: boolean;
   /** A zoom over the grid settled at a new row height for the rows to aim for. */
   onRowHeightChange?: (rowHeight: number) => void;
   /**
@@ -147,6 +155,11 @@ export function createLibraryGridController(
   let menuItemId: string | null = null;
   let isSelected: (itemId: string) => boolean = () => false;
   let targetRowHeight = options?.rowHeight ?? DEFAULT_TARGET_ROW_HEIGHT;
+  let showPosters = options?.showPosters ?? false;
+  /** The items the rows were laid out from, which a layout deferred while the grid is hidden can outlive. */
+  let laidOutItems: readonly LibraryProjectionItem[] = [];
+  /** A poster switch's layout, now or once the grid shows, keeps the first item in view where it was. */
+  let keepFirstItemInView = false;
   let virtualizerState: LibraryGridVirtualizerState = { rows: [], offsetIndex: { rowTopOffsets: [], rowBottomOffsets: [], totalExtentHeight: 0 } };
   let layoutWidth = computeAvailableLayoutWidth(container.clientWidth || MIN_FALLBACK_WIDTH);
   /** The device pixel ratio the rows were laid out on, which a browser zoom changes without changing their width. */
@@ -198,7 +211,7 @@ export function createLibraryGridController(
     rowsEl = document.createElement("div");
     rowsEl.className = "library-grid-rows";
     zoomEl.appendChild(rowsEl);
-    gridRows = createLibraryGridRows(rowsEl, apiBaseUrl);
+    gridRows = createLibraryGridRows(rowsEl, apiBaseUrl, showPosters);
     gridRows.setPlayingItemId(playingItemId);
     gridRows.setMenuItemId(menuItemId);
     gridRows.setSelection(isSelected);
@@ -261,7 +274,8 @@ export function createLibraryGridController(
     const devicePixelRatio = currentDevicePixelRatio();
     layoutDevicePixelRatio = devicePixelRatio;
     layoutWidth = measureLayoutWidth();
-    virtualizerState = createVirtualizerState(items, layoutWidth, targetRowHeight, devicePixelRatio);
+    virtualizerState = createVirtualizerState(items, layoutWidth, targetRowHeight, devicePixelRatio, showPosters);
+    laidOutItems = items;
     const gap = `${tileGap(targetRowHeight, devicePixelRatio)}px`;
     if (rowsEl && rowsEl.style.getPropertyValue("--library-grid-gap") !== gap) {
       rowsEl.style.setProperty("--library-grid-gap", gap);
@@ -269,13 +283,62 @@ export function createLibraryGridController(
   }
 
   function rebuildVirtualizer(resetScroll: boolean): void {
+    const anchor = keepFirstItemInView && !resetScroll ? firstItemInView() : null;
+    keepFirstItemInView = false;
     layOut();
     lastVisibleStart = -1;
     lastVisibleEnd = -1;
     if (resetScroll && scrollEl) {
       scrollEl.scrollTop = 0;
     }
+    if (anchor && scrollToItem(anchor)) {
+      return;
+    }
     updateVisibleRows(true);
+  }
+
+  /**
+   * The item at the start of the first row in view, as the rows were laid out, and how far down that row the view's top
+   * is, from 0 at its top to 1 at its bottom, or null with no row in view.
+   */
+  function firstItemInView(): { itemId: string; itemIndex: number; fraction: number } | null {
+    const { rows, offsetIndex } = virtualizerState;
+    if (!scrollEl || rows.length === 0) {
+      return null;
+    }
+    const scrollTop = scrollEl.scrollTop;
+    const rowIndex = findFirstVisibleRowIndexForOffset(offsetIndex.rowBottomOffsets, scrollTop);
+    const row = rows[rowIndex]!;
+    const item = laidOutItems[row.startItemIndex];
+    if (!item) {
+      return null;
+    }
+    const fraction = Math.min(1, Math.max(0, (scrollTop - offsetIndex.rowTopOffsets[rowIndex]!) / Math.max(1, row.rowHeight)));
+    return { itemId: item.id, itemIndex: row.startItemIndex, fraction };
+  }
+
+  /**
+   * Scrolls the new layout so the anchor's item's row sits at the view's top as far down as it was, showing its rows
+   * first, so the scroll position fits within them, and answers whether the item is still laid out.
+   */
+  function scrollToItem(anchor: { itemId: string; itemIndex: number; fraction: number }): boolean {
+    if (!scrollEl) {
+      return false;
+    }
+    const { itemId, itemIndex, fraction } = anchor;
+    const index = items[itemIndex]?.id === itemId ? itemIndex : items.findIndex((item) => item.id === itemId);
+    const rowIndex = index < 0 ? -1 : findRowIndexForItem(virtualizerState.rows, index);
+    if (rowIndex < 0) {
+      return false;
+    }
+    const { offsetIndex } = virtualizerState;
+    const viewportHeight = scrollEl.clientHeight;
+    const wanted = offsetIndex.rowTopOffsets[rowIndex]! + fraction * virtualizerState.rows[rowIndex]!.rowHeight;
+    const scrollTop = Math.min(Math.max(0, wanted), Math.max(0, offsetIndex.totalExtentHeight - viewportHeight));
+    showWindow(findVisibleRowRange(offsetIndex, scrollTop, viewportHeight), true);
+    scrollEl.scrollTop = scrollTop;
+    reportCoverage();
+    return true;
   }
 
   function updateVisibleRows(force = false): void {
@@ -622,6 +685,26 @@ export function createLibraryGridController(
     gridRows?.setSelection(next);
   }
 
+  function setShowPosters(next: boolean): void {
+    if (next === showPosters) {
+      return;
+    }
+    showPosters = next;
+    gridRows?.setShowPosters(next);
+    // A zoom gesture's settle lays the rows out with it, keeping the tile under the pointer in place.
+    if (!gridRows || items.length === 0 || zoom.isActive()) {
+      return;
+    }
+    // Tiles change shape, so a deep scroll position would land on other items: the first item in view stays at the top,
+    // read from the rows as they show when the layout runs, since a hidden grid's scroll position reads 0.
+    keepFirstItemInView = true;
+    if ((browseRoot?.clientWidth ?? 0) < 1 || scrollEl?.hidden) {
+      layoutStale = true;
+      return;
+    }
+    rebuildVirtualizer(false);
+  }
+
   function flushDeferredLayout(): void {
     if (!layoutStale || (browseRoot?.clientWidth ?? 0) < 1 || scrollEl?.hidden) {
       return;
@@ -674,6 +757,7 @@ export function createLibraryGridController(
     setPlayingItemId,
     setMenuItemId,
     setSelection,
+    setShowPosters,
     measureCoverage,
     flushDeferredLayout,
     destroy

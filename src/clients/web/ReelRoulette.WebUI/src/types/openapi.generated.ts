@@ -832,8 +832,11 @@ export interface paths {
          *     release date, and its tags in Genre, Director, Collection, and Edition, replacing its tags there and adding the
          *     categories and tags it needs. Each movie publishes `tagCatalogChanged` (reason `tmdbFetch`) when it added a tag
          *     or a category, then `itemTagsChanged` with its own tags, then `itemMetadataChanged` naming the client, each
-         *     only for what changed. A movie TMDB doesn't find counts as failed, and the fetch goes on; a `problem` stops it.
-         *     It answers once every movie is done, and writes one `last.log` line with the counts and the elapsed time.
+         *     only for what changed. Each written movie then downloads its poster, or removes it when TMDB has none. A movie
+         *     TMDB doesn't find counts as failed, and the fetch goes on. A poster TMDB doesn't find, or one that isn't a JPEG or
+         *     can't be saved, isn't counted in `failed`, and the next refresh tries it again. A `problem` stops the fetch. It publishes `itemPostersChanged` for the posters it saved or removed, answers once every
+         *     movie is done, and writes one `last.log` line with the counts and the elapsed time, and one with the posters'
+         *     counts when it changed a poster or failed one.
          */
         post: operations["postLibraryTmdbFetch"];
         delete?: never;
@@ -1773,6 +1776,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/poster/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a movie's poster by item id
+         * @description A movie's TMDB poster, as a fetch kept it, cached as a thumbnail is. Every 200 and 304 response carries an ETag and Last-Modified. A request whose `v` matches the poster's current version is cacheable for a year as immutable. Any other request gets `Cache-Control: no-cache` and is revalidated against the ETag.
+         */
+        get: operations["getPosterByItemId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -2404,7 +2427,7 @@ export interface components {
             /** @description Catalog item id. */
             id: string;
         };
-        /** @description One library item. List query adds thumbnail layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read. */
+        /** @description One library item. List query adds thumbnail and poster layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read. */
         LibraryProjectionItem: {
             id: string;
             sourceId: string;
@@ -2501,6 +2524,18 @@ export interface components {
              * @description Generated thumbnail height in pixels when the catalog has it.
              */
             thumbnailHeight?: number | null;
+            /** @description Opaque version of the movie's TMDB poster, present while one is kept. It changes whenever the poster is written again. Pass it as `v` to the poster route. */
+            posterVersion?: string;
+            /**
+             * Format: int32
+             * @description The poster's width in pixels, present with `posterVersion`.
+             */
+            posterWidth?: number;
+            /**
+             * Format: int32
+             * @description The poster's height in pixels, present with `posterVersion`.
+             */
+            posterHeight?: number;
         };
         RandomRequest: {
             /**
@@ -2784,7 +2819,7 @@ export interface components {
             eventType: string;
             /** Format: date-time */
             timestamp: string;
-            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
+            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["ItemPostersChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
         };
         ItemStateChangedPayload: {
             itemId: string;
@@ -2927,13 +2962,14 @@ export interface components {
          * @description Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
          *     for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
          *     library (reason `libraryReplaced`), when a source's folder moves (reason `sourceMoved`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
-         *     `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list
-         *     more than 1,000 items.
+         *     `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`
+         *     that would list more than 1,000 items.
          */
         ResyncRequiredPayload: {
             /**
              * @description `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, `sourceMoved`, or the type of the event it replaces:
-             *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemTagsChanged`.
+             *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or
+             *     `itemTagsChanged`.
              * @example revisionGap
              */
             reason: string;
@@ -3626,7 +3662,7 @@ export interface components {
              */
             total: number;
         };
-        /** @description The TMDB stage fetches each movie in an enabled source of movies that was never fetched, whose path now names another TMDB id or edition, or that was fetched more than six months ago, one request at a time. A movie TMDB doesn't find, or another failure for one movie, counts as failed, and the stage goes on. A `problem` stops it, leaving the rest for the next refresh, and never fails the run. With no movie to fetch, it completes at once. */
+        /** @description The TMDB stage fetches each movie in an enabled source of movies that was never fetched, whose path now names another TMDB id or edition, or that was fetched more than six months ago, one request at a time, each with its poster. A movie TMDB doesn't find, or another failure for one movie, counts as failed, and the stage goes on. A `problem` stops it, leaving the rest for the next refresh, and never fails the run. Unless one did, it then downloads the posters missing for its other movies, and last it removes the posters it no longer keeps, publishing `itemPostersChanged` for the posters it saved or removed. Its counts are only of movies. */
         RefreshTmdbMetadataStage: {
             /** Format: int32 */
             percent: number;
@@ -3777,6 +3813,11 @@ export interface components {
              * @description How many of the library's items from the source were kept.
              */
             itemCount: number;
+        };
+        /** @description `itemPostersChanged`: the items whose posters a TMDB fetch saved or removed, published once as each fetch ends, Fetch from TMDB's or a refresh's TMDB stage, so each device shows them again. */
+        ItemPostersChangedPayload: {
+            /** @description Catalog item ids of the movies whose posters changed, each once. */
+            itemIds: string[];
         };
         ItemTagsChangedPayload: {
             /** @description Catalog item ids of the files the change applies to. */
@@ -7752,6 +7793,46 @@ export interface operations {
                 content?: never;
             };
             /** @description Thumbnail not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    getPosterByItemId: {
+        parameters: {
+            query?: {
+                /** @description The item's `posterVersion` from the list query page. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Poster image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The poster matches the request's If-None-Match or If-Modified-Since. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The item has no poster */
             404: {
                 headers: {
                     [name: string]: unknown;

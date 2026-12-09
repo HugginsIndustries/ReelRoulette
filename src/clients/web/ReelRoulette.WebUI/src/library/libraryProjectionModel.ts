@@ -33,6 +33,15 @@ export interface LibraryProjectionItem {
   thumbnailVersion: string | null;
   thumbnailWidth: number | null;
   thumbnailHeight: number | null;
+  /** A movie's TMDB poster, while the server keeps one, or null. */
+  poster: MoviePoster | null;
+}
+
+/** A movie's poster: its version, which changes whenever it's written again, and its size in pixels. */
+export interface MoviePoster {
+  version: string;
+  width: number;
+  height: number;
 }
 
 type ItemResponse = components["schemas"]["LibraryProjectionItem"];
@@ -80,7 +89,8 @@ export function projectionItemOf(row: ItemResponse): LibraryProjectionItem {
     hasThumbnail: row.hasThumbnail ?? false,
     thumbnailVersion: row.thumbnailVersion || null,
     thumbnailWidth: row.thumbnailWidth ?? null,
-    thumbnailHeight: row.thumbnailHeight ?? null
+    thumbnailHeight: row.thumbnailHeight ?? null,
+    poster: row.posterVersion ? { version: row.posterVersion, width: row.posterWidth ?? 0, height: row.posterHeight ?? 0 } : null
   };
 }
 

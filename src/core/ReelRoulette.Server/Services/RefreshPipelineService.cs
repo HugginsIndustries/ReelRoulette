@@ -413,14 +413,6 @@ public sealed class RefreshPipelineService : BackgroundService
         return Path.Combine(_thumbnailDir, $"{itemId}.jpg");
     }
 
-    /// <summary>
-    /// The version clients put in a thumbnail URL. Every thumbnail write replaces the JPEG, which changes it.
-    /// </summary>
-    public static string ThumbnailVersion(FileInfo thumbnail)
-    {
-        return $"{thumbnail.LastWriteTimeUtc.Ticks:x}-{thumbnail.Length:x}";
-    }
-
     public void EnrichListedItems(JsonArray items)
     {
         foreach (var node in items)
@@ -444,7 +436,7 @@ public sealed class RefreshPipelineService : BackgroundService
             item["hasThumbnail"] = thumbnail.Exists;
             if (thumbnail.Exists)
             {
-                item["thumbnailVersion"] = ThumbnailVersion(thumbnail);
+                item["thumbnailVersion"] = ServedImage.Version(thumbnail);
             }
             else
             {

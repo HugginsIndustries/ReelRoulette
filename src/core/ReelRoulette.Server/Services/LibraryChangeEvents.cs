@@ -4,8 +4,8 @@ using ReelRoulette.Server.Contracts;
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
-/// The events that tell every device a library change: items' metadata, items' tags, and the tag catalog, as the routes
-/// that change them and TMDB's fetch publish them.
+/// The events that tell every device a library change: items' metadata, items' tags, the tag catalog, and movies'
+/// posters, as the routes that change them and TMDB's fetch publish them.
 /// </summary>
 internal static class LibraryChangeEvents
 {
@@ -53,6 +53,18 @@ internal static class LibraryChangeEvents
             AddedTagIds = addedTagIds,
             RemovedTagIds = removedTagIds
         });
+    }
+
+    /// <summary>
+    /// Publishes <c>itemPostersChanged</c> for the items whose posters a fetch saved or removed, when there are any, or
+    /// <c>resyncRequired</c> in its place past <see cref="ServerStateService.MaxEventItems"/> of them.
+    /// </summary>
+    public static void PublishPosters(ServerStateService state, IReadOnlyCollection<string> itemIds)
+    {
+        if (itemIds.Count > 0)
+        {
+            state.PublishListingItems("itemPostersChanged", itemIds.Count, () => new ItemPostersChangedPayload { ItemIds = [.. itemIds] });
+        }
     }
 
     /// <summary>

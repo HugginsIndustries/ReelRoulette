@@ -380,7 +380,7 @@ public sealed class LibraryImportTests : IDisposable
     [Fact]
     public void CatalogGate_IsEnteredByCatalogRoutes_AndNotByTheStreamsTheExportOrTheImport()
     {
-        foreach (var path in new[] { "/api/events", "/api/media/token-1", "/api/thumbnail/item-1", "/api/library/catalog-checkpoint", "/api/library/import", "/api/library/import/upload", "/api/library/import/cancel" })
+        foreach (var path in new[] { "/api/events", "/api/media/token-1", "/api/thumbnail/item-1", "/api/poster/item-1", "/api/library/catalog-checkpoint", "/api/library/import", "/api/library/import/upload", "/api/library/import/cancel" })
         {
             Assert.False(LibraryRouteGate.EntersCatalogGate(new PathString(path)), path);
         }

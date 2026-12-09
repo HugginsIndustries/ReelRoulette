@@ -96,6 +96,7 @@ flowchart LR
 - WebUI Library tab grid lays out its own justified rows (`libraryGridLayout.ts`) and scrolls them virtually, a row at a time.
   - Browse is `POST /api/library/query`, in 200-item pages, and a reload of the loaded window is one request for up to 10,000 tiles.
   - Tile JPEGs load from `GET /api/thumbnail/{itemId}` using that page's thumbnail fields, with the page's thumbnail version in the URL so the browser caches each JPEG until it is written again.
+  - A movie's tile shows its poster from `GET /api/poster/{itemId}` instead, at the poster's shape, while Show movie posters is on and the item carries one: one rule (`shownPoster` in `libraryGridLayout.ts`) picks the shape the rows are laid out at and the image the tile shows, so they always agree. The setting lays the rows out again with no request, since the page already carries both pictures, keeping the first item in view at the top, as a zoom keeps the tile under the pointer, since tiles change shape.
   - A finished refresh run reloads the loaded window once. The first page loads after connect and stays loaded across hide and show. Header counts stay the current query totals after a change that finishes while the tab is hidden.
   - Tile activation is server-authoritative via `POST /api/play/{itemId}` (the side panels close on success only as the full-screen overlay; no duplicate client `record-playback`).
   - Favorite, blacklist, playback, tag, rating, and metadata events patch or reload the loaded window whether the tab is shown or hidden, and the WebUI matches them to tiles and the playing item by item id. `resyncRequired` reloads that window and does not fetch the full catalog.
@@ -153,7 +154,7 @@ Reconnect and recovery:
   - On it, the WebUI reloads the loaded library list, and the presets, the Filter tab while it shows, and the Tags tab while it shows without unsaved changes load again.
   - The Tags tab's save session stops waiting for item-tag events the resync may have replaced.
   - The player reads the playing item again (`POST /api/library/item`) for its favorite, blacklist, and rating.
-- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, after a source's folder moves, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
+- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, after a source's folder moves, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
   - `ServerStateService` takes its revision and its `lastEventId` and `currentRevision` together.
 
 ## Auth and Access Model
@@ -197,7 +198,7 @@ Control-plane endpoints under `/control/*` provide:
 - Thumbnail generation is pipeline-owned and retrieval is API-served.
   - Revision, width, and height are stored on the item, and the stage writes those columns as the item finishes.
   - A thumbnail whose stored revision still matches the item's fingerprint, size, and write time is reused without walking that source file.
-  - When the thumbnail stage completes, a JPEG whose item is not in the catalog is deleted. Opening the catalog does not delete those files.
+  - When the thumbnail stage completes, a JPEG at the thumbnails folder's top whose item is not in the catalog is deleted. Opening the catalog does not delete those files. Movies' posters, in its `movie-posters/` folder, are the TMDB stage's.
   - Refresh does not delete thumbnails for items still in the library to stay under a file-count or byte cap. JPEG files stay in the local thumbnail directory.
 - Clients render status and results; they do not own processing authority.
 
@@ -206,12 +207,18 @@ Control-plane endpoints under `/control/*` provide:
 - `TmdbMetadataService` owns fetching movies' metadata from TMDB, for the refresh's TMDB stage, between `nameSortKeys` and `fingerprintScan`, and for a fetch of named items. One server has one, and each movie's request and write hold its gate, so the two send one request at a time between them and never write one movie twice at once, whatever locks the refresh's and the library operations' other writes take.
 - A movie is a video in an enabled source of movies whose path names a TMDB id, read by Core's `TmdbMoviePath`, so the server needs no matching table: the id it was last fetched for, its edition, and when are item columns, which a refresh compares with the path to tell the movies due.
 - `TmdbClient` is the server's only outgoing HTTP besides the update check: the named `tmdb` client from `AddHttpClient`, registered without its loggers, so no log holds a request's URL.
-  - The token goes only in `Authorization: Bearer`, never in a URL.
+  - The token goes only in `Authorization: Bearer` on API requests, never in a URL, and never to TMDB's image host, which needs none.
   - Each request has its own time limit, linked to the caller's cancel, so a time out counts as TMDB unreachable while a refresh's cancel still stops it.
   - It answers TMDB's statuses as outcomes and throws only for the caller's cancel, so TMDB failing never fails a refresh.
 - A fetched movie is written in one transaction (`LibraryCatalogSession.WriteTmdbMovie`), creating the categories and tags it needs with server-made ids, since **A tag is known by its id**, and its events go out after it: the tag catalog first, so every device knows the tags the movie's own events name.
 - The token lives in `core-settings.json`'s `tmdb` section. Its own control routes answer only whether one is set, since the settings snapshots pair each read with its update, and no route returns it.
 - The stage's counts and the problem that stopped it are in the refresh status, as every stage's are; a problem completes the stage and never fails the run.
+- Posters are files, one JPEG for each movie in the thumbnails folder's `movie-posters/`, named by its item's id and kept as TMDB sends it, so the catalog holds only each movie's poster path, and a poster can't disagree with a record of it.
+  - `MoviePosterStore` owns the folder and keeps an index of each poster's version, size, and write time, built from the folder on first use, so serving items reads no poster's file.
+  - Each fetch downloads a movie's poster after the movie's write, each holding the gate in turn. The refresh's stage then downloads the posters missing for its other movies, and last removes the posters it no longer keeps while holding the gate, so a fetch meanwhile can't save one it then removes.
+  - A poster's request answers as a movie's does, so TMDB unreachable or limiting requests stops the fetch the same way, while a poster TMDB doesn't find, or one that isn't a JPEG, fails alone.
+  - A list query adds each item's poster fields from the index beside its thumbnail fields, and `GET /api/poster/{itemId}` serves a poster through the thumbnail route's own code, so both cache by version alike.
+  - Each fetch publishes one `itemPostersChanged` as it ends, so a refresh's posters reach every device when its TMDB stage ends, and Fetch from TMDB's, with no refresh, at all.
 
 ## Logging and Diagnostics
 

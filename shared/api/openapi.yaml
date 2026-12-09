@@ -1581,8 +1581,11 @@ paths:
         release date, and its tags in Genre, Director, Collection, and Edition, replacing its tags there and adding the
         categories and tags it needs. Each movie publishes `tagCatalogChanged` (reason `tmdbFetch`) when it added a tag
         or a category, then `itemTagsChanged` with its own tags, then `itemMetadataChanged` naming the client, each
-        only for what changed. A movie TMDB doesn't find counts as failed, and the fetch goes on; a `problem` stops it.
-        It answers once every movie is done, and writes one `last.log` line with the counts and the elapsed time.
+        only for what changed. Each written movie then downloads its poster, or removes it when TMDB has none. A movie
+        TMDB doesn't find counts as failed, and the fetch goes on. A poster TMDB doesn't find, or one that isn't a JPEG or
+        can't be saved, isn't counted in `failed`, and the next refresh tries it again. A `problem` stops the fetch. It publishes `itemPostersChanged` for the posters it saved or removed, answers once every
+        movie is done, and writes one `last.log` line with the counts and the elapsed time, and one with the posters'
+        counts when it changed a poster or failed one.
       operationId: postLibraryTmdbFetch
       requestBody:
         required: true
@@ -3298,6 +3301,41 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
+  /api/poster/{itemId}:
+    get:
+      summary: Get a movie's poster by item id
+      operationId: getPosterByItemId
+      description: >-
+        A movie's TMDB poster, as a fetch kept it, cached as a thumbnail is. Every 200 and 304 response carries an ETag
+        and Last-Modified. A request whose `v` matches the poster's current version is cacheable for a year as
+        immutable. Any other request gets `Cache-Control: no-cache` and is revalidated against the ETag.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: v
+          in: query
+          required: false
+          description: The item's `posterVersion` from the list query page.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Poster image
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: The poster matches the request's If-None-Match or If-Modified-Since.
+        "404":
+          description: The item has no poster
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
   /api/events:
     get:
       summary: Stream server events
@@ -4576,7 +4614,7 @@ components:
 
     LibraryProjectionItem:
       type: object
-      description: One library item. List query adds thumbnail layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read.
+      description: One library item. List query adds thumbnail and poster layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read.
       required:
         - id
         - sourceId
@@ -4698,6 +4736,19 @@ components:
           format: int32
           nullable: true
           description: Generated thumbnail height in pixels when the catalog has it.
+        posterVersion:
+          type: string
+          description: >-
+            Opaque version of the movie's TMDB poster, present while one is kept. It changes whenever the poster is
+            written again. Pass it as `v` to the poster route.
+        posterWidth:
+          type: integer
+          format: int32
+          description: The poster's width in pixels, present with `posterVersion`.
+        posterHeight:
+          type: integer
+          format: int32
+          description: The poster's height in pixels, present with `posterVersion`.
 
     RandomRequest:
       type: object
@@ -5208,6 +5259,7 @@ components:
             - $ref: "#/components/schemas/PlaybackRecordedPayload"
             - $ref: "#/components/schemas/ResyncRequiredPayload"
             - $ref: "#/components/schemas/ItemTagsChangedPayload"
+            - $ref: "#/components/schemas/ItemPostersChangedPayload"
             - $ref: "#/components/schemas/TagCatalogChangedPayload"
             - $ref: "#/components/schemas/PresetCatalogChangedPayload"
             - $ref: "#/components/schemas/ProfilesChangedPayload"
@@ -5494,8 +5546,8 @@ components:
         Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
         for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
         library (reason `libraryReplaced`), when a source's folder moves (reason `sourceMoved`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
-        `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list
-        more than 1,000 items.
+        `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`
+        that would list more than 1,000 items.
       required:
         - reason
         - lastEventId
@@ -5505,7 +5557,8 @@ components:
           type: string
           description: |
             `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, `sourceMoved`, or the type of the event it replaces:
-            `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemTagsChanged`.
+            `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or
+            `itemTagsChanged`.
           example: revisionGap
         lastEventId:
           type: integer
@@ -6906,9 +6959,11 @@ components:
       type: object
       description: >
         The TMDB stage fetches each movie in an enabled source of movies that was never fetched, whose path now names
-        another TMDB id or edition, or that was fetched more than six months ago, one request at a time. A movie TMDB
-        doesn't find, or another failure for one movie, counts as failed, and the stage goes on. A `problem` stops it,
-        leaving the rest for the next refresh, and never fails the run. With no movie to fetch, it completes at once.
+        another TMDB id or edition, or that was fetched more than six months ago, one request at a time, each with its
+        poster. A movie TMDB doesn't find, or another failure for one movie, counts as failed, and the stage goes on. A
+        `problem` stops it, leaving the rest for the next refresh, and never fails the run. Unless one did, it then
+        downloads the posters missing for its other movies, and last it removes the posters it no longer keeps,
+        publishing `itemPostersChanged` for the posters it saved or removed. Its counts are only of movies.
       required: [percent, isComplete, processed, total, changed, failed, problem]
       properties:
         percent:
@@ -7122,6 +7177,19 @@ components:
           type: integer
           format: int32
           description: How many of the library's items from the source were kept.
+
+    ItemPostersChangedPayload:
+      type: object
+      description: >-
+        `itemPostersChanged`: the items whose posters a TMDB fetch saved or removed, published once as each fetch ends,
+        Fetch from TMDB's or a refresh's TMDB stage, so each device shows them again.
+      required: [itemIds]
+      properties:
+        itemIds:
+          type: array
+          description: Catalog item ids of the movies whose posters changed, each once.
+          items:
+            type: string
 
     ItemTagsChangedPayload:
       type: object

@@ -43,7 +43,9 @@ The product's lasting design decisions: what it does and why. How the code does 
 - **A failed fetch waits for the next refresh.** TMDB failing never fails a refresh: the refresh's summary names what failed, and the next refresh tries again. A movie not yet fetched shows as any item without a title does.
 - **The TMDB token is the server owner's own.** Admin's TMDB card takes the owner's own TMDB API Read Access Token, which TMDB checks as it's saved. The token is never shown again or logged, and it goes only to TMDB, with the ids of the movies being fetched.
 - **TMDB is credited.** Admin's TMDB card shows TMDB's logo, its notice that ReelRoulette uses the TMDB API but isn't endorsed or certified by TMDB, and a link to TMDB, as TMDB's terms ask.
-- **A movie's thumbnail is its poster.** A movie's tile shows its TMDB poster rather than a frame of the video, which makes browsing movies easier. A movie TMDB has no poster for keeps a frame.
+- **Movie tiles show posters.** Appearance's Show movie posters, on by default and kept in the profile as every Appearance setting is, shows each movie's TMDB poster on its Library tile rather than a frame of the video, which makes browsing movies easier, and turned off, its frame. A movie without a poster shows its frame either way. Library tiles are the only place posters show: the Info tab shows no image, and duplicate review's cards keep the frame, since they compare files.
+- **Posters come with each fetch.** Whenever a TMDB token is saved, whatever Show movie posters says, each fetch of a movie, the six-monthly one included, downloads its poster again at TMDB's `w342` size, 342 pixels wide, and a refresh downloads a poster that's missing. A movie keeps its thumbnail from a frame of the video too, so switching costs nothing.
+- **A poster is kept six months at most.** A refresh removes a poster older than six months, with a token saved or not, since TMDB's terms let an app keep its data for six months at most. While a token is saved, the movie's six-monthly fetch downloads it again first.
 
 ## Info tab
 

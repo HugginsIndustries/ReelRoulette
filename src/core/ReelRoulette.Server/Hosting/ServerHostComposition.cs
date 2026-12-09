@@ -69,6 +69,7 @@ public static class ServerHostComposition
         // TMDB's client logs nothing of its own, so no log holds a request's URL.
         services.AddHttpClient(TmdbClient.HttpClientName).RemoveAllLoggers();
         services.AddSingleton<TmdbClient>();
+        services.AddSingleton(_ => new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory()));
         services.AddSingleton<TmdbMetadataService>();
         services.AddSingleton<ServerSessionStore>();
         services.AddSingleton<ApiTelemetryService>();
@@ -395,6 +396,9 @@ public static class ServerHostComposition
 
         app.MapGet("/api/thumbnail/{itemId}", (HttpContext context, string itemId, RefreshPipelineService refresh) =>
             ServeThumbnail(context, itemId, refresh));
+
+        app.MapGet("/api/poster/{itemId}", (HttpContext context, string itemId, MoviePosterStore posters) =>
+            ServePoster(context, itemId, posters));
 
         app.MapGet("/api/events", (HttpContext context, ServerStateService state, ConnectedClientTracker clients, IHostApplicationLifetime lifetime) =>
             StreamEventsAsync(context, state, clients, lifetime.ApplicationStopping));
@@ -1383,14 +1387,25 @@ public static class ServerHostComposition
         };
     }
 
-    /// <summary>One page of the library query, in the sources of the request's profile.</summary>
+    /// <summary>
+    /// One page of the library query, in the sources of the request's profile, each item with its thumbnail's and its
+    /// poster's fields.
+    /// </summary>
     internal static IResult QueryLibrary(
         LibraryQueryRequest? request,
         LibraryOperationsService operations,
         RefreshPipelineService refresh,
+        MoviePosterStore posters,
         LibraryProfileService profiles)
     {
-        var outcome = operations.QueryLibrary(request, refresh.EnrichListedItems, profiles.ResolveView(request?.ProfileId));
+        var outcome = operations.QueryLibrary(
+            request,
+            items =>
+            {
+                refresh.EnrichListedItems(items);
+                posters.EnrichListedItems(items);
+            },
+            profiles.ResolveView(request?.ProfileId));
         if (!outcome.Accepted || outcome.Body == null)
         {
             return Results.BadRequest(new { error = outcome.Error ?? "Invalid library query" });
@@ -1846,21 +1861,28 @@ public static class ServerHostComposition
         return Results.Ok(response);
     }
 
-    internal static IResult ServeThumbnail(HttpContext context, string itemId, RefreshPipelineService refresh)
+    internal static IResult ServeThumbnail(HttpContext context, string itemId, RefreshPipelineService refresh) =>
+        ServeItemImage(context, itemId, refresh.GetThumbnailPath);
+
+    internal static IResult ServePoster(HttpContext context, string itemId, MoviePosterStore posters) =>
+        ServeItemImage(context, itemId, posters.PathOf);
+
+    /// <summary>An item's thumbnail or poster, the JPEG at <paramref name="pathOf"/> the item's id.</summary>
+    private static IResult ServeItemImage(HttpContext context, string itemId, Func<string, string> pathOf)
     {
         if (string.IsNullOrWhiteSpace(itemId))
         {
             return Results.BadRequest(new { error = "itemId is required" });
         }
 
-        // The id becomes a file name in the thumbnails folder, so an id holding a separator or a drive, such as a
-        // decoded `\` on Windows, could reach a file outside that folder.
+        // The id becomes a file name in the thumbnails folder or its posters' folder, so an id holding a separator or a
+        // drive, such as a decoded `\` on Windows, could reach a file outside that folder.
         if (itemId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
             return Results.NotFound();
         }
 
-        var file = new FileInfo(refresh.GetThumbnailPath(itemId));
+        var file = new FileInfo(pathOf(itemId));
         if (!file.Exists)
         {
             return Results.NotFound();
@@ -1868,7 +1890,7 @@ public static class ServerHostComposition
 
         // A URL carrying the current version never changes content, so the browser keeps it.
         // Any other request revalidates against the ETag.
-        var version = RefreshPipelineService.ThumbnailVersion(file);
+        var version = ServedImage.Version(file);
         context.Response.Headers.CacheControl = string.Equals(context.Request.Query["v"].ToString(), version, StringComparison.Ordinal)
             ? "private, max-age=31536000, immutable"
             : "no-cache";

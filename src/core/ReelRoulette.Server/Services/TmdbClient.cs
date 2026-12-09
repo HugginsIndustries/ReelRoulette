@@ -7,11 +7,12 @@ using ReelRoulette.Server.Contracts;
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
-/// TMDB's API, as the server reaches it to fetch movies' metadata, through the <c>tmdb</c> client that
-/// <c>AddHttpClient</c> registers without its loggers, so no log holds a request's URL. Each request carries the server
-/// owner's API Read Access Token as <c>Authorization: Bearer</c>, never in its URL, a user agent naming ReelRoulette and
-/// its version, and a time limit of its own, so a time out tells apart from the caller's cancel. It answers each request
-/// as an outcome and never throws for TMDB's failures; the caller's cancel throws.
+/// TMDB's API and images, as the server reaches them to fetch movies' metadata and posters, through the <c>tmdb</c>
+/// client that <c>AddHttpClient</c> registers without its loggers, so no log holds a request's URL. Each API request
+/// carries the server owner's API Read Access Token as <c>Authorization: Bearer</c>, never in its URL, and an image
+/// request carries no token, since TMDB's images need none. Each request has a user agent naming ReelRoulette and its
+/// version, and a time limit of its own, so a time out tells apart from the caller's cancel. It answers each request as
+/// an outcome and never throws for TMDB's failures; the caller's cancel throws.
 /// </summary>
 /// <remarks>
 /// The token is sent as <c>Bearer</c> on v3 routes (https://developer.themoviedb.org/docs/authentication-application).
@@ -24,6 +25,16 @@ public sealed class TmdbClient(IHttpClientFactory clients)
     public const string HttpClientName = "tmdb";
 
     private static readonly Uri ApiBase = new("https://api.themoviedb.org/3/");
+
+    /// <summary>
+    /// TMDB's image base, the configuration's <c>secure_base_url</c>, which an image's URL follows with a size and the
+    /// image's file path (https://developer.themoviedb.org/docs/image-basics,
+    /// https://developer.themoviedb.org/reference/configuration-details).
+    /// </summary>
+    private const string ImageBase = "https://image.tmdb.org/t/p/";
+
+    /// <summary>The poster size downloaded, 342 pixels wide, one of the configuration's <c>poster_sizes</c>.</summary>
+    internal const string PosterSize = "w342";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -40,7 +51,7 @@ public sealed class TmdbClient(IHttpClientFactory clients)
     public async Task<TmdbMovieAnswer> GetMovieAsync(int movieId, string token, CancellationToken cancellationToken)
     {
         var path = $"movie/{movieId.ToString(System.Globalization.CultureInfo.InvariantCulture)}?append_to_response=credits&language=en-US";
-        var (answer, details) = await SendAsync<TmdbMovieDetails>(path, token, cancellationToken);
+        var (answer, details) = await SendApiAsync<TmdbMovieDetails>(path, token, cancellationToken);
         return new TmdbMovieAnswer(answer, details);
     }
 
@@ -50,18 +61,56 @@ public sealed class TmdbClient(IHttpClientFactory clients)
     /// </summary>
     public async Task<TmdbAnswer> CheckTokenAsync(string token, CancellationToken cancellationToken)
     {
-        var (answer, _) = await SendAsync<JsonElement>("authentication", token, cancellationToken);
+        var (answer, _) = await SendApiAsync<JsonElement>("authentication", token, cancellationToken);
         return answer;
     }
 
-    private async Task<(TmdbAnswer Answer, T? Body)> SendAsync<T>(string path, string token, CancellationToken cancellationToken)
+    /// <summary>
+    /// A movie's poster at <see cref="PosterSize"/>, by its poster path, such as <c>/1E5baAaEse26fej7uHcjOgEE2t2.jpg</c>,
+    /// which <see cref="TmdbMovieMapping"/> keeps only when it's a <c>/</c> and a file name. Its bytes are as TMDB sends
+    /// them; the caller checks what they are.
+    /// </summary>
+    public async Task<TmdbPosterAnswer> GetPosterAsync(string posterPath, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(ImageBase + PosterSize + posterPath));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("image/jpeg"));
+        var (answer, image) = await SendAsync<byte[]>(request, async (content, read) => await content.ReadAsByteArrayAsync(read), cancellationToken);
+        return new TmdbPosterAnswer(answer, image);
+    }
+
+    private async Task<(TmdbAnswer Answer, T? Body)> SendApiAsync<T>(string path, string token, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(ApiBase, path));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return await SendAsync(request, ReadJsonAsync<T>, cancellationToken);
+    }
+
+    /// <summary>A 200's JSON body, or null for one the server can't read.</summary>
+    private static async Task<T?> ReadJsonAsync<T>(HttpContent content, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await content.ReadFromJsonAsync<T>(Json, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> with the user agent and the time limit, and reads a 200's body with
+    /// <paramref name="read"/>, a body it reads as null counting as failed.
+    /// </summary>
+    private async Task<(TmdbAnswer Answer, T? Body)> SendAsync<T>(
+        HttpRequestMessage request,
+        Func<HttpContent, CancellationToken, Task<T?>> read,
+        CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(ApiBase, path));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("ReelRoulette", ApiContractMapper.AppVersion));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         try
         {
             using var response = await clients.CreateClient(HttpClientName).SendAsync(request, timeout.Token);
@@ -80,15 +129,8 @@ public sealed class TmdbClient(IHttpClientFactory clients)
                 return (new TmdbAnswer(kind, status), default);
             }
 
-            try
-            {
-                var body = await response.Content.ReadFromJsonAsync<T>(Json, timeout.Token);
-                return body is null ? (new TmdbAnswer(TmdbAnswerKind.Failed, status), default) : (new TmdbAnswer(kind, status), body);
-            }
-            catch (JsonException)
-            {
-                return (new TmdbAnswer(TmdbAnswerKind.Failed, status), default);
-            }
+            var body = await read(response.Content, timeout.Token);
+            return body is null ? (new TmdbAnswer(TmdbAnswerKind.Failed, status), default) : (new TmdbAnswer(kind, status), body);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -107,10 +149,10 @@ public enum TmdbAnswerKind
     /// <summary>200, with a body the server could read.</summary>
     Found,
 
-    /// <summary>404: TMDB has no such movie.</summary>
+    /// <summary>404: TMDB has no such movie or image.</summary>
     NotFound,
 
-    /// <summary>401: TMDB refused the token.</summary>
+    /// <summary>401: TMDB refused the token, which only an API request carries.</summary>
     Refused,
 
     /// <summary>429: past TMDB's rate limit.</summary>
@@ -134,6 +176,9 @@ public sealed record TmdbAnswer(TmdbAnswerKind Kind, int? Status, bool TimedOut 
 
 /// <summary>How TMDB answered a movie's request, with the movie's details when it found them.</summary>
 public sealed record TmdbMovieAnswer(TmdbAnswer Answer, TmdbMovieDetails? Details);
+
+/// <summary>How TMDB answered a poster's request, with the poster's bytes when it found it.</summary>
+public sealed record TmdbPosterAnswer(TmdbAnswer Answer, byte[]? Image);
 
 /// <summary>
 /// The fields of TMDB's movie details the fetch reads (https://developer.themoviedb.org/reference/movie-details), with

@@ -6,42 +6,6 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Give each item a title and release date, fill movies' metadata and posters from TMDB, and lay the tabs out in two side panels.
 
-### M14f - TMDB Movie Posters
-
-- **Status**: ⏳ Planned
-- **Goal**: A movie's thumbnail is its TMDB poster instead of a frame of the video.
-- **Design**: **A movie's thumbnail is its poster**, in `docs/design.md`.
-
-#### Open questions
-
-- The poster's size, from TMDB's `w92` to `w780` and `original`, beside the 480 px long edge thumbnails have today.
-- Whether the Info tab shows the poster too.
-
-#### Scope
-
-- The thumbnail stage makes a movie's thumbnail from its poster, downloaded from `https://image.tmdb.org/t/p/{size}{poster_path}`, rather than from a frame of the video (`RefreshPipelineService.cs`).
-- A movie TMDB has no poster for keeps a frame of the video.
-- Each fetch of a movie, the six-monthly one included, makes its thumbnail again at the next thumbnail stage, so a poster is kept no longer than the movie's data.
-- A poster thumbnail's width and height are the poster's, so its tile shows it upright.
-- It needs no catalog step, since schema 14's step already keeps each movie's poster path in `tmdb_poster_path`.
-- `CONTEXT.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe posters, and `CHANGELOG.md`'s `[Unreleased]` has a line for them.
-
-#### Traps
-
-- Thumbnails are made one at a time, as the last stage of a refresh, and only when one is missing or its source's revision changed (`RefreshPipelineService.cs`), so a poster needs its own reason to replace a frame.
-- A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a replaced thumbnail without further work.
-- TMDB's terms forbid caching anything from TMDB, images included, for longer than six months ([API terms](https://www.themoviedb.org/api-terms-of-use)).
-- TMDB's image docs build a URL from a base, a size, and the file path, and say nothing of rate limits for images ([image basics](https://developer.themoviedb.org/docs/image-basics)).
-- Portrait thumbnails already show in the grid, as portrait photos' do (inferred).
-- A first run downloads one poster for each of the developer's 138 movies (measured: the movie count).
-- Sharper Thumbnails and Failed Thumbnail Memory change the thumbnail stage later.
-
-#### Acceptance
-
-- A movie with a poster gets it as its thumbnail at the poster's size, and one without keeps a frame, in thumbnail stage tests with a stub image answer.
-- A fetch of a movie makes its thumbnail again, in thumbnail stage tests.
-- `dotnet test ReelRoulette.sln` passes, and a spot check of the Library's movies on the desktop, the iPad, and the phone.
-
 ## v0.17.0 — Playback Sessions
 
 Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it.

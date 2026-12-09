@@ -401,7 +401,12 @@ public sealed class ProfileRouteTests : IDisposable
     /// <summary>The page's ids in name order, the total after the filter, and the count before it.</summary>
     private (string Ids, int Total, int Baseline) Query(string? profileId)
     {
-        var result = ServerHostComposition.QueryLibrary(new LibraryQueryRequest { ProfileId = profileId }, _operations, _refresh, _profiles);
+        var result = ServerHostComposition.QueryLibrary(
+            new LibraryQueryRequest { ProfileId = profileId },
+            _operations,
+            _refresh,
+            new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(_dataDir)),
+            _profiles);
         var body = Assert.IsType<JsonObject>(Value(result));
         return (
             string.Join(",", body["items"]!.AsArray().Select(item => item!["id"]!.GetValue<string>())),

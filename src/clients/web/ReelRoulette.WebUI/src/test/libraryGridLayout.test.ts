@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildItemAspectRatios,
   buildRows,
   clampTargetRowHeight,
   computeAvailableLayoutWidth,
@@ -7,6 +8,7 @@ import {
   FALLBACK_VIDEO_ASPECT_RATIO,
   getAspectRatio,
   getGridRowMeasuredHeight,
+  getProjectionItemAspectRatio,
   getTileLeftOffsets,
   isTargetRowHeight,
   MAX_ASPECT_RATIO,
@@ -14,6 +16,8 @@ import {
   tileGap,
   type LibraryGridRowLayout
 } from "../library/libraryGridLayout";
+import { projectionItemOf } from "../library/libraryProjectionModel";
+import { testItemResponse } from "./contractFixtures";
 
 /** Thumbnail shapes from tall to wide, so rows hold different numbers of tiles. */
 const MIXED_ASPECTS = Array.from({ length: 300 }, (_, index) => [16 / 9, 9 / 16, 4 / 3, 3, 1, 0.25, 4][index % 7]!);
@@ -37,6 +41,18 @@ describe("libraryGridLayout", () => {
   it("getAspectRatio uses thumbnail dimensions when present", () => {
     const aspect = getAspectRatio(480, 270, "video");
     expect(aspect).toBeCloseTo(16 / 9, 3);
+  });
+
+  it("gives a movie's tile its poster's shape while posters show, and its thumbnail's otherwise or without a poster", () => {
+    const movie = projectionItemOf(
+      testItemResponse({ id: "movie", thumbnailWidth: 1920, thumbnailHeight: 1080, posterVersion: "p1", posterWidth: 342, posterHeight: 513 })
+    );
+    const clip = projectionItemOf(testItemResponse({ id: "clip", thumbnailWidth: 1920, thumbnailHeight: 1080 }));
+
+    expect(getProjectionItemAspectRatio(movie, true)).toBeCloseTo(342 / 513);
+    expect(getProjectionItemAspectRatio(movie, false)).toBeCloseTo(1920 / 1080);
+    expect(getProjectionItemAspectRatio(clip, true)).toBeCloseTo(1920 / 1080);
+    expect(buildItemAspectRatios([movie, clip], true)).toEqual([getProjectionItemAspectRatio(movie, true), 1920 / 1080]);
   });
 
   it("getAspectRatio clamps extreme values", () => {

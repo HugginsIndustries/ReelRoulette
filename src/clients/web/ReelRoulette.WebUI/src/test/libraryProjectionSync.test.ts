@@ -35,6 +35,7 @@ function item(overrides: Partial<LibraryProjectionItem> = {}): LibraryProjection
     thumbnailVersion: null,
     thumbnailWidth: null,
     thumbnailHeight: null,
+    poster: null,
     ...overrides
   };
 }

@@ -2065,6 +2065,25 @@ public sealed partial class RefreshPipelineServiceTests
     }
 
     [Fact]
+    public async Task ThumbnailStage_LeavesTheMoviePostersFolderAlone_WhileItRemovesAThumbnailOutsideTheCatalog()
+    {
+        using var scope = new DataFolderScope();
+        CatalogSeed.Write(scope.RootPath, sources: [], items: []);
+        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var service = CreateService(new ServerStateService(), scope.RootPath, host);
+        var orphanThumb = service.GetThumbnailPath("never-in-catalog");
+        var poster = new MoviePosterStore(Path.GetDirectoryName(orphanThumb)!).PathOf("never-in-catalog");
+        Directory.CreateDirectory(Path.GetDirectoryName(poster)!);
+        await File.WriteAllBytesAsync(orphanThumb, TinyPngBytes);
+        await File.WriteAllBytesAsync(poster, TinyPngBytes);
+
+        await service.RunThumbnailStageAsync(CancellationToken.None);
+
+        Assert.False(File.Exists(orphanThumb));
+        Assert.True(File.Exists(poster));
+    }
+
+    [Fact]
     public async Task ThumbnailStage_PreservesFavoriteTagBlacklistAndPlaybackDuringTheWrite()
     {
         using var scope = new DataFolderScope();

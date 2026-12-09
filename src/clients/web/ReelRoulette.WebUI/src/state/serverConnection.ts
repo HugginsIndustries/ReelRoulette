@@ -60,6 +60,8 @@ export interface ServerConnectionEvents {
   playbackRecorded: EventListener<"playbackRecorded">;
   /** Items gained or lost tags, as a tag edit, a tag apply, or Auto Tag changed them. */
   itemTagsChanged: EventListener<"itemTagsChanged">;
+  /** A fetch from TMDB saved or removed movies' posters. */
+  itemPostersChanged: EventListener<"itemPostersChanged">;
   /** The tag catalog changed, with its categories and tags as they now are and the tags it merged into others. */
   tagCatalogChanged: EventListener<"tagCatalogChanged">;
   /** A source was enabled or disabled, which changes the sources the Filter tab lists. */
@@ -164,6 +166,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     itemsRemoved: [],
     playbackRecorded: [],
     itemTagsChanged: [],
+    itemPostersChanged: [],
     tagCatalogChanged: [],
     sourceStateChanged: [],
     sourceAdded: [],
@@ -551,6 +554,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         itemTagsChanged(payload) {
           emit("itemTagsChanged", payload);
+        },
+        itemPostersChanged(payload) {
+          emit("itemPostersChanged", payload);
         },
         tagCatalogChanged(payload) {
           emit("tagCatalogChanged", payload);

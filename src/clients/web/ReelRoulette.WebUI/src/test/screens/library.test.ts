@@ -973,6 +973,26 @@ describe("live updates", () => {
     expect(gridScroll().scrollTop).toBe(600);
   });
 
+  it("itemPostersChanged reloads the loaded window, keeping the scroll position, and shows a movie's new poster", async () => {
+    const { page, library } = await mountLibrary(libraryItems(450));
+    await openLibrary();
+    await waitFor(() => expect(library.queries()).toHaveLength(2));
+    await flush();
+    await scrollGridTo(600);
+    const scroller = gridScroll();
+
+    library.items = library.items.map((item) => (item.id === "item-1" ? { ...item, posterVersion: "p1", posterWidth: 342, posterHeight: 513 } : item));
+    page.stream().emit("itemPostersChanged", 2, { itemIds: ["item-1"] });
+    await gathered();
+
+    expect(library.queries()).toHaveLength(3);
+    expect(library.queries()[2]).toMatchObject({ offset: 0, limit: 400 });
+    expect(gridScroll()).toBe(scroller);
+    expect(gridScroll().scrollTop).toBe(600);
+    await scrollGridTo(0);
+    expect(tile("item-1")?.querySelector("img")?.getAttribute("src")).toBe(`${API_BASE_URL}/api/poster/item-1?v=p1`);
+  });
+
   it("a source's removal, with its items' removal, reloads once, and events during that reload once more after it", async () => {
     const { page, library } = await mountLibrary(libraryItems(4));
     await openLibrary();

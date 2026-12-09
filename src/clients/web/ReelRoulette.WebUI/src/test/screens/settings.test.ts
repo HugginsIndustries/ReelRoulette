@@ -18,6 +18,10 @@ import {
   IPHONE_USER_AGENT,
   json,
   keepSetting,
+  chooseProfile,
+  KIDS_PROFILE,
+  MAIN_PROFILE,
+  profileList,
   keptSetting,
   keptState,
   menuLabels,
@@ -1779,6 +1783,103 @@ describe("Show names on tiles", () => {
     expect(currentStyle(name).display).toBe("none");
   });
 });
+
+describe("Show movie posters", () => {
+  /** A movie with its thumbnail and its poster, and a clip with only its thumbnail. */
+  const MOVIE = { ...LIBRARY_ITEM, id: "movie", fileName: "movie.mkv", hasThumbnail: true, thumbnailVersion: "t1", posterVersion: "p1", posterWidth: 342, posterHeight: 513 };
+  const CLIP = { ...LIBRARY_ITEM, id: "clip", hasThumbnail: true, thumbnailVersion: "t2" };
+
+  /** Each tile's image's source, by its item id. */
+  function tileImages(): Record<string, string | null> {
+    return Object.fromEntries(
+      Array.from(document.querySelectorAll<HTMLElement>(".library-grid-tile")).map((tile) => [tile.dataset.itemId!, tile.querySelector("img")?.getAttribute("src") ?? null])
+    );
+  }
+
+  async function mountWithMovies(server = new FakeServer()): Promise<{ page: MountedPage; server: FakeServer }> {
+    useStylesheet();
+    stubLayoutSize();
+    server.on("POST", "/api/library/query", () => json({ items: [MOVIE, CLIP], totalCount: 2, searchBaselineCount: 2 }));
+    const page = await mount(server);
+    await click(tab("Library"));
+    await waitFor(() => expect(Object.keys(tileImages())).toEqual(["movie", "clip"]));
+    return { page, server };
+  }
+
+  it("starts on, showing a movie's poster on its tile and a clip's thumbnail", async () => {
+    await mountWithMovies();
+
+    expect(tileImages()).toEqual({ movie: `${API_BASE_URL}/api/poster/movie?v=p1`, clip: `${API_BASE_URL}/api/thumbnail/clip?v=t2` });
+    await openSettings();
+    expect(moviePostersBox().checked).toBe(true);
+    expect(hintOf(moviePostersBox())).toBe("Movie tiles show their TMDB poster in place of a frame of the video.");
+  });
+
+  it("switches the movie's tile to its thumbnail and back as it changes, with no request, and Apply keeps it in the profile", async () => {
+    const { server } = await mountWithMovies();
+    const queries = server.requests("POST", "/api/library/query").length;
+
+    await openSettings();
+    await click(moviePostersBox());
+    await click(tab("Library"));
+
+    expect(tileImages()).toEqual({ movie: `${API_BASE_URL}/api/thumbnail/movie?v=t1`, clip: `${API_BASE_URL}/api/thumbnail/clip?v=t2` });
+    await openSettings();
+    await click(moviePostersBox());
+    await click(tab("Library"));
+    expect(tileImages().movie).toBe(`${API_BASE_URL}/api/poster/movie?v=p1`);
+    expect(server.requests("POST", "/api/library/query")).toHaveLength(queries);
+
+    await openSettings();
+    await click(moviePostersBox());
+    await apply();
+    expect(keptSetting("appearance.moviePosters")).toBe(false);
+  });
+
+  it("Discard changes puts the saved choice back on the tiles", async () => {
+    await mountWithMovies();
+    await openSettings();
+    await click(moviePostersBox());
+    await click(tab("Library"));
+    expect(tileImages().movie).toBe(`${API_BASE_URL}/api/thumbnail/movie?v=t1`);
+
+    await openSettings();
+    await click(within(settingsPage()).getByRole("button", { name: "Discard changes", hidden: true }));
+    await click(tab("Library"));
+
+    expect(tileImages().movie).toBe(`${API_BASE_URL}/api/poster/movie?v=p1`);
+  });
+
+  it("follows the profile: one that keeps it off shows the movie's frame, and switching back shows its poster", async () => {
+    keepSetting("appearance.moviePosters", false, KIDS_PROFILE.id);
+    const server = new FakeServer();
+    server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, KIDS_PROFILE])));
+    await mountWithMovies(server);
+
+    await chooseProfile("Kids");
+    await waitFor(() => expect(tileImages().movie).toBe(`${API_BASE_URL}/api/thumbnail/movie?v=t1`));
+    await chooseProfile("Main");
+    await waitFor(() => expect(tileImages().movie).toBe(`${API_BASE_URL}/api/poster/movie?v=p1`));
+  });
+
+  it("stays off after a page refresh", async () => {
+    const { page } = await mountWithMovies();
+    await openSettings();
+    await click(moviePostersBox());
+    await apply();
+    page.unmount();
+
+    await mountWithMovies();
+
+    expect(tileImages().movie).toBe(`${API_BASE_URL}/api/thumbnail/movie?v=t1`);
+    await openSettings();
+    expect(moviePostersBox().checked).toBe(false);
+  });
+});
+
+function moviePostersBox(): HTMLInputElement {
+  return within(settingsPage()).getByRole("checkbox", { name: "Show movie posters", hidden: true }) as HTMLInputElement;
+}
 
 function checkbox(name: string): HTMLInputElement {
   return within(settingsPage()).getByRole("checkbox", { name, hidden: true }) as HTMLInputElement;

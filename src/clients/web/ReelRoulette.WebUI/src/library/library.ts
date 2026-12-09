@@ -23,6 +23,7 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import { followChanges, readBoolean, type ProfileValues } from "../state/profileValues";
 import { playRefusalNotice, profileHeldText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
@@ -109,6 +110,9 @@ type SourcesLoad = FilterSource[] | null | "unauthorized";
 
 export type CreateLibraryGrid = (host: HTMLElement, options: Required<LibraryGridOptions>) => LibraryGridController;
 
+/** The name the profile keeps Show movie posters under. */
+export const MOVIE_POSTERS_KEY = "appearance.moviePosters";
+
 /**
  * The Library tab's browse window, controls, Filters line, tile play, and selection. The first page loads once the
  * server is ready, and the window keeps its tiles and scroll position while the tab is hidden. The panel shows and
@@ -150,6 +154,12 @@ export interface Library {
    * lasts and for 3 seconds after it settles, and null otherwise.
    */
   readonly gridZoom: ReadonlySignal<GridZoomFigures | null>;
+  /**
+   * Show movie posters, on by default: a movie's tile shows its TMDB poster, at the poster's shape, in place of its
+   * thumbnail, while it has one. The grid lays its tiles out again as it changes, with no request.
+   */
+  readonly moviePosters: ReadonlySignal<boolean>;
+  setMoviePosters(on: boolean): void;
 
   /** The tab's view rendered, so the tab can open. */
   attach(): void;
@@ -246,6 +256,8 @@ export interface LibraryOptions {
   panel: Pick<PanelHost, "closeIfOverlay" | "showTab">;
   /** Remembers whether the controls are collapsed, the sort and direction, and the grid's row height. */
   device: DeviceStore;
+  /** Keeps Show movie posters in the profile. */
+  values: Pick<ProfileValues, "setting">;
   /** The tag catalog the tabs share, whose categories the Random line names under By category. */
   tagCatalog: Pick<TagCatalog, "catalog" | "ensureLoaded">;
   /** The app's context menu, which a tile's menu opens in. */
@@ -282,6 +294,8 @@ export function createLibrary(options: LibraryOptions): Library {
   const controlsCollapsed = signal(device.read(CONTROLS_COLLAPSED_KEY, false, isBoolean));
   /** The row height the grid's rows aim for, which a zoom over the grid sets and each grid created starts from. */
   let rowHeight = device.read(ROW_HEIGHT_KEY, DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight);
+  const { value: moviePosters, set: setMoviePosters } = options.values.setting(MOVIE_POSTERS_KEY, readBoolean(true));
+  followChanges(moviePosters, (on) => grid?.setShowPosters(on));
   const gridZoom = signal<GridZoomFigures | null>(null);
   /** Ends the zoom figures' stay after a zoom settles. */
   let gridZoomTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1014,6 +1028,8 @@ export function createLibrary(options: LibraryOptions): Library {
   const requestEventReload = () => void eventReloads.request();
   // A finished refresh can add items and rewrite thumbnails.
   connection.on("refreshCompleted", () => requestEventReload());
+  // A fetch from TMDB saved or removed movies' posters, which the window's items carry.
+  connection.on("itemPostersChanged", () => requestEventReload());
   // Removed items leave the selection at once, and the window with its reload.
   connection.on("itemsRemoved", (payload) => {
     selection.remove(payload.itemIds);
@@ -1066,6 +1082,8 @@ export function createLibrary(options: LibraryOptions): Library {
     bulk,
     selectionMenuGroups,
     gridZoom,
+    moviePosters,
+    setMoviePosters,
 
     attach() {
       attached = true;
@@ -1083,6 +1101,7 @@ export function createLibrary(options: LibraryOptions): Library {
       const created = createGrid(host, {
         onCoverage,
         rowHeight,
+        showPosters: moviePosters.peek(),
         onRowHeightChange(height) {
           rowHeight = height;
           device.write(ROW_HEIGHT_KEY, height);

@@ -30,6 +30,7 @@ interface ServerEventSchemas {
   itemsRemoved: "ItemsRemovedPayload";
   playbackRecorded: "PlaybackRecordedPayload";
   itemTagsChanged: "ItemTagsChangedPayload";
+  itemPostersChanged: "ItemPostersChangedPayload";
   tagCatalogChanged: "TagCatalogChangedPayload";
   presetCatalogChanged: "PresetCatalogChangedPayload";
   profilesChanged: "ProfilesChangedPayload";

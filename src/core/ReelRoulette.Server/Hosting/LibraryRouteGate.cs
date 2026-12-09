@@ -27,7 +27,8 @@ public static class LibraryRouteGate
     ];
 
     /// <summary>
-    /// The <c>/api</c> routes that don't enter the catalog gate: the long streams, which never read the catalog; the export,
+    /// The <c>/api</c> routes that don't enter the catalog gate: the long streams, which never read the catalog, images
+    /// among them, so a device loading thumbnails or posters slowly never holds up an import; the export,
     /// which enters only while it writes its copy, not while it downloads; and the import, which holds the gate itself
     /// while it replaces the catalog, and whose upload streams for as long as the file takes.
     /// </summary>
@@ -36,6 +37,7 @@ public static class LibraryRouteGate
         "/api/events",
         "/api/media",
         "/api/thumbnail",
+        "/api/poster",
         "/api/library/catalog-checkpoint",
         "/api/library/import"
     ];

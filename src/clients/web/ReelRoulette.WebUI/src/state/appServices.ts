@@ -284,6 +284,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     fileLocation,
     panel,
     device,
+    values,
     tagCatalog,
     contextMenu,
     // The tag editor and the Info tab, created after the library, take Edit tags…, Show info, and Edit metadata… from

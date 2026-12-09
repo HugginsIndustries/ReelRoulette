@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### M14f - TMDB Movie Posters
+
+- Each fetch of a movie downloads its TMDB poster at `w342`, without the token, into the thumbnails folder's `movie-posters/`, and movies keep their frame thumbnails, so a tile can switch between the two at once (the developer's: "the movies should still generate their thumbnails so you can easily switch between posters and thumbnails, and the posters download as long as you have the TMDB token saved").
+- Appearance's Show movie posters, on by default and kept in the profile like the rest of Appearance (the developer's: "1 - Per profile"), shows a movie's Library tile as its poster; the Info tab shows no image and duplicate review keeps the frame (the developer's: "the info tab shows neither. as-is for everything else.").
+- An `itemPostersChanged` event shows new posters on every device as each fetch ends (the developer's: "yes, add the event"), and a poster is kept six months at most, as TMDB's terms allow.
+- Admin's TMDB card shows a token's worth of dots while one is saved, without the token ever being sent back (the developer's: "could it show like the shared token field?", then "could we increase the length of the placeholder so it's believable?").
+- The developer's spot checks passed on the posters ("works btw, looks much nicer browsing with the posters.") and on the token field ("looks good, now it matches how it looks after typing before saving it.").
+
 ### M14e - Movie Metadata from TMDB
 
 - A source can hold movies, and each refresh fills its movies' titles and release dates from TMDB with their genres, directors, collection, and edition as tags in Genre, Director, Collection, and Edition, matched by the `{tmdb-N}` the developer's renaming script writes into their folder names, and Fetch from TMDB does it on demand (the developer's: "basically something to automatically handle adding the metadata to my movie collection without having to do it by hand").

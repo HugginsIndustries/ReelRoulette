@@ -1,4 +1,4 @@
-import type { LibraryMediaType, LibraryProjectionItem } from "./libraryProjectionModel";
+import type { LibraryMediaType, LibraryProjectionItem, MoviePoster } from "./libraryProjectionModel";
 
 export type LibraryGridMediaType = "video" | "photo";
 
@@ -79,17 +79,25 @@ export function projectionMediaTypeToGridMediaType(mediaType: LibraryMediaType):
   return mediaType === "photo" ? "photo" : "video";
 }
 
-export function getProjectionItemAspectRatio(item: LibraryProjectionItem): number {
-  const gridMediaType = projectionMediaTypeToGridMediaType(item.mediaType);
-  return getAspectRatio(
-    item.thumbnailWidth ?? 0,
-    item.thumbnailHeight ?? 0,
-    gridMediaType
-  );
+/**
+ * The poster an item's tile shows in place of its thumbnail: a movie's, while Show movie posters is on, or null, so a
+ * movie without a poster shows its thumbnail either way.
+ */
+export function shownPoster(item: LibraryProjectionItem, showPosters: boolean): MoviePoster | null {
+  return showPosters ? item.poster : null;
 }
 
-export function buildItemAspectRatios(items: readonly LibraryProjectionItem[]): number[] {
-  return items.map((item) => getProjectionItemAspectRatio(item));
+/** The shape of the item's tile: its poster's while it shows one, and its thumbnail's otherwise. */
+export function getProjectionItemAspectRatio(item: LibraryProjectionItem, showPosters: boolean): number {
+  const gridMediaType = projectionMediaTypeToGridMediaType(item.mediaType);
+  const poster = shownPoster(item, showPosters);
+  return poster
+    ? getAspectRatio(poster.width, poster.height, gridMediaType)
+    : getAspectRatio(item.thumbnailWidth ?? 0, item.thumbnailHeight ?? 0, gridMediaType);
+}
+
+export function buildItemAspectRatios(items: readonly LibraryProjectionItem[], showPosters: boolean): number[] {
+  return items.map((item) => getProjectionItemAspectRatio(item, showPosters));
 }
 
 /**

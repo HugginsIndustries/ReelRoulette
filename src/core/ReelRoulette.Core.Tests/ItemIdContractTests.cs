@@ -712,7 +712,7 @@ public sealed class ItemIdContractTests : IDisposable
     }
 
     // An item with every optional value: its single read sends exactly the fields the schema names, but the browse
-    // page's thumbnail layout fields, and the page sends only fields the schema names. An item with none: its single read
+    // page's thumbnail and poster layout fields, and the page sends only fields the schema names. An item with none: its single read
     // sends exactly the fields the schema requires, and the page sends each of them for every item.
     [Fact]
     public void LibraryProjectionItem_NamesEveryFieldTheServerSends()
@@ -751,7 +751,7 @@ public sealed class ItemIdContractTests : IDisposable
         var operations = CreateOperations(CatalogOpen.Host(_tempDir));
         var named = OpenApiSpec.ReadSchemaProperties("LibraryProjectionItem");
         var required = OpenApiSpec.ReadSchemaRequired("LibraryProjectionItem");
-        string[] pageOnly = ["hasThumbnail", "thumbnailVersion", "thumbnailWidth", "thumbnailHeight"];
+        string[] pageOnly = ["hasThumbnail", "thumbnailVersion", "thumbnailWidth", "thumbnailHeight", "posterVersion", "posterWidth", "posterHeight"];
 
         var full = operations.ReadLibraryItem("full")!;
         Assert.Equal("2030-01-02", full["releaseDate"]!.GetValue<string>());

@@ -2410,13 +2410,14 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Each video in an enabled source of movies, with its full path and what its metadata was last fetched from TMDB for,
-    /// in the library's order, for TMDB's fetch to tell its movies and which of them to fetch. With
-    /// <paramref name="itemIds"/>, only those of the named items; an id no item has is skipped.
+    /// Each video in an enabled source of movies, with its full path, what its metadata was last fetched from TMDB for, and
+    /// the poster path that fetch found, in the library's order, for TMDB's fetch to tell its movies, which of them to
+    /// fetch, and which posters to keep. With <paramref name="itemIds"/>, only those of the named items; an id no item has
+    /// is skipped.
     /// </summary>
     public IReadOnlyList<CatalogTmdbItem> ReadTmdbItems(IReadOnlyCollection<string>? itemIds = null)
     {
-        const string Columns = "position, id, full_path, tmdb_id, tmdb_edition, tmdb_fetched_utc";
+        const string Columns = "position, id, full_path, tmdb_id, tmdb_edition, tmdb_fetched_utc, tmdb_poster_path";
         const string Where = $"{IsVideoSql} AND {InMovieSourceSql}";
         var rows = new List<(int Position, CatalogTmdbItem Item)>();
         void ReadRows(SqliteCommand command)
@@ -2430,7 +2431,8 @@ public sealed class LibraryCatalogSession
                     FullPath = reader.GetString(2),
                     TmdbId = reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     TmdbEdition = reader.IsDBNull(4) ? null : reader.GetString(4),
-                    TmdbFetchedUtc = LibraryCatalogStore.ReadUtc(reader, 5)
+                    TmdbFetchedUtc = LibraryCatalogStore.ReadUtc(reader, 5),
+                    TmdbPosterPath = reader.IsDBNull(6) ? null : reader.GetString(6)
                 }));
             }
         }
@@ -4336,6 +4338,9 @@ public sealed class CatalogTmdbItem
     public string? TmdbEdition { get; init; }
 
     public DateTime? TmdbFetchedUtc { get; init; }
+
+    /// <summary>TMDB's path of the movie's poster at that fetch, or null for none.</summary>
+    public string? TmdbPosterPath { get; init; }
 }
 
 /// <summary>What TMDB's fetch found for a movie, as <see cref="LibraryCatalogSession.WriteTmdbMovie"/> writes it.</summary>

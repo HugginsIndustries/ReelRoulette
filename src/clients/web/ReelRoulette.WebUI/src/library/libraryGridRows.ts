@@ -1,6 +1,6 @@
 import { shownName } from "./itemMetadata";
-import type { LibraryGridRowLayout } from "./libraryGridLayout";
-import { buildThumbnailUrl, createGridTile, type GridTile, type GridTileView } from "./libraryGridTile";
+import { shownPoster, type LibraryGridRowLayout } from "./libraryGridLayout";
+import { buildPosterUrl, buildThumbnailUrl, createGridTile, type GridTile, type GridTileView } from "./libraryGridTile";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
 
 /** The grid's rows in view, kept while they stay in view, with each item's tile moved into whichever row holds it. */
@@ -17,6 +17,8 @@ export interface LibraryGridRows {
   setMenuItemId(itemId: string | null): void;
   /** Marks the selected items' tiles, as `isSelected` says, on the tiles shown and on those shown later. */
   setSelection(isSelected: (itemId: string) => boolean): void;
+  /** Whether movies' tiles show their posters, from the next `show`, which the rows' layout must match. */
+  setShowPosters(showPosters: boolean): void;
   /** The tiles shown, in layout order. */
   shownTiles(): readonly ShownTile[];
   clear(): void;
@@ -53,7 +55,7 @@ interface ShownRow {
   height: number;
 }
 
-export function createLibraryGridRows(container: HTMLElement, apiBaseUrl: string): LibraryGridRows {
+export function createLibraryGridRows(container: HTMLElement, apiBaseUrl: string, initialShowPosters: boolean): LibraryGridRows {
   /** By the row's index in the layout. */
   let shownRows = new Map<number, ShownRow>();
   /**
@@ -65,13 +67,22 @@ export function createLibraryGridRows(container: HTMLElement, apiBaseUrl: string
   let playingItemId: string | null = null;
   let menuItemId: string | null = null;
   let isSelected: (itemId: string) => boolean = () => false;
+  let showPosters = initialShowPosters;
+
+  function imageUrlOf(item: LibraryProjectionItem): string | null {
+    const poster = shownPoster(item, showPosters);
+    if (poster) {
+      return buildPosterUrl(apiBaseUrl, item.id, poster.version);
+    }
+    return item.hasThumbnail ? buildThumbnailUrl(apiBaseUrl, item.id, item.thumbnailVersion) : null;
+  }
 
   function tileView(item: LibraryProjectionItem, tileWidth: number, tileHeight: number): GridTileView {
     return {
       tileWidth,
       tileHeight,
       name: shownName(item.metadata.title, item.fileName),
-      thumbnailUrl: item.hasThumbnail ? buildThumbnailUrl(apiBaseUrl, item.id, item.thumbnailVersion) : null,
+      imageUrl: imageUrlOf(item),
       isFavorite: item.isFavorite,
       isBlacklisted: item.isBlacklisted
     };
@@ -189,5 +200,15 @@ export function createLibraryGridRows(container: HTMLElement, apiBaseUrl: string
     shownList = [];
   }
 
-  return { show, setPlayingItemId, setMenuItemId, setSelection, shownTiles: () => shownList, clear };
+  return {
+    show,
+    setPlayingItemId,
+    setMenuItemId,
+    setSelection,
+    setShowPosters(next) {
+      showPosters = next;
+    },
+    shownTiles: () => shownList,
+    clear
+  };
 }

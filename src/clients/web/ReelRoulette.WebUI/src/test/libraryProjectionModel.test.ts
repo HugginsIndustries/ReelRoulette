@@ -134,6 +134,15 @@ describe("libraryProjectionModel", () => {
     });
   });
 
+  it("takes a movie's poster, its version and size together, only while the server keeps one", () => {
+    const result = pageOf([
+      { id: "i1", sourceId: "s1", fileName: "movie.mkv", posterVersion: "3c-4d", posterWidth: 342, posterHeight: 513 },
+      { id: "i2", sourceId: "s1", fileName: "clip.mp4" }
+    ]);
+
+    expect(result.items.map((item) => item.poster)).toEqual([{ version: "3c-4d", width: 342, height: 513 }, null]);
+  });
+
   it("parses a list query page without dropping items for a missing source list", () => {
     const page = libraryQueryPageOf({
       items: [

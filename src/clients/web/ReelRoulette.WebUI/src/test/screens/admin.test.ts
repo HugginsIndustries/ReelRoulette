@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
-import { SOURCE_PATH_CHECK_MS } from "../../admin/adminModel";
+import { SOURCE_PATH_CHECK_MS, TMDB_SAVED_TOKEN_PLACEHOLDER } from "../../admin/adminModel";
 import { requestFailure, ServerUnreachableError } from "../../api/serverRequest";
 import { whenText } from "../../time/timeText";
 import { LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
@@ -1888,6 +1888,26 @@ describe("admin TMDB", () => {
     fireEvent.keyDown(byId("admin-tmdb-token"), { key: "Enter" });
     await waitFor(() => expect(server.requests("POST", "/control/tmdb-settings")).toHaveLength(2));
     expect(server.requests("POST", "/control/tmdb-settings")[1]!.body).toEqual({ token: "other-token" });
+  });
+
+  it("shows a row of dots in the empty field while a token is set, as the shared token field does, and none while none is", async () => {
+    await mountAdmin(serveTmdb());
+    await openAdmin();
+    const field = () => byId<HTMLInputElement>("admin-tmdb-token");
+    expect(field().placeholder).toBe("");
+
+    await type(field(), "read-token");
+    await click(byId(SAVE));
+    await waitFor(() => expect(stateLine()).toBe("A token is set. It's never shown again."));
+    expect([field().value, field().placeholder, byId<HTMLButtonElement>(SAVE).disabled]).toEqual(["", TMDB_SAVED_TOKEN_PLACEHOLDER, true]);
+
+    await type(field(), "other-token");
+    expect([field().value, byId<HTMLButtonElement>(SAVE).disabled]).toEqual(["other-token", false]);
+    await type(field(), "");
+    await click(byId(CLEAR));
+    await click(buttonIn(dialogWith("Clear the TMDB token? Movies won't be fetched from TMDB until a token is saved again."), "Clear Token"));
+    await waitFor(() => expect(stateLine()).toBe("No token is set, so movies aren't fetched from TMDB."));
+    expect(field().placeholder).toBe("");
   });
 
   it("says a token TMDB couldn't check was saved unchecked", async () => {

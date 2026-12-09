@@ -77,9 +77,10 @@ export function boostLimitProblem(text: string): FieldProblem | null {
 /**
  * The Settings tab's settings that no other part of the page keeps: the Auto-Pause mode, the theme, ambient mode and
  * its settings, whether tiles show their file names, Show seconds, the seek step, and Show layout measurements. Each
- * previews as it changes, and Apply saves it in the profile. The store keeps Advance after, the autoplay settings, and Don't record plays, the
- * player's controls Hide player controls and its settings, the audio stage Enhanced audio and the volume step, loudness
- * normalization and compression their own settings, and the notifications service the popup settings.
+ * previews as it changes, and Apply saves it in the profile. The store keeps Advance after, the autoplay settings, and
+ * Don't record plays, the library Show movie posters, the player's controls Hide player controls and its settings, the
+ * audio stage Enhanced audio and the volume step, loudness normalization and compression their own settings, and the
+ * notifications service the popup settings.
  */
 export interface Settings {
   readonly autoPauseMode: ReadonlySignal<AutoPauseMode>;

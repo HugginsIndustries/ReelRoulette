@@ -19,10 +19,18 @@ internal sealed class StubTmdb : HttpMessageHandler, IHttpClientFactory
         _answer = answer ?? ((request, _) => throw new InvalidOperationException("The test expected no TMDB request."));
     }
 
-    /// <summary>Answers each movie by its id from <paramref name="movies"/>, 404 for any other, and 200 for the token's check.</summary>
-    public static StubTmdb Movies(IReadOnlyDictionary<int, JsonObject> movies) => new((request, _) =>
+    /// <summary>
+    /// Answers each movie by its id from <paramref name="movies"/>, 404 for any other, and 200 for the token's check, and
+    /// each image by its path, such as <c>/t/p/w342/arrival.jpg</c>, with <paramref name="images"/>, or 404 without it.
+    /// </summary>
+    public static StubTmdb Movies(IReadOnlyDictionary<int, JsonObject> movies, Func<string, HttpResponseMessage>? images = null) => new((request, _) =>
     {
-        if (request.RequestUri!.AbsolutePath.EndsWith("/authentication", StringComparison.Ordinal))
+        if (request.RequestUri!.Host == ImageHost)
+        {
+            return Task.FromResult(images?.Invoke(request.RequestUri.AbsolutePath) ?? new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+
+        if (request.RequestUri.AbsolutePath.EndsWith("/authentication", StringComparison.Ordinal))
         {
             return Task.FromResult(Json(HttpStatusCode.OK, new JsonObject { ["success"] = true, ["status_code"] = 1 }));
         }
@@ -36,6 +44,15 @@ internal sealed class StubTmdb : HttpMessageHandler, IHttpClientFactory
     /// <summary>Answers every request with <paramref name="status"/>.</summary>
     public static StubTmdb Always(HttpStatusCode status) => new((_, _) => Task.FromResult(Json(status, new JsonObject { ["success"] = false })));
 
+    /// <summary>TMDB's image host.</summary>
+    public const string ImageHost = "image.tmdb.org";
+
+    /// <summary>A 200 answering an image with <paramref name="bytes"/>.</summary>
+    public static HttpResponseMessage Image(byte[] bytes) => new(HttpStatusCode.OK)
+    {
+        Content = new ByteArrayContent(bytes) { Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg") } }
+    };
+
     /// <summary>Every request it was sent, in order.</summary>
     public ConcurrentQueue<SentRequest> Sent { get; } = new();
 
@@ -44,6 +61,9 @@ internal sealed class StubTmdb : HttpMessageHandler, IHttpClientFactory
         .Where(request => request.Uri.AbsolutePath.Contains("/movie/", StringComparison.Ordinal))
         .Select(request => int.Parse(request.Uri.Segments[^1], System.Globalization.CultureInfo.InvariantCulture))
         .ToArray();
+
+    /// <summary>The image requests it was sent, in order.</summary>
+    public SentRequest[] ImageRequests => [.. Sent.Where(request => request.Uri.Host == ImageHost)];
 
     public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
@@ -91,6 +111,24 @@ internal sealed class StubTmdb : HttpMessageHandler, IHttpClientFactory
     }
 }
 
+/// <summary>Images for tests, encoded by SkiaSharp as the server decodes them.</summary>
+internal static class TestImages
+{
+    /// <summary>A JPEG of the size given, filled with <paramref name="shade"/>, so two of one size can differ.</summary>
+    public static byte[] Jpeg(int width, int height, byte shade = 128) => Encode(width, height, shade, SkiaSharp.SKEncodedImageFormat.Jpeg);
+
+    public static byte[] Png(int width, int height) => Encode(width, height, 128, SkiaSharp.SKEncodedImageFormat.Png);
+
+    private static byte[] Encode(int width, int height, byte shade, SkiaSharp.SKEncodedImageFormat format)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(width, height);
+        bitmap.Erase(new SkiaSharp.SKColor(shade, shade, shade));
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(format, 90);
+        return data.ToArray();
+    }
+}
+
 /// <summary>A request the stub was sent: its method, its URL, and its authorization and user agent headers.</summary>
 internal sealed record SentRequest(HttpMethod Method, Uri Uri, string? Authorization, string UserAgent);
 
@@ -101,7 +139,8 @@ internal static class TmdbTestSupport
 
     /// <summary>
     /// The TMDB service over <paramref name="host"/>'s catalog, reaching <paramref name="tmdb"/>, a stub that fails any
-    /// request without one, through <paramref name="client"/> when a test sets its time limit, and waiting out no rate
+    /// request without one, through <paramref name="client"/> when a test sets its time limit, keeping posters in
+    /// <paramref name="posters"/>, or else in the thumbnails folder of the catalog's data folder, and waiting out no rate
     /// limit.
     /// </summary>
     public static TmdbMetadataService Service(
@@ -111,12 +150,14 @@ internal static class TmdbTestSupport
         ServerLogService log,
         StubTmdb? tmdb = null,
         TimeProvider? time = null,
-        TmdbClient? client = null)
+        TmdbClient? client = null,
+        MoviePosterStore? posters = null)
     {
         return new TmdbMetadataService(
             host,
             settings,
             client ?? new TmdbClient(tmdb ?? new StubTmdb()),
+            posters ?? new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(host.DataDirectory)),
             state,
             new LibraryOperationsService(host, log),
             log,

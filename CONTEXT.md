@@ -122,6 +122,7 @@ ReelRoulette is a thin-client, API-first system:
   - What each profile keeps, its random picks included, comes with the new library.
 - `POST /api/library/query` is the browse path: enabled sources, then title, filename, or relative-path search, then filter, then sort, with `totalCount`, `searchBaselineCount`, and thumbnail layout fields on the returned page, including a `thumbnailVersion` that changes whenever the JPEG is written again.
   - `GET /api/thumbnail/{itemId}` sends an ETag and `Last-Modified`; requested with that version as `v`, it is cacheable as immutable, and otherwise it is `no-cache`.
+  - A movie's item also carries `posterVersion`, `posterWidth`, and `posterHeight` while its TMDB poster is kept, and `GET /api/poster/{itemId}` serves the poster as the thumbnail route serves a thumbnail.
   - Every sort mode and direction reads its own index.
   - Name order and name tie-breaks use the stored sort key, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system.
   - The key is of the item's title, or else its file's name, so a title sorts in place of the name, and clearing it goes back to the name.
@@ -321,13 +322,20 @@ ReelRoulette is a thin-client, API-first system:
   - A movie is a video in an enabled source of movies whose file name or own folder's name carries `{tmdb-N}`, so an extra in a subfolder of a movie's folder isn't one. Its edition is the `{edition-X}` in its file name.
   - A refresh fetches a movie never fetched, whose path now names another TMDB id or edition, or fetched more than six months ago.
   - Each fetch sets the movie's title and release date, clearing what TMDB leaves empty, and replaces its tags in Genre, Director, Collection, and Edition with TMDB's genres, directors, and collection and the path's edition, keeping its other tags. A category it needs and lacks is added after the others, and a name is a tag in its own category, added there when only another category has it. What it adds shows in every profile.
-  - One request goes to TMDB at a time, between a refresh and Fetch from TMDB, with the token as a bearer header and the movie's id.
+  - One request goes to TMDB at a time, between a refresh and Fetch from TMDB: a movie's, with the token as a bearer header and the movie's id, or a poster's, with neither.
   - A movie TMDB doesn't find counts as failed and the fetch goes on; no token, a refused token, TMDB unreachable, or TMDB limiting requests stops it, leaving the rest for the next refresh, and never fails the refresh. The stage's counts and problem are in the refresh status.
   - Each fetched movie publishes `tagCatalogChanged` when it added a tag or a category, then `itemTagsChanged` and `itemMetadataChanged` for what changed.
-  - `last.log` gets counts, status codes, error types, and elapsed times, never the token, a URL, an id, a title, or a tag.
+  - Each fetch of a movie then downloads its poster, at TMDB's `w342` size, 342 pixels wide, from `https://image.tmdb.org/t/p/` with the movie's poster path, keeping it as TMDB sends it in `thumbnails/movie-posters/{itemId}.jpg` only when it's a JPEG.
+    - The fetch removes the movie's poster when TMDB has none, or when the movie was fetched for another TMDB id before.
+    - A poster TMDB doesn't find, or one that isn't a JPEG, fails alone, keeping the poster before; TMDB unreachable, limiting requests, or failing three requests in a row stops the fetch, as for a movie's request.
+  - After the movies due, a refresh downloads the posters missing for its other movies, such as one whose download failed, while a token is saved.
+  - Last, with a token or without, it removes each poster whose item isn't a movie in an enabled source of movies with a poster path, and each poster older than six months, as TMDB's terms allow.
+  - Each fetch, Fetch from TMDB's or a refresh's stage, publishes one `itemPostersChanged` naming the movies whose posters it saved or removed as it ends, or `resyncRequired` in its place past 1,000.
+  - Movies keep their thumbnails made from a frame of the video, so posters and frames are both there.
+  - `last.log` gets counts, status codes, error types, and elapsed times, never the token, a URL, an id, a path, a title, or a tag.
 - Replay-aware SSE envelope with reconnect recovery (`Last-Event-ID`, `resyncRequired`, authoritative requery).
   - The WebUI resumes its event stream with the last event ID, and takes the revision of a `resyncRequired` it receives.
-  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, with `last.log` saying so.
+  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, with `last.log` saying so.
     - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - A stream opened without a last event ID starts with a `streamOpened` event carrying the server's current revision, so a client that receives no other event still resumes from it, including from 0.
   - A last event ID ahead of the server's revision, as after a server restart, gets `resyncRequired`.
@@ -951,7 +959,7 @@ ReelRoulette is a thin-client, API-first system:
   - Each change pops up "Source added. Refreshing the library…", "Source saved.", or "Source saved. Refreshing the library…" when its folder, its media types, or what it holds changed, "{name} enabled." or "{name} disabled.", or "Source removed.", the last three followed by "ReelRoulette updates the library everywhere it's open." A failed save shows "Saving the source failed: {reason}" in the notice and leaves Edit Source open.
   - The card reads the stats again after each change, and while admin shows when a refresh completes, on each source event, when items are removed, here or on another device, and on a resync, so its counts and the Server card's Library line drop deleted files.
 - TMDB (`movie`), placed after Sources and before Duplicates, holds the server owner's TMDB API Read Access Token, through `GET` and `POST /control/tmdb-settings`.
-  - A password field that never shows a saved token, with two icon buttons: Save the token (`check`), disabled with "Type a token first." while the field is blank, and Clear the token (`delete`), disabled with "No token is set." while none is. Enter in the field saves too.
+  - A password field that never shows a saved token, its placeholder a row of dots about as long as a token while one is set, running to the field's edge as the shared token field shows its token, with two icon buttons: Save the token (`check`), disabled with "Type a token first." while the field is blank, and Clear the token (`delete`), disabled with "No token is set." while none is. Enter in the field saves too.
   - A line saying "A token is set. It's never shown again." or "No token is set, so movies aren't fetched from TMDB.", and a hint saying where the token comes from and that it goes only to TMDB.
   - Save pops up "TMDB token saved.", or that TMDB couldn't be reached to check it, and empties the field. A token TMDB refuses shows in the notice, "Saving the TMDB token failed: {the server's reason}", keeping what was typed.
   - Clear asks "Clear the TMDB token? Movies won't be fetched from TMDB until a token is saved again." with a red Clear Token, then pops up "TMDB token cleared.".
@@ -1151,6 +1159,7 @@ ReelRoulette is a thin-client, API-first system:
     - Update rate (1 per second, from 0.25 to 4), Fade time (2 s, from 0.25 to 4 s), Blur (64 px, from 10 to 80 px), Strength in the dark theme (50%) and Strength in the light theme (75%), each from 0 to 100%, and Saturation (100%, from 0 to 200%), kept together as `appearance.ambientSettings`, each one outside its range read as its default.
     - Then Reset to defaults.
   - Show names on tiles, off by default and kept as `appearance.tileNames`, with the hint "Hovering a tile shows its name either way."
+  - Show movie posters, on by default and kept as `appearance.moviePosters`, which the Library keeps, with the hint "Movie tiles show their TMDB poster in place of a frame of the video."
   - Show seconds, off by default and kept as `appearance.showSeconds`, with the hint "Adds seconds where times are shown."
     - It adds them to the bell's list and, in admin, the Library refresh line, the import line, the backups, and Connected clients, Copy included.
     - API events, the Log Viewer, and the Info tab's exact times always show seconds.
@@ -1556,6 +1565,7 @@ ReelRoulette is a thin-client, API-first system:
   - A metadata change reloads it when a title may have changed, since every sort breaks its ties by the title or else the file name and search matches titles, or a release date under the Release date sort or a released range, an item not loaded counting as changed, since the event carries no values from before.
   - `itemsRemoved` reloads the window once.
   - A source added, updated, enabled or disabled, or removed (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) reloads the window, keeping its scroll position, and the check of the selected ids that follows drops a disabled or removed source's items from the selection.
+  - `itemPostersChanged` reloads the window, keeping its scroll position, so a fetch's posters show on every device.
   - These, a finished refresh, and `itemsRemoved` reload the window through one coalesced reload: a burst shares one, only one is in flight at a time, and events during one get one more after it.
   - `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled.
   - The WebUI matches them to loaded tiles, the playing item, and its pending tag saves by item id only, and names items by id in favorite, blacklist, record-playback, and tag-editor requests.
@@ -1578,6 +1588,7 @@ ReelRoulette is a thin-client, API-first system:
   - Favorite and blacklist badges as filled icons (`FILL` 1, weight 700, optical size 20) with a soft drop shadow and no dark rectangle.
   - A filled translucent `play_circle` in the middle of the playing tile only, moved as another item plays without rendering the tiles again.
   - `GET /api/thumbnail/{itemId}` with the page's thumbnail version when `hasThumbnail`, so the browser keeps a thumbnail until it changes.
+  - A movie's poster in place of its thumbnail, from `GET /api/poster/{itemId}` with its version, at the poster's shape, while the Settings tab's Show movie posters is on and the item has one. Changing the setting lays the tiles out again at once, or once a hidden Library shows, with no request, the first item in view staying at the top and each tile still shown keeping its element.
 - The grid keeps the rows and tiles in view:
   - Scrolling adds and removes only the rows that come into or leave view.
   - A patch, a further page, a reload, or a width change keeps each tile's element and image by item, moving it into its new row.

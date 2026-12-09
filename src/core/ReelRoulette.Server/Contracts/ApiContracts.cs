@@ -1282,6 +1282,12 @@ public sealed class PlaybackRecordedPayload
     public DateTime? PreviousLastPlayedUtc { get; set; }
 }
 
+/// <summary>The items whose posters a TMDB fetch saved or removed.</summary>
+public sealed class ItemPostersChangedPayload
+{
+    public List<string> ItemIds { get; set; } = [];
+}
+
 public sealed class ItemTagsChangedPayload
 {
     public List<string> ResolvedItemIds { get; set; } = [];

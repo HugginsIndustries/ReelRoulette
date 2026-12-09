@@ -75,6 +75,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     thumbnailVersion: "v1",
     thumbnailWidth: 160,
     thumbnailHeight: 90,
+    poster: null,
     ...overrides
   };
 }

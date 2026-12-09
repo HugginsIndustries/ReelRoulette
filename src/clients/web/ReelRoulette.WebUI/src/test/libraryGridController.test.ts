@@ -123,6 +123,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     thumbnailVersion: null,
     thumbnailWidth: null,
     thumbnailHeight: null,
+    poster: null,
     ...overrides
   };
 }
@@ -212,6 +213,100 @@ afterEach(() => {
     restore();
   }
   document.body.replaceChildren();
+});
+
+/** Items with mixed thumbnails, every other one a movie with its poster, at TMDB's poster shape. */
+function movieItems(count: number): LibraryProjectionItem[] {
+  return thumbnailItems(count).map((shown, index) =>
+    index % 2 === 0 ? { ...shown, poster: { version: `p${index}`, width: 342, height: 513 } } : shown
+  );
+}
+
+/** Each shown tile's image's source, by its item id. */
+function imagesById(container: HTMLElement): Map<string, string | null> {
+  return new Map(Array.from(tilesById(container), ([id, tile]) => [id, tile.querySelector("img")?.getAttribute("src") ?? null]));
+}
+
+describe("libraryGridController movie posters", () => {
+  it("shows a movie's poster at the poster's shape while posters show, and its thumbnail otherwise", () => {
+    const items = [
+      item("movie", { hasThumbnail: true, thumbnailVersion: "t1", thumbnailWidth: 1920, thumbnailHeight: 1080, poster: { version: "p1", width: 342, height: 513 } }),
+      item("clip", { hasThumbnail: true, thumbnailVersion: "t2", thumbnailWidth: 1920, thumbnailHeight: 1080 }),
+      item("bare", { poster: { version: "p3", width: 342, height: 513 } })
+    ];
+    const shapeOf = (tile: HTMLElement) => Number.parseFloat(tile.style.width) / Number.parseFloat(tile.style.height);
+
+    const posters = createGrid({ showPosters: true });
+    posters.grid.setBrowseContent({ visibleItems: items });
+    const frames = createGrid({ showPosters: false });
+    frames.grid.setBrowseContent({ visibleItems: items });
+
+    expect(Object.fromEntries(imagesById(posters.container))).toEqual({
+      movie: "http://localhost/api/poster/movie?v=p1",
+      clip: "http://localhost/api/thumbnail/clip?v=t2",
+      bare: "http://localhost/api/poster/bare?v=p3"
+    });
+    expect(shapeOf(tilesById(posters.container).get("movie")!)).toBeCloseTo(342 / 513, 1);
+    expect(Object.fromEntries(imagesById(frames.container))).toEqual({
+      movie: "http://localhost/api/thumbnail/movie?v=t1",
+      clip: "http://localhost/api/thumbnail/clip?v=t2",
+      bare: null
+    });
+    expect(shapeOf(tilesById(frames.container).get("movie")!)).toBeCloseTo(1920 / 1080, 1);
+    posters.grid.destroy();
+    frames.grid.destroy();
+  });
+
+  it.each([
+    ["shows", false],
+    ["is hidden, once it shows", true]
+  ])("switching posters while the grid %s lays the tiles out again, keeping the first item in view at the top", (_when, hidden) => {
+    const items = movieItems(400);
+    const switched = createGrid({ showPosters: true });
+    switched.grid.setBrowseContent({ visibleItems: items });
+    const before = createVirtualizerState(items, 800, 160, 1, true);
+    // A third of the way down a deep row, so the same pixel offset would land elsewhere in the new layout.
+    const row = 60;
+    scrollTo(switched.container, before.offsetIndex.rowTopOffsets[row]! + before.rows[row]!.rowHeight / 3);
+    const anchor = before.rows[row]!.startItemIndex;
+
+    if (hidden) {
+      panelWidth = 0;
+    }
+    switched.grid.setShowPosters(false);
+    if (hidden) {
+      panelWidth = 800;
+      switched.grid.flushDeferredLayout();
+    }
+
+    const after = createVirtualizerState(items, 800, 160, 1, false);
+    const anchorRow = findRowIndexForItem(after.rows, anchor);
+    const scrollTop = after.offsetIndex.rowTopOffsets[anchorRow]! + after.rows[anchorRow]!.rowHeight / 3;
+    expect(scroller(switched.container).scrollTop).toBeCloseTo(scrollTop, 6);
+    const fresh = createGrid({ showPosters: false });
+    fresh.grid.setBrowseContent({ visibleItems: items });
+    scrollTo(fresh.container, scroller(switched.container).scrollTop);
+    expect(switched.container.innerHTML).toBe(fresh.container.innerHTML);
+    switched.grid.destroy();
+    fresh.grid.destroy();
+  });
+
+  it("switching posters keeps each tile still shown, changing only its image and shape", () => {
+    const items = movieItems(40);
+    const { container, grid } = createGrid({ showPosters: true });
+    grid.setBrowseContent({ visibleItems: items });
+    const before = tilesById(container);
+
+    grid.setShowPosters(false);
+
+    const kept = Array.from(tilesById(container)).filter(([id]) => before.has(id));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const [id, tile] of kept) {
+      expect(tile).toBe(before.get(id));
+    }
+    expect(imagesById(container).get("item-0")).toBe("http://localhost/api/thumbnail/item-0?v=v1");
+    grid.destroy();
+  });
 });
 
 describe("libraryGridController empty scroll reset", () => {
@@ -610,7 +705,7 @@ describe("grid zoom", () => {
     zoomBy(container, 3, 300, 200);
     expect(onRowHeightChange.mock.calls).toEqual([[213]]);
     expect(rowsLayer(container).style.transform).toBe("");
-    expectShownRows(container, items, createVirtualizerState(items, 800, 213, 1));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 213, 1, false));
     // Within the shortest and tallest a row can be at 213 px, on whole device pixels.
     for (const row of rows(container)) {
       expect(Number.parseFloat(row.style.height)).toBeGreaterThanOrEqual(Math.round(213 * 0.625));
@@ -619,11 +714,11 @@ describe("grid zoom", () => {
 
     zoomBy(container, -20, 300, 200);
     expect(onRowHeightChange).toHaveBeenLastCalledWith(120);
-    expectShownRows(container, items, createVirtualizerState(items, 800, 120, 1));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 120, 1, false));
 
     zoomBy(container, 20, 300, 200);
     expect(onRowHeightChange).toHaveBeenLastCalledWith(300);
-    expectShownRows(container, items, createVirtualizerState(items, 800, 300, 1));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 300, 1, false));
     grid.destroy();
   });
 
@@ -685,7 +780,7 @@ describe("grid zoom", () => {
     grid.setBrowseContent({ visibleItems: items });
 
     expect(rowsLayer(container).style.getPropertyValue("--library-grid-gap")).toBe("4px");
-    expectShownRows(container, items, createVirtualizerState(items, 800, 243, 1.25));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 243, 1.25, false));
     const shown = rows(container);
     expect(shown.length).toBeGreaterThan(3);
     for (const row of shown) {
@@ -708,7 +803,7 @@ describe("grid zoom", () => {
     resizeTo(800);
 
     expect(rowsLayer(container).style.getPropertyValue("--library-grid-gap")).toBe("2.4px");
-    expectShownRows(container, items, createVirtualizerState(items, 800, 160, 1.25));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 160, 1.25, false));
     grid.destroy();
   });
 
@@ -718,7 +813,7 @@ describe("grid zoom", () => {
     const { container, grid } = createGrid({ rowHeight: 220, onRowHeightChange });
     const items = thumbnailItems(400);
     grid.setBrowseContent({ visibleItems: items });
-    expectShownRows(container, items, createVirtualizerState(items, 800, 220, 1));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 220, 1, false));
 
     const event = wheelOver(container, { deltaY: -100, clientX: 300, clientY: 200, ctrlKey: false });
     vi.advanceTimersByTime(1000);
@@ -793,7 +888,7 @@ describe("grid zoom", () => {
     grid.setBrowseContent({ visibleItems: items });
     scrollTo(container, 1500);
     // A tile at the top of where the grid scrolls to during the gesture, which the pointer is over when it settles.
-    const layout = createVirtualizerState(items, 800, 160, 1);
+    const layout = createVirtualizerState(items, 800, 160, 1, false);
     const row = layout.offsetIndex.rowTopOffsets.findIndex((top) => top >= 2500);
     const patchedId = items[layout.rows[row]!.tiles[0]!.itemIndex]!.id;
     const badge = () => tilesById(container).get(patchedId)!.querySelector(".library-grid-tile-badge");
@@ -820,7 +915,7 @@ describe("grid zoom", () => {
 
     vi.advanceTimersByTime(1000);
     expect(badge()).not.toBeNull();
-    expectShownRows(container, patched, createVirtualizerState(patched, 560, 176, 1));
+    expectShownRows(container, patched, createVirtualizerState(patched, 560, 176, 1, false));
     grid.destroy();
   });
 
@@ -836,7 +931,7 @@ describe("grid zoom", () => {
     vi.advanceTimersByTime(1000);
 
     expect(scroller(container).scrollTop).toBe(0);
-    expectShownRows(container, other, createVirtualizerState(other, 800, 176, 1));
+    expectShownRows(container, other, createVirtualizerState(other, 800, 176, 1, false));
     grid.destroy();
   });
 
@@ -847,14 +942,14 @@ describe("grid zoom", () => {
     grid.setBrowseContent({ visibleItems: items });
     scrollTo(container, 1500);
     // The pointer over a row's first tile, a quarter of the way down it.
-    const before = createVirtualizerState(items, 800, 160, 1);
+    const before = createVirtualizerState(items, 800, 160, 1, false);
     const row = before.offsetIndex.rowTopOffsets.findIndex((top) => top >= 1700);
     const anchorItem = before.rows[row]!.tiles[0]!.itemIndex;
     const clientY = before.offsetIndex.rowTopOffsets[row]! - 1500 + before.rows[row]!.rowHeight / 4;
 
     zoomBy(container, 3, 5, clientY);
 
-    const after = createVirtualizerState(items, 800, 213, 1);
+    const after = createVirtualizerState(items, 800, 213, 1, false);
     const afterRow = findRowIndexForItem(after.rows, anchorItem);
     const top = after.offsetIndex.rowTopOffsets[afterRow]! - scroller(container).scrollTop;
     expect(top + after.rows[afterRow]!.rowHeight / 4).toBeCloseTo(clientY, 6);
@@ -867,12 +962,12 @@ describe("grid zoom", () => {
     const { container, grid } = createGrid({ rowHeight: 300 });
     const items = thumbnailItems(400);
     grid.setBrowseContent({ visibleItems: items });
-    const before = createVirtualizerState(items, 800, 300, 1);
+    const before = createVirtualizerState(items, 800, 300, 1, false);
 
     zoomBy(container, -3, 10, 10);
 
     // In view now: the tiles of the rows that start above the view's bottom.
-    const after = createVirtualizerState(items, 800, 225, 1);
+    const after = createVirtualizerState(items, 800, 225, 1, false);
     const inView = after.rows
       .filter((row, index) => after.offsetIndex.rowTopOffsets[index]! < VIEWPORT_HEIGHT)
       .flatMap((row) => row.tiles.map((tile) => `item-${tile.itemIndex}`));
@@ -914,7 +1009,7 @@ describe("grid zoom", () => {
     zoomBy(container, -2, 10, 10);
 
     expect(onRowHeightChange.mock.calls).toEqual([[132]]);
-    expectShownRows(container, items, createVirtualizerState(items, 800, 132, 1));
+    expectShownRows(container, items, createVirtualizerState(items, 800, 132, 1, false));
     expect(tileMoves(container).size).toBe(0);
     grid.destroy();
   });

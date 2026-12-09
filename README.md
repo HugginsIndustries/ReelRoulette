@@ -243,6 +243,7 @@ reel.example.com {
 - Each refresh then fetches the movies that are new, renamed to another id or edition, or fetched more than six months ago. A movie gets its title and release date, and tags in **Genre**, **Director**, **Collection**, and **Edition**, categories ReelRoulette adds if you don't have them.
 - TMDB's values replace a movie's title, release date, and tags in those four categories at each fetch, so change them on TMDB rather than in ReelRoulette. The movie's other tags stay as they are.
 - **Fetch from TMDB** in a tile's menu, the selection's menu, or the player's menu fetches a movie at once, such as after you correct its id.
+- Each fetch also brings the movie's poster, which its tile in the **Library** shows in place of a frame of the video. Turn off **Show movie posters** in the Settings tab's Appearance to show the frames instead. A movie TMDB has no poster for shows its frame either way.
 - When TMDB can't be reached or refuses the token, the refresh says so in its summary, and the next refresh tries again.
 
 ### Browsing the library
@@ -335,7 +336,7 @@ reel.example.com {
   - **Playback:** Autoplay mode, Advance after, Loop stops autoplay, Seek step, and Play behavior.
   - **Audio:** Volume step, Enhanced audio, Loudness normalization, and Compression.
   - **Player controls:** whether the controls hide after a few seconds, hide and show with a tap, or never hide.
-  - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, names on tiles, and seconds in times.
+  - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, names on tiles, movie posters on tiles, and seconds in times.
   - **Notifications:** whether popups show, for what, where, and for how long.
   - **Panel:** Auto-Pause.
   - **Keyboard shortcuts:** the list of shortcuts.

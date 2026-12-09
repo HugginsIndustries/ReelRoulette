@@ -91,6 +91,8 @@ function fakeGrid(options: Required<LibraryGridOptions>, page: FakePage) {
     setSelection(isSelected: (itemId: string) => boolean) {
       grid.isSelected = isSelected;
     },
+    // The screen tests follow Show movie posters to the tiles.
+    setShowPosters() {},
     measureCoverage: () => grid.coverage,
     flushDeferredLayout() {
       grid.flushes.push(page.hidden ? "hidden" : "shown");
@@ -146,10 +148,11 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   const relayed: string[] = [];
   /** The store's clock, which a test moves on to relay a line again. */
   const clock = { ms: 0 };
+  const { values } = profileValues();
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
-    values: profileValues().values,
+    values,
     relay: (_level, message) => relayed.push(message),
     now: () => clock.ms
   });
@@ -238,6 +241,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     }),
     panel,
     device: createDeviceStore(options.storage ?? null),
+    values,
     tagCatalog: createTagCatalog({ api, connection }),
     contextMenu,
     editTags,

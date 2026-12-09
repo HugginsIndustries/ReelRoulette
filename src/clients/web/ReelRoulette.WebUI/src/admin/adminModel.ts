@@ -133,6 +133,13 @@ export const MOVE_WHILE_REFRESHING_REASON = "A refresh is running. Change the fo
 /** The TMDB card's Save's tooltip while no token is typed. */
 export const TMDB_TYPE_TOKEN_REASON = "Type a token first.";
 
+/**
+ * The TMDB card's empty field's placeholder while a token is set: a row of dots, as the shared token field shows its
+ * token, though the token itself is never sent back. It's about as long as an API Read Access Token, a JWT of a couple
+ * hundred characters, so it runs to the field's edge on every device, as a saved token would.
+ */
+export const TMDB_SAVED_TOKEN_PLACEHOLDER = "•".repeat(240);
+
 /** The TMDB card's Clear's tooltip while no token is set. */
 export const TMDB_NO_TOKEN_REASON = "No token is set.";
 
