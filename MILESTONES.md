@@ -1341,13 +1341,13 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 #### Scope
 
 - Each tile shows its item's rating, and an unrated item's tile shows none.
-- How a tile shows its rating is settled in this milestone's plan, such as a badge beside the favorite and blacklist badges or the rating in the file-name bar.
+- How a tile shows its rating is settled in this milestone's plan, such as a badge beside the favorite and blacklist badges or the rating in the name bar.
 - A rating change updates the tile in place when the tile effect rule says patch.
 
 #### Traps
 
 - Tiles show favorite and blacklist as filled icon badges with a soft drop shadow (`.library-grid-tile .material-symbol-icon.is-filled` in `src/styles.css`).
-- The file-name bar shows only while the Settings tab's Show file names on tiles is on, through a class on the Library tab, without rendering the tiles again.
+- The name bar, which shows a file's title or else its file name, shows only while the Settings tab's Show names on tiles is on, through a class on the Library tab, without rendering the tiles again.
 - Query pages carry each item's `rating` from Item Ratings.
 
 #### Acceptance

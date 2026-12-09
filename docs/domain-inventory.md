@@ -115,7 +115,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogTransferService.cs`
   - library import and restore (`POST /api/library/import/upload`, `POST /api/library/import`, `POST /api/library/import/cancel`) and the backup list (`GET /api/library/backups`): stages an upload beside the catalog, refuses one that isn't a library, and replaces the catalog while the server runs, with the source folder remap and a backup of the library it replaces, then has the host, presets, and backups follow the new catalog and publishes `resyncRequired`.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogGate.cs`
-  - keeps requests that read or write the catalog apart from an import that replaces it; the request pipeline enters it for every `/api` request but events, media, thumbnails, the export's download, and the import.
+  - keeps requests that read or write the catalog apart from an import that replaces it; the request pipeline enters it for every `/api` request but events, media, thumbnails, posters, the export's download, and the import.
 - `src/core/ReelRoulette.Server/Hosting/LibraryRouteGate.cs`
   - which `/api` routes work without a library, with the 503 and its reason for the others, and which routes enter the catalog gate.
 - `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`
@@ -716,7 +716,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the profiles service: switching, through the profile loader, after "Discard changes?" while any tab holds unsaved changes, why the picker's profiles are disabled while a tab's Apply is saving, the picker's open state, closing it as the panel opens over the screen and as the header hides, Add Profile's and Edit Profile's target, the sources they load, their saves, with what the profile hides, and deletes with their popups and notices, and a picker row's menu.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profileLoader.ts`
   - the profile list, loaded with the profile's values as the server becomes ready, and alone as it becomes ready again and after a resync, and taken from `profilesChanged` and this device's delete.
-  - what the active profile keeps, through `GET /api/profiles/{id}/state`: read as the page loads, beside the list, and after a read that failed, one read shared by every caller, each play's wait among them, with a play's time limit, after this page's saves.
+  - what the active profile keeps, through `GET /api/profiles/{profileId}/state`: read as the page loads, beside the list, and after a read that failed, one read shared by every caller, each play's wait among them, with a play's time limit, after this page's saves.
   - why it couldn't be read, which the store keeps for the tabs and a play's notice shows, and a tab's try again while the server can answer.
   - a switch, which reads the new profile's and then enters it, and which a later one or choosing the active profile drops, with the store's `switchingProfile` on until it's done or dropped, so no tab's Apply starts.
   - moving a device whose active profile a list lacks, or the server doesn't have, to the default profile, popping up why once unless this device deleted it.
@@ -781,7 +781,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a value saved at once, apart from its tab's other changes.
   - the parts of a value that changed, within groups too, merging changes and comparing values as the server does, whatever the order of their names, locked to `shared/fixtures/profile-values.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/state/profileSaves.ts`
-  - saving a tab's values and a value saved at once, through `POST /api/profiles/{id}/values`, and the current filter as the user changes it, through `POST /api/profiles/{id}/filter`. They go one request at a time, each with `keepalive` and its own 10 s limit from when it's sent, only the newest filter waiting, and a failure in one notice at a time, or none once the page has moved on from the profile. A filter that fails is sent again when it's next chosen, and values that fail stay unsaved in their tab.
+  - saving a tab's values and a value saved at once, through `POST /api/profiles/{profileId}/values`, and the current filter as the user changes it, through `POST /api/profiles/{profileId}/filter`. They go one request at a time, each with `keepalive` and its own 10 s limit from when it's sent, only the newest filter waiting, and a failure in one notice at a time, or none once the page has moved on from the profile. A filter that fails is sent again when it's next chosen, and values that fail stay unsaved in their tab.
 - `src/clients/web/ReelRoulette.WebUI/src/state/deviceStore.ts`
   - the per-device store:
     - what the WebUI remembers on this device across a page refresh, one `localStorage` entry per setting as JSON under `rr_device.`, read with a fallback for a value missing, unreadable, or not accepted, with the shared checks that accept a true or false setting and a record of fields, and written best effort.
@@ -1198,7 +1198,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Reading the status every 3 seconds and the update status every 15 while it shows, and reading the totals again on source changes, finished refreshes, removed items, and resyncs.
     - Asking for the token again when the control session ends.
     - The update actions with this page's download under way, restart, stop, and starting a refresh.
-    - Checking a source's path, adding a source, saving its name, media types, and contents (asking first when that removes items), turning it on or off, and removing it after asking.
+    - Checking a source's path, adding a source, saving its folder, which moves the source, its name, media types, and contents (asking first when that removes items), turning it on or off, and removing it after asking.
     - Clearing every item's playback stats.
     - The saves: the Web access and Control cards' fields reset by their own revisions, the refresh and backup saves sending only the fields that changed, and the TMDB token's save, which the server checks with TMDB, and its clear, which asks first.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`

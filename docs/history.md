@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Chore: Prepare the v0.16.0 release, Double Feature, for its testing pass
+
+- v0.16.0 is named Double Feature, for movies and the tabs' two side panels (the developer's: "Double Feature is good, works on multiple levels. i like it."), its changelog is condensed, and its release notes are drafted and approved (the developer's: "otherwise it looks alright."), with the upgrade note rewritten around the backup taken before an upgrade ("Looks good").
+- The testing checklist is reset without the Windows 11 VM this time (the developer's: "drop the windows VM this time."), with manual checks added for the release date sort and filter and a tag category's search, which the developer reports passing, and an agent check, for the final build, that a fresh copy of the live catalog upgrades from schema 13 to 14 after its backup (the developer's: "ok to do").
+- The developer runs the manual pass, the in-app update from v0.15.1 included, on the last dev build on their own library after backing it up (the developer's: "i'll just do one quick smoke check trying out each thing on the dev build on my real library.").
+- The build, tests, SystemChecks, WebUI verify, the packaged-server smoke test, the web deploy check, the script tests, and the docs and milestone checks passed on the merged tree (2026-12-09).
+
 ### Improvement: Back up the library before the server upgrades it
 
 - A start that finds an older `library.db` first writes `library.db.backup.{stamp}.before-upgrade` at the old version, synced to disk, then upgrades, so going back to the release before needs no backup the user made before updating (the developer's: "why is this like that? seems a bit strange.", on the release notes' advice to copy the data folder by hand, then "yeah, let's fix that.").

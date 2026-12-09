@@ -5,6 +5,56 @@ The notes published with each GitHub release, newest first. Their format and sty
 
 ---
 
+## v0.16.0 — Double Feature
+
+Your movie collection finally looks like one. Point ReelRoulette at your movies, and they fill in their own names, release dates, genres, and posters.
+
+v0.16.0 gives every file a real title and release date, brings in movie details and posters from TMDB, and lets you spread your tabs across two panels on a big screen.
+
+## What's New
+
+**Movies that fill themselves in.** Set a source to hold movies and save your own TMDB token in the admin section. Every movie with its TMDB id in its file or folder name, like `{tmdb-329865}`, gets its title, release date, genres, directors, collection, and edition, with no typing. It happens at each refresh, or right away with **Fetch from TMDB** in a movie's menu.
+
+**Posters on the shelf.** Each movie's tile in the Library shows its poster instead of a frame from the video, so browsing your movies feels like browsing a shelf. Prefer the frames? Turn off **Show movie posters** in Settings.
+
+**Real titles and release dates.** Any file can have a title and a release date, edited right in the Info tab, for one file or a whole selection at once. Titles show in place of file names everywhere, and Search finds them. Sort the Library by release date, or filter to what came out this year, in the last ten years, or as far back as 1800. Your files themselves are never touched.
+
+**Two panels, your layout.** On a wide screen, your tabs can sit in two panels, one on each side of the player. Drag a tab's icon to the other side, or drag a panel by its top bar to swap them. On a narrower window they merge into one, and each device remembers its own layout.
+
+**Tags that fit how you sort.** The same tag name can now live in different categories, so one person can be in both People and Director. The Info tab and Auto Tag group tags by category, and each category in the Filter tab has its own search box, so long lists stay quick to use.
+
+**Move a folder without losing a thing.** Moved your files to a new drive or share? Change the source's path in the admin section, and every file keeps its tags, ratings, and play history. No export and import needed.
+
+## Also in This Release
+
+- Adding a tag, category, or preset no longer asks which profiles show it. It shows everywhere, and its edit dialog can hide it later.
+- Merging two tags, by renaming one to the other's name, keeps the other tag's profile choices.
+- In the Tags tab, a new or renamed tag can take a name you've just freed by renaming or deleting another, without saving first.
+- The admin section adds a source through the same dialog that edits one, where you can name it right away.
+- The Info tab's rows alternate shades, so they're easier to read across.
+- Escape no longer closes dialogs, menus, or the panel, and 1 to 6 no longer open the tabs. T, S, and P still show Tags, Settings, and the panels.
+- Typing a tag name with an input method, such as one for Japanese, no longer adds the tag before you're done.
+
+## What's Coming
+
+- Playback that picks the right format for each device and remembers where you were.
+- Every part of ReelRoulette writing to the new log, so it tells the whole story.
+- Faster, sturdier refreshes and thumbnails on big libraries over a network share.
+- Accounts and a PIN, with control over who sees which sources.
+- More polish, with tooltips, animations, and shortcuts you can change.
+- TV shows that fill themselves in from TMDB, just like movies.
+
+## Verification
+
+<!-- TODO: manual validation -->
+
+## Notes
+
+- **Updating is one way, but there's a way back.** The first start upgrades your library, and v0.15.1 can't open it after that. v0.16.0 backs up the library first, and the Backups card marks that backup "(before upgrade)". To go back to v0.15.1, put that backup in place of the library by hand, as the README's "ReelRoulette won't load after an update" explains. Plays and tags from after the update aren't in it.
+- **TMDB has the last word on movies.** Each fetch replaces a movie's title, release date, genres, directors, collection, and edition with TMDB's, so a change you make to those in ReelRoulette won't last. Fix it on TMDB instead. The movie's other tags stay as they are.
+
+---
+
 ## v0.15.1 — For the Record
 
 When something goes wrong, you can now find out why. The server keeps a lasting record of what it does, and the admin section lets you search all of it.

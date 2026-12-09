@@ -4,10 +4,10 @@ The release pass: automated checks, a short smoke test, checks for this release'
 
 ## Test Run Metadata
 
-- Test date/time: 2026-12-02 16:17:55
+- Test date/time: 2026-12-09 02:36:25
 - Tester: Christian Huggins
-- Release version: v0.15.1
-- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale); Windows 11 VM, best effort (server, one quick check of the Setup.exe install and the in-app update from the previous release)
+- Release version: v0.16.0
+- Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale)
 
 ---
 
@@ -22,7 +22,7 @@ An agent runs these and ticks them.
 - [x] `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
 - [x] `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
 - [x] `pwsh ./tools/scripts/tests/test-scripts.ps1` passes.
-- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.15.1 -Release` passes.
+- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1` passes, without `-BaseRef`, since v0.15.1 predates `docs/history.md`.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
@@ -33,10 +33,10 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
-- [x] The WebUI loads, browses the library, and plays a video on a phone.
-- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-- [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
+- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [ ] The WebUI loads, browses the library, and plays a video on a phone.
+- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -46,13 +46,18 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
+- [ ] The final build upgrades a fresh copy of the developer's live catalog from schema 13 to 14, keeping every item, tag, and preset, after writing its `library.db.backup.*.before-upgrade` backup at schema 13.
+  - Pending: it runs on the final build when finishing the release.
+
 ### Manual checks
 
 These need a person, real devices, or the Windows VM.
 
 - [ ] On the phone and the iPad, edit one item's metadata and a selection's in the Info tab, and see the titles in the Library and the header.
+- [ ] The Library sorts by Release date, and the Filter tab's Released: Last 10 years keeps only files released then.
 - [ ] On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
 - [ ] In the Tags tab, a new tag takes a name another category already has, and the Info tab shows both under their categories.
+- [ ] In the Filter tab, typing in a tag category's Search narrows its tags to those holding the text.
 - [ ] With your own TMDB token in admin's TMDB card, a refresh fills a newly added movie's title, release date, and Genre, Director, Collection, and Edition tags from TMDB.
 - [ ] With a TMDB token saved, the Library's movie tiles show their posters, and Show movie posters off shows their frames, on the desktop, the iPad, and the phone.
 
@@ -60,15 +65,15 @@ These need a person, real devices, or the Windows VM.
 
 During the pass, on the release's dev build:
 
-- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
-  - Skipped: the Windows VM, since Windows is best effort. Checked on the Linux desktop only.
+- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
+  - Skipped: Windows, since the developer dropped the Windows 11 VM from this release's pass.
 
 When finishing the release, an agent ticks these:
 
-- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the tag you will push.
-- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [x] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
+- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the release's tag.
+- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
 
 After committing the release, before tagging:
 
@@ -83,7 +88,7 @@ After tagging, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [x] PASS
+  - [ ] PASS
   - [ ] FAIL
-- [x] All failures and skipped checks documented.
-- [x] Ready to tag.
+- [ ] All failures and skipped checks documented.
+- [ ] Ready to tag.

@@ -170,7 +170,7 @@ reel.example.com {
   - Click the playing file's name to see its details in the Info tab.
 - **The player** fills the rest. Before anything plays, tap it to play something at random.
   - The bell at its top left lists notifications. With tabs in a left panel, that panel's button, a rectangle with a bar on its left side, sits beside it.
-  - At its top right are four buttons: the right panel's button, a rectangle with a bar on its right side, then the star for rating, the heart for favorites, and the thumbs-down for the blacklist.
+  - At its top right are the right panel's button, a rectangle with a bar on its right side, while tabs are on the right, then the star for rating, the heart for favorites, and the thumbs-down for the blacklist.
   - Its controls along the bottom are Previous, Play/Pause, Next, Random, Loop, Autoplay, Fullscreen, the time bar, Mute, and volume.
   - The controls hide after 3 seconds without activity, and come back when you tap the player or move the mouse over it. **Hide player controls** in Settings changes this.
   - Messages such as **Reconnecting…** or a library refresh's progress show at its top.
@@ -485,7 +485,7 @@ In the data folder:
 ### ReelRoulette won't load after an update
 
 - Install a release that worked, from GitHub Releases, over the one you have.
-- If the update changed how the library is stored, the older release can't open the library or restore a backup over it: the admin section says the library was saved by a newer version, and the server runs without it.
+- If the update changed how the library is stored, the older release can't open the library, or restore a backup or import a library over it: the admin section says the library was saved by a newer version, and the server runs without it.
   - To go back to the library as it was before the update, restore it by hand, as [The library or settings went missing](#the-library-or-settings-went-missing) describes, with the newest `library.db.backup.*.before-upgrade` file. Changes made since the update, such as plays and tags, aren't in that backup.
   - Or install the newer release again, which opens the library as it is.
 

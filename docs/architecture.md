@@ -265,7 +265,7 @@ Control-plane endpoints under `/control/*` provide:
   - Numbers under a name's key, booleans and null under any key, and text under a key whose last word names neither, such as `sourceType` or `pinAttempts`, are sent.
   - `context` has only its eight fields, each up to 128 letters, digits, and `.:_+-`.
   - An entry that breaks a rule is replaced by one at its level, with the message "Refused a log entry that broke the privacy rules." and the rule's name as `data.rule`, so nothing of it is sent. It keeps its `comp` and `op` once they've passed their checks, so the Log Viewer shows which code to fix.
-- The WebUI's lines today go through its log relay (`relayLog`), which is temporary, until each moves to the log API. It sends the WebUI's text lines, many of which `relayLogLines.ts` builds, as they are, with `comp` `legacy` and `op` `unmigrated` and each line's own level, without the log API's checks, which can't tell every name in them.
+- The WebUI's log relay (`relayLog`) sends the WebUI's text lines, many of which `relayLogLines.ts` builds, as they are, with `comp` `legacy` and `op` `unmigrated` and each line's own level, without the log API's checks, which can't tell every name in them.
 - Connected-client/session diagnostics are exposed through control-plane APIs.
 
 ## Packaging and Delivery
