@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Docs: Let the release pass's last dev build open the real library
+
+- `CLAUDE.md`'s rule that only a released build opens the real data counts the release pass's last dev build as released, since its upgrade step no longer changes, so the developer runs the manual pass and the update from the last release on their own library, after backing it up (the developer's: "the dev release right before the actual release counts as a released build for that rule. i still backup my library beforehand just in case.").
+- Testing a branch says the copy holds the thumbnails and posters as well as the catalog and settings, as `run-server.ps1` copies them.
+
 ### M14f - TMDB Movie Posters
 
 - Each fetch of a movie downloads its TMDB poster at `w342`, without the token, into the thumbnails folder's `movie-posters/`, and movies keep their frame thumbnails, so a tile can switch between the two at once (the developer's: "the movies should still generate their thumbnails so you can easily switch between posters and thumbnails, and the posters download as long as you have the TMDB token saved").
