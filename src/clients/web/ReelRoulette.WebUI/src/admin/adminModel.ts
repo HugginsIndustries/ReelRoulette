@@ -19,6 +19,7 @@ type ApiEventTelemetryEntry = components["schemas"]["ApiEventTelemetryEntry"];
 type LibraryStatsResponse = components["schemas"]["LibraryStatsResponse"];
 type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
 type SourceMediaTypes = components["schemas"]["SourceMediaTypes"];
+type SourceContents = components["schemas"]["SourceContents"];
 type LibraryState = NonNullable<components["schemas"]["ControlStatusResponse"]["libraryState"]>;
 
 // ---- Updates ----
@@ -120,7 +121,7 @@ export function libraryLine(state: LibraryState, stats: LibraryStatsResponse | n
 
 // ---- Library refresh ----
 
-/** Why Refresh Now and Refresh Sources can't be used while a refresh runs, which they would only cancel and start again. */
+/** Why Refresh Now and Refresh sources can't be used while a refresh runs, which they would only cancel and start again. */
 export const REFRESH_RUNNING_REASON = "A refresh is running.";
 
 /** The Library refresh card's line before the server's first refresh since it started, which it keeps only in memory. */
@@ -130,7 +131,7 @@ export const NO_REFRESH_YET = "No refresh since the server started.";
 export const CLEAR_ALL_STATS_MESSAGE = "Clear the playback stats of every item in the library? Plays and last played go back to none.";
 
 /**
- * Why a refresh can't be started now, by Refresh Now or Refresh Sources: without a library, or while one runs. Null
+ * Why a refresh can't be started now, by Refresh Now or Refresh sources: without a library, or while one runs. Null
  * while it can.
  */
 export function refreshStartReason(noLibrary: boolean, running: boolean): string | null {
@@ -244,7 +245,7 @@ export function backupSettingsChanges(loaded: BackupSettingsSnapshot, values: Ba
 
 // ---- Sources ----
 
-/** How long the path typed in Add a folder on the server rests before the server checks it. */
+/** How long the path typed in Add Source rests before the server checks it. */
 export const SOURCE_PATH_CHECK_MS = 300;
 
 const BY_FILTER = { [MEDIA_TYPE_FILTER.All]: "all", [MEDIA_TYPE_FILTER.VideosOnly]: "videos", [MEDIA_TYPE_FILTER.PhotosOnly]: "photos" } as const;
@@ -252,18 +253,26 @@ const BY_FILTER = { [MEDIA_TYPE_FILTER.All]: "all", [MEDIA_TYPE_FILTER.VideosOnl
 /** What a source can take, with the Filter tab's labels. */
 export const SOURCE_MEDIA_TYPES = MEDIA_TYPES.map(({ value, label }) => ({ value: BY_FILTER[value], label }));
 
+/** What a source can hold. */
+export const SOURCE_CONTENTS: ReadonlyArray<{ value: SourceContents; label: string }> = [
+  { value: "any", label: "Any files" },
+  { value: "movies", label: "Movies" }
+];
+
 /**
  * A source row's statistics, as the desktop dialog showed them: its items, videos and photos, total duration in whole
- * hours, and videos with and without audio, the numbers grouped as the device writes numbers; and its media type when it
- * takes only one.
+ * hours, and videos with and without audio, the numbers grouped as the device writes numbers; its media type when it
+ * takes only one; and Movies when it holds movies.
  */
 export function sourceStatsLine(source: SourceStatsResponse): string {
   const hours = Math.round(source.totalDurationSeconds / 3600);
   const onlyType = source.mediaTypes === "all" ? undefined : SOURCE_MEDIA_TYPES.find(({ value }) => value === source.mediaTypes);
+  const holds = source.contents === "any" ? undefined : SOURCE_CONTENTS.find(({ value }) => value === source.contents);
   return (
     `${source.totalMedia.toLocaleString()} media: ${countText(source.totalVideos, "video")}, ${countText(source.totalPhotos, "photo")}` +
     ` · ${hours.toLocaleString()} h · ${source.videosWithAudio.toLocaleString()} with audio, ${source.videosWithoutAudio.toLocaleString()} without` +
-    (onlyType ? ` · ${onlyType.label}` : "")
+    (onlyType ? ` · ${onlyType.label}` : "") +
+    (holds ? ` · ${holds.label}` : "")
   );
 }
 

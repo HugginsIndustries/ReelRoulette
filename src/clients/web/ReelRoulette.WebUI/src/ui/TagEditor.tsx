@@ -2,8 +2,7 @@ import { useRef } from "preact/hooks";
 import type { TagEditorView } from "../tags/tagEditor";
 import type { TagCategory as CatalogCategory, TagCategoryRow, TagChipRow } from "../tags/tagEditorModel";
 import { useApp } from "./appContext";
-import { EditDialog, NameDialog } from "./Dialog";
-import { ValidatedField } from "./FieldValidation";
+import { EditDialog, NameDialog, SubmitField } from "./Dialog";
 import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
 import { DragHandle, useReorder, type Reorder } from "./Reorder";
@@ -49,30 +48,20 @@ export function TagEditor() {
             </select>
           </div>
           <div class="tag-editor-footer-row">
-            <ValidatedField problem={view?.newTagProblem ?? null} flagged={view?.newTagFlagged ?? false} reveal={{ from: tagEditor.reveal, field: "newTag" }}>
-              {(control) => (
-                <input
-                  {...control}
-                  id="tag-editor-new-tag"
-                  class="ctl"
-                  type="text"
-                  placeholder="New tag name"
-                  aria-label="New tag name"
-                  autocomplete="off"
-                  value={view?.newTagName ?? ""}
-                  onInput={(event) => tagEditor.typeNewTag(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    // Enter adds the tag while Add tag is enabled, and otherwise does nothing.
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      if (view && !view.addTagDisabled) {
-                        tagEditor.addTag();
-                      }
-                    }
-                  }}
-                />
-              )}
-            </ValidatedField>
+            <SubmitField
+              id="tag-editor-new-tag"
+              ariaLabel="New tag name"
+              placeholder="New tag name"
+              value={view?.newTagName ?? ""}
+              problem={view?.newTagProblem ?? null}
+              flagged={view?.newTagFlagged ?? false}
+              reveal={{ from: tagEditor.reveal, field: "newTag" }}
+              onInput={(text) => tagEditor.typeNewTag(text)}
+              // Enter adds the tag while Add tag is enabled, and otherwise does nothing.
+              onEnter={() => {
+                if (view && !view.addTagDisabled) tagEditor.addTag();
+              }}
+            />
             <button id="tag-editor-add-tag-btn" class="icon-btn" type="button" title="Add tag" aria-label="Add tag" disabled={!view || view.addTagDisabled} onClick={() => tagEditor.addTag()}><Icon name="add" /></button>
             <button id="tag-editor-discard-btn" class="icon-btn" type="button" title="Discard changes" aria-label="Discard changes" disabled={!view?.savePending} onClick={() => tagEditor.discardChanges()}><Icon name="undo" /></button>
             <button id="tag-editor-apply-btn" class={saveClass} type="button" title="Save" aria-label="Save" disabled={view ? !view.savePending : undefined} onClick={() => tagEditor.save()}><Icon name="save" /><span class="unsaved-dot" hidden={!view?.savePending}></span></button>

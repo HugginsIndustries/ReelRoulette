@@ -30,6 +30,8 @@ Core/server domain services own business rules and persisted state semantics.
   - the name an item sorts by: its title, or else its file's name.
 - `src/core/ReelRoulette.Core/Library/SourceMediaTypes.cs`
   - the media types a source can take, by the names the catalog stores and the API uses, and the one rule for which files and items they take.
+- `src/core/ReelRoulette.Core/Library/SourceContents.cs`
+  - what a source can hold, any files or movies, by the names the catalog stores and the API uses.
 - `src/core/ReelRoulette.Core/Library/LibraryCatalogStore.cs` and `LibraryCatalogSession.cs`
   - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 14) is the live library store.
   - Opening a catalog at an older version from 2 upgrades it in place in one transaction, one step per version:
@@ -47,6 +49,7 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 14 brings each item's `title` with its fold and `release_date`, with the release date sort's indexes, and renames `file_name_sort_key` to `name_sort_key`, keeping every stored key.
     - Version 14 also keys tags by id: `tags.id`, unique `(category_id, name_fold)`, `item_tags` keyed `(item_id, tag_id)`, and `tag_differing_profiles` by `tag_id`, with an item tag no tag had made a tag in Uncategorized.
     - Its stored filters hold their tags by id as `includedTagIds` and `excludedTagIds`, a name that was no tag dropped, and they and stored randomization settings lose the ids of categories the catalog doesn't have.
+    - Version 14 last brings `contents` on `sources`, `any` for every one, and each item's last TMDB fetch, `tmdb_id`, `tmdb_edition`, `tmdb_fetched_utc`, and `tmdb_poster_path`, none for every item.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
   - Search matches the folded title, file name, and relative path with `instr`, and the `ReleaseDate` sort and a filter's released range read the release date's indexes.
@@ -67,7 +70,7 @@ Core/server domain services own business rules and persisted state semantics.
   - `LibraryProfileState.cs` holds what a profile keeps for its devices, and `LibraryProfileValues.Merge` changes only the values a save names, within groups too, and `Same` compares them, both matching the WebUI's, locked to `shared/fixtures/profile-values.json`. `LibraryPresetKind.cs` names the kinds of preset.
   - Direct play reads one item and its source.
   - Tag-editor model reads and tag-editor writes (item tags, categories, tags, and auto-tag apply) update those rows.
-  - The source list reads those rows, and enabling, disabling, and updating a source, its name and media types in one write, update its row.
+  - The source list reads those rows, and enabling, disabling, and updating a source, its name, media types, and contents in one write, update its row.
   - The tag table is the catalog's tag list, and items, visibility, and stored filters hold a tag by its id.
   - A tag's name is unique within its category, by `TagNameFold` (`ReelRoulette.Core/Tags`), which `name_fold` holds and the WebUI's `tagNameFold` matches, both locked to `shared/fixtures/tag-name-fold.json`: a create of a name its category has is refused, and a rename, a move, or a category's delete that leaves a tag on a name its category has merges it into that tag.
   - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `mergeTagId` and `removeTagId` to `shared/fixtures/filter-tag-merge-delete.json`), and a category's delete removes its id from stored filters and randomization settings.
@@ -134,7 +137,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`
   - the source list, the typed folder check, and add, update, enable and disable, and remove, read from and written to catalog rows on every call, each change publishing its event (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) and writing to `last.log`.
   - The folder check takes a full path to a folder on the server that is not a source, inside one, or holding one, by Core's `LibrarySourcePath`, and words why not; add refuses with the same sentence.
-  - Adding or removing a source, or changing its media types, restarts a running refresh through `RefreshPipelineService.RestartForSourceChange`. Adding one and changing its media types also start one when none runs, so only the refresh brings in a source's files or removes the items it no longer takes.
+  - Adding or removing a source, or changing its media types or its contents, restarts a running refresh through `RefreshPipelineService.RestartForSourceChange`. Adding one and changing its media types or its contents also start one when none runs, so only the refresh brings in a source's files or removes the items it no longer takes.
   - Removing a source publishes `itemsRemoved` for its items and writes through `LibraryProfileService.WriteTrackingVisibility`, which publishes `profilesChanged` when a chosen list named it.
 - `src/core/ReelRoulette.Server/Services/LibraryProfileService.cs`
   - profile reads and writes, read from the catalog on every call, each write publishing `profilesChanged` with every profile.
@@ -563,7 +566,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the in-app dialog:
     - a modal in the browser's top layer that opens when it renders, focuses its first control, closes only itself on a click outside or the browser's cancel, as Android's back gesture sends, keeps Escape's key press from the browser so it closes on no Escape, with a class in place of its own, clicks on itself left alone for one that covers the page, and a close the browser makes anyway undone while the screen keeps it open.
     - the edit dialog with its title, its fields, Delete, Cancel, and Save or another label, which opens with Cancel focused unless it's given a field.
-    - the name dialog, an edit dialog with a text or password field before any others, its Save disabled while the name has a problem, and Enter saving, which its caller closes or keeps open with the server's refusal as the problem.
+    - the submit field, a text or password field using the field validation pattern whose Enter submits, which the name dialog, Add Source and Edit Source, the import's folders, the Info tab's metadata, and the profile's name use.
+    - the name dialog, an edit dialog with a submit field before any others, its Save disabled while the name has a problem, and Enter saving, which its caller closes or keeps open with the server's refusal as the problem.
     - the confirmation, with Cancel focused and its confirming button named, red for a delete or discard.
     - the notice, with one OK, focused, and after it the notice's action when it offers one.
     - the confirmation's and notice's message, with a menu whose Copy text copies it.
@@ -617,7 +621,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason.
     - Server: its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons.
     - Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern.
-    - Sources: each source's row with its switch, name, path, statistics, Edit, and menu; Refresh Sources; a folder to add, whose path the server checks as it is typed, with its media types; and the Edit Source dialog, with its name and media types.
+    - Sources: each source's row with its switch, name, path, statistics, Edit, and menu; the heading's Refresh sources and Add source icon buttons; and one dialog for Add Source and Edit Source, with the path, which the server checks as it is typed when adding and which shows disabled when editing, the name, optional when adding with the folder's name from the check as its placeholder, the media types, and what the source holds.
     - Connected clients and API events, each box with a menu that copies all of it.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
@@ -1154,7 +1158,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Reading the status every 3 seconds and the update status every 15 while it shows, and reading the totals again on source changes, finished refreshes, removed items, and resyncs.
     - Asking for the token again when the control session ends.
     - The update actions with this page's download under way, restart, stop, and starting a refresh.
-    - Checking a source's path, adding a source, saving its name and media types (asking first when that removes items), turning it on or off, and removing it after asking.
+    - Checking a source's path, adding a source, saving its name, media types, and contents (asking first when that removes items), turning it on or off, and removing it after asking.
     - Clearing every item's playback stats.
     - The saves: the Web access and Control cards' fields reset by their own revisions, and the refresh and backup saves sending only the fields that changed.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
@@ -1164,7 +1168,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
   - the Log Viewer's service: its filters, reading the first page for its filters, the next older page as the list nears its end, polling for the entries written since while it is live and Activity shows, replacing the rows held when more than a page came, dropping those from before the time window's start, its chips, and an entry's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
-  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, and the values each settings field accepts through one whole-number check.
+  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, what a source can hold, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`
   - the Admin tab's columns: how many fit and where, the default columns, each card into the shortest, a saved layout merged with the cards there are, placing the columns with room for a dragged card and wrapping whole columns to new rows, where a dragged card lands, and the columns after the drop.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`

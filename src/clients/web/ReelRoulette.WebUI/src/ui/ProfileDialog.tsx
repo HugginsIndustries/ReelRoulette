@@ -9,7 +9,7 @@ import { groupByCategory, type CatalogTagSnapshot, type CategoryGroup, type TagC
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { ColorPicker } from "./ColorPicker";
-import { Dialog } from "./Dialog";
+import { Dialog, SubmitField } from "./Dialog";
 import { HeldButton, useFieldValidation, ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
 import { ProfileCircle } from "./ProfileCircle";
@@ -199,25 +199,15 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
             <label class="profile-field-label" for={`${id}-name`}>
               Name
             </label>
-            <ValidatedField problem={problems.name} flagged={isFlagged(problems.name)} controlRef={nameInput}>
-              {(control) => (
-                <input
-                  {...control}
-                  type="text"
-                  id={`${id}-name`}
-                  class="ctl"
-                  autocomplete="off"
-                  value={name}
-                  onInput={(event) => setName(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.isComposing) {
-                      event.preventDefault();
-                      save();
-                    }
-                  }}
-                />
-              )}
-            </ValidatedField>
+            <SubmitField
+              id={`${id}-name`}
+              value={name}
+              problem={problems.name}
+              flagged={isFlagged(problems.name)}
+              controlRef={nameInput}
+              onInput={setName}
+              onEnter={save}
+            />
             <span class="profile-field-label">Color</span>
             <button
               type="button"

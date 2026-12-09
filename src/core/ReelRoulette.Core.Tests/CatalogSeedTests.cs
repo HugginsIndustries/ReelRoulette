@@ -47,7 +47,7 @@ public sealed class CatalogSeedTests
             var played = new DateTime(2024, 3, 4, 5, 6, 7, DateTimeKind.Utc);
             CatalogSeed.Write(
                 directory,
-                sources: [new SeedSource("src", "/Media", "Clips", IsEnabled: false)],
+                sources: [new SeedSource("src", "/Media", "Clips", IsEnabled: false, MediaTypes: SourceMediaTypes.Videos, Contents: SourceContents.Movies)],
                 categories: [new SeedCategory("people", "People", 1)],
                 tags: [new SeedTag("Alice", "people")],
                 presets: [new SeedPreset("Night", """{"favoritesMode":"only"}""", "night-id")],
@@ -87,6 +87,8 @@ public sealed class CatalogSeedTests
             var snapshot = opened.Snapshot()!;
             var source = Assert.Single(snapshot.Sources);
             Assert.Equal(("src", "/Media", "/media", "Clips", false), (source.Id, source.RootPath, source.RootPathFold, source.DisplayName, source.IsEnabled));
+            var stored = Assert.Single(opened.Session!.ReadSources());
+            Assert.Equal((SourceMediaTypes.Videos, SourceContents.Movies), (stored.MediaTypes, stored.Contents));
             Assert.Equal(
                 [("people", "People", 1), ("uncategorized", "Uncategorized", int.MaxValue)],
                 snapshot.Categories.Select(category => (category.Id, category.Name, category.SortOrder)));

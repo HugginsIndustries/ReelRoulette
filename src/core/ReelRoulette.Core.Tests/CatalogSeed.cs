@@ -5,13 +5,14 @@ using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.Core.Tests;
 
-/// <summary>A source, with its media types from schema version 13.</summary>
+/// <summary>A source, with its media types from schema version 13 and its contents from schema version 14.</summary>
 internal sealed record SeedSource(
     string Id,
     string RootPath,
     string? DisplayName = null,
     bool IsEnabled = true,
-    string MediaTypes = SourceMediaTypes.All);
+    string MediaTypes = SourceMediaTypes.All,
+    string Contents = SourceContents.Any);
 
 internal sealed record SeedCategory(string Id, string Name, int SortOrder);
 
@@ -177,14 +178,16 @@ internal static class CatalogSeed
                 Execute(
                     connection,
                     "INSERT INTO sources VALUES ($id, $position, $root, $rootFold, $display, $enabled" +
-                    (schemaVersion >= 13 ? ", $mediaTypes);" : ");"),
+                    (schemaVersion >= 13 ? ", $mediaTypes" : string.Empty) +
+                    (schemaVersion >= 14 ? ", $contents);" : ");"),
                     ("$id", source.Id),
                     ("$position", position),
                     ("$root", source.RootPath),
                     ("$rootFold", Fold(source.RootPath)),
                     ("$display", source.DisplayName),
                     ("$enabled", source.IsEnabled ? 1 : 0),
-                    ("$mediaTypes", source.MediaTypes));
+                    ("$mediaTypes", source.MediaTypes),
+                    ("$contents", source.Contents));
             }
 
             foreach (var (category, position) in categoryRows.Select((row, index) => (row, index)))
@@ -784,7 +787,8 @@ internal static class CatalogSeed
     /// <summary>
     /// Schema version 14 renamed the name sort key, which every sort index names, and added each item's metadata, as the
     /// last columns of its row, and the release date sort's indexes, and keyed the tag tables by tag id, each tag's name
-    /// unique within its category.
+    /// unique within its category. Then it added each source's contents, as its last column, and each item's last TMDB
+    /// fetch, as the last columns of its row.
     /// </summary>
     private const string Schema14 = Schema13 + "\n" +
         """
@@ -818,6 +822,11 @@ internal static class CatalogSeed
         );
         CREATE UNIQUE INDEX idx_tags_category_name_fold ON tags(category_id, name_fold);
         CREATE INDEX idx_item_tags_tag_id ON item_tags(tag_id);
+        ALTER TABLE sources ADD COLUMN contents TEXT NOT NULL DEFAULT 'any';
+        ALTER TABLE items ADD COLUMN tmdb_id INTEGER NULL;
+        ALTER TABLE items ADD COLUMN tmdb_edition TEXT NULL;
+        ALTER TABLE items ADD COLUMN tmdb_fetched_utc INTEGER NULL;
+        ALTER TABLE items ADD COLUMN tmdb_poster_path TEXT NULL;
         """;
 
     private const string ProfileStateSchema =

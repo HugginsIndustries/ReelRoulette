@@ -2,7 +2,8 @@ import type { EditedSection, MetadataEditorView } from "../info/metadataEditor";
 import { METADATA_FIELDS, fileNameStem, type MetadataField } from "../library/itemMetadata";
 import { isFlagged } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
-import { HeldButton, ValidatedField } from "./FieldValidation";
+import { SubmitField } from "./Dialog";
+import { HeldButton } from "./FieldValidation";
 import { Icon } from "./Icon";
 
 /** The editor's Discard changes, which drops what was typed and closes it, as the other tabs' undo button is named. */
@@ -83,32 +84,19 @@ function Field({ section, view, field }: { section: EditedSection; view: Metadat
   const classes = changed ? "ctl is-changed" : "ctl";
   const onInput = (text: string) => metadataEditor.type(section, field, text);
   const control = (
-    <ValidatedField
+    <SubmitField
+      id={id}
+      class={classes}
+      placeholder={placeholder}
+      value={view.draft.text[field]}
       problem={field === "releaseDate" ? view.releaseDateProblem : null}
       flagged={field === "releaseDate" && isFlagged(view.releaseDateProblem)}
-    >
-      {(validated) => (
-        <input
-          {...validated}
-          id={id}
-          class={classes}
-          type="text"
-          autocomplete="off"
-          placeholder={placeholder}
-          value={view.draft.text[field]}
-          onInput={(event) => onInput(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            // Enter in a field saves, while Save can.
-            if (event.key === "Enter" && !event.isComposing) {
-              event.preventDefault();
-              if (view.saveReason === null) {
-                void metadataEditor.save(section);
-              }
-            }
-          }}
-        />
-      )}
-    </ValidatedField>
+      onInput={onInput}
+      // Enter in a field saves, while Save can.
+      onEnter={() => {
+        if (view.saveReason === null) void metadataEditor.save(section);
+      }}
+    />
   );
   return (
     <div class="info-edit-field">

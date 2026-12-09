@@ -27,6 +27,12 @@ The product's lasting design decisions: what it does and why. How the code does 
 - **Tag lists group by category.** Wherever the app lists tags as rows or pills, they sit under their categories' headings: the Tags tab, the Filter tab, and the profile dialog, and also the Info tab's tags, for one file and for a selection, and Auto Tag's rows. So two tags of one name in different categories are told apart by where they sit.
 - **A shared tag name shows its category in text.** Text that names a tag outside a list, such as the delete confirmation and duplicate review's cards, adds its category, as "Comedy (Genre)", only when another category has a tag of that name, so a library without shared names reads as it always has. A refusal of a duplicate within one category names that category instead, as "Genre already has a tag named "Comedy".", since the clash is within it.
 
+## Sources
+
+- **Sources are added and edited in one dialog.** Add Source and Edit Source are one dialog: the folder's path, the name, the media types, and what the source holds. So adding and editing a source look and work alike, and the card fits a phone.
+- **A new source can be named at once.** Add Source's name may stay blank, which names the source after its folder, the name the field shows as its placeholder, so a source needs no rename after it's added.
+- **A source's folder can change.** Edit Source changes a source's folder, for when its files move, such as to a new drive or share. The source keeps its items, with their tags, plays, ratings, and metadata, each at the same place inside the new folder. A folder is refused as adding a source refuses one, and also when it holds none of the source's files, since the next refresh would remove every item it can't find. A refresh running at the time refuses the change while it runs, since it would write the old folder's paths back.
+
 ## Movies
 
 - **A source can hold movies.** A source's Holds choice, beside its media types, is Any files or Movies. In a source of movies, a video whose file name or own folder's name carries `{tmdb-N}` is that TMDB movie, matched exactly by its id. Any other file, such as an extra in a subfolder of the movie's folder, isn't a movie.

@@ -8,9 +8,9 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 ### M14e - Movie Metadata from TMDB
 
-- **Status**: ⏳ Planned
+- **Status**: 🚧 In Progress
 - **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, collection, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
-- **Design**: **Genres, directors, collections, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **A tag's name is unique within its category**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
+- **Design**: **Genres, directors, collections, series, and editions are tags**, **A source can hold movies**, **Sources are added and edited in one dialog**, **A new source can be named at once**, **A source's folder can change**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **A tag's name is unique within its category**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
 
 #### Decisions
 
@@ -49,14 +49,23 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - Nothing about a failed fetch is stored: the next refresh tries the movie again.
 - The token lives in a `tmdb` section of `core-settings.json` and is never returned: `GET /control/tmdb-settings` answers whether one is set, and `POST /control/tmdb-settings` sets or clears it.
 - TMDB work writes counts, status codes, exception types, and elapsed times to `last.log`, never the token, a URL, an item's or a movie's id, a title, or a tag.
+- Changing a source's folder moves the source, as **A source's folder can change** says: it keeps its id and its items theirs, each item's relative path stays, and its full path is the new folder's, as an import's remap does.
+- One helper rewrites a source's root and its fold, its items' full paths and their folds, and the folder keys of its items' recent picks (`profile_recent_picks.folder_key`), in a given transaction: an import's remap calls it per remapped source, and the session's move calls it in one `Commit`.
+- The import's old-data repair of relative paths starting with `..` goes with the helper's extraction, per the project's no-compatibility override.
+- Changing the folder is refused with **409** while a refresh runs, and holds refreshes back with `TryHoldRuns` during its write, as an import does; a refresh starts after it.
+- A new folder is refused as adding refuses one, with the edited source left out of the overlap checks, and when none of up to 20 of the source's items, spread through it, has its file at its place in the new folder; a source without items skips that check. The path check as typed does the same, given the edited source.
+- The change publishes `sourceUpdated`, then always `resyncRequired` with a new reason, `sourceMoved`, as an event naming more than 1,000 items is replaced by one, so every view holding an item's full path reloads; `last.log` gets the source's id, its new root, and its item count.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Storage server | ⏳ Planned | The schema step, and the source's contents, which restart the refresh when they change. |
-| Storage contract | ⏳ Planned | The source's contents in OpenAPI and the server's reading of them, the generated WebUI types, and `docs/api.md`. |
-| Storage WebUI | ⏳ Planned | The Holds choice in admin's Sources card. |
+| Storage server | ✅ Complete | The schema step, and the source's contents, which restart the refresh when they change. |
+| Storage contract | ✅ Complete | The source's contents in OpenAPI and the server's reading of them, the generated WebUI types, and `docs/api.md`. |
+| Storage WebUI | ✅ Complete | The Holds choice in admin's Sources card, in one Add/Edit Source dialog opened from the card's heading, with a name when adding. |
+| Source path server | ⏳ Planned | Changing a source's folder in place, keeping its items, refused while a refresh runs or for a folder without the source's files, and the refresh and resync that follow. |
+| Source path contract | ⏳ Planned | The folder in the update route and the edited source in the path check, the resync's reason, the generated WebUI types, and `docs/api.md`. |
+| Source path WebUI | ⏳ Planned | Edit Source's Path, checked as typed and saved with the source. |
 | TMDB server | ⏳ Planned | Matching movies by their paths, the TMDB client, the mapping, the movie's write with its tags and their categories, the refresh stage, the token's storage and check, the on-demand fetch, the item summary's count of items in sources of movies, and their `last.log` lines. |
 | TMDB contract | ⏳ Planned | The stage in the refresh status, the token's routes, the fetch route, the item summary's count, the generated WebUI types, and `docs/api.md`. |
 | TMDB WebUI | ⏳ Planned | Admin's TMDB card with the token and TMDB's credit, the stage in the refresh's progress and summary, and Fetch from TMDB in the library's and the player's menus. |
@@ -76,7 +85,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
 - `SchemaRequirements` checks only tables and item columns, so `sources.contents` isn't checked as a catalog opens, as `media_types` wasn't.
 - Adding a column with a null default rewrites no rows (inferred).
-- Schema 14's step, with its indexes, took about 150 ms on a copy of the developer's 49,319-item catalog (measured).
+- Schema 14's step, with its indexes and tag ids, took about 240 ms on a copy of the developer's 49,319-item catalog (measured).
 - A source's columns are read by four queries, among them `ReadRefreshSources`, `ReadSources`, and `BuildSourceStats`, and written by `InsertSource` and `UpdateSource`.
 - `LibrarySourceService.Update` tells a change by record equality, and a change to the media types calls `RestartForSourceChange`.
 - Letting each source take videos only, photos only, or both changed 41 files, +1,043/−284 lines, end to end, the closest model for the source's contents.
@@ -86,6 +95,15 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - A catalog at schema 13 opens and imports upgraded through schema 14's step, with every source's contents `any` and every item's new columns null, in the upgrade chain's catalog upgrade tests.
 - Adding and updating a source keeps its contents, and a change to them starts a refresh, in source service tests.
 - `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+**Evidence**
+
+- `Schema14MoviesSql` runs last in schema 14's step from 13, after the tag ids part, and a new catalog lists `sources.contents` and the four `items.tmdb_*` columns last, so `LibraryCatalogMigrationTests` compares an upgraded catalog's schema with a new one's from every older version.
+- `LibraryCatalogMigrationTests.Open_Schema13Catalog_HoldsAnyFilesInEverySource_AndFetchedNoItemFromTmdb` and the upgrade chain's open and import tests read every source on `any`, and every item's TMDB columns null.
+- `SourceRouteTests` calls the service: `Add_KeepsTheContents`, `Update_OfTheContents_KeepsThem_LogsTheChange_AndStartsARefresh_CancelingOneThatRuns` (idle, running, and with the media types too, one restart), and `AddAndUpdate_RefuseMissingOrUnknownContents_AndChangeNothing`.
+- The service already refuses missing or unknown contents with "contents must be any or movies", since it takes the value; the routes pass `any` until the Storage contract slice adds `contents` to the requests.
+- Each new test failed with the code it guards broken: the step's columns, each of the three source reads, the restart on a contents change, and the refusal.
+- Schema 14's step from 13 on three fresh copies of the developer's live catalog (49,319 items, schema 13), CachyOS desktop, 2026-12-08: 274, 242, and 243 ms before, and 277, 245, and 244 ms with the new columns. Every source came up `any`, no item had a TMDB column set, and `PRAGMA integrity_check` was ok.
 
 #### Storage contract slice
 
@@ -108,6 +126,15 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - `docs/api.md` documents them, checked by reading it.
 - `npm run verify` and `dotnet test ReelRoulette.sln` pass.
 
+**Evidence**
+
+- `SourceContents` in `openapi.yaml`, required `contents` in the four schemas, and the generated WebUI types; `SourceRouteTests` checks each answer, request, and event payload against its schema.
+- `SourceRouteTests.Add_KeepsTheContents`, `Update_OfTheContents_KeepsThem_LogsTheChange_AndStartsARefresh_CancelingOneThatRuns`, and `AddAndUpdate_RefuseMissingOrUnknownContents_AndChangeNothing` now go through the routes, and each failed with the routes passing `any`, then with the source's and the stats' mappings dropping the contents.
+- `admin.ts` adds a source with `any` and saves one with its own contents, until Sources offers the choice.
+- The source routes' and `sourceUpdated`'s descriptions in `openapi.yaml`, `ApiContracts.cs`, and `state/serverConnection.ts` name the contents beside the name and the media types.
+- `docs/api.md` documents `contents` beside `mediaTypes`, the routes' bodies, the `last.log` line, and the refresh's cancel reasons, checked by reading it.
+- `dotnet test ReelRoulette.sln` (1,259 passed), SystemChecks, and `npm run verify` (3,503 tests) passed.
+
 #### Storage WebUI slice
 
 **Scope**
@@ -124,6 +151,118 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - Admin's Sources card adds and edits a source's Holds, in admin screen tests.
 - Holds looks right beside Media types, checked in the spot check.
 - `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
+
+**Evidence**
+
+- The developer's spot check, 2026-12-08, on the phone, where the add row cut off both selects: "the add source should probably become a dialog. the refresh sources button can become an icon button using the icon it already has in it's button and then we add an "Add Source" button next to it, also an icon button using the plus/add icon. then both add and edit can become one shared dialog", then "dialog now".
+- So the add row is gone: the Sources card's heading has Refresh sources (`sync`) and Add source (`add`) as icon buttons with tooltips, and one `SourceDialog` on `EditDialog` is Add Source and Edit Source, with Path, Source Name when editing, Media Type, and Holds (`ui/AdminCards.tsx`).
+  - Adding keeps the path check as typed and its quiet validation, and Add source is disabled without a library.
+  - Editing shows the path disabled, so a later change to a source's path takes that field.
+  - One `SourceChoiceSelect` serves Media Type and Holds, in place of `MediaTypeSelect`.
+- The developer's next spot check, on the dialog: "add source should gain a name field so you can name it immediately if you want. if left blank it'll still use the folder name, which should show as the placeholder text."
+- So Add Source has Source Name too, optional:
+  - The `displayName` and `defaultName` contract change landed in this slice, beside the WebUI change it serves, since it came from the developer's spot check.
+  - `AddSourceRequest` takes an optional `displayName`, trimmed, with a blank or missing one naming the source after its folder, as a rename's empty name does (`openapi.yaml`, `ApiContracts.cs`, `LibrarySourceService.Add`), in `SourceRouteTests.Add_WithAName_KeepsItTrimmed_AndABlankOrMissingOneNamesTheSourceAfterItsFolder`.
+  - `POST /api/sources/check-path` answers `defaultName`, the name a source added there shows without one of its own, so the field's placeholder is the server's own name for the folder rather than a second copy of its rule in the WebUI, in `SourceRouteTests.CheckPath_AnswersTheNameASourceAddedThereShowsWithoutItsOwn_ForAFullPath`.
+  - A typed name another source has is flagged, and a blank one sends no name and is flagged only when the folder's name it would take is another source's.
+- `SubmitField` in `ui/Dialog.tsx`, a validated text field whose Enter submits outside composing text, serves the name dialog, the source dialog's path and name, the import's folders, the Info tab's metadata fields, the profile's name, and the Tags tab's New tag name, in place of six copies; the New tag name's lacked the composing guard, so an IME's Enter added a half-typed tag.
+- Admin screen tests flag a blank name whose folder's name another source has, and leave the name's placeholder empty when the path's check fails; a `SubmitField` test ignores an Enter that ends composing text; each failed with the code it guards broken.
+- A source row's statistics end with " · Movies" for a source of movies, after its one media type, in `adminModel.test.ts`.
+- Admin screen tests add a source with a name and with a blank one, follow the path with the name's placeholder, flag a taken name in Add Source, open Add Source with the path focused and Edit Source with the name focused and selected, and save on Enter in the path and the name, sending nothing while the path's check is pending or the name is taken; each failed with the code it guards broken.
+- Admin screen tests open Add Source from its button, check the path, add a source with its Media Type and Holds, close it, keep it open on a refusal, send nothing on Cancel, and open it empty again; Edit Source starts on the source's values with its path disabled and saves Holds with "Source saved. Refreshing the library…"; and Refresh sources and Add source say "Running without a library." when disabled. Each failed with the code it guards broken.
+- `CONTEXT.md`, `README.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`'s `[Unreleased]` describe the heading's buttons, the dialog, and Holds; `docs/architecture.md` describes no source's choices, so it's unchanged.
+- The developer's check of the Add/Edit Source dialog with its Name field and the card's heading buttons passed, 2026-12-08, from this worktree on a copy of their data: "looks good. the sources card looks much cleaner too." The review fixes after it changed nothing they looked at but the blank-name flag, which admin screen tests cover.
+
+#### Source path server slice
+
+**Scope**
+
+- One helper rewrites a source's root and its fold, its items' full paths and their folds with `LibraryRelativePath.CombineRootAndRelative`, and the folder keys of its items' recent picks, in a given transaction. `LibraryCatalogStore.RemapSources` calls it per remapped source, without the old-data repair, and `LibraryRelativePath.TryGetLegacyRepairRelativePath` goes (`LibraryCatalogStore.cs`, `LibraryRelativePath.cs`).
+- `LibraryCatalogSession` moves a source to a new folder with that helper in one `Commit`, with its name, media types, and contents (`LibraryCatalogSession.cs`).
+- `LibrarySourceService.Update` takes a root path beside the name, media types, and contents (`LibrarySourceService.cs`, `RefreshPipelineService.cs`):
+  - the source's own folder, after `ResolveTypedRootPath` and compared ordinally, is no move, so a trailing separator is no change and a case-only rename on Linux is one;
+  - another folder is checked by `Check` with the edited source left out, so a folder inside or holding the source itself is allowed, and by the files check, refused with "None of this source's files are in that folder.";
+  - a move while a refresh runs is refused with "A refresh is running. Change the folder once it finishes.";
+  - a move is written while refreshes are held back, logged, and followed by `sourceUpdated`, `resyncRequired` with reason `sourceMoved`, and a refresh.
+- `CheckPath` takes the edited source's id, for the same checks (`LibrarySourceService.cs`).
+
+**Traps**
+
+- `RemapSources` can't run on the live catalog: it ends with `CheckpointStandalone`, which switches the file to `journal_mode=DELETE` and deletes its `-wal` and `-shm`, and its writes skip the revision and the backup hook that `Commit` runs.
+- A refresh matches files to items by `full_path` ignoring case, and deletes a missing item nothing matches, sparing only a source that lists no files, so a wrong folder holding other media loses the source's items.
+- A running refresh writes back from memory by id, and `RestartForSourceChange` doesn't wait for it to stop, so a move must not overlap a run.
+- `TryHoldRuns` answers null while a run is active or an import holds runs, so the refusal's sentence must fit both, or tell them apart.
+- `ReplaceRunningMessage`, "The library is being replaced.", is what a refresh started during the hold meets, so it's reworded to fit a source's move too.
+- `Update` restarts the refresh through `RestartForSourceChange` when the media types or the contents change, while a move is refused during a run and starts one refresh after its write, whatever else changed with it.
+- `Check` compares against every source, so without leaving the edited one out it refuses the source's own folder, and its parent or subfolder.
+- `CheckPath` also answers `defaultName` (`LibrarySourceService.DefaultName`), which only Add Source uses.
+- `OpenWrite` waits at most 1,000 ms for the write lock; one `UPDATE` of the largest source's 23,457 paths took 44 ms in memory, on a copy of the developer's catalog on the CachyOS desktop, 2026-12-08 (measured), and the per-item write's time on a copy goes in Evidence.
+- All 49,319 items' full paths are the root, `/`, and the relative path, and no relative path is absolute, starts with `..`, or holds a backslash, on a copy of the developer's catalog on the CachyOS desktop, 2026-12-08 (measured).
+- `full_path_fold` is .NET's `ToLowerInvariant`, which SQLite's `lower()` differs from for 15 items with non-ASCII names, on the same copy (measured).
+- `profile_recent_picks` holds 33 rows, each folder key an absolute folded folder carrying the root, on the same copy (measured).
+- `profile_recent_picks.folder_key` comes from `GetFolderKey` (`Randomization/RandomSelectionEngineCore.cs`, private): the item's full path's `Path.GetDirectoryName`, trimmed and `ToLowerInvariant`. The helper shares that rule and computes each key from the item's new full path, never by a prefix swap or SQL `lower()`.
+- 113 automatic refreshes from 2026-12-03 to 2026-12-08 took 24.8 to 38.9 s each, one an hour (measured), so the refusal is rarely met.
+- Path normalization is the Windows-specific part, which the unit tests cover on CI's Windows run, so a move needs no VM check (inferred).
+
+**Acceptance**
+
+- Moving a source keeps its items' ids, tags, plays, ratings, and fingerprints, rewrites their full paths, folds, and recent picks' folder keys, and leaves other sources' items alone, in session tests.
+- An import's remap still points each remapped source's items at its new folder, and rewrites their recent picks' folder keys, in the import tests.
+- In source service tests:
+  - a folder that isn't a full path, another source's folder, one inside or holding another source, a missing folder, and one without the source's files are refused with their sentences;
+  - the source's own folder with a trailing separator is no move, while a case-only rename and a move into the source's own subfolder move it;
+  - a source without items skips the files check;
+  - a move while a refresh runs is refused and changes nothing;
+  - a move publishes `sourceUpdated`, then `resyncRequired` with `sourceMoved`, and starts a refresh.
+- A refresh after a move finds the moved files at their items with no change, in a refresh test.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Source path contract slice
+
+**Scope**
+
+- `rootPath` in `UpdateSourceRequest`, required as its other fields are, since the WebUI sends the whole source, read by the update route (`shared/api/openapi.yaml`, `ApiContracts.cs`, `ServerHostComposition.cs`).
+- `sourceId` in `SourcePathRequest`, optional, read by the path check.
+- The refresh refusal answers **409**, and the other refusals **400**, with their sentences.
+- `sourceMoved` among `ResyncRequiredPayload`'s reasons.
+- The WebUI's `updateSource` sends the source's own folder until the Source path WebUI slice offers the field (`admin/admin.ts`).
+- The generated WebUI types, from `npm run generate:contracts`, and `docs/api.md`'s update route, path check, and event bullets.
+
+**Traps**
+
+- `SourceWritten` answers 200, 404, or 400 by `SourceWriteStatus` (`ServerHostComposition.cs`), so a 409 needs a status of its own.
+- The WebUI never sends `sourceId` with `forImport`, so the server needs no refusal for both, per the project's `CLAUDE.md`.
+- `npm run verify` fails while the generated types are stale.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry `rootPath`, `sourceId`, and the reason, in contract tests.
+- The update route moves a source and answers each refusal with its status and sentence, and the path check leaves the named source out, in source route tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Source path WebUI slice
+
+**Scope**
+
+- Edit Source's Path is a `SubmitField`, as Add Source's is, starting on the source's folder, checked as typed with the source's id, flagged when emptied, and saved with the source; the server's refusal of a folder shows on the field, and the dialog stays open (`ui/AdminCards.tsx`, `admin/admin.ts`).
+- A saved move pops up "Source saved. Refreshing the library…".
+- While a refresh runs and Path differs from the source's folder, Save is disabled with "A refresh is running. Change the folder once it finishes." as its tooltip, as an action that makes no sense at that moment is; a 409 from a refresh that starts as Save is pressed shows in the notice, worded with `requestFailure`.
+- `CONTEXT.md`, `README.md`, and `docs/domain-inventory.md` describe changing a source's folder, and `CHANGELOG.md`'s `[Unreleased]` records it.
+
+**Traps**
+
+- `SourceDialog` renders Path when editing as a disabled input titled "A source's folder can't be changed.", runs the path check only when adding, blocks Save on the name alone when editing, and sends an edit's refusals to the notice through `admin.updateSource`, while an add's 400 goes onto Path (`ui/AdminCards.tsx`).
+- The source's own folder is no change, so the check doesn't run on it.
+- Edit Source's name is required and Add Source's optional, so the name's placeholder from the check's `defaultName` stays Add Source's.
+- `EditDialog`'s Save is a `HeldButton` given no `disabledReason`, so the dialog passes one through for the refresh's tooltip (`ui/Dialog.tsx`).
+- The refresh's state is in `store.refreshProgress`, which Refresh sources already reads for its own reason (`refreshStartReason`).
+
+**Acceptance**
+
+- Edit Source changes a source's folder, shows each refusal on Path with Save blocked, and keeps the folder when Path is unchanged, in admin screen tests.
+- While a refresh runs, a changed Path disables Save with its reason, an unchanged one leaves Save enabled for the other fields, and a 409 shows in the notice, in admin screen tests.
+- `npm run verify` passes, and a spot check on the desktop: Edit Source points a source at another path to the same files, set up by the session, its items keep their tags and plays, and the refresh after finds no changes.
 
 #### TMDB server slice
 

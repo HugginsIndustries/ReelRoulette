@@ -3,9 +3,12 @@ import type { components } from "../types/openapi.generated";
 
 /** Answers as the server sends them, with what the contract requires, for tests that name only what they check. */
 
-/** A source as `GET /api/sources` lists it: enabled, with every media type, and without a folder unless the test names one. */
+/**
+ * A source as `GET /api/sources` lists it: enabled, with every media type, holding any files, and without a folder unless
+ * the test names one.
+ */
 export function testSource(fields: Pick<FilterSource, "id"> & Partial<FilterSource>): FilterSource {
-  return { rootPath: "", isEnabled: true, mediaTypes: "all", ...fields };
+  return { rootPath: "", isEnabled: true, mediaTypes: "all", contents: "any", ...fields };
 }
 
 /** An item as the server sends it: a video in source "s1", never played, not a favorite or blacklisted, without tags. */

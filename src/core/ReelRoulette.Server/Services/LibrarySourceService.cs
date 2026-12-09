@@ -8,13 +8,14 @@ namespace ReelRoulette.Server.Services;
 /// The library's sources, kept in the catalog and read from it on every call: lists them, checks a typed folder, and
 /// adds, updates, enables or disables, and removes one. Each change publishes its event within one lock, so events
 /// follow the order of the changes, and is written to <c>last.log</c>. Adding or removing a source, or changing its
-/// media types, changes what a refresh does, so it cancels a running refresh and starts a new one. Adding and changing
-/// the media types also start one when none runs, since only a refresh brings in a source's files, or removes the items
-/// it no longer takes.
+/// media types or its contents, changes what a refresh does, so it cancels a running refresh and starts a new one.
+/// Adding and changing the media types or the contents also start one when none runs, since only a refresh brings in a
+/// source's files or removes the items it no longer takes.
 /// </summary>
 public sealed class LibrarySourceService
 {
     private const string UnknownMediaTypes = "mediaTypes must be all, videos, or photos";
+    private const string UnknownContents = "contents must be any or movies";
 
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerStateService _state;
@@ -57,15 +58,32 @@ public sealed class LibrarySourceService
     }
 
     /// <summary>
-    /// Adds a typed folder as a source, enabled and named after the folder, and starts a refresh that brings in the files
-    /// it takes, canceling one that runs. Refused for unknown media types, and with <see cref="CheckPath"/>'s sentence
-    /// for a folder that can't be added.
+    /// The name a source added at a typed folder shows without one of its own
+    /// (<see cref="LibrarySourcePath.ResolveDisplayName"/>), or null for a path that isn't a full one.
     /// </summary>
-    public SourceWriteResult Add(string? typedPath, string? mediaTypes)
+    public static string? DefaultName(string? typedPath)
+    {
+        return LibrarySourcePath.ResolveTypedRootPath(typedPath) is { } folder
+            ? LibrarySourcePath.ResolveDisplayName(null, folder)
+            : null;
+    }
+
+    /// <summary>
+    /// Adds a typed folder as a source, enabled, with the name given, trimmed, or else named after the folder, and
+    /// starts a refresh that brings in the files it takes, canceling one that runs. A name another source has isn't
+    /// refused: the admin section's validation keeps it from being sent. Refused for unknown media types or contents,
+    /// and with <see cref="CheckPath"/>'s sentence for a folder that can't be added.
+    /// </summary>
+    public SourceWriteResult Add(string? typedPath, string? displayName, string? mediaTypes, string? contents)
     {
         if (!SourceMediaTypes.IsKnown(mediaTypes))
         {
             return SourceWriteResult.Refused(UnknownMediaTypes);
+        }
+
+        if (!SourceContents.IsKnown(contents))
+        {
+            return SourceWriteResult.Refused(UnknownContents);
         }
 
         SourceResponse added;
@@ -77,16 +95,19 @@ public sealed class LibrarySourceService
                 return SourceWriteResult.Refused(problem);
             }
 
-            var name = LibrarySourcePath.GetFolderDisplayName(folder);
+            var name = string.IsNullOrWhiteSpace(displayName)
+                ? LibrarySourcePath.GetFolderDisplayName(folder)
+                : displayName.Trim();
             var source = new LibraryCatalogSource
             {
                 Id = Guid.NewGuid().ToString(),
                 RootPath = folder,
                 DisplayName = string.IsNullOrEmpty(name) ? null : name,
                 IsEnabled = true,
-                MediaTypes = mediaTypes
+                MediaTypes = mediaTypes,
+                Contents = contents
             };
-            _catalog.Session.InsertSource(source.Id, source.RootPath, source.DisplayName, source.IsEnabled, source.MediaTypes);
+            _catalog.Session.InsertSource(source.Id, source.RootPath, source.DisplayName, source.IsEnabled, source.MediaTypes, source.Contents);
             added = ApiContractMapper.MapSource(source);
             _serverLog.Append(ServerLogLevel.Info, $"Source added id={source.Id} root={folder} name={added.DisplayName}.");
             _state.PublishExternal("sourceAdded", new SourceAddedPayload { Source = added });
@@ -97,20 +118,25 @@ public sealed class LibrarySourceService
     }
 
     /// <summary>
-    /// Sets a source's name and media types in one write, refused for unknown media types. An empty name clears the
-    /// stored one, so the source shows its folder's name. A name another source has isn't refused: the admin section's
-    /// validation keeps it from being sent. A change to the media types starts a refresh, canceling one that runs, and
-    /// setting the values it already has publishes nothing.
+    /// Sets a source's name, media types, and contents in one write, refused for unknown media types or contents. An
+    /// empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused:
+    /// the admin section's validation keeps it from being sent. A change to the media types or the contents starts a
+    /// refresh, canceling one that runs, and setting the values it already has publishes nothing.
     /// </summary>
-    public SourceWriteResult Update(string sourceId, string? displayName, string? mediaTypes)
+    public SourceWriteResult Update(string sourceId, string? displayName, string? mediaTypes, string? contents)
     {
         if (!SourceMediaTypes.IsKnown(mediaTypes))
         {
             return SourceWriteResult.Refused(UnknownMediaTypes);
         }
 
+        if (!SourceContents.IsKnown(contents))
+        {
+            return SourceWriteResult.Refused(UnknownContents);
+        }
+
         SourceResponse updated;
-        bool mediaTypesChanged;
+        string? refreshChange;
         lock (_writeLock)
         {
             var stored = Find(sourceId);
@@ -119,31 +145,49 @@ public sealed class LibrarySourceService
                 return SourceWriteResult.NotFound();
             }
 
-            var source = stored with { DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(), MediaTypes = mediaTypes };
+            var source = stored with
+            {
+                DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
+                MediaTypes = mediaTypes,
+                Contents = contents
+            };
             updated = ApiContractMapper.MapSource(source);
             if (source == stored)
             {
                 return SourceWriteResult.Done(updated);
             }
 
-            _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes);
+            _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes, source.Contents);
             if (source.DisplayName != stored.DisplayName)
             {
                 _serverLog.Append(ServerLogLevel.Info, $"Source renamed id={source.Id} name={updated.DisplayName}.");
             }
 
-            mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
+            var mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
             if (mediaTypesChanged)
             {
                 _serverLog.Append(ServerLogLevel.Info, $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
             }
 
+            var contentsChanged = source.Contents != stored.Contents;
+            if (contentsChanged)
+            {
+                _serverLog.Append(ServerLogLevel.Info, $"Source contents changed id={source.Id} contents={source.Contents}.");
+            }
+
+            refreshChange = (mediaTypesChanged, contentsChanged) switch
+            {
+                (true, true) => "a source's media types and contents changed",
+                (true, false) => "a source's media types changed",
+                (false, true) => "a source's contents changed",
+                _ => null
+            };
             _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
         }
 
-        if (mediaTypesChanged)
+        if (refreshChange != null)
         {
-            _refresh.RestartForSourceChange("a source's media types changed", startWhenIdle: true);
+            _refresh.RestartForSourceChange(refreshChange, startWhenIdle: true);
         }
 
         return SourceWriteResult.Done(updated);

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { click, FakeServer, json, mountPage, pageReady, resetPage, settle, stubLayoutSize } from "./pageHarness";
 
-const SOURCES = [{ id: "source-1", rootPath: "/media", displayName: "Media", isEnabled: true, mediaTypes: "all" }];
+const SOURCES = [{ id: "source-1", rootPath: "/media", displayName: "Media", isEnabled: true, mediaTypes: "all", contents: "any" }];
 
 beforeEach(() => {
   resetPage();

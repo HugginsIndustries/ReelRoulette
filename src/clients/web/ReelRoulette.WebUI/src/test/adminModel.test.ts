@@ -163,6 +163,7 @@ describe("admin sources", () => {
       displayName: "Videos",
       isEnabled: true,
       mediaTypes: "all",
+      contents: "any",
       totalVideos: 0,
       totalPhotos: 0,
       totalMedia: 0,
@@ -183,6 +184,10 @@ describe("admin sources", () => {
     // A source that takes only one type says so.
     expect(sourceStatsLine(source({ mediaTypes: "videos" }))).toContain("Videos only");
     expect(sourceStatsLine(source({ mediaTypes: "photos" }))).toContain("Photos only");
+    // A source of movies says so, after its one media type.
+    expect(sourceStatsLine(source({ contents: "movies" }))).toMatch(/ · Movies$/);
+    expect(sourceStatsLine(source({ mediaTypes: "videos", contents: "movies" }))).toMatch(/ · Videos only · Movies$/);
+    expect(sourceStatsLine(source({}))).not.toContain("Movies");
   });
 
   it("asks before a source stops taking a type it has items of, with how many, and not otherwise", () => {

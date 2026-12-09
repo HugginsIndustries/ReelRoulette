@@ -62,7 +62,7 @@ public sealed class LibraryCatalogMigrationTests
             CatalogSeed.ReadDatesAdded(opened.Session.DatabasePath));
         AssertUpgradedNightPreset(Assert.Single(opened.Session.ReadPresets()));
         AssertOnlyTheDefaultProfile(opened.Session);
-        AssertSourceOnAll(opened.Session);
+        AssertSourceOnTheDefaults(opened.Session);
         var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
         Assert.Equal(["categories Uncategorized=1", "presets Night=1", "tags Ann=1"], visibility.ShownInNewProfiles);
         Assert.Equal(0, visibility.DifferingRows);
@@ -96,7 +96,7 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal("import", Assert.Single(opened.Snapshot()!.Items).Id);
         AssertUpgradedNightPreset(Assert.Single(opened.Session!.ReadPresets()));
         AssertOnlyTheDefaultProfile(opened.Session);
-        AssertSourceOnAll(opened.Session);
+        AssertSourceOnTheDefaults(opened.Session);
         var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
         Assert.Equal(["categories Uncategorized=1", "presets Night=1"], visibility.ShownInNewProfiles);
         Assert.Equal(0, visibility.DifferingRows);
@@ -128,7 +128,7 @@ public sealed class LibraryCatalogMigrationTests
 
         Assert.Equal(StatusCodes.Status204NoContent, restored.StatusCode);
         Assert.Equal("a", Assert.Single(host.Session.ReadItemsByIds(["a"])).Id);
-        AssertSourceOnAll(host.Session);
+        AssertSourceOnTheDefaults(host.Session);
     }
 
     [Fact]
@@ -307,6 +307,38 @@ public sealed class LibraryCatalogMigrationTests
             ReadKeys(opened.Session!.DatabasePath).Select(row => (row.FileName, row.Key == null ? null : Convert.ToHexString(row.Key))));
         Assert.Empty(opened.Session.ReadNameSortKeyWork().Items);
         Assert.All(opened.Snapshot()!.Items, item => Assert.Equal(ItemMetadata.None, opened.Session.ReadListedItem(item.Id)!.Metadata));
+    }
+
+    // The 13 to 14 step adds each source's contents, any files for every one, keeping its media types, and each item's
+    // last TMDB fetch, none for every item.
+    [Fact]
+    public void Open_Schema13Catalog_HoldsAnyFilesInEverySource_AndFetchedNoItemFromTmdb()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.WriteSchemaVersion(
+            dir.Path,
+            13,
+            sources: [new SeedSource("films", "/films", "Films", MediaTypes: SourceMediaTypes.Videos), new SeedSource("on", "/media", "On")],
+            items:
+            [
+                new SeedItem("a", "/films/Alien (1979) {tmdb-348}/Alien (1979).mkv") { SourceId = "films" },
+                new SeedItem("b", "/media/b.jpg") { SourceId = "on", MediaType = 1 }
+            ]);
+
+        var opened = CatalogOpen.Open(dir.Path);
+
+        Assert.Equal(13, opened.MigratedFromSchemaVersion);
+        Assert.Equal(
+            [("films", SourceMediaTypes.Videos, SourceContents.Any), ("on", SourceMediaTypes.All, SourceContents.Any)],
+            opened.Session!.ReadSources().Select(source => (source.Id, source.MediaTypes, source.Contents)));
+        Assert.Equal(
+            2L,
+            Scalar(
+                opened.Session.DatabasePath,
+                """
+                SELECT COUNT(*) FROM items
+                WHERE tmdb_id IS NULL AND tmdb_edition IS NULL AND tmdb_fetched_utc IS NULL AND tmdb_poster_path IS NULL;
+                """));
     }
 
     // The 13 to 14 step keys tags by id. An item tag no tag has becomes a tag in Uncategorized, and a visibility row of no
@@ -588,9 +620,15 @@ public sealed class LibraryCatalogMigrationTests
     }
 
     /// <summary>An upgraded catalog keeps its source, which takes videos and photos as before.</summary>
-    private static void AssertSourceOnAll(LibraryCatalogSession session) =>
+    /// <summary>The seeded source "on", taking every media type and holding any files.</summary>
+    private static void AssertSourceOnTheDefaults(LibraryCatalogSession session) =>
         Assert.Equal(
-            [new LibraryCatalogSource { Id = "on", RootPath = "/media", DisplayName = "On", IsEnabled = true, MediaTypes = SourceMediaTypes.All }],
+            [
+                new LibraryCatalogSource
+                {
+                    Id = "on", RootPath = "/media", DisplayName = "On", IsEnabled = true, MediaTypes = SourceMediaTypes.All, Contents = SourceContents.Any
+                }
+            ],
             session.ReadSources());
 
     private static void AssertUpgradedNightPreset(LibraryCatalogPreset preset)

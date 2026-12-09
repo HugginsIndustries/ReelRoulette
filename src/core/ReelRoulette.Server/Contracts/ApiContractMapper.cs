@@ -109,7 +109,8 @@ public static class ApiContractMapper
             RootPath = source.RootPath,
             DisplayName = LibrarySourcePath.ResolveDisplayName(source.DisplayName, source.RootPath),
             IsEnabled = source.IsEnabled,
-            MediaTypes = source.MediaTypes
+            MediaTypes = source.MediaTypes,
+            Contents = source.Contents
         };
     }
 }

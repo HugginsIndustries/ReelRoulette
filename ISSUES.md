@@ -86,6 +86,16 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 
 ## Server
 
+### An import can point two sources at one folder
+
+- **What goes wrong**: An import checks each folder it points an uploaded source at only for being a full path to a folder on the server, not against the other folders it remaps or the sources it keeps. Two fields aimed at one folder, one inside another, or one at a folder a kept source holds all pass, so each file in both gets two items (inferred).
+- **How to make it happen**: Import a library with two sources, and type the same folder on this server into both fields (inferred from the code, not reproduced).
+- **How much it matters**: Low. It takes a slip while filling several fields, and the extra items show in the library and in duplicate review, where they can be removed (inferred).
+- **Since**: v0.15.0, whose admin import added the folder fields.
+- **Where**:
+  - `CheckPath` with `forImport` in `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs` skips the overlap checks, which the WebUI's import dialog relies on.
+  - `Remap` in `src/core/ReelRoulette.Server/Services/LibraryCatalogTransferService.cs` resolves each folder with `ResolveTypedRootPath` and checks nothing else; it also drops a folder that isn't a full path silently, which the WebUI blocks.
+
 ### A failed stop leaves restart and stop stuck
 
 - **What goes wrong**: Restart and stop set a flag that is cleared only when the request is refused. If the scheduled stop fails or the process doesn't exit, every later restart or stop answers "already in progress".

@@ -4,8 +4,8 @@ import { SOURCE_PATH_CHECK_MS } from "../admin/adminModel";
 import { remapEntries, type ImportSource, type RemapRequest } from "../admin/libraryTransfer";
 import { actionBlock, EMPTY_FIELD, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
-import { Dialog } from "./Dialog";
-import { HeldButton, ValidatedField } from "./FieldValidation";
+import { Dialog, SubmitField } from "./Dialog";
+import { HeldButton } from "./FieldValidation";
 
 // The import dialog: an uploaded library's sources, each pointed at its folder on this server or left empty to
 // keep its path, before the library is replaced.
@@ -40,7 +40,7 @@ function RemapField(props: {
     if (!path) return;
     let current = true;
     const timer = setTimeout(() => {
-      void admin.checkSourcePath(path, { forImport: true }).then((message) => {
+      void admin.checkSourcePath(path, { forImport: true }).then(({ message }) => {
         if (current) report.current({ path, message });
       });
     }, SOURCE_PATH_CHECK_MS);
@@ -53,26 +53,16 @@ function RemapField(props: {
   return (
     <>
       <label for={id}>{source.name}</label>
-      <ValidatedField problem={problem} flagged={isFlagged(problem)} controlRef={controlRef}>
-        {(control) => (
-          <input
-            {...control}
-            type="text"
-            id={id}
-            class="ctl"
-            autocomplete="off"
-            placeholder={source.rootPath}
-            value={value}
-            onInput={(event) => onInput(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.isComposing) {
-                event.preventDefault();
-                onEnter();
-              }
-            }}
-          />
-        )}
-      </ValidatedField>
+      <SubmitField
+        id={id}
+        placeholder={source.rootPath}
+        value={value}
+        problem={problem}
+        flagged={isFlagged(problem)}
+        controlRef={controlRef}
+        onInput={onInput}
+        onEnter={onEnter}
+      />
     </>
   );
 }

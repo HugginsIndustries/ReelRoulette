@@ -15,6 +15,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Tag search:** each tag category in the Filter tab has a Search field at its top, which narrows its tags to those holding what you type, so a long category stays quick to use. **Filter by this tag** clears the search of the categories it opens, so the tag shows.
 - **Same tag name in different categories:** a tag's name only has to be unique within its category, so People and Director can each have a tag for the same person. The Info tab and Auto Tag list tags under their categories, and the delete confirmation and duplicate review add the category to a name two categories share, as "Comedy (Genre)". Renaming or moving a tag onto another tag's name merges the two only within one category.
 - **Two side panels:** on a window 1,200 px wide or more, the tabs can sit in two panels, one on each side of the player, each with its own button. Drag a tab's icon to reorder a panel's tabs or to move a tab to the other side, and drag a panel by the bar along its top to move it to the other side. On a narrower window the two merge into one panel, and widening the window brings both back. Each device keeps its own layout, starting with every tab in one panel on the right, as before.
+- **Movie folders:** a folder in the Sources card can be set to hold movies, with **Holds** when you add it or edit it. A folder of movies says so in its row.
 
 ### Changed
 
@@ -23,6 +24,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **New tags and presets:** adding a tag, a tag category, or a preset no longer asks which profiles show it. It shows in every profile, and its edit dialog's **Show in** can hide it from chosen profiles afterwards.
 - **Merging tags:** renaming a tag to another tag's name, which merges the two, keeps the other tag's **Show in**, rather than showing the merged tag in every profile.
 - **Tag names before Save:** in the Tags tab, a new tag can take the name of a tag you've renamed or deleted, and a tag you rename can take a deleted tag's name, without saving in between. ReelRoulette saves your changes in the order you made them.
+- **Sources card:** **Refresh sources** and a new **Add source** are icon buttons in the card's heading. Adding a folder opens the same dialog as **Edit**, in place of the row at the bottom of the card, and you can name the folder there at once. Left blank, it takes the folder's name, which the field shows.
 
 ### Deprecated
 
@@ -32,6 +34,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Number keys:** 1 to 6 no longer open the tabs. T and S still show Tags and Settings, and P the panels.
 
 ### Fixed
+
+- **New tag name while composing text:** in the Tags tab's New tag name, pressing Enter to finish a word in an input method, such as one for Japanese, no longer adds the tag before you're done.
 
 ### Security
 

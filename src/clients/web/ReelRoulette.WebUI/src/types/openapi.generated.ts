@@ -614,7 +614,8 @@ export interface paths {
          * @description An admin action, as the other source changes are. `message` says why the folder can't be added, as a sentence
          *     for the user: it must be a full path to a folder on the server that is not a source already, inside one, or
          *     holding one, since a file in both sources would get two items. Without `message`, it can. Paths compare
-         *     ignoring case and trailing separators, with `.` and `..` resolved.
+         *     ignoring case and trailing separators, with `.` and `..` resolved. `defaultName` is the name a source added at
+         *     the folder shows without one of its own.
          *
          *     With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full
          *     path to a folder on the server, since the import replaces the sources it would be compared with. It then
@@ -638,10 +639,10 @@ export interface paths {
         put?: never;
         /**
          * Add a folder on the server as a source and refresh the library
-         * @description An admin action. Checks the folder as `POST /api/sources/check-path` does, then adds it, enabled, named after
-         *     the folder, with its media types, publishes `sourceAdded`, and starts a refresh, which brings in the files the
-         *     source takes; a refresh that runs is canceled and starts again once it has stopped. A new source joins only the
-         *     profiles that follow all sources.
+         * @description An admin action. Checks the folder as `POST /api/sources/check-path` does, then adds it, enabled, with the name
+         *     given, trimmed, or else named after the folder, and with its media types and contents, publishes `sourceAdded`,
+         *     and starts a refresh, which brings in the files the source takes; a refresh that runs is canceled and starts
+         *     again once it has stopped. A new source joins only the profiles that follow all sources.
          */
         post: operations["postSourceAdd"];
         delete?: never;
@@ -660,11 +661,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Set a source's name and media types
-         * @description An admin action. Saves both in one write and publishes `sourceUpdated` when either changed. An empty name clears
-         *     the stored one, so the source shows its folder's name. A change to the media types starts a refresh, which
-         *     removes the source's items of a type it no longer takes, leaving their files on disk, and adds its files of a
-         *     type it now takes; a refresh that runs is canceled and starts again once it has stopped.
+         * Set a source's name, media types, and contents
+         * @description An admin action. Saves all three in one write and publishes `sourceUpdated` when any changed. An empty name
+         *     clears the stored one, so the source shows its folder's name. A change to the media types or the contents starts
+         *     a refresh, which removes the source's items of a type it no longer takes, leaving their files on disk, and adds
+         *     its files of a type it now takes; a refresh that runs is canceled and starts again once it has stopped.
          */
         post: operations["postSourceUpdate"];
         delete?: never;
@@ -2077,12 +2078,18 @@ export interface components {
          * @enum {string}
          */
         SourceMediaTypes: "all" | "videos" | "photos";
+        /**
+         * @description What a source holds: any files, or movies.
+         * @enum {string}
+         */
+        SourceContents: "any" | "movies";
         SourceResponse: {
             id: string;
             rootPath: string;
             displayName?: string | null;
             isEnabled: boolean;
             mediaTypes: components["schemas"]["SourceMediaTypes"];
+            contents: components["schemas"]["SourceContents"];
         };
         UpdateSourceEnabledRequest: {
             isEnabled: boolean;
@@ -2090,7 +2097,10 @@ export interface components {
         AddSourceRequest: {
             /** @description A folder on the server machine, as the user typed it. */
             rootPath: string;
+            /** @description The source's name; empty or missing names it after its folder. */
+            displayName?: string | null;
             mediaTypes: components["schemas"]["SourceMediaTypes"];
+            contents: components["schemas"]["SourceContents"];
         };
         SourcePathRequest: {
             /** @description A folder on the server machine, as the user typed it. */
@@ -2145,11 +2155,14 @@ export interface components {
         SourcePathCheckResponse: {
             /** @description Why the folder can't be added, as a sentence for the user; absent or null when it can. */
             message?: string | null;
+            /** @description The name a source added at the folder shows without one of its own: the folder's name, or the whole path for a root such as `D:\`. Absent or null for a path that isn't a full one. */
+            defaultName?: string | null;
         };
         UpdateSourceRequest: {
             /** @description The source's name; empty clears it, so the source shows its folder's name. */
             displayName: string | null;
             mediaTypes: components["schemas"]["SourceMediaTypes"];
+            contents: components["schemas"]["SourceContents"];
         };
         LibraryIdsQueryRequest: {
             /** @description As in `LibraryQueryRequest`. */
@@ -3272,6 +3285,7 @@ export interface components {
             displayName: string | null;
             isEnabled: boolean;
             mediaTypes: components["schemas"]["SourceMediaTypes"];
+            contents: components["schemas"]["SourceContents"];
             /** Format: int32 */
             totalVideos: number;
             /** Format: int32 */
@@ -3662,7 +3676,7 @@ export interface components {
         SourceAddedPayload: {
             source: components["schemas"]["SourceResponse"];
         };
-        /** @description A source's name, its media types, or both changed. */
+        /** @description A source's name, its media types, its contents, or more than one changed. */
         SourceUpdatedPayload: {
             source: components["schemas"]["SourceResponse"];
         };
@@ -5311,8 +5325,8 @@ export interface operations {
                 };
             };
             /**
-             * @description The folder can't be added, and `error` says why, as the path check words it, or `mediaTypes` is missing or
-             *     unknown
+             * @description The folder can't be added, and `error` says why, as the path check words it, or `mediaTypes` or `contents`
+             *     is missing or unknown
              */
             400: {
                 headers: {
@@ -5359,7 +5373,7 @@ export interface operations {
                     "application/json": components["schemas"]["SourceResponse"];
                 };
             };
-            /** @description `mediaTypes` is missing or unknown */
+            /** @description `mediaTypes` or `contents` is missing or unknown */
             400: {
                 headers: {
                     [name: string]: unknown;

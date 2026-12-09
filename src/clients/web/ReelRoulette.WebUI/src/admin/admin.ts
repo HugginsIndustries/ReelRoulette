@@ -26,6 +26,7 @@ type StartupLaunchStatus = Schemas["StartupLaunchStatus"];
 type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
 type SourceStatsResponse = Schemas["SourceStatsResponse"];
 type SourceMediaTypes = Schemas["SourceMediaTypes"];
+type SourceContents = Schemas["SourceContents"];
 type RefreshStatusSnapshot = Schemas["RefreshStatusSnapshot"];
 type RefreshSettingsSnapshot = Schemas["RefreshSettingsSnapshot"];
 type RefreshSettingsUpdateRequest = Schemas["RefreshSettingsUpdateRequest"];
@@ -69,6 +70,15 @@ export interface ControlValues {
 
 /** How adding a source went: added, refused with the sentence for the path field, or failed, as the notice said. */
 export type AddSourceResult = { added: true } | { added: false; problem: string | null };
+
+/**
+ * The server's answer for a typed folder: why it can't be added, as the sentence for the path field, or null when it
+ * can; and the name a source added there shows without one of its own, or null for a path that isn't a full one.
+ */
+export interface SourcePathCheck {
+  message: string | null;
+  defaultName: string | null;
+}
 
 /**
  * The admin section: an overlay over the whole page, as Auto Tag is, that opens behind the control-token check, reads
@@ -116,22 +126,25 @@ export interface Admin {
   saveWebAccess(values: WebAccessValues): Promise<boolean>;
   saveControl(values: ControlValues): Promise<boolean>;
   /**
-   * Asks the server whether the folder at `rootPath` can be added, and answers why not, as the sentence for the path
-   * field, or null when it can. A check that fails answers null, so Add Source, which the server checks again, decides.
-   * With `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder.
+   * Asks the server whether the folder at `rootPath` can be added, and the name a source added there would show. A check
+   * that fails answers no message and no name, so Add Source, which the server checks again, decides. With
+   * `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder.
    */
-  checkSourcePath(rootPath: string, options?: { forImport?: boolean }): Promise<string | null>;
-  /** Adds the folder at `rootPath` as a source that takes `mediaTypes`, which starts a refresh. */
-  addSource(rootPath: string, mediaTypes: SourceMediaTypes): Promise<AddSourceResult>;
+  checkSourcePath(rootPath: string, options?: { forImport?: boolean }): Promise<SourcePathCheck>;
   /**
-   * Saves a source's name and media types, asking first when that would remove items, and answers whether it saved them,
-   * so Edit Source can close. A change to the media types starts a refresh.
+   * Adds the folder at `rootPath` as a source named `name`, trimmed, or after its folder when it's blank, that takes
+   * `mediaTypes` and holds `contents`, which starts a refresh.
    */
-  updateSource(source: SourceStatsResponse, name: string, mediaTypes: SourceMediaTypes): Promise<boolean>;
+  addSource(rootPath: string, name: string, mediaTypes: SourceMediaTypes, contents: SourceContents): Promise<AddSourceResult>;
+  /**
+   * Saves a source's name, media types, and contents, asking first when that would remove items, and answers whether it
+   * saved them, so Edit Source can close. A change to the media types or the contents starts a refresh.
+   */
+  updateSource(source: SourceStatsResponse, name: string, mediaTypes: SourceMediaTypes, contents: SourceContents): Promise<boolean>;
   setSourceEnabled(source: SourceStatsResponse, enabled: boolean): Promise<void>;
   /** Asks first, then removes a source, its files staying on disk, answering whether it was removed. */
   removeSource(source: SourceStatsResponse): Promise<boolean>;
-  /** Refresh Now and Refresh Sources: starts a refresh of every source, which the player's indicator and the bell show. */
+  /** Refresh Now and Refresh sources: starts a refresh of every source, which the player's indicator and the bell show. */
   startRefresh(): Promise<void>;
   /** Saves the refresh settings `changes` names, the server keeping the rest, answering whether they were saved. */
   saveRefreshSettings(changes: RefreshSettingsUpdateRequest): Promise<boolean>;
@@ -577,16 +590,19 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       const body: Schemas["SourcePathRequest"] = options?.forImport ? { rootPath, forImport: true } : { rootPath };
       try {
         const answer = await control.post("/api/sources/check-path", body);
-        return answer.message?.trim() || null;
+        return { message: answer.message?.trim() || null, defaultName: answer.defaultName?.trim() || null };
       } catch (error) {
         failed("Checking the path failed", error, true);
-        return null;
+        return { message: null, defaultName: null };
       }
     },
 
-    async addSource(rootPath, mediaTypes) {
+    async addSource(rootPath, name, mediaTypes, contents) {
+      // A blank name sends none, so the server names the source after its folder.
+      const displayName = name.trim();
+      const body: Schemas["AddSourceRequest"] = displayName ? { rootPath, displayName, mediaTypes, contents } : { rootPath, mediaTypes, contents };
       try {
-        await control.post("/api/sources/add", { rootPath, mediaTypes } satisfies Schemas["AddSourceRequest"]);
+        await control.post("/api/sources/add", body);
         done("Source added. Refreshing the library…");
         return { added: true };
       } catch (error) {
@@ -599,11 +615,12 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       }
     },
 
-    async updateSource(source, name, mediaTypes) {
+    async updateSource(source, name, mediaTypes, contents) {
       const message = removeItemsMessage(source, mediaTypes);
       if (message && !(await dialogs.confirm({ message, confirmLabel: "Remove", danger: true }))) return false;
-      const body: Schemas["UpdateSourceRequest"] = { displayName: name.trim(), mediaTypes };
-      const saved = mediaTypes === source.mediaTypes ? "Source saved." : "Source saved. Refreshing the library…";
+      const body: Schemas["UpdateSourceRequest"] = { displayName: name.trim(), mediaTypes, contents };
+      const refreshes = mediaTypes !== source.mediaTypes || contents !== source.contents;
+      const saved = refreshes ? "Source saved. Refreshing the library…" : "Source saved.";
       return sourceChange(source, "update", body, "Saving the source failed", saved);
     },
 

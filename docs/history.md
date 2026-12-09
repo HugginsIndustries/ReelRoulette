@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14e: Let a source hold movies
+
+- Each source says whether it holds movies, through schema 14's step, v0.16.0's one upgrade step, which also adds each item's TMDB columns for the fetch to come; the step took 244 to 277 ms on copies of the developer's catalog (measured, 2026-12-08), and a change to a source's contents restarts the refresh.
+- Admin's Sources card adds and edits a source in one dialog, opened from icon buttons in the card's heading, in place of the add row that cut off its selects on the phone (the developer's: "the add source should probably become a dialog… then both add and edit can become one shared dialog"), and a new source can be named as it's added, its folder's name showing as the placeholder (the developer's: "add source should gain a name field so you can name it immediately if you want").
+- One shared submit field serves every dialog field that saves on Enter, which gave the Tags tab's New tag name the guard against an IME's Enter that it lacked.
+- Changing a source's folder is planned as three slices of this milestone, reusing import's rule of keeping each item's place inside the folder (the developer's: "we'll insert source remapping as a slice in this milestone since i think it'll be small if we can reuse whatever importing a backup does"), and a folder holding none of a sample of the source's files is refused (the developer's: "only if it's simple, option 1 - refuse it").
+- The developer's look at the Sources card and its dialog passed ("looks good. the sources card looks much cleaner too.").
+
 ### M14d - Tag Ids
 
 - Every tag has an id, through the catalog, the server, the API, its events, and the app, so a rename changes one row, a delete or merge is one transaction across items, visibility, presets, and profile filters, and each device follows a merge or drops a deleted tag as the tag catalog changes (the developer's: "tags and categories should probably just get id's").

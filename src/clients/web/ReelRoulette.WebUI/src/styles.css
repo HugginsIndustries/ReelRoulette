@@ -2489,7 +2489,7 @@ html.theme-light .panel {
 .card-head h3, .card-head h4 { margin: 0; flex: 1 1 auto; }
 .card-subhead { margin: 14px 0 6px; }
 .card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.card-row + .card-row, .card-status + .card-row, .card-fill + .card-row, .card-fill + .setting { margin-top: 8px; }
+.card-row + .card-row, .card-status + .card-row, .card-fill + .card-row { margin-top: 8px; }
 .card-row + .setting { margin-top: 12px; }
 /* The library transfer card: its hint, then its buttons, then its import line. */
 #admin-card-transfer > .setting-hint + .card-row { margin-top: 10px; }

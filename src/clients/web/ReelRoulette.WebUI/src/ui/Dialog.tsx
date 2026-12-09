@@ -5,7 +5,7 @@ import type { OpenDialog } from "../dialogs/dialogs";
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { useCopyMenu } from "./CopyMenu";
-import { HeldButton, ValidatedField } from "./FieldValidation";
+import { HeldButton, ValidatedField, type FieldValidationOptions } from "./FieldValidation";
 
 // The WebUI's dialog: a themed modal in the browser's top layer, so each one opens above any dialog already open, and
 // above the overlays and fullscreen. It is rendered inside the fullscreen stage, so it shows in iOS pseudo-fullscreen
@@ -189,6 +189,57 @@ export interface NameDialogProps extends Omit<EditDialogProps, "saveDisabled" | 
   children?: ComponentChildren;
 }
 
+export interface SubmitFieldProps<F extends string = string> {
+  id: string;
+  /** The field's name where no label names it. */
+  ariaLabel?: string;
+  /** "password" for a secret, such as the control token. Defaults to "text". */
+  inputType?: "text" | "password";
+  /** The input's classes. Defaults to the shared `ctl`. */
+  class?: string;
+  placeholder?: string;
+  value: string;
+  /** The field's problem, from the field validation pattern. */
+  problem: FieldProblem | null;
+  /** Whether the field shows its problem, from `isFlagged`. */
+  flagged: boolean;
+  controlRef?: RefObject<HTMLInputElement | null>;
+  /** Moves to the field when it's revealed, from the field validation pattern. */
+  reveal?: FieldValidationOptions<F, HTMLInputElement>["reveal"];
+  onInput: (text: string) => void;
+  /** Enter, outside composing text, such as a save, which decides itself whether it can run. */
+  onEnter: () => void;
+}
+
+/** A text field using the field validation pattern, whose Enter submits what it's in, such as a dialog's Save. */
+export function SubmitField<F extends string = string>(props: SubmitFieldProps<F>) {
+  const { id, ariaLabel, inputType = "text", class: classes = "ctl", placeholder, value, problem, flagged, controlRef, reveal, onInput, onEnter } = props;
+  return (
+    <ValidatedField problem={problem} flagged={flagged} controlRef={controlRef} reveal={reveal}>
+      {(control) => (
+        <input
+          {...control}
+          // Preact types each input type's attributes apart, so the type is spread.
+          {...(inputType === "password" ? { type: "password" } : { type: "text" })}
+          id={id}
+          aria-label={ariaLabel}
+          class={classes}
+          autocomplete="off"
+          placeholder={placeholder}
+          value={value}
+          onInput={(event) => onInput(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.isComposing) {
+              event.preventDefault();
+              onEnter();
+            }
+          }}
+        />
+      )}
+    </ValidatedField>
+  );
+}
+
 /**
  * An edit dialog with a name field using the field validation pattern, and any fields after it. It opens with the name
  * focused and selected.
@@ -200,28 +251,18 @@ export function NameDialog({ label, fieldId, inputType = "text", value, problem,
   return (
     <EditDialog {...dialog} saveDisabled={saveDisabled} initialField={name}>
       <label for={fieldId}>{label}</label>
-      <ValidatedField problem={problem} flagged={flagged} controlRef={name}>
-        {(control) => (
-          <input
-            {...control}
-            // Preact types each input type's attributes apart, so the type is spread.
-            {...(inputType === "password" ? { type: "password" } : { type: "text" })}
-            id={fieldId}
-            class="ctl"
-            autocomplete="off"
-            value={value}
-            onInput={(event) => onInput(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.isComposing) {
-                event.preventDefault();
-                if (!saveDisabled) {
-                  dialog.onSave();
-                }
-              }
-            }}
-          />
-        )}
-      </ValidatedField>
+      <SubmitField
+        id={fieldId}
+        inputType={inputType}
+        value={value}
+        problem={problem}
+        flagged={flagged}
+        controlRef={name}
+        onInput={onInput}
+        onEnter={() => {
+          if (!saveDisabled) dialog.onSave();
+        }}
+      />
       {children}
     </EditDialog>
   );

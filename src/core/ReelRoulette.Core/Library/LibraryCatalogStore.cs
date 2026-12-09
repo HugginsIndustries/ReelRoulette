@@ -120,6 +120,9 @@ public sealed record LibraryCatalogSource
 
     /// <summary>What it takes (see <see cref="SourceMediaTypes"/>).</summary>
     public string MediaTypes { get; init; } = SourceMediaTypes.All;
+
+    /// <summary>What it holds (see <see cref="SourceContents"/>).</summary>
+    public string Contents { get; init; } = SourceContents.Any;
 }
 
 public sealed class LibraryCatalogCategory
@@ -368,6 +371,20 @@ public static class LibraryCatalogStore
         """;
 
     /// <summary>
+    /// What movies need, as the 13 to 14 step adds it, after it keys tags by id: each source's contents (see
+    /// <see cref="SourceContents"/>), any files for every one, and each item's last TMDB fetch, none for every item: the
+    /// TMDB id and the edition its path named then, when it was, in ticks, and the movie's poster path. Adding a column
+    /// rewrites no rows (https://www.sqlite.org/lang_altertable.html#alter_table_add_column).
+    /// </summary>
+    private const string Schema14MoviesSql = """
+        ALTER TABLE sources ADD COLUMN contents TEXT NOT NULL DEFAULT 'any';
+        ALTER TABLE items ADD COLUMN tmdb_id INTEGER NULL;
+        ALTER TABLE items ADD COLUMN tmdb_edition TEXT NULL;
+        ALTER TABLE items ADD COLUMN tmdb_fetched_utc INTEGER NULL;
+        ALTER TABLE items ADD COLUMN tmdb_poster_path TEXT NULL;
+        """;
+
+    /// <summary>
     /// The profile tables, which a new catalog gets and the 9 to 10 step adds, with the default profile. A later change
     /// to them needs a step and SQL of its own.
     /// </summary>
@@ -520,7 +537,11 @@ public static class LibraryCatalogStore
         "name_sort_key",
         "title",
         "title_fold",
-        "release_date"
+        "release_date",
+        "tmdb_id",
+        "tmdb_edition",
+        "tmdb_fetched_utc",
+        "tmdb_poster_path"
     ];
 
     /// <summary>The tables and <c>items</c> columns a catalog at one schema version must have.</summary>
@@ -866,13 +887,15 @@ public static class LibraryCatalogStore
     /// <see cref="Schema14MetadataSql"/>). With no title yet, every stored key is already the file name's, and the rename
     /// carries the indexes on it along: SQLite renames a column within every index that names it
     /// (https://www.sqlite.org/lang_altertable.html#alter_table_rename_column). Then it keys tags by id (see
-    /// <see cref="KeyTagsById"/>).
+    /// <see cref="KeyTagsById"/>), and adds each source's contents and each item's last TMDB fetch (see
+    /// <see cref="Schema14MoviesSql"/>).
     /// </summary>
     private static void UpgradeSchema13To14(SqliteConnection connection, SqliteTransaction transaction)
     {
         Execute(connection, transaction, "ALTER TABLE items RENAME COLUMN file_name_sort_key TO name_sort_key;");
         Execute(connection, transaction, Schema14MetadataSql);
         KeyTagsById(connection, transaction);
+        Execute(connection, transaction, Schema14MoviesSql);
     }
 
     /// <summary>
@@ -1481,7 +1504,8 @@ public static class LibraryCatalogStore
                 root_path_fold TEXT NOT NULL,
                 display_name TEXT NULL,
                 is_enabled INTEGER NOT NULL,
-                media_types TEXT NOT NULL DEFAULT 'all'
+                media_types TEXT NOT NULL DEFAULT 'all',
+                contents TEXT NOT NULL DEFAULT 'any'
             );
             CREATE TABLE items (
                 id TEXT PRIMARY KEY,
@@ -1519,7 +1543,11 @@ public static class LibraryCatalogStore
                 date_added_utc INTEGER NULL,
                 title TEXT NULL,
                 title_fold TEXT NULL,
-                release_date TEXT NULL
+                release_date TEXT NULL,
+                tmdb_id INTEGER NULL,
+                tmdb_edition TEXT NULL,
+                tmdb_fetched_utc INTEGER NULL,
+                tmdb_poster_path TEXT NULL
             );
             CREATE TABLE categories (
                 id TEXT PRIMARY KEY,

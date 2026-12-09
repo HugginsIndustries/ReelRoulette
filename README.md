@@ -84,7 +84,7 @@ Install them with your distribution's package manager:
 
 1. On the server computer, open [http://localhost:45123](http://localhost:45123) in a browser, or choose **Open ReelRoulette** in the tray icon's menu.
 2. Press **Admin**, the shield button at the top right, to open the admin section.
-3. In the **Sources** card, under **Add a folder on the server**, type the path of a folder that holds your videos or photos, choose its **Media Type**, and press **Add Source**.
+3. In the **Sources** card, press **Add source**, the plus button, type the path of a folder that holds your videos or photos, choose its **Media Type**, and press **Save**. Leave **Source Name** blank to name it after its folder, or type a name.
    - ReelRoulette scans the folder at once. The first scan reads each file and makes its thumbnail, which takes a while for a large library.
    - Add as many folders as you like.
 4. Close the admin section and tap the player to play something at random.
@@ -372,9 +372,9 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Web access:** **Allow remote connections**, the **Port**, mDNS and the **LAN hostname**, **Authentication**, and the **Shared token**. Changes here apply after a restart.
 - **Control:** the control token, the dev update channel, and **Launch Server on Startup**. Press its **Save** to keep a change. Changing the control token signs other devices out of the admin section.
 - **Sources:** your library's folders.
-  - Add a folder with **Add a folder on the server**, using its path on the server computer.
-  - Each folder's checkbox turns it on or off, and **Edit** renames it, changes its media type, or removes it. Removing a folder takes its files out of the library but leaves them on disk.
-  - **Refresh Sources** scans every folder for new, changed, and removed files.
+  - Add a folder with **Add source**, the plus button, using its path on the server computer.
+  - Each folder's checkbox turns it on or off, and **Edit** renames it, changes its media type or what it **Holds**, **Any files** or **Movies**, or removes it. Removing a folder takes its files out of the library but leaves them on disk.
+  - **Refresh sources**, the button with two arrows, scans every folder for new, changed, and removed files.
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces.
@@ -413,7 +413,7 @@ In the data folder:
 
 ### Files show no length or thumbnail, or a refresh fails
 
-- On Linux, install FFmpeg, as [What you need](#what-you-need) describes, then press **Refresh Sources** in the admin section. ReelRoulette needs both `ffmpeg` and `ffprobe`.
+- On Linux, install FFmpeg, as [What you need](#what-you-need) describes, then press **Refresh sources** in the admin section's **Sources** card. ReelRoulette needs both `ffmpeg` and `ffprobe`.
 
 ### The AppImage won't start
 

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SubmitField } from "../../ui/Dialog";
 import { HeldButton, ValidatedField } from "../../ui/FieldValidation";
 import { createFieldReveal, type FieldReveal } from "../../validation/fieldValidation";
 import { currentStyle, resetPage, useStylesheet } from "./pageHarness";
@@ -167,5 +168,18 @@ describe("a field's tooltip", () => {
     icon.left = window.innerWidth - 24;
     window.dispatchEvent(new Event("resize"));
     expect(tip.style.left).toBe(`${window.innerWidth - TIP_WIDTH - 8}px`);
+  });
+});
+
+describe("a submit field", () => {
+  it("submits on Enter, and not on an Enter that ends composing text, as an IME's does", () => {
+    const onEnter = vi.fn();
+    render(<SubmitField id="name" value="Beach" problem={null} flagged={false} onInput={() => {}} onEnter={onEnter} />);
+    const field = byId<HTMLInputElement>("name");
+
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(onEnter).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onEnter).toHaveBeenCalledTimes(1);
   });
 });

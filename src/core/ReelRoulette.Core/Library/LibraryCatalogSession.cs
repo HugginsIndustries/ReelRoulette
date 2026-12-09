@@ -747,7 +747,7 @@ public sealed class LibraryCatalogSession
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, root_path, is_enabled, media_types FROM sources ORDER BY position;";
+        command.CommandText = "SELECT id, root_path, is_enabled, media_types, contents FROM sources ORDER BY position;";
         using var reader = command.ExecuteReader();
         var sources = new List<CatalogRefreshSource>();
         while (reader.Read())
@@ -757,7 +757,8 @@ public sealed class LibraryCatalogSession
                 Id = reader.GetString(0),
                 RootPath = reader.GetString(1),
                 IsEnabled = reader.GetInt32(2) != 0,
-                MediaTypes = reader.GetString(3)
+                MediaTypes = reader.GetString(3),
+                Contents = reader.GetString(4)
             });
         }
 
@@ -768,7 +769,7 @@ public sealed class LibraryCatalogSession
     {
         using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, root_path, display_name, is_enabled, media_types FROM sources ORDER BY position;";
+        command.CommandText = "SELECT id, root_path, display_name, is_enabled, media_types, contents FROM sources ORDER BY position;";
         using var reader = command.ExecuteReader();
         var sources = new List<LibraryCatalogSource>();
         while (reader.Read())
@@ -779,7 +780,8 @@ public sealed class LibraryCatalogSession
                 RootPath = reader.GetString(1),
                 DisplayName = reader.IsDBNull(2) ? null : reader.GetString(2).Trim(),
                 IsEnabled = reader.GetInt32(3) != 0,
-                MediaTypes = reader.GetString(4)
+                MediaTypes = reader.GetString(4),
+                Contents = reader.GetString(5)
             });
         }
 
@@ -1818,7 +1820,13 @@ public sealed class LibraryCatalogSession
         }
     }
 
-    public bool InsertSource(string id, string rootPath, string? displayName, bool isEnabled, string mediaTypes = SourceMediaTypes.All)
+    public bool InsertSource(
+        string id,
+        string rootPath,
+        string? displayName,
+        bool isEnabled,
+        string mediaTypes = SourceMediaTypes.All,
+        string contents = SourceContents.Any)
     {
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(rootPath))
         {
@@ -1832,8 +1840,8 @@ public sealed class LibraryCatalogSession
                 connection,
                 transaction,
                 """
-                INSERT INTO sources (id, position, root_path, root_path_fold, display_name, is_enabled, media_types)
-                VALUES ($id, $position, $root, $fold, $display, $enabled, $mediaTypes);
+                INSERT INTO sources (id, position, root_path, root_path_fold, display_name, is_enabled, media_types, contents)
+                VALUES ($id, $position, $root, $fold, $display, $enabled, $mediaTypes, $contents);
                 """,
                 ("$id", id),
                 ("$position", position),
@@ -1841,21 +1849,23 @@ public sealed class LibraryCatalogSession
                 ("$fold", LibraryCatalogStore.Fold(rootPath)),
                 ("$display", (object?)displayName ?? DBNull.Value),
                 ("$enabled", isEnabled ? 1 : 0),
-                ("$mediaTypes", mediaTypes)) > 0;
+                ("$mediaTypes", mediaTypes),
+                ("$contents", contents)) > 0;
         });
     }
 
-    /// <summary>Sets a source's stored name, null for none, and its media types in one write.</summary>
-    public bool UpdateSource(string id, string? displayName, string mediaTypes)
+    /// <summary>Sets a source's stored name, null for none, its media types, and its contents in one write.</summary>
+    public bool UpdateSource(string id, string? displayName, string mediaTypes, string contents)
     {
         return Commit((connection, transaction) =>
             LibraryCatalogStore.Execute(
                 connection,
                 transaction,
-                "UPDATE sources SET display_name = $display, media_types = $mediaTypes WHERE id = $id;",
+                "UPDATE sources SET display_name = $display, media_types = $mediaTypes, contents = $contents WHERE id = $id;",
                 ("$id", id),
                 ("$display", (object?)displayName ?? DBNull.Value),
-                ("$mediaTypes", mediaTypes)) > 0);
+                ("$mediaTypes", mediaTypes),
+                ("$contents", contents)) > 0);
     }
 
     public bool SetSourceEnabled(string id, bool isEnabled)
@@ -3762,7 +3772,7 @@ public sealed class LibraryCatalogSession
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, root_path, display_name, is_enabled, media_types
+            SELECT id, root_path, display_name, is_enabled, media_types, contents
             FROM sources
             WHERE TRIM(id) != '';
             """;
@@ -3787,6 +3797,7 @@ public sealed class LibraryCatalogSession
                 DisplayName = reader.IsDBNull(2) ? null : reader.GetString(2),
                 IsEnabled = reader.GetInt64(3) != 0,
                 MediaTypes = reader.GetString(4),
+                Contents = reader.GetString(5),
                 TotalVideos = totalVideos,
                 TotalPhotos = totalPhotos,
                 TotalMedia = totalVideos + totalPhotos,
@@ -3863,6 +3874,7 @@ public sealed class CatalogSourceStats
     public string? DisplayName { get; init; }
     public bool IsEnabled { get; init; } = true;
     public string MediaTypes { get; init; } = SourceMediaTypes.All;
+    public string Contents { get; init; } = SourceContents.Any;
     public int TotalVideos { get; init; }
     public int TotalPhotos { get; init; }
     public int TotalMedia { get; init; }
@@ -4072,6 +4084,7 @@ public sealed class CatalogRefreshSource
     public string RootPath { get; init; } = string.Empty;
     public bool IsEnabled { get; init; }
     public string MediaTypes { get; init; } = SourceMediaTypes.All;
+    public string Contents { get; init; } = SourceContents.Any;
 }
 
 public sealed class CatalogRefreshItem

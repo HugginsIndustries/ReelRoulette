@@ -1300,7 +1300,10 @@ public static class ServerHostComposition
             : Results.Json(new { error = outcome.Error, code = outcome.Code }, statusCode: outcome.StatusCode);
     }
 
-    /// <summary>Why a typed folder can't be added as a source, or no message when it can, for an admin caller.</summary>
+    /// <summary>
+    /// Why a typed folder can't be added as a source, or no message when it can, and the name a source added there
+    /// shows without one of its own, for an admin caller.
+    /// </summary>
     internal static IResult CheckSourcePath(
         HttpContext context,
         SourcePathRequest? request,
@@ -1311,7 +1314,12 @@ public static class ServerHostComposition
         LibrarySourceService sources)
     {
         return RefuseSourceManagement(context, "Source path check", options, sessions, settings, logs)
-            ?? Results.Ok(new SourcePathCheckResponse { Message = sources.CheckPath(request?.RootPath, request?.ForImport == true) });
+            ?? Results.Ok(
+                new SourcePathCheckResponse
+                {
+                    Message = sources.CheckPath(request?.RootPath, request?.ForImport == true),
+                    DefaultName = LibrarySourceService.DefaultName(request?.RootPath)
+                });
     }
 
     /// <summary>Adds a folder on the server as a source and starts a refresh, for an admin caller.</summary>
@@ -1325,10 +1333,10 @@ public static class ServerHostComposition
         LibrarySourceService sources)
     {
         return RefuseSourceManagement(context, "Source add", options, sessions, settings, logs)
-            ?? SourceWritten(sources.Add(request?.RootPath, request?.MediaTypes));
+            ?? SourceWritten(sources.Add(request?.RootPath, request?.DisplayName, request?.MediaTypes, request?.Contents));
     }
 
-    /// <summary>Sets a source's name and media types, for an admin caller.</summary>
+    /// <summary>Sets a source's name, media types, and contents, for an admin caller.</summary>
     internal static IResult UpdateSource(
         HttpContext context,
         string sourceId,
@@ -1340,7 +1348,7 @@ public static class ServerHostComposition
         LibrarySourceService sources)
     {
         return RefuseSourceManagement(context, "Source update", options, sessions, settings, logs)
-            ?? SourceWritten(sources.Update(sourceId, request?.DisplayName, request?.MediaTypes));
+            ?? SourceWritten(sources.Update(sourceId, request?.DisplayName, request?.MediaTypes, request?.Contents));
     }
 
     /// <summary>Enables or disables a source, for an admin caller.</summary>
