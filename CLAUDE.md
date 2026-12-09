@@ -9,7 +9,7 @@ This file holds only what ReelRoulette needs. The developer's standard rules app
 - Because the WebUI is the only client, the OpenAPI contract can add, rename, or remove fields and routes, as long as the WebUI and its generated types change in the same commit.
   - Contract changes get their own slices.
   - The server needs no refusal matching a nonsense combination the WebUI already blocks.
-- A planned milestone never names the catalog schema version of a step that hasn't landed. It says the catalog moves to the next schema version, with its upgrade step from the version before. Versions already in the code may be named.
+- **One schema version per release.** A release that changes the catalog gets one new schema version, with one upgrade step from the last release's version. Each milestone in the release that changes the catalog extends that step in place until the release ships, since only a released build opens the developer's library. A planned milestone says it extends its release's upgrade step, and may name a version already in the code.
 
 ## Docs
 
@@ -59,8 +59,7 @@ Checks for a change:
 ## Data safety
 
 - **Live data:** never open, write to, or run anything against the developer's live config, library, or settings folders, except `copy-live-data.sh`, which only reads them. To measure or inspect their data, work on the copy it makes, and isolate tests and experiments from real settings.
-- **A branch's server never opens the real data.** A branch that changes the catalog's schema would upgrade the developer's library, so main's server would refuse it. `run-server.ps1` refuses to run from a worktree without `-OnCopy`.
-- **No builds under a running server:** the developer's server runs from the main checkout's build output, so never build in the main checkout while it runs.
+- **Only a released build opens the real data.** The developer's library runs on the installed release until the next one ships, since main and every branch can hold an upgrade step that's still changing. Main, branches, and dev builds run only on a copy of the data. `run-server.ps1` refuses to run from a worktree without `-OnCopy`.
 - **Verification and smoke scripts** under `tools/scripts/` that start a server:
   - Isolate application data in a fresh temporary directory per run, and remove it afterward, including on failure. Set `REELROULETTE_DATA_DIR` to it on every OS, and on Linux also `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, since desktop integration such as autostart and menu entries uses those.
   - Stop the server they started, by its handle or PID, before removing the directory, including on failure and interrupt: a graceful shutdown with a short timeout, then a forced kill.
@@ -69,18 +68,18 @@ Checks for a change:
 - **Tests never read or write the developer's real settings, or send logs to a running server.** The Core tests get this from `TestIsolation`'s module initializer, which the ServerApp tests also compile. A new test project needs the same.
 - **Test paths:** a test that resolves a path with `Path.GetFullPath`, or remaps it, roots it under the test's temp directory with `Path.Combine`, never a hard-coded Unix root like `/media`, since CI runs on Windows. Literals only stored and compared as text are fine.
 - **Test waits:** a Core test that waits for something uses `TestWait.Limit`, directly or through `TestWait`'s other waits, never a shorter limit, since CI's Windows disk can stall for seconds.
-- **Checking a server stopped:** when validating process-lifecycle or smoke-script changes, check liveness and cleanup only in ways that change nothing, such as `kill -0` or a port query scoped to the verification port. Never signal the developer's own `run-server.ps1`.
+- **Checking a server stopped:** when validating process-lifecycle or smoke-script changes, check liveness and cleanup only in ways that change nothing, such as `kill -0` or a port query scoped to the verification port. Never signal the developer's own server.
 
 ## Testing a branch
 
 The developer tests a branch before it merges, from its worktree, on a copy of their data:
-1. Stop the main server.
+1. Stop the installed server.
 2. Run `pwsh <worktree>/tools/scripts/run-server.ps1 -OnCopy`, with the worktree's full path. It runs the branch's server on a fresh copy of the live data, on the usual port, so the phone and iPad connect as usual, and deletes the copy when it stops.
-3. Restart the main server afterward.
+3. Start the installed server again afterward.
 
 What to know while testing:
 - Only the catalog and settings are copied. The media files are the real ones, so moving or deleting files acts on them.
-- Each device's browser storage is shared with the main server.
+- Each device's browser storage is shared with the installed server.
 - Restart in the app only stops the server.
 
 ## Code and product rules

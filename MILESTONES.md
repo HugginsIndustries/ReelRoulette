@@ -15,7 +15,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 #### Decisions
 
 - Tag ids are GUIDs, as category, preset, and profile ids are, made by whichever side creates the tag: the WebUI for a tag the user creates, so a new tag held before Save already has its id, and the server for one it creates itself, such as Movie Metadata from TMDB's. Categories already work this way.
-- The catalog moves to the next schema version, with its upgrade step from the version before:
+- v0.16.0's one catalog upgrade step, schema 14's from 13, is extended in place:
   - `tags` gains `id TEXT PRIMARY KEY` and a unique index on `(category_id, name_fold)`;
   - `item_tags` becomes `(item_id, tag_id, position)`, keyed `(item_id, tag_id)`, with an index on `tag_id`, and drops `name` and `name_fold`, so an item shows its tag's catalog spelling;
   - `tag_differing_profiles` becomes `(tag_id, profile_id)`;
@@ -72,7 +72,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - `FilterStateComparison` folds with `ToUpperInvariant`, while the catalog folds with `ToLowerInvariant`.
 - A key can't be changed with `ALTER TABLE`, so the step creates each new table, copies, drops the old one, and renames, which no earlier step did ([SQLite ALTER TABLE](https://www.sqlite.org/lang_altertable.html)).
 - Schema 5's step filled a `Guid.NewGuid()` per row in C# and rewrote each stored filter's JSON, the closest model for this one.
-- `WriteEmptyDatabase`, `CatalogSeed`'s schema arm and its tag insert, `RequirementsBySchemaVersion`, and `UpgradeSteps` each need the next version, and `CatalogSeedTests.DescribeSchema` compares an upgraded catalog with a new one column by column.
+- `WriteEmptyDatabase`, `CatalogSeed`'s schema 14 arm and its tag insert, `RequirementsBySchemaVersion[14]`, and schema 14's step in `UpgradeSteps` each change with it, and `CatalogSeedTests.DescribeSchema` compares an upgraded catalog with a new one column by column.
 - `CatalogSeed` names tags 24 times (measured).
 - An item's tags are read in `item_tags.position` order, so `position` stays, and it has gaps on 4,978 of the developer's items (measured).
 - On a copy of the developer's catalog, 2026-12-08 (measured):
@@ -82,7 +82,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
   - 13 of the 22 filter presets name tags, 75 references to 45 names, each a tag by `lower()`, and no profile's default or current filter names one;
   - 12 stored `categoryLocalMatchModes` keys name 2 deleted categories.
 - The step's core SQL, rebuilding the three tables with the unique index and rewriting the filters with SQLite's JSON functions, took 293, 242, and 237 ms on three fresh copies of the developer's catalog, about 105 ms of it the `item_tags` copy and 104 ms the commit (measured, with the sqlite3 CLI 3.54.1 rather than the bundled e_sqlite3).
-- The developer's live catalog is at schema 13 (measured), so the first start of v0.16.0 runs schema 14's step, about 150 ms, then this step and Movie Metadata from TMDB's, well under a second in all (inferred).
+- The developer's live catalog is at schema 13 (measured), so the first start of v0.16.0 runs schema 14's one step, about 150 ms for its title and release date part, with this milestone's and Movie Metadata from TMDB's parts, well under a second in all (inferred).
 - `LibraryPresetService` sends each preset's stored content out as it is stored (`ParseContent`), so once the step rewrites it, presets go out with ids under the new keys unless the adapter turns them back.
 - Stored filters are the contract's `FilterState` JSON, read by `LibraryListFilterParser` and rewritten by `FilterTagRevision` and `ProfilePresetUpdate`, by the keys `selectedTags` and `excludedTags`.
 - A rename or delete rewrites the presets after the profile write and outside it, and a failure there is only logged, so the catalog, profiles, and presets can disagree (`ServerHostComposition.cs`, `LibraryPresetService.cs`).
@@ -94,7 +94,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 **Acceptance**
 
-- A catalog at the version before opens upgraded through the step: each tag has an id that its items, visibility, and stored filters name; an item tag with no tag first becomes a tag in Uncategorized; and deleted categories' ids are gone from stored filters and randomization, in the upgrade chain's catalog upgrade tests.
+- A catalog at schema 13 opens upgraded through schema 14's step: each tag has an id that its items, visibility, and stored filters name; an item tag with no tag first becomes a tag in Uncategorized; and deleted categories' ids are gone from stored filters and randomization, in the upgrade chain's catalog upgrade tests.
 - An upgraded catalog and a new one have the same tables, columns, and indexes, in `CatalogSeedTests.DescribeSchema` and the schema-equality test.
 - A rename and a move change only the tag's row, and a merge moves the merged id in items and stored filters, keeps one row for an item holding both tags, and leaves the surviving tag's visibility as it was, in catalog session tests.
 - A delete removes the tag from items, visibility, presets, and profile filters in one transaction, and a failed one leaves all of them as they were, in server tests of the delete.
@@ -234,7 +234,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 #### Decisions
 
 - A movie is a video in a source whose contents are `movies`, with `{tmdb-N}` in its file name or its own folder's name, and its edition is the `{edition-X}` in its file name, as **A source can hold movies** says.
-- The catalog moves to the next schema version, with its own upgrade step from the version before, which adds:
+- v0.16.0's one catalog upgrade step, schema 14's from 13, is extended in place, adding:
   - `items.tmdb_id`, the TMDB id the item's metadata was last fetched for, null until then;
   - `items.tmdb_edition`, the edition its path named at that fetch, null for none;
   - `items.tmdb_fetched_utc`, when that fetch was;
@@ -290,8 +290,8 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 **Traps**
 
-- Schema 14's step adds the title and the release date, and Tag Ids' step comes next, so this step takes the version after Tag Ids'.
-- `RequirementsBySchemaVersion`, `UpgradeSteps`, and `CatalogSeed`'s schema arms each need the next version, as schema 14's did, and `WriteEmptyDatabase` writes a new catalog's tables apart from the steps.
+- Schema 14's step from 13 adds the title and the release date, and Tag Ids extends it first, so this milestone's part runs after Tag Ids' in the same step.
+- `RequirementsBySchemaVersion[14]`, schema 14's step in `UpgradeSteps`, and `CatalogSeed`'s schema 14 arm each change with it, and `WriteEmptyDatabase` writes a new catalog's tables apart from the steps.
 - `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
 - `SchemaRequirements` checks only tables and item columns, so `sources.contents` isn't checked as a catalog opens, as `media_types` wasn't.
 - Adding a column with a null default rewrites no rows (inferred).
@@ -302,7 +302,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 **Acceptance**
 
-- A catalog at the version before opens and imports upgraded through the new step, with every source's contents `any` and every item's new columns null, in the upgrade chain's catalog upgrade tests.
+- A catalog at schema 13 opens and imports upgraded through schema 14's step, with every source's contents `any` and every item's new columns null, in the upgrade chain's catalog upgrade tests.
 - Adding and updating a source keeps its contents, and a change to them starts a refresh, in source service tests.
 - `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
 
@@ -1136,7 +1136,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 - A failed thumbnail stores no revision, so the next refresh tries it again (`RefreshPipelineService.cs`).
 - A photo SkiaSharp can't decode is read whole from the share each time, and a video that fails runs ffmpeg up to six times, with up to 30 s each (inferred).
-- Remembering a failure takes columns the items table doesn't have, so the catalog moves to the next schema version, with its upgrade step from the version before (inferred).
+- Remembering a failure takes columns the items table doesn't have, so it extends v0.19.0's one catalog upgrade step, which the release's first milestone to change the catalog adds (inferred).
 
 #### Acceptance
 
@@ -1221,7 +1221,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 **Scope**
 
-- The catalog moves to the next schema version, with its upgrade step from the version before, adding `idx_items_position` on `items(position)`.
+- v0.19.0's one catalog upgrade step adds `idx_items_position` on `items(position)`, extending the step if Failed Thumbnail Memory added it first.
 - `WriteEmptyDatabase` creates the same index.
 
 **Traps**

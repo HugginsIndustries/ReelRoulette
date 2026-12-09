@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: One catalog schema version per release, and only released builds on the real library
+
+- A release that changes the catalog gets one schema version, whose upgrade step from the last release's each of its milestones extends in place, since the developer's library runs only on the installed release (the developer's: "now that i always test on copies of my data every release can get 1 schema upgrade when needed. i'll only use the previous installed version on my real library until the next release").
+- Main, branches, and dev builds run only on copies, branch tests stop and restart the installed server, and the rule against building in main while the developer's server runs goes, since that server no longer runs from main.
+- Tag Ids and Movie Metadata from TMDB extend schema 14's step rather than adding 15 and 16, and v0.19.0's Failed Thumbnail Memory and Catalog Write Speed share one step; the developer's live catalog was still at schema 13 (measured on a copy, 2026-12-08).
+
 ### Docs: Plan tag ids, with tag names unique within a category
 
 - Tag Ids joins v0.16.0 as M14d, ahead of TMDB, which moves to M14e and its posters to M14f (the developer's: "it becomes the new M14d and the rest move down"), since a tag name has to be usable in more than one category (the developer's: "i've already ran into certain times when i'd want to use the same tag name in more than one category for different things") and tags get ids (the developer's: "tags and categories should probably just get id's").
