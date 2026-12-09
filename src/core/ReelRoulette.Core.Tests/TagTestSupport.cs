@@ -1,4 +1,5 @@
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Tags;
 
 namespace ReelRoulette.Core.Tests;
 
@@ -7,15 +8,15 @@ internal static class TagTestSupport
 {
     /// <summary>The id of the catalog's tag of this name, ignoring case.</summary>
     public static string TagId(this LibraryCatalogSession session, string name) =>
-        session.ReadTags().Single(tag => tag.NameFold == LibraryCatalogStore.Fold(name)).Id;
+        session.ReadTags().Single(tag => tag.NameFold == TagNameFold.Fold(name)).Id;
 
     /// <summary>
-    /// The ids of the tags of these names, each tag the catalog lacks created first in <paramref name="categoryId"/>, or
-    /// Uncategorized.
+    /// The ids of the tags of these names, each name no tag has, in any category, created first in
+    /// <paramref name="categoryId"/>, or Uncategorized.
     /// </summary>
     public static string[] TagIds(this LibraryCatalogSession session, string[] names, string? categoryId = null)
     {
-        foreach (var name in names)
+        foreach (var name in names.Where(name => !session.ReadTags().Any(tag => tag.NameFold == TagNameFold.Fold(name))))
         {
             session.CreateTag(Guid.NewGuid().ToString(), name, categoryId);
         }

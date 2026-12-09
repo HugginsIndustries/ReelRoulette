@@ -3,7 +3,10 @@ import type { AppApi } from "../state/appApi";
 import type { ServerConnection } from "../state/serverConnection";
 import { UnauthorizedError } from "../api/serverRequest";
 import { failureLine } from "../logging/relayLogLines";
-import type { TagEditorModel } from "./tagEditorModel";
+import { categoryFold } from "../profiles/profileVisibility";
+import { compareTagNames } from "../library/tagNameOrder";
+import { bySortOrderThenName, type TagEditorModel } from "./tagEditorModel";
+import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID, UNCATEGORIZED_CATEGORY_NAME } from "./uncategorized";
 
 /**
  * The tag catalog: its categories and its tags, each with the id of its category, empty for none, as
@@ -32,6 +35,44 @@ export function catalogTagsOf(ids: readonly string[], byId: ReadonlyMap<string, 
     }
   }
   return tags;
+}
+
+/** A category's heading in a list grouped by category, and what the list holds of it, in name order. */
+export interface CategoryGroup<T> {
+  category: { id: string; name: string };
+  items: T[];
+}
+
+/**
+ * `items` under the catalog's categories, `categories`, as the Tags tab shows tags, which every list of tags by
+ * category follows: each item under the category `placeOf` gives it, ignoring case, and in name order there; the
+ * categories by saved sort order, then name, with Uncategorized always last, whatever sort order the server gives it.
+ * An item without a category, or with one `categories` lacks, goes under Uncategorized. A category without items is
+ * left out, unless `withEmpty`, which lists every category, Uncategorized included.
+ */
+export function groupByCategory<T>(
+  categories: readonly { id: string; name: string; sortOrder?: number | null }[],
+  items: readonly T[],
+  placeOf: (item: T) => { categoryId: string; name: string },
+  options: { withEmpty?: boolean } = {}
+): CategoryGroup<T>[] {
+  const ordered = categories.filter((category) => !isUncategorizedCategoryId(category.id)).sort(bySortOrderThenName);
+  const known = new Set(ordered.map((category) => categoryFold(category.id)));
+  const held = new Map<string, T[]>();
+  for (const item of [...items].sort((a, b) => compareTagNames(placeOf(a).name, placeOf(b).name))) {
+    const fold = categoryFold(placeOf(item).categoryId);
+    const key = known.has(fold) ? fold : UNCATEGORIZED_CATEGORY_ID;
+    const group = held.get(key);
+    if (group) {
+      group.push(item);
+    } else {
+      held.set(key, [item]);
+    }
+  }
+  return [...ordered, { id: UNCATEGORIZED_CATEGORY_ID, name: UNCATEGORIZED_CATEGORY_NAME }].flatMap((category) => {
+    const placed = held.get(categoryFold(category.id)) ?? [];
+    return placed.length > 0 || options.withEmpty ? [{ category: { id: category.id, name: category.name }, items: placed }] : [];
+  });
 }
 
 /**

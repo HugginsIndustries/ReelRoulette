@@ -2069,7 +2069,10 @@ public static class LibraryCatalogStore
         return new DateTime(reader.GetInt64(ordinal), DateTimeKind.Utc);
     }
 
-    /// <summary>A name as the catalog compares it, such as a tag's <c>name_fold</c>.</summary>
+    /// <summary>
+    /// A path, file name, title, or preset's or profile's name as the catalog compares it. A tag's <c>name_fold</c> is
+    /// <see cref="Tags.TagNameFold"/>'s.
+    /// </summary>
     public static string Fold(string value) => value.ToLowerInvariant();
 
     private static string ConnectionString(string databasePath, bool readOnly)

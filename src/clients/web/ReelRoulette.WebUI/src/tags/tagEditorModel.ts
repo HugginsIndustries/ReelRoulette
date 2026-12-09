@@ -1,6 +1,6 @@
 import type { ApiRoute } from "../api/routes";
 import { compareTagNames } from "../library/tagNameOrder";
-import { planTagEditorSave, type TagChangeStep, type TagSaveStep } from "../library/tagSave";
+import { planTagEditorSave, type CatalogChangeStep, type TagChangeStep, type TagSaveStep } from "../library/tagSave";
 import type { Profile } from "../profiles/profileModel";
 import {
   categoryFold,
@@ -9,7 +9,6 @@ import {
   shownWithHeld,
   showsCategory,
   startingShowIn,
-  tagFold,
   visibilityChange,
   type NewProfiles,
   type ProfileHidden,
@@ -17,10 +16,13 @@ import {
   type ShowInChoice,
   type VisibilityChange
 } from "../profiles/profileVisibility";
+import { countText } from "../text/countText";
+import { listText } from "../text/names";
 import type { components } from "../types/openapi.generated";
 import type { TagCatalogChange } from "./tagCatalogChange";
+import { tagNameFold } from "./tagNameFold";
 import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
-import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID } from "./uncategorized";
+import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID, UNCATEGORIZED_CATEGORY_NAME } from "./uncategorized";
 
 export interface TagCategory {
   id: string;
@@ -51,13 +53,13 @@ export interface ItemTagChange {
 /** Catalog edits the user made that Save has not sent yet. Tags are held by id. */
 export interface PendingTagEdits {
   upsertCategories: ReadonlyMap<string, TagCategory>;
-  deleteCategoryIds: ReadonlySet<string>;
   /**
-   * Each held new tag, rename or move, and delete, in the order they were made, which the editor shows them by and Save
-   * sends them in: a new tag can take the name a rename or a delete before it freed, and a rename onto another tag's
-   * name merges into that tag, a new one included.
+   * Each held new tag, rename or move, tag delete, and category delete, in the order they were made, which the editor
+   * shows them by and Save sends them in: a new tag can take the name a rename or a delete before it freed, a rename or
+   * a move onto the name of another tag in the category it ends in merges into that tag, a new one included, and a
+   * category's delete merges each tag it holds by then into a tag of its name in Uncategorized.
    */
-  tagChanges: readonly TagChangeStep[];
+  catalogChanges: readonly CatalogChangeStep[];
   /** Show in choices Edit Tag and Edit {n} Tags hold, by the tag's id. */
   tagShowIn: ReadonlyMap<string, ShowInChoice>;
   /** Show in choices Edit Category holds, by the category's id. */
@@ -125,7 +127,7 @@ export interface TagCategoryRow {
  * made.
  */
 export function editTagNameProblem(name: string): FieldProblem | null {
-  return tagFold(name) ? null : EMPTY_FIELD;
+  return tagNameFold(name) ? null : EMPTY_FIELD;
 }
 
 /**
@@ -157,25 +159,41 @@ export function categoryNameProblem(
 }
 
 /**
- * The new tag name's problem: an empty name, or the name of a tag, in any category, ignoring case, as the editor shows
- * the tags with the held changes, either of which disables Add tag. A name a held rename or delete freed is free, since
- * Save sends the changes in the order they were made. A name only a tag the profile hides has says so, since the tab
- * doesn't show that one; `shows` tells which tags show, every one when left out.
+ * The new tag name's problem: an empty name, or the name of a tag in the category chosen for it, `category`, ignoring
+ * case, as the editor shows the tags with the held changes, either of which disables Add tag. A tag in another category
+ * may have the name. A name a held rename or delete freed is free, since Save sends the changes in the order they were
+ * made. A name only a tag the profile hides has says so, since the tab doesn't show that one; `shows` tells which tags
+ * show, every one when left out.
  */
 export function newTagNameProblem(
   name: string,
+  category: Pick<TagCategory, "id" | "name">,
   tags: readonly CatalogTag[],
   shows: (tag: CatalogTag) => boolean = () => true
 ): FieldProblem | null {
-  const key = tagFold(name);
+  const key = tagNameFold(name);
   if (!key) {
     return EMPTY_FIELD;
   }
-  const taken = tags.find((tag) => tagFold(tag.name) === key);
+  const taken = tags.find((tag) => sameCategory(tag.categoryId, category.id) && tagNameFold(tag.name) === key);
   if (!taken) {
     return null;
   }
-  return { message: shows(taken) ? "Use a name no other tag has." : "Use a name no other tag has. A tag this profile hides has it." };
+  return { message: tagNameTakenMessage(category.name, !shows(taken)) };
+}
+
+/**
+ * New tag name's message for a name the category chosen, `categoryName`, already has, saying so when only a tag the
+ * profile hides has it.
+ */
+export function tagNameTakenMessage(categoryName: string, hidden: boolean): string {
+  const message = `Use a name no other tag in ${categoryName} has.`;
+  return hidden ? `${message} A tag this profile hides has it.` : message;
+}
+
+/** Whether two category ids name the same category, ignoring case, with no id read as Uncategorized's. */
+function sameCategory(left: string | null | undefined, right: string | null | undefined): boolean {
+  return categoryFold(left) === categoryFold(right);
 }
 
 /** Whether a category name is Uncategorized's, ignoring case and spaces. */
@@ -188,14 +206,13 @@ function isUncategorizedCategory(category: { id?: unknown; name?: unknown }): bo
 }
 
 function uncategorized(): TagCategory {
-  return { id: UNCATEGORIZED_CATEGORY_ID, name: "Uncategorized", sortOrder: Number.MAX_SAFE_INTEGER };
+  return { id: UNCATEGORIZED_CATEGORY_ID, name: UNCATEGORIZED_CATEGORY_NAME, sortOrder: Number.MAX_SAFE_INTEGER };
 }
 
 export function createPendingTagEdits(): PendingTagEdits {
   return {
     upsertCategories: new Map(),
-    deleteCategoryIds: new Set(),
-    tagChanges: [],
+    catalogChanges: [],
     tagShowIn: new Map(),
     categoryShowIn: new Map()
   };
@@ -204,8 +221,7 @@ export function createPendingTagEdits(): PendingTagEdits {
 export function hasPendingTagEdits(pending: PendingTagEdits): boolean {
   return (
     pending.upsertCategories.size > 0 ||
-    pending.deleteCategoryIds.size > 0 ||
-    pending.tagChanges.length > 0 ||
+    pending.catalogChanges.length > 0 ||
     pending.tagShowIn.size > 0 ||
     pending.categoryShowIn.size > 0
   );
@@ -235,14 +251,43 @@ function heldOnSurvivors<T>(entries: ReadonlyMap<string, T>, merges: ReadonlyMap
 }
 
 /** The ids of the tags held changes create, which the catalog doesn't have until Save. */
-function heldNewTagIds(pending: Pick<PendingTagEdits, "tagChanges">): Set<string> {
-  return new Set(pending.tagChanges.filter((change) => change.kind === "create-tag").map((change) => change.id));
+function heldNewTagIds(pending: Pick<PendingTagEdits, "catalogChanges">): Set<string> {
+  return new Set(pending.catalogChanges.flatMap((change) => (change.kind === "create-tag" ? [change.id] : [])));
+}
+
+/** The ids of the categories held changes delete. */
+export function heldCategoryDeletes(pending: Pick<PendingTagEdits, "catalogChanges">): Set<string> {
+  return new Set(pending.catalogChanges.flatMap((change) => (change.kind === "delete-category" ? [change.categoryId] : [])));
+}
+
+/**
+ * The held changes without each held delete of a new category, `saved` telling which categories the catalog has, and
+ * without its create, once no held new tag or move names it: Save creates a deleted new category, and deletes it, only
+ * while a request it sends puts a tag there, so that request lands as the tab shows. The same object when nothing
+ * changes.
+ */
+export function withoutUnnamedNewCategories(pending: PendingTagEdits, saved: (categoryId: string) => boolean): PendingTagEdits {
+  const named = new Set(
+    pending.catalogChanges.flatMap((change) =>
+      (change.kind === "create-tag" || change.kind === "update-tag") && change.categoryId !== null ? [change.categoryId] : []
+    )
+  );
+  const unnamed = [...heldCategoryDeletes(pending)].filter((id) => !saved(id) && !named.has(id));
+  if (unnamed.length === 0) {
+    return pending;
+  }
+  const upsertCategories = new Map(pending.upsertCategories);
+  unnamed.forEach((id) => upsertCategories.delete(id));
+  const catalogChanges = pending.catalogChanges.filter((change) => change.kind !== "delete-category" || !unnamed.includes(change.categoryId));
+  return { ...pending, upsertCategories, catalogChanges };
 }
 
 /**
  * The held adds, removes, and changes once the catalog changed elsewhere, as `change` says: each one held for a tag
  * merged into another is held for that tag, and each one for a tag the catalog no longer has, other than a new tag Save
- * hasn't created yet, goes, so Save sends no tag the catalog lacks. Gives back the same objects when nothing changes.
+ * hasn't created yet, goes, so Save sends no tag the catalog lacks, as does a held delete of a category the catalog no
+ * longer has, other than a new one Save creates first, while a held change still names it. Gives back the same objects
+ * when nothing changes.
  */
 export function reviseHeldTags(
   itemTagChanges: ReadonlyMap<string, ItemTagChange>,
@@ -251,18 +296,27 @@ export function reviseHeldTags(
 ): { itemTagChanges: ReadonlyMap<string, ItemTagChange>; pending: PendingTagEdits } {
   const created = heldNewTagIds(pending);
   const keep = (id: string) => change.hasTag(id) || created.has(id);
-  const tagChanges = pending.tagChanges.flatMap((held): TagChangeStep[] => {
+  const catalogChanges = pending.catalogChanges.flatMap((held): CatalogChangeStep[] => {
+    if (held.kind === "delete-category") {
+      return change.hasCategory(held.categoryId) || pending.upsertCategories.has(held.categoryId) ? [held] : [];
+    }
     if (held.kind === "create-tag") {
       return [held];
     }
     const id = change.merges.get(held.id) ?? held.id;
     return keep(id) ? [id === held.id ? held : { ...held, id }] : [];
   });
-  const changesChanged = tagChanges.length !== pending.tagChanges.length || tagChanges.some((held, index) => held !== pending.tagChanges[index]);
+  const changesChanged =
+    catalogChanges.length !== pending.catalogChanges.length || catalogChanges.some((held, index) => held !== pending.catalogChanges[index]);
   const tagShowIn = heldOnSurvivors(pending.tagShowIn, change.merges, keep);
   return {
     itemTagChanges: heldOnSurvivors(itemTagChanges, change.merges, keep),
-    pending: changesChanged || tagShowIn !== pending.tagShowIn ? { ...pending, tagChanges: changesChanged ? tagChanges : pending.tagChanges, tagShowIn } : pending
+    pending:
+      changesChanged || tagShowIn !== pending.tagShowIn
+        ? withoutUnnamedNewCategories({ ...pending, catalogChanges: changesChanged ? catalogChanges : pending.catalogChanges, tagShowIn }, (id) =>
+            change.hasCategory(id)
+          )
+        : pending
   };
 }
 
@@ -274,7 +328,7 @@ function canonicalizeCategories(categories: readonly Partial<TagCategory>[]): Ta
     if (!deduped.has(id)) {
       deduped.set(id, {
         id,
-        name: id === UNCATEGORIZED_CATEGORY_ID ? "Uncategorized" : String(category.name || ""),
+        name: id === UNCATEGORIZED_CATEGORY_ID ? UNCATEGORIZED_CATEGORY_NAME : String(category.name || ""),
         sortOrder: Number(category.sortOrder ?? 0)
       });
     }
@@ -282,38 +336,11 @@ function canonicalizeCategories(categories: readonly Partial<TagCategory>[]): Ta
   return Array.from(deduped.values());
 }
 
-/** Orders categories by their saved sort order, then name, as the Tags tab starts them and the Info tab orders tags. */
+/** Orders categories by their saved sort order, then name, as the Tags tab starts them and lists of tags by category order them. */
 export function bySortOrderThenName(a: { name: string; sortOrder?: number | null }, b: { name: string; sortOrder?: number | null }): number {
   const x = Number(a.sortOrder || 0);
   const y = Number(b.sortOrder || 0);
   return x !== y ? x - y : compareTagNames(a.name, b.name);
-}
-
-/**
- * Every one of `categories`, by sort order, then name, each with its tags in name order, as Add Profile and Edit
- * Profile list them. A tag goes with its category's id ignoring case, and with Uncategorized while it names none.
- */
-export function tagsByCategory<C extends { id: string; name: string; sortOrder?: number | null }, T extends { name: string; categoryId: string }>(
-  categories: readonly C[],
-  tags: readonly T[]
-): { category: C; tags: T[] }[] {
-  return [...categories].sort(bySortOrderThenName).map((category) => ({
-    category,
-    tags: tags
-      .filter((tag) => categoryFold(tag.categoryId) === categoryFold(category.id))
-      .sort((a, b) => compareTagNames(a.name, b.name))
-  }));
-}
-
-/**
- * The catalog's categories that have tags, by sort order, then name, each with its tags in name order, as the Filter
- * tab lists them for its tag filters and the Randomization tab for Spread by tags.
- */
-export function categoriesWithTags<C extends { id: string; name: string; sortOrder?: number | null }, T extends { name: string; categoryId: string }>(
-  categories: readonly C[],
-  tags: readonly T[]
-): { category: C; tags: T[] }[] {
-  return tagsByCategory(categories, tags).filter(({ tags: held }) => held.length > 0);
 }
 
 /** The model's category ids by sort order, then name: the order the editor starts with. */
@@ -364,21 +391,80 @@ interface EditedTag extends CatalogTag {
 }
 
 /**
+ * The tags, as the tab shows them with the held changes, that deleting category `categoryId` after those changes would
+ * merge into tags of their names in Uncategorized, in name order.
+ */
+export function categoryDeleteMerges(
+  model: Pick<TagEditorModel, "tags"> | null,
+  pending: Pick<PendingTagEdits, "catalogChanges">,
+  categoryId: string
+): CatalogTag[] {
+  const before = editedTags(model, pending);
+  const after = editedTags(model, { catalogChanges: [...pending.catalogChanges, { kind: "delete-category", categoryId }] });
+  return before.tags
+    .filter((tag) => after.merges.has(tag.id))
+    .map(({ id, name, categoryId: category }) => ({ id, name, categoryId: category }))
+    .sort((a, b) => compareTagNames(a.name, b.name));
+}
+
+/**
+ * The category delete confirmation's sentence about the tags its delete would merge, `merging`, or none without any:
+ * the tags the tab shows by name, and those the profile hides, which `shows` tells, as a count, since the tab doesn't
+ * show them.
+ */
+export function categoryDeleteMergeText(merging: readonly CatalogTag[], shows: (tag: CatalogTag) => boolean = () => true): string {
+  if (merging.length === 0) {
+    return "";
+  }
+  const hidden = merging.filter((tag) => !shows(tag)).length;
+  const parts = [...merging.filter(shows).map((tag) => `"${tag.name}"`), ...(hidden > 0 ? [`${countText(hidden, "tag")} this profile hides`] : [])];
+  return `${listText(parts)} will merge into the Uncategorized ${merging.length === 1 ? "tag of that name" : "tags of those names"}.`;
+}
+
+/**
  * The saved tags with the held changes applied in the order they were made, as the server applies them as Save sends
- * them: a new tag added, a rename or move changing only its tag, a delete removing it, and a rename onto the name of
- * another tag, ignoring case, merging it into that one, which keeps its id and its own Show in, takes the new name,
- * and shows in the renamed tag's category. `merges` maps each merged tag's id to the id of the tag it is part of now.
+ * them: a new tag added, a rename or move changing only its tag, a tag's delete removing it, and a category's delete
+ * moving the tags it holds by then to Uncategorized. A tag that a rename, a move, or a category's delete leaves with the
+ * name of another tag in its category, ignoring case, merges into that one, which keeps its id, its category, and its
+ * own Show in, and takes the new name of a rename, or keeps its own. `merges` maps each merged tag's id to the id of the
+ * tag it is part of now.
  */
 export function editedTags(
   model: Pick<TagEditorModel, "tags"> | null,
-  pending: Pick<PendingTagEdits, "tagChanges">
+  pending: Pick<PendingTagEdits, "catalogChanges">
 ): { tags: EditedTag[]; merges: ReadonlyMap<string, string> } {
   let tags = (model?.tags ?? []).flatMap((tag): EditedTag[] => {
     const name = String(tag.name || "");
     return name ? [{ id: tag.id, name, categoryId: String(tag.categoryId || UNCATEGORIZED_CATEGORY_ID), saved: true }] : [];
   });
   const merges = new Map<string, string>();
-  for (const change of pending.tagChanges) {
+  /** The tag of `name` in `categoryId`, other than `tag`, which a change leaving `tag` there merges it into. */
+  const namesake = (tag: EditedTag, name: string, categoryId: string) =>
+    tags.find((candidate) => candidate !== tag && sameCategory(candidate.categoryId, categoryId) && tagNameFold(candidate.name) === tagNameFold(name));
+  const merge = (tag: EditedTag, into: EditedTag) => {
+    tags = tags.filter((candidate) => candidate !== tag);
+    merges.forEach((intoId, fromId) => {
+      if (intoId === tag.id) {
+        merges.set(fromId, into.id);
+      }
+    });
+    merges.set(tag.id, into.id);
+  };
+  for (const change of pending.catalogChanges) {
+    if (change.kind === "delete-category") {
+      if (isUncategorizedCategoryId(change.categoryId)) {
+        continue;
+      }
+      for (const tag of tags.filter((candidate) => sameCategory(candidate.categoryId, change.categoryId))) {
+        const into = namesake(tag, tag.name, UNCATEGORIZED_CATEGORY_ID);
+        if (into) {
+          merge(tag, into);
+        } else {
+          tag.categoryId = UNCATEGORIZED_CATEGORY_ID;
+        }
+      }
+      continue;
+    }
     if (change.kind === "create-tag") {
       tags.push({ id: change.id, name: change.name, categoryId: change.categoryId || UNCATEGORIZED_CATEGORY_ID, saved: false });
       continue;
@@ -393,21 +479,16 @@ export function editedTags(
     }
     const categoryId = change.categoryId ?? tag.categoryId;
     const name = change.name ?? tag.name;
-    const into = change.name === null ? undefined : tags.find((candidate) => candidate !== tag && tagFold(candidate.name) === tagFold(name));
+    const into = namesake(tag, name, categoryId);
     if (!into) {
       tag.name = name;
       tag.categoryId = categoryId;
       continue;
     }
-    into.name = name;
-    into.categoryId = categoryId;
-    tags = tags.filter((candidate) => candidate !== tag);
-    merges.forEach((intoId, fromId) => {
-      if (intoId === tag.id) {
-        merges.set(fromId, into.id);
-      }
-    });
-    merges.set(tag.id, into.id);
+    if (change.name !== null) {
+      into.name = name;
+    }
+    merge(tag, into);
   }
   return { tags, merges };
 }
@@ -430,7 +511,8 @@ export function tagEditorDisplay(model: TagEditorModel | null, pending: PendingT
       categories.push({ id, name: String(category.name || ""), sortOrder: Number(category.sortOrder || 0) });
     }
   });
-  categories = categories.filter((category) => isUncategorizedCategoryId(category.id) || !pending.deleteCategoryIds.has(category.id));
+  const deleted = heldCategoryDeletes(pending);
+  categories = categories.filter((category) => isUncategorizedCategoryId(category.id) || !deleted.has(category.id));
 
   const edited = editedTags(model, pending);
   const tags = edited.tags.map(({ id, name, categoryId }): CatalogTag => ({ id, name, categoryId }));
@@ -459,7 +541,7 @@ export function tagEditorDisplay(model: TagEditorModel | null, pending: PendingT
   });
   const categoryIds = new Set(categories.map((category) => category.id));
   for (const tag of tags) {
-    if (!tag.categoryId || pending.deleteCategoryIds.has(tag.categoryId) || !categoryIds.has(tag.categoryId)) {
+    if (!tag.categoryId || !categoryIds.has(tag.categoryId)) {
       tag.categoryId = UNCATEGORIZED_CATEGORY_ID;
     }
   }
@@ -713,7 +795,7 @@ export function withTagEdit(
   }
   // A move alone sends no name, so it keeps a rename another device makes before Save.
   const update: TagChangeStep = { kind: "update-tag", id: edit.id, name: renamed ? name : null, categoryId: moved ? edit.categoryId : null };
-  return { ...pending, tagChanges: [...pending.tagChanges, update], tagShowIn };
+  return { ...pending, catalogChanges: [...pending.catalogChanges, update], tagShowIn };
 }
 
 /**
@@ -723,7 +805,7 @@ export function withTagEdit(
  * into a dropped new tag would stand again, under that tag's name, so it is deleted too, as the tab showed it gone.
  */
 export function withTagDeletes(
-  model: Pick<TagEditorModel, "tags"> | null,
+  model: Pick<TagEditorModel, "tags" | "categories"> | null,
   pending: PendingTagEdits,
   itemTagChanges: ReadonlyMap<string, ItemTagChange>,
   tagIds: readonly string[]
@@ -737,7 +819,9 @@ export function withTagDeletes(
     tagShowIn.delete(id);
     changes.delete(id);
   }
-  const next = { ...pending, tagChanges: [...pending.tagChanges.filter((change) => !dropped.has(change.id)), ...deletes], tagShowIn };
+  const kept = pending.catalogChanges.filter((change) => change.kind === "delete-category" || !dropped.has(change.id));
+  const saved = new Set((model?.categories ?? []).map((category) => category.id));
+  const next = withoutUnnamedNewCategories({ ...pending, catalogChanges: [...kept, ...deletes], tagShowIn }, (id) => saved.has(id));
   const shown = new Set(editedTags(model, pending).tags.map((tag) => tag.id));
   const standing = editedTags(model, next).tags.filter((tag) => !shown.has(tag.id)).map((tag) => tag.id);
   return standing.length > 0 ? withTagDeletes(model, next, changes, standing) : { pending: next, itemTagChanges: changes };
@@ -791,9 +875,10 @@ function heldVisibility(state: TagSavePlanState, display: TagEditorDisplay): Set
 }
 
 /**
- * The requests that save the editor's changes, in the order they are sent: the categories, then the tags' changes in
- * the order they were made, then Show in, then the adds and removes. A new or moved tag whose category is gone goes to
- * Uncategorized, as the tab shows it.
+ * The requests that save the editor's changes, in the order they are sent: the categories, then the catalog's changes
+ * in the order they were made, then Show in, then the adds and removes. A new category a held delete removes is created
+ * after the others, since it holds tags made or moved into it, which its delete moves as the tab shows. A new or moved
+ * tag whose category is gone otherwise, as after another device deleted it, goes to Uncategorized, as the tab shows it.
  */
 export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   const display = tagEditorDisplay(state.model, state.pending, state.order);
@@ -802,8 +887,14 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
     name: String(category.name || ""),
     sortOrder: Number(category.sortOrder || 0)
   });
+  const deleted = heldCategoryDeletes(state.pending);
+  const saved = new Set((state.model?.categories ?? []).map((category) => category.id));
+  const deletedNew = [...deleted].flatMap((id) => {
+    const category = saved.has(id) ? undefined : state.pending.upsertCategories.get(id);
+    return category ? [category] : [];
+  });
   const shownCategoryId = (categoryId: string) =>
-    display.categories.some((category) => category.id === categoryId) ? categoryId : UNCATEGORIZED_CATEGORY_ID;
+    deleted.has(categoryId) || display.categories.some((category) => category.id === categoryId) ? categoryId : UNCATEGORIZED_CATEGORY_ID;
   const addTagIds: string[] = [];
   const removeTagIds: string[] = [];
   state.itemTagChanges.forEach((change, tagId) => {
@@ -811,9 +902,8 @@ export function planTagEdits(state: TagSavePlanState): TagSaveStep[] {
   });
   return planTagEditorSave({
     baselineCategories: (state.model?.categories ?? []).map(toPlan),
-    displayCategories: display.categories.map(toPlan),
-    deleteCategoryIds: [...state.pending.deleteCategoryIds],
-    tagChanges: state.pending.tagChanges.map((change): TagChangeStep => {
+    displayCategories: [...display.categories, ...deletedNew].map(toPlan),
+    catalogChanges: state.pending.catalogChanges.map((change): CatalogChangeStep => {
       if (change.kind === "create-tag") {
         return { ...change, categoryId: shownCategoryId(change.categoryId) };
       }

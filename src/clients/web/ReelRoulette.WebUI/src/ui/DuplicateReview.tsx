@@ -97,7 +97,7 @@ function ReviewFileCard({ file, group, index, name }: { file: DuplicateFile; gro
         <span class="review-detail">{where}</span>
         <span>{ratingText(file.rating ?? null)}</span>
         <span>{playsLine(file)}</span>
-        <span>{tagsLine(file, admin.duplicates.tagsById.value)}</span>
+        <span>{tagsLine(file, admin.duplicates.tagCatalog.value)}</span>
         <label>
           <input type="radio" name={name} checked={group.keep === file.itemId} onChange={keep} />
           Keep this one

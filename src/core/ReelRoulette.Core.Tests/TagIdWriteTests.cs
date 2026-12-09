@@ -12,7 +12,8 @@ namespace ReelRoulette.Core.Tests;
 /// <summary>
 /// The catalog holds tags by id, so a rename or a move changes only the tag, while a delete and a merge change what
 /// holds the tag (items, visibility, and stored filters) in one transaction, and a category's delete clears its id from
-/// stored filters and randomization settings.
+/// stored filters and randomization settings. A name is unique within its category, so a tag merges only into one of
+/// its name in the category it ends in, as a category delete's tags do.
 /// </summary>
 public sealed class TagIdWriteTests : IDisposable
 {
@@ -74,7 +75,7 @@ public sealed class TagIdWriteTests : IDisposable
     [Fact]
     public void AMoveWithNoName_KeepsTheTagsNameAsItIsNow()
     {
-        Assert.True(Session.UpdateTag("ann", "Annie", categoryId: null));
+        Assert.True(Session.UpdateTag("ann", "Annie", categoryId: null, out _));
 
         Assert.True(Session.UpdateTag("ann", name: null, "places", out var mergedIntoId));
 
@@ -102,6 +103,98 @@ public sealed class TagIdWriteTests : IDisposable
         Assert.Empty(Session.ReadProfile(_kids)!.Hidden.TagIds);
         var merged = new JsonObject { ["includedTagIds"] = new JsonArray(anna, paris), ["excludedTagIds"] = new JsonArray(anna) };
         Assert.All(StoredFilters(), filter => AssertTags(merged, filter));
+    }
+
+    // A name is unique within its category, ignoring case and padding, while another category may have it.
+    [Fact]
+    public void Create_IsRefusedForANameItsCategoryHas_AndTakenForOneOnlyAnotherCategoryHas()
+    {
+        var tags = DescribeTags();
+
+        Assert.False(Session.CreateTag("new", " ANN ", "people"));
+        Assert.Equal(tags, DescribeTags());
+
+        Assert.True(Session.CreateTag("new", " ANN ", "places"));
+        Assert.Equal([.. tags, "new ANN places 1"], DescribeTags());
+    }
+
+    [Fact]
+    public void Rename_OntoANameOnlyAnotherCategoryHas_ChangesOnlyTheTagsOwnRow()
+    {
+        SaveFilters("""{"includedTagIds":["paris","ann"]}""");
+        var before = DescribeHolders();
+
+        Assert.True(Session.UpdateTag("paris", "ANN", categoryId: null, out var mergedIntoId));
+
+        Assert.Null(mergedIntoId);
+        Assert.Equal(before, DescribeHolders());
+        Assert.Equal(
+            [("ann", "Ann", "people"), ("anna", "Anna", "people"), ("paris", "ANN", "places")],
+            Session.ReadTags().Select(tag => (tag.Id, tag.Name, tag.CategoryId)));
+    }
+
+    // The name is checked in the category the tag moves to, not the one it leaves.
+    [Fact]
+    public void RenameAndMove_OntoANameTheTargetCategoryHas_Merges_TheTagMergedIntoTakingTheNameTyped()
+    {
+        Assert.True(Session.UpdateTag("paris", " anna ", "people", out var mergedIntoId));
+
+        Assert.Equal("anna", mergedIntoId);
+        Assert.Equal([("ann", "Ann", "people"), ("anna", "anna", "people")], Session.ReadTags().Select(tag => (tag.Id, tag.Name, tag.CategoryId)));
+    }
+
+    // A move sends no name, so Anna keeps its own, as it keeps its id and its own Show in, while Places' ANNA's items,
+    // visibility rows, and stored filters follow it into Anna.
+    [Fact]
+    public void Move_IntoACategoryWithATagOfItsName_Merges_TheTagMergedIntoKeepingItsNameIdAndVisibility()
+    {
+        Assert.True(Session.CreateTag("places-anna", "ANNA", "places"));
+        Assert.True(Session.ApplyItemTagEdits(["x", "y"], ["places-anna"], []));
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility([new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "places-anna", true, [])], null).Status);
+        Assert.Equal(["ann", "places-anna"], Session.ReadProfile(_kids)!.Hidden.TagIds.Order(StringComparer.Ordinal));
+        SaveFilters("""{"includedTagIds":["places-anna","paris","anna"],"excludedTagIds":["places-anna"]}""");
+
+        Assert.True(Session.UpdateTag("places-anna", name: null, "people", out var mergedIntoId));
+
+        Assert.Equal("anna", mergedIntoId);
+        Assert.Equal(
+            [("ann", "Ann", "people"), ("anna", "Anna", "people"), ("paris", "Paris", "places")],
+            Session.ReadTags().Select(tag => (tag.Id, tag.Name, tag.CategoryId)));
+        Assert.Equal(["x ann", "x anna", "y ann", "y anna", "z anna"], DescribeItemTagIds());
+        Assert.Equal(0, CountRows("tag_differing_profiles", "tag_id", "places-anna"));
+        Assert.Equal(["anna"], Session.ReadHiddenInNewProfiles().TagIds);
+        Assert.Equal(["ann"], Session.ReadProfile(_kids)!.Hidden.TagIds);
+        var merged = new JsonObject { ["includedTagIds"] = new JsonArray("anna", "paris"), ["excludedTagIds"] = new JsonArray("anna") };
+        Assert.All(StoredFilters(), filter => AssertTags(merged, filter));
+    }
+
+    // Places' Paris merges into Uncategorized's PARIS, which keeps its own name and Show in, while Places' Rome moves
+    // there as it is; y, which holds both Parises, keeps one.
+    [Fact]
+    public void DeleteCategory_MergesATagWhoseNameTheTargetHas_AndMovesItsOtherTagsPlainly()
+    {
+        Assert.True(Session.CreateTag("loose-paris", "PARIS", null));
+        Assert.True(Session.CreateTag("rome", "Rome", "places"));
+        Assert.True(Session.ApplyItemTagEdits(["y"], ["paris", "loose-paris"], []));
+        Assert.True(Session.ApplyItemTagEdits(["z"], ["paris", "rome"], []));
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility([new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "paris", true, [])], null).Status);
+        Assert.Equal(["ann", "paris"], Session.ReadProfile(_kids)!.Hidden.TagIds.Order(StringComparer.Ordinal));
+        SaveFilters("""{"includedTagIds":["rome","paris","loose-paris"],"excludedTagIds":["paris"],"categoryLocalMatchModes":{"places":1,"people":1}}""");
+
+        Assert.True(Session.DeleteCategory("places", newCategoryId: null, out var merges));
+
+        Assert.Equal([("paris", "loose-paris")], merges);
+        Assert.Equal(
+            [("ann", "Ann", "people"), ("anna", "Anna", "people"), ("loose-paris", "PARIS", "uncategorized"), ("rome", "Rome", "uncategorized")],
+            Session.ReadTags().Select(tag => (tag.Id, tag.Name, tag.CategoryId)));
+        Assert.Equal(["x ann", "y ann", "y anna", "y loose-paris", "z anna", "z loose-paris", "z rome"], DescribeItemTagIds());
+        Assert.Equal(0, CountRows("tag_differing_profiles", "tag_id", "paris"));
+        Assert.Equal(["anna"], Session.ReadHiddenInNewProfiles().TagIds);
+        Assert.Equal(["ann"], Session.ReadProfile(_kids)!.Hidden.TagIds);
+        var merged = new JsonObject { ["includedTagIds"] = new JsonArray("rome", "loose-paris"), ["excludedTagIds"] = new JsonArray("loose-paris") };
+        Assert.All(StoredFilters(), filter => AssertTags(merged, filter));
+        var modes = new JsonObject { ["people"] = 1 };
+        Assert.All(StoredFilters(), filter => Assert.True(JsonNode.DeepEquals(modes, filter["categoryLocalMatchModes"]), filter.ToJsonString()));
     }
 
     [Fact]
@@ -256,6 +349,10 @@ public sealed class TagIdWriteTests : IDisposable
     /// <summary>Each item's tags by folded name, as "item tag" lines.</summary>
     private List<string> DescribeItemTags() =>
         Rows("SELECT item_tags.item_id || ' ' || tags.name_fold FROM item_tags JOIN tags ON tags.id = item_tags.tag_id ORDER BY item_tags.item_id, item_tags.position;");
+
+    /// <summary>Each item's tags by id, as "item tag" lines.</summary>
+    private List<string> DescribeItemTagIds() =>
+        Rows("SELECT item_id || ' ' || tag_id FROM item_tags ORDER BY item_id, position;");
 
     private static List<(string Id, string Content)> DescribePresets(LibraryPresetService presets) =>
         [.. presets.GetPresets(LibraryPresetKind.Filter).Select(preset => (preset.Id, preset.Content.GetRawText()))];

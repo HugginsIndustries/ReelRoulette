@@ -311,7 +311,7 @@ export function NotificationList() {
       </div>
       <div class="notify-scroll themed-scrollbar">
         <div data-part="now" hidden={now.length === 0}>
-          <h3 class="notify-group-title">Now</h3>
+          <h3 class="group-title">Now</h3>
           <ul class="notify-entries">
             {now.map((row) => (
               <EntryRow key={row.key} row={row} />
@@ -319,7 +319,7 @@ export function NotificationList() {
           </ul>
         </div>
         <div data-part="recent">
-          <h3 class="notify-group-title" hidden={recent.length === 0}>Recent</h3>
+          <h3 class="group-title" hidden={recent.length === 0}>Recent</h3>
           <ul class="notify-entries">
             {recent.map((row) => (
               <EntryRow key={row.key} row={row} />

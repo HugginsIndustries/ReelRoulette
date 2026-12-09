@@ -69,6 +69,7 @@ Core/server domain services own business rules and persisted state semantics.
   - Tag-editor model reads and tag-editor writes (item tags, categories, tags, and auto-tag apply) update those rows.
   - The source list reads those rows, and enabling, disabling, and updating a source, its name and media types in one write, update its row.
   - The tag table is the catalog's tag list, and items, visibility, and stored filters hold a tag by its id.
+  - A tag's name is unique within its category, by `TagNameFold` (`ReelRoulette.Core/Tags`), which `name_fold` holds and the WebUI's `tagNameFold` matches, both locked to `shared/fixtures/tag-name-fold.json`: a create of a name its category has is refused, and a rename, a move, or a category's delete that leaves a tag on a name its category has merges it into that tag.
   - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `mergeTagId` and `removeTagId` to `shared/fixtures/filter-tag-merge-delete.json`), and a category's delete removes its id from stored filters and randomization settings.
   - Favorite, blacklist, rating, metadata, record-playback, and clear-stats update those rows.
   - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by clear-stats' own rule, in chunks of ids.
@@ -85,6 +86,7 @@ Core/server domain services own business rules and persisted state semantics.
   - Tag-editor reads and writes, auto-tag apply, favorite, blacklist, rating, and metadata, one item or many in one write, record-playback, and clear-stats update catalog rows, finding items by their catalog id, matched exactly.
   - Delete files deletes the named items' files outside the operations lock and then their rows in one write.
   - Library stats, a single-item read, auto-tag scan, and duplicate scan are scoped SQL reads.
+  - Auto Tag's scan answers a row for each tag whose name, by `TagNameFold`, a file's name or path inside its source holds, so two tags of one name in different categories each get a row.
   - Duplicate apply deletes the files and catalog rows through the delete-files code.
   - Refresh writes its own columns.
 - `src/core/ReelRoulette.Server/Services/LibraryPlaybackService.cs`
@@ -435,7 +437,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the settings-style tabs' controls, which the Settings and Randomization tabs share: a section under its heading, a labeled list of radio buttons or checkboxes, or one named by its section's heading, each choice named by its title, with its line under it, radio buttons for one setting with a hint, and a checkbox with its hint and its own fields under it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/InfoTab.tsx`
   - the Info tab: Current file, with "Nothing is playing yet." or the playing file, then Selected file, with "Nothing is selected.", the file Show info or Edit metadata… on one tile chose, or "{n} items" for the selection Show info or Edit metadata… chose, then Library, with its cards or a message in their place.
-  - Both files show through one component: the file's title, or else its name without the extension, as its heading, and its full path, each with a menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, every other one shaded, as the Library section's cards are (`shaded-rows`), and its tag chips in a row of their own below them, each with its menu, none for a file without tags. Current file's name and path open their menus through the menus on the playing item.
+  - Both files show through one component: the file's title, or else its name without the extension, as its heading, and its full path, each with a menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, every other one shaded, as the Library section's cards are (`shaded-rows`), and its tag chips below them under their categories' headings, each with its menu, none for a file without tags. Current file's name and path open their menus through the menus on the playing item.
   - Each of the two has Edit at its heading's right, disabled with why it can't open, and while its editor is open shows what it edits, a file's name and path or "{n} items", over the editor's fields (`MetadataFields.tsx`).
   - It renders from the info tab service, and scrolls to Selected file when it asks.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/sectionRequest.ts`
@@ -482,7 +484,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - keeps what Selected file shows, which Show info or Edit metadata… in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
     - shows both files' tags the active profile shows, leaving out those it hides.
     - takes a 404 for the playing item, which has left the catalog, as no item, so the library still loads.
-    - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags, named and ordered by the tag catalog) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
+    - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags, named and grouped by category by the tag catalog) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
     - the stars' changes, for either file, through the ratings service.
     - Show exact times, kept per device.
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomizationTab.ts`
@@ -512,11 +514,16 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the tag catalog the Tags, Filter, Info, and Randomization tabs, the Library tab's Random line, Auto Tag, duplicate review, and Add Profile and Edit Profile share, kept in the store's signal so what the active profile hides can place tags in their categories: the Tags and Filter tabs give it each catalog they load, `tagCatalogChanged` brings the new one, a resync drops it, and it loads `POST /api/tag-editor/model` with no items when asked, or, while none has loaded, while the active profile hides a category, whose tags only it places, or Auto Tag's rows or duplicate review's cards show, whose tags only it names, and afresh for the Filter tab, either load sharing one already on its way.
   - after each resync, which may have missed a delete or merge, the catalog given to what holds tag ids once the connection says the presets reload the resync asked for has ended, loaded or not, so the applied preset follows a missed merge first: the one loaded since the resync, or one it loads. A load that fails gives nothing and relays `tags=resync-load-failed`, unless it was a 401, which relayed its own line.
   - the catalog's tags by id, and the tags of a list of ids, leaving out an id it lacks, which the Info tab, Auto Tag, and duplicate review name tags by.
+  - grouping by category, the one rule every list of tags by category follows, as the Tags tab shows them: the categories in saved order with Uncategorized last, each one's items by name, and an item of a category the list lacks under Uncategorized; the Filter and Randomization tabs, the profile dialog's Tags page with every category, the Info tab's tags, and Auto Tag's rows use it.
+- `src/clients/web/ReelRoulette.WebUI/src/tags/tagNameFold.ts`
+  - a tag's name as names are compared: trimmed and lower-cased one code point at a time, as the server's `TagNameFold` does, both locked to `shared/fixtures/tag-name-fold.json`.
+- `src/clients/web/ReelRoulette.WebUI/src/tags/tagNameText.ts`
+  - a tag's name in text outside its category's list, the delete confirmation's and duplicate review's cards', with its category's name, as "Comedy (Genre)", only while another category has a tag of that name.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagCatalogChange.ts`
   - what a `tagCatalogChanged` tells a device about the ids it holds, the tags it merged and the tags and categories it has, which every handler of the event applies to what it holds: a list of tag ids, a filter, its match modes, and a list of category ids, each merged id moved to the tag it merged into and each id the catalog lacks dropped.
   - a merge's and a delete's change to a list of tag ids, locked with the server's `ReplacingTag` and `RemovingTag` to `shared/fixtures/filter-tag-merge-delete.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/uncategorized.ts`
-  - Uncategorized's id, and whether a category id is it, or no id, which reads as it.
+  - Uncategorized's id and name, and whether a category id is it, or no id, which reads as it.
 - `src/clients/web/ReelRoulette.WebUI/src/settings/settings.ts`
   - the Settings tab's settings that nothing else keeps, each kept in the profile:
     - the Auto-Pause mode as `panel.autoPause`, Responsive by default.
@@ -539,7 +546,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AutoTag.tsx`
   - Auto Tag, over the whole page: the in-app dialog with the overlay style it shares with admin and no outside to click, rendered in the stage, with its X, Scan full library and View all matches, Select all, Deselect all, Scan Files, progress, status, results, Cancel, and Apply.
   - Android's back gesture, the browser's cancel, or a close the browser makes does what the X does, which waits while a scan runs, and focus starts on the X.
-  - The results show a placeholder before any scan and another after one that found nothing, and the header and every row share one column template; with View all matches, a file that already has the tag shows checked and disabled.
+  - The results show a placeholder before any scan and another after one that found nothing, then the column headers and each category's rows under its name as a heading, the headers and every row sharing one column template; with View all matches, a file that already has the tag shows checked and disabled.
   - The results are one menu surface for every file row, which finds the row under the press, and the popups show inside it while it is open.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/FieldValidation.tsx`
   - the field validation pattern's components:
@@ -1026,8 +1033,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagMenus.ts`
   - the menus on tags: a Tags tab tag's, with Select, or Clear selection on a selected tag, Filter by this tag, shown while the Filter tab's filter doesn't include the tag and disabled with its reason until Save has given the tag its name, then Edit…, Copy name, and Delete…, a selected tag's acting on every selected tag, without Copy name for several; a category's, with Select all tags, shown while one of its tags isn't selected, New tag in this category, then Edit…, Copy name, and Delete…, without Edit… and Delete… on Uncategorized; an Info tab tag's, with Filter by this tag, shown while the filter doesn't include it, then Copy name; and an Auto Tag file row's, with Copy path and Show in File Manager.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`
-  - the categories that have tags, by sort order and then name, each with its tags, which the Filter and Randomization tabs list.
-  - the saved tags with the held new tags, renames and moves, and deletes applied in the order they were made, by id, a tag renamed to another's name merging into it, which keeps its id, and which tags merged into which.
+  - the saved tags with the held new tags, renames and moves, tag deletes, and category deletes applied in the order they were made, as Save sends them, by id, a tag that a rename, a move, or a category delete leaves on the name of another tag in its category merging into it, which keeps its id, and which tags merged into which, and the tags a category's delete would merge, which its confirmation names, counting those the profile hides; a held delete of a new category, and its create, kept only while a held new tag or move names it.
+  - New tag name's problem, a name another tag in the category chosen has.
   - the catalog with pending edits applied (those tags, category order, Uncategorized last only while a tag has none, merged tags' counts on the tags they merged into), the model as a save of the changes leaves it.
   - category rows and chips, by tag id, with what the items have, the add and remove each chip shows, and whether Save has created its tag, each row's count of tags in use and whether it holds unsaved changes, leaving out what the active profile hides or a held Show in leaves out of it.
   - a tag's edit held, as one more change in the order they were made, a delete held after them, or a new tag's dropped with its changes and a delete held for each saved tag merged into it, held adds and removes passed to a tag merged into, and held changes after another device's catalog change, following a merge and dropping a tag the catalog lacks.
@@ -1043,7 +1050,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - It neither scans nor applies while the server runs without a library.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/autoTagModel.ts`
   - the scan's request, with only its scope and the active profile's `profileId`, and Apply's, as one save step.
-  - Auto Tag rows from the scan, the rows and files shown with and without View all matches, the results with their placeholders and each row's box, where a file that has the tag counts as checked, the summary and status, selection, which only a file without the tag can take, whether Apply has work, the assignments it sends, the rows once Apply has sent them and once the server refuses it, whether a scan's tag has left the catalog, and the file a row shows, which its menu acts on.
+  - Auto Tag rows from the scan, the rows and files shown with and without View all matches, the results with their placeholders, grouped by their tags' categories, and each row's box, where a file that has the tag counts as checked, the summary and status, selection, which only a file without the tag can take, whether Apply has work, the assignments it sends, the rows once Apply has sent them and once the server refuses it, whether a scan's tag has left the catalog, and the file a row shows, which its menu acts on.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryOverlayModel.ts`
   - the Library tab's loading, error, and empty messages, with the timeout message for a load answered 408 or 504 and nothing for a 401, and the message for a search or filter that matches nothing.
 - `src/clients/web/ReelRoulette.WebUI/src/library/keptSources.ts`
@@ -1109,7 +1116,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryPlayModel.ts`
   - what a refused play says (`playRefusalFailure`), by the item's media type, which the player also uses for a refused history step, recovery, or media recheck: its own words for a missing, unavailable, unsupported, or unreadable file, and otherwise `requestFailure`'s wording for "Playback failed".
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagNameOrder.ts`
-  - the display order of tag and category names, matching the server's comparison and locked to `shared/fixtures/tag-name-order.json`.
+  - the display order of tag and category names, by the shared fold, matching the server's comparison and locked to `shared/fixtures/tag-name-order.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/randomPick.ts`
   - the random pick request body, with the applied filter and the Randomization tab's options, built from the store as it is now for a pick and a cycle read, and random pick requests, whose answer's item and cycle numbers it reads, cancelled after 10 seconds without an answer; an answer that arrives after that is not used.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackTrace.ts`
@@ -1151,7 +1158,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Clearing every item's playback stats.
     - The saves: the Web access and Control cards' fields reset by their own revisions, and the refresh and backup saves sending only the fields that changed.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
-  - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, their tag ids following a merge, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
+  - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, their tag ids following a merge, each card's tags with a shared name's category, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
   - the library transfer service: Export Library, which reads the whole file before saving it; an import, from its upload and the notice for a file that isn't a library, through its source folders, to the replace after its confirmation, and its cancel, which asks the server to drop the upload; the backups a restore can open, and Restore after its confirmation; and the wording of the import line, of why an import can't start, and of each backup's label.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`

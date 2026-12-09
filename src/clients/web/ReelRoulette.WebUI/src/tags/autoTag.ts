@@ -47,8 +47,8 @@ export interface AutoTagView extends AutoTagState {
 
 /**
  * Auto Tag, which opens over the whole page from the Tags tab to find files whose names hold a tag's name, with its own
- * Apply. Its rows name their tags from the tag catalog. A profile switch, a change to what the active profile shows, and
- * a tag of its rows deleted or merged into another clear its scan.
+ * Apply. Its rows name their tags from the tag catalog, under their categories. A profile switch, a change to what the
+ * active profile shows, and a tag of its rows deleted or merged into another clear its scan.
  */
 export interface AutoTag {
   /** Whether Auto Tag shows, over the whole page. */
@@ -102,7 +102,7 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
     const { rows, viewAll, hasRun, scanning } = state.value;
     return {
       ...state.value,
-      results: autoTagResults(rows, viewAll, hasRun, catalogTags.value),
+      results: autoTagResults(rows, viewAll, hasRun, tagCatalog.catalog.value?.categories ?? [], catalogTags.value),
       applyPending: !scanning && autoTagApplyPending(rows, hasRun)
     };
   });

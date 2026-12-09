@@ -1,7 +1,7 @@
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { DEFAULT_PRESET_NAME, newPresetNameProblem, type PresetShown } from "../presets/presetNames";
-import type { TagCatalogSnapshot } from "../tags/tagCatalog";
-import { categoriesWithTags } from "../tags/tagEditorModel";
+import { groupByCategory, type TagCatalogSnapshot } from "../tags/tagCatalog";
+import { tagNameFold } from "../tags/tagNameFold";
 import { namesEqualIgnoringCase } from "../text/names";
 import type { components } from "../types/openapi.generated";
 import type { FieldProblem } from "../validation/fieldValidation";
@@ -187,10 +187,10 @@ export interface FilterTagCategory {
 /** What each tag category's Search field holds, by its collapse key; a category not named holds nothing. */
 export type FilterSearches = Readonly<Record<string, string>>;
 
-/** The chips whose name holds the searched text, ignoring case and the text's own padding; all of them for none. */
+/** The chips whose name holds the searched text, folded as tag names are compared; all of them for none. */
 function searched(chips: FilterTagChip[], search: string): FilterTagChip[] {
-  const needle = search.trim().toLowerCase();
-  return needle ? chips.filter((chip) => chip.name.toLowerCase().includes(needle)) : chips;
+  const needle = tagNameFold(search);
+  return needle ? chips.filter((chip) => tagNameFold(chip.name).includes(needle)) : chips;
 }
 
 export function containsIgnoringCase(list: readonly string[], value: string): boolean {
@@ -619,9 +619,9 @@ export function filterTagCategories(
     tag.included !== applied.includedTagIds.includes(tag.id) || tag.excluded !== applied.excludedTagIds.includes(tag.id);
 
   const shown = shownCatalog(model ?? { categories: [], tags: [] }, hidden);
-  return categoriesWithTags(shown.categories, shown.tags).map(({ category, tags }) => {
+  return groupByCategory(shown.categories, shown.tags, (tag) => tag).map(({ category, items }) => {
     const collapseKey = category.id;
-    const chips = tags.map(chip);
+    const chips = items.map(chip);
     const search = searches[collapseKey] ?? "";
     return {
       id: category.id,

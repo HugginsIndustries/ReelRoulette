@@ -262,13 +262,14 @@ reel.example.com {
 
 - The **Tags** tab edits the tags of what's playing, or of the files you chose with **Edit tags…** in the Library.
 - Tags belong to categories, which you can expand, collapse, and drag into the order you like.
+  - Two categories can each have a tag of the same name, such as one person in both People and Director. Within one category, each name is used once.
 - Each tag has a **+** that adds it to the file and a **−** that removes it.
   - With several files, a green tag means they all have it, and an orange one means only some do.
 - To make a tag, choose its category at the foot of the tab, type its name in **New tag name**, and press the **+** beside it, **Add tag**. The **+** before the category, **Add category**, makes a new category.
   - Making a tag doesn't add it to the file: press the new tag's **+** too.
 - Nothing is stored until you press **Save**, the floppy-disk icon at the foot. **Discard changes**, the curved arrow, undoes everything since the last save.
 - Right-click or long-press a tag or a category for **Edit…** and **Delete…**.
-  - A tag's **Edit…** renames it in its **Tag Name** field, and can move it to another category. Renaming a tag to another tag's name merges the two.
+  - A tag's **Edit…** renames it in its **Tag Name** field, and can move it to another category. Renaming or moving a tag onto the name of another tag in the category it ends in merges the two.
 - **Auto Tag**, the sparkles at the top of the tab, finds files whose name, or a folder between the file and its source folder, contains a tag's name:
   1. Press **Scan Files**.
   2. Tick the files to tag in the results, or press **Select all**.

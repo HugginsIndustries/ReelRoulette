@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adjustmentText, fileRows, loudnessText, MIXED, orderTags, summaryRows, timeAgo, truePeakText, type ItemSummary } from "../info/infoModel";
+import { adjustmentText, fileRows, loudnessText, MIXED, summaryRows, tagGroupsOf, timeAgo, truePeakText, type ItemSummary } from "../info/infoModel";
 import { projectionItemOf, type LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { formatPlaybackTime } from "../playback/nowPlaying";
 import { hiddenInProfile } from "../profiles/profileVisibility";
@@ -119,30 +119,42 @@ describe("info model", () => {
     expect([exact["Last played"], exact.Added, exact.Created]).toEqual(["2026-10-12 07:08:09", "2024-01-02 23:59:58", "2019-06-30 00:00:01"]);
   });
 
-  it("names the file's tags from the catalog by id, ordered by their categories' saved order, then by name, with tags without a category last", () => {
+  it("names the file's tags from the catalog by id, under their categories in their saved order, each by name, with Uncategorized last", () => {
     const catalog = {
       categories: [
         { id: "people", name: "People", sortOrder: 2 },
         { id: "places", name: "Places", sortOrder: 0 },
-        { id: "mood", name: "Mood", sortOrder: 1 }
+        { id: "mood", name: "Mood", sortOrder: 1 },
+        // The server may give Uncategorized any sort order; it still comes last.
+        { id: "uncategorized", name: "Uncategorized", sortOrder: -1 }
       ],
       tags: [
         { id: "t-bob", name: "Bob", categoryId: "people" },
         { id: "t-alice", name: "alice", categoryId: "people" },
         { id: "t-beach", name: "Beach", categoryId: "places" },
         { id: "t-calm", name: "Calm", categoryId: "mood" },
-        { id: "t-loose", name: "Loose", categoryId: "" }
+        { id: "t-loose", name: "Loose", categoryId: "" },
+        { id: "t-stray", name: "Stray", categoryId: "gone-category" }
       ]
     };
-    const names = (tags: readonly { name: string }[]) => tags.map((tag) => tag.name);
+    const groups = (shown: ReturnType<typeof tagGroupsOf>) => shown.map((group) => [group.category.name, group.items.map((tag) => tag.name)]);
 
-    // An id the catalog lacks, as a tag another device deleted, has no name to show.
-    expect(names(orderTags(["t-loose", "t-bob", "t-calm", "t-gone", "t-alice", "t-beach"], catalog, null))).toEqual(["Beach", "Calm", "alice", "Bob", "Loose"]);
-    expect(orderTags(["t-loose", "t-bob"], null, null)).toEqual([]);
+    // An id the catalog lacks, as a tag another device deleted, has no name to show, and a tag of a category the catalog
+    // lacks shows under Uncategorized.
+    expect(groups(tagGroupsOf(["t-loose", "t-bob", "t-calm", "t-gone", "t-stray", "t-alice", "t-beach"], catalog, null))).toEqual([
+      ["Places", ["Beach"]],
+      ["Mood", ["Calm"]],
+      ["People", ["alice", "Bob"]],
+      ["Uncategorized", ["Loose", "Stray"]]
+    ]);
+    expect(tagGroupsOf(["t-loose", "t-bob"], null, null)).toEqual([]);
 
-    // A profile's hidden tags are left out, those of a category it hides too.
+    // A profile's hidden tags are left out, those of a category it hides too, and so is a category left without tags.
     const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["people"] }, catalog.tags);
-    expect(names(orderTags(["t-loose", "t-bob", "t-calm", "t-alice", "t-beach"], catalog, hidden))).toEqual(["Calm", "Loose"]);
+    expect(groups(tagGroupsOf(["t-loose", "t-bob", "t-calm", "t-alice", "t-beach"], catalog, hidden))).toEqual([
+      ["Mood", ["Calm"]],
+      ["Uncategorized", ["Loose"]]
+    ]);
   });
 });
 

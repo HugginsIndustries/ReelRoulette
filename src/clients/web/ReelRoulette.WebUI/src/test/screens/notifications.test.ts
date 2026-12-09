@@ -564,7 +564,7 @@ describe("the list", () => {
     const { store } = services;
     await click(bell());
     expect(part("now").hidden).toBe(true);
-    expect(part("recent").querySelector(".notify-group-title")!.hasAttribute("hidden")).toBe(true);
+    expect(part("recent").querySelector(".group-title")!.hasAttribute("hidden")).toBe(true);
     expect(emptyText().hidden).toBe(false);
     expect(emptyText().textContent).toBe("No notifications yet.");
 
@@ -644,7 +644,7 @@ describe("the list", () => {
     expect(badge().textContent).toBe("1");
 
     await click(bell());
-    expect(part("recent").querySelector(".notify-group-title")!.hasAttribute("hidden")).toBe(false);
+    expect(part("recent").querySelector(".group-title")!.hasAttribute("hidden")).toBe(false);
     expect(rows("recent")).toEqual([
       { text: "Filters applied.", time: "14:08", detail: null, classes: [] },
       { text: "Blacklisted on another device", time: "14:05", detail: "holiday clip.mp4", classes: ["is-unread"] }

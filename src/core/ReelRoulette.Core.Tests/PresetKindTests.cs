@@ -137,7 +137,7 @@ public sealed class PresetKindTests : IDisposable
         var values = $$"""{"includedTagIds":["{{tagIds[0]}}"],"excludedTagIds":["{{tagIds[1]}}"]}""";
         var preset = Create(kind, "Night", values);
 
-        Assert.True(session.UpdateTag(tagIds[0], "Bob", categoryId: null));
+        Assert.True(session.UpdateTag(tagIds[0], "Bob", categoryId: null, out _));
         Assert.True(session.DeleteTag(tagIds[1]));
 
         Assert.Equal(values, session.ReadPresets().Single(stored => stored.Id == preset).ContentJson);

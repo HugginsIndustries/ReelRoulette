@@ -241,6 +241,13 @@ function tagChips(part = infoBody()): string[] {
   return [...part.querySelectorAll(".info-tag")].map((chip) => chip.textContent ?? "");
 }
 
+/** Each category's heading among the tags, found by its role, with the tags in the block it heads. */
+function tagGroups(part = infoBody()): Array<[string, string[]]> {
+  return within(part)
+    .queryAllByRole("heading", { level: 4, hidden: true })
+    .map((heading) => [heading.textContent ?? "", tagChips(heading.parentElement!)]);
+}
+
 function emit(page: MountedPage, eventType: string, payload: unknown): void {
   emitted += 1;
   page.stream().emit(eventType, emitted, payload);
@@ -495,14 +502,21 @@ describe("Info tab", () => {
     expect(localStorage.getItem("rr_device.info.exactTimes")).toBe("false");
   });
 
-  it("shows the file's tags in the tag catalog's category order, from the catalog the Tags tab loaded, kept by its events", async () => {
+  it("shows the file's tags under their categories' headings, in the Tags tab's order, from the catalog the Tags tab loaded, kept by its events", async () => {
     const { page, server } = await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-loose", "t-bob", "t-beach", "t-calm"] })] });
     await openInfoTab();
     fireEvent.click(document.getElementById("panel-tab-tags")!);
     await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
     fireEvent.click(document.getElementById("panel-tab-info")!);
 
-    await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
+    await waitFor(() =>
+      expect(tagGroups()).toEqual([
+        ["Places", ["Beach"]],
+        ["Mood", ["Calm"]],
+        ["People", ["Bob"]],
+        ["Uncategorized", ["Loose"]]
+      ])
+    );
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
 
     emit(page, "tagCatalogChanged", {
@@ -515,7 +529,14 @@ describe("Info tab", () => {
       tags: CATALOG.tags,
       merges: []
     });
-    await waitFor(() => expect(tagChips()).toEqual(["Bob", "Beach", "Calm", "Loose"]));
+    await waitFor(() =>
+      expect(tagGroups()).toEqual([
+        ["People", ["Bob"]],
+        ["Places", ["Beach"]],
+        ["Mood", ["Calm"]],
+        ["Uncategorized", ["Loose"]]
+      ])
+    );
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
   });
 
@@ -1774,7 +1795,7 @@ describe("Info tab's selected file", () => {
     }
   });
 
-  it("names the tags every selected file has from the catalog by their ids, leaving out an id the catalog lacks", async () => {
+  it("names the tags every selected file has from the catalog by their ids, under their categories' headings, leaving out an id the catalog lacks", async () => {
     await mountInfo({
       items: [itemRow(VIDEO), itemRow(OTHER_VIDEO), itemRow(THIRD_VIDEO)],
       setup: (server) =>
@@ -1808,7 +1829,12 @@ describe("Info tab's selected file", () => {
     await click(menuItemIn(document.getElementById("library-selection-menu")!, "Show info"));
 
     const several = () => [...infoBody().querySelectorAll<HTMLElement>(".info-section")].find((part) => part.querySelector("h3")?.textContent === SELECTED_FILES_HEADING)!;
-    await waitFor(() => expect(tagChips(several())).toEqual(["Calm", "Loose"]));
+    await waitFor(() =>
+      expect(tagGroups(several())).toEqual([
+        ["Mood", ["Calm"]],
+        ["Uncategorized", ["Loose"]]
+      ])
+    );
   });
 
   it("stays while tiles are selected and another file plays, until Show info on another tile or a page reload", async () => {

@@ -1617,8 +1617,9 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Creates a tag, shown in every profile, with the id the request gives it, and refuses one whose name another tag
-    /// has, ignoring case, in any category, or whose id is already a tag's.
+    /// Creates a tag, shown in every profile, with the id the request gives it, and refuses one whose name another tag in
+    /// its category has, ignoring case, or whose id is already a tag's, naming the category. A tag in another category
+    /// may have its name.
     /// </summary>
     internal static IResult CreateTag(CreateTagRequest request, ServerStateService state, LibraryOperationsService operations)
     {
@@ -1629,7 +1630,7 @@ public static class ServerHostComposition
 
         if (!operations.CreateTag(request))
         {
-            return TagChangeRefused($"A tag named \"{request.Name.Trim()}\" already exists.");
+            return TagChangeRefused(TagNameTaken(operations.CategoryName(request.CategoryId), request.Name.Trim()));
         }
 
         PublishTagCatalog(state, operations, "createTag");
@@ -1637,9 +1638,10 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Renames a tag, moves it, or both, merging it into another tag that has the new name, in presets and profiles'
-    /// filters too, in one write, and refuses a tag the catalog doesn't have. It publishes <c>tagCatalogChanged</c>, which
-    /// lists a merge, and <c>profilesChanged</c> too when a merge changed what a profile hides or a default filter.
+    /// Renames a tag, moves it, or both, merging it into another tag in the category it ends in that has the name it
+    /// ends with, in presets and profiles' filters too, in one write, and refuses a tag the catalog doesn't have. It
+    /// publishes <c>tagCatalogChanged</c>, which lists a merge, and <c>profilesChanged</c> too when a merge changed what a
+    /// profile hides or a default filter.
     /// </summary>
     internal static IResult UpdateTag(
         UpdateTagRequest request,
@@ -1697,9 +1699,11 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Deletes a category, moving its tags to Uncategorized and removing its id from stored filters and randomization
-    /// settings, and refuses one the catalog doesn't have. It publishes <c>tagCatalogChanged</c>, from which devices drop
-    /// the id, and <c>profilesChanged</c> too when a profile hid the category or a default filter had its match mode.
+    /// Deletes a category, moving its tags to the category named or Uncategorized, merging each whose name a tag there has
+    /// into that tag, in presets and profiles' filters too, and removing its id from stored filters and randomization
+    /// settings, in one write, and refuses one the catalog doesn't have. It publishes <c>tagCatalogChanged</c>, from which
+    /// devices drop the id, which lists the merges, and <c>profilesChanged</c> too when a profile hid the category or a
+    /// merged tag, or a default filter had its match mode or named a merged tag.
     /// </summary>
     internal static IResult DeleteCategory(
         DeleteCategoryRequest request,
@@ -1713,12 +1717,20 @@ public static class ServerHostComposition
             return Results.BadRequest(new { error = "categoryId is required" });
         }
 
-        if (!profiles.WriteTrackingVisibility(() => presets.WriteChangingFilters(() => operations.DeleteCategory(request)), clientId: null))
+        IReadOnlyList<(string FromId, string IntoId)> merges = [];
+        var deleted = profiles.WriteTrackingVisibility(
+            () => presets.WriteChangingFilters(() => operations.DeleteCategory(request, out merges)),
+            clientId: null);
+        if (!deleted)
         {
             return TagChangeRefused("That category doesn't exist.");
         }
 
-        PublishTagCatalog(state, operations, "deleteCategory");
+        PublishTagCatalog(
+            state,
+            operations,
+            "deleteCategory",
+            [.. merges.Select(merge => new TagMerge { FromId = merge.FromId, IntoId = merge.IntoId })]);
         return Results.Ok();
     }
 
@@ -1727,6 +1739,13 @@ public static class ServerHostComposition
 
     /// <summary>The reason for a 409 about tags of which one the catalog no longer has.</summary>
     private const string OneTagGone = "One of the tags no longer exists.";
+
+    /// <summary>
+    /// The reason for a 409 about a new tag whose name a tag in its category already has, naming the category, since
+    /// another category may have the name.
+    /// </summary>
+    internal static string TagNameTaken(string categoryName, string tagName) =>
+        $"{categoryName} already has a tag named \"{tagName}\".";
 
     /// <summary>The 409 for a tag editor change the catalog didn't take, with its reason for the user.</summary>
     private static IResult TagChangeRefused(string reason) =>

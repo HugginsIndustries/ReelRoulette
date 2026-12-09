@@ -6,7 +6,7 @@ import {
   createDuplicateReview,
   deleteLabel,
   fileSizeText,
-  fileTagNames,
+  fileTagsInText,
   folderOfPath,
   foundLine,
   reviewCounts,
@@ -14,7 +14,7 @@ import {
   type DuplicateFile
 } from "../admin/duplicateReview";
 import { createDeviceStore } from "../state/deviceStore";
-import { tagsById, type TagCatalogSnapshot } from "../tags/tagCatalog";
+import type { TagCatalogSnapshot } from "../tags/tagCatalog";
 
 function file(itemId: string, overrides: Partial<DuplicateFile> = {}): DuplicateFile {
   return { itemId, fullPath: `/media/${itemId}.mp4`, sourceId: "s1", isFavorite: false, isBlacklisted: false, playCount: 0, tagIds: [], ...overrides };
@@ -66,16 +66,36 @@ describe("duplicate review wording", () => {
 
 describe("a file's tags", () => {
   it("names them from the catalog by their ids, in name order, leaving out an id the catalog lacks", () => {
-    const byId = tagsById({
+    const catalog = {
       categories: [],
       tags: [
         { id: "t-beach", name: "beach", categoryId: "places" },
         { id: "t-alice", name: "Alice", categoryId: "people" },
         { id: "t-calm", name: "Calm", categoryId: "" }
       ]
-    });
-    expect(fileTagNames(file("a", { tagIds: ["t-beach", "t-gone", "t-alice"] }), byId)).toEqual(["Alice", "beach"]);
-    expect(fileTagNames(file("b", { tagIds: ["t-beach"] }), tagsById(null))).toEqual([]);
+    };
+    expect(fileTagsInText(file("a", { tagIds: ["t-beach", "t-gone", "t-alice"] }), catalog)).toEqual(["Alice", "beach"]);
+    expect(fileTagsInText(file("b", { tagIds: ["t-beach"] }), null)).toEqual([]);
+  });
+
+  it("names a tag's category exactly when another category has a tag of its name", () => {
+    const catalog = {
+      categories: [
+        { id: "cat-genre", name: "Genre", sortOrder: 0 },
+        { id: "cat-mood", name: "Mood", sortOrder: 1 }
+      ],
+      tags: [
+        { id: "t-comedy-genre", name: "Comedy", categoryId: "cat-genre" },
+        { id: "t-comedy-mood", name: "comedy", categoryId: "cat-mood" },
+        { id: "t-drama", name: "Drama", categoryId: "cat-genre" }
+      ]
+    };
+    expect(fileTagsInText(file("a", { tagIds: ["t-drama", "t-comedy-mood", "t-comedy-genre"] }), catalog)).toEqual(["Comedy (Genre)", "comedy (Mood)", "Drama"]);
+    // It's the catalog that shares the name, so a file holding one of the two still names its category.
+    expect(fileTagsInText(file("b", { tagIds: ["t-comedy-genre"] }), catalog)).toEqual(["Comedy (Genre)"]);
+    // Without another category's tag of its name, a tag is named alone.
+    const alone = { ...catalog, tags: catalog.tags.filter((tag) => tag.id !== "t-comedy-mood") };
+    expect(fileTagsInText(file("c", { tagIds: ["t-drama", "t-comedy-genre"] }), alone)).toEqual(["Comedy", "Drama"]);
   });
 });
 
@@ -100,7 +120,7 @@ describe("duplicate review's tag catalog", () => {
     await review.scan();
     expect(ensureLoaded).toHaveBeenCalledTimes(1);
     expect(review.needsTagCatalog.value).toBe(true);
-    expect(fileTagNames(review.groups.value![0]!.files[0]!, review.tagsById.value)).toEqual(["Beach"]);
+    expect(fileTagsInText(review.groups.value![0]!.files[0]!, review.tagCatalog.value)).toEqual(["Beach"]);
 
     review.close();
     expect(review.needsTagCatalog.value).toBe(false);
@@ -131,7 +151,7 @@ describe("duplicate review's tag catalog", () => {
     catalog.value = { categories: [], tags: [{ id: "t-shore", name: "Shore", categoryId: "" }] };
     changed!({ reason: "tag", categories: [], tags: [], merges: [{ fromId: "t-beach", intoId: "t-shore" }] });
 
-    expect(review.groups.value![0]!.files.map((each) => fileTagNames(each, review.tagsById.value))).toEqual([["Shore"], ["Shore"]]);
+    expect(review.groups.value![0]!.files.map((each) => fileTagsInText(each, review.tagCatalog.value))).toEqual([["Shore"], ["Shore"]]);
   });
 
   it("keeps the files under review as they are when a merge names none of their tags", async () => {

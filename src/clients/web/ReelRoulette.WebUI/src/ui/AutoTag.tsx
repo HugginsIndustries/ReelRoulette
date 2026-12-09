@@ -77,7 +77,10 @@ function AutoTagDialog() {
   );
 }
 
-/** The header and every row share one column template, so each count sits under its own header. */
+/**
+ * The header, then each category's rows under its name. The header and every row share one column template, so each
+ * count sits under its own header.
+ */
 function Results({ results }: { results: AutoTagResults }) {
   if (results.kind === "placeholder") {
     return <p class="autotag-empty">{results.text}</p>;
@@ -88,8 +91,13 @@ function Results({ results }: { results: AutoTagResults }) {
   return (
     <>
       <div class="autotag-table-head"><span></span><span>Apply</span><span>Tag / File</span><span class="autotag-count">Total matched</span><span class="autotag-count">To be changed</span></div>
-      {results.rows.map((entry) => (
-        <ResultRow key={entry.row.tagId} entry={entry} />
+      {results.groups.map((group) => (
+        <div key={group.category.id} class="autotag-group">
+          <h3 class="group-title">{group.category.name}</h3>
+          {group.items.map((entry) => (
+            <ResultRow key={entry.row.tagId} entry={entry} />
+          ))}
+        </div>
       ))}
     </>
   );

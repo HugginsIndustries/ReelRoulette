@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14d - Tag Ids
+
+- Every tag has an id, through the catalog, the server, the API, its events, and the app, so a rename changes one row, a delete or merge is one transaction across items, visibility, presets, and profile filters, and each device follows a merge or drops a deleted tag as the tag catalog changes (the developer's: "tags and categories should probably just get id's").
+- A tag's name is unique only within its category, so the same name can mean different things in different categories (the developer's: "i've already ran into certain times when i'd want to use the same tag name in more than one category for different things"); a rename or move onto a name the category has merges, the surviving tag keeping its own Show in (the developer's: "Its own"), and deleting a category merges its tags into Uncategorized's namesakes.
+- The Info tab and Auto Tag group tags under category headings (the developer's: "i was already thinking of doing option 3 anyway so let's do that"), and text names a tag's category only when another category shares its name.
+- The Tags tab holds its changes, category deletes included, in one order that Save keeps, so a new tag can take a name a rename or delete freed without saving first.
+- Tag names compare by one fold in C# and the app, locked to a shared fixture; schema 14's step, v0.16.0's one upgrade step, took 239 to 268 ms on copies of the developer's catalog (measured, 2026-12-08).
+- The developer's spot checks passed on the storage slice ("Test passed") and on the category grouping ("Test passed"), and the contract slice landed on its tests and reviews, since nothing in it shows in normal use.
+
 ### M14d: Carry tag ids through the API, its events, and the app
 
 - Every tag in the API is an id, through the tag catalog, items, filters, presets, profiles, visibility, and Auto Tag, and the interim name adapter is gone; tags are created, updated, and deleted by id, with the app making a new tag's id.

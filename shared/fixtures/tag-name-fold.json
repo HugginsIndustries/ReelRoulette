@@ -1,0 +1,16 @@
+[
+  { "name": "a lower-case name is its own fold", "text": "comedy", "fold": "comedy" },
+  { "name": "upper case folds to lower case", "text": "COMEDY", "fold": "comedy" },
+  { "name": "mixed case folds to lower case", "text": "Science Fiction", "fold": "science fiction" },
+  { "name": "padding around a name is trimmed", "text": "  Comedy\t", "fold": "comedy" },
+  { "name": "spaces inside a name stay", "text": "Film  Noir", "fold": "film  noir" },
+  { "name": "digits and punctuation stay", "text": "007 Bond_{draft}", "fold": "007 bond_{draft}" },
+  { "name": "accented letters fold", "text": "ÉMILE Zola", "fold": "émile zola" },
+  { "name": "a letter with a two-letter lower case stays as it is, as .NET leaves it", "text": "İstanbul", "fold": "İstanbul" },
+  { "name": "a capital sigma folds to sigma at a word's end too, one letter at a time", "text": "ΟΔΟΣ", "fold": "οδοσ" },
+  { "name": "a final sigma stays a final sigma", "text": "οδος", "fold": "οδος" },
+  { "name": "sharp s stays, and capital sharp s folds to it", "text": "Straße STRAẞE", "fold": "straße straße" },
+  { "name": "letters outside the Basic Multilingual Plane fold", "text": "𐐀𐐁", "fold": "𐐨𐐩" },
+  { "name": "an empty name folds to empty", "text": "", "fold": "" },
+  { "name": "a blank name folds to empty", "text": "   ", "fold": "" }
+]

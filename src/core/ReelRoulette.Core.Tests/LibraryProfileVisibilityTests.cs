@@ -175,7 +175,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     {
         SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", false, [_kids], null);
 
-        Assert.True(_operations.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }));
+        Assert.True(_operations.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }, out _));
         Assert.Empty(Hides(_kids));
         Assert.Equal(["tag Anna"], Hides(_travel));
         Assert.Equal(["tag Anna"], NewProfilesHide());
@@ -184,7 +184,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["tag Bob"], Hides(_kids));
 
         // Anna, which new profiles don't show, merges into Bob, which keeps its own visibility and takes the name typed.
-        Assert.True(_operations.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "bob" }));
+        Assert.True(_operations.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "bob" }, out _));
         Assert.Equal(["tag bob"], Hides(_kids));
         Assert.Empty(Hides(_travel));
         Assert.Empty(NewProfilesHide());
@@ -204,7 +204,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.True(_operations.CreateTag(new CreateTagRequest { Id = "ann-again", Name = "Ann", CategoryId = "people" }));
         Assert.Equal(["category places", "preset Night"], Hides(_travel));
 
-        Assert.True(_operations.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }));
+        Assert.True(_operations.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, out _));
         Assert.True(_operations.UpsertCategory(new UpsertCategoryRequest { Id = "places", Name = "Places" }));
         Assert.Equal(["preset Night"], Hides(_travel));
         Assert.Equal(["preset Clips", "tag Paris"], Hides(_kids));

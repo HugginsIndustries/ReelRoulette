@@ -5,8 +5,7 @@ import { profileNameProblem, type Profile } from "../profiles/profileModel";
 import type { ProfileDialogTarget } from "../profiles/profiles";
 import { categoryFold, type NewProfiles } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
-import type { CatalogTagSnapshot, TagCatalogSnapshot } from "../tags/tagCatalog";
-import { categoryOptions, tagsByCategory, type TagCategory } from "../tags/tagEditorModel";
+import { groupByCategory, type CatalogTagSnapshot, type CategoryGroup, type TagCatalogSnapshot } from "../tags/tagCatalog";
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
 import { ColorPicker } from "./ColorPicker";
@@ -63,12 +62,9 @@ function startingUnchecked(lists: NewProfiles | null): Unchecked {
   };
 }
 
-/**
- * Every category the catalog has, Uncategorized included, in the catalog's order, which puts Uncategorized last, each
- * with its tags in name order.
- */
-function tagCategories(catalog: TagCatalogSnapshot): { category: TagCategory; tags: CatalogTagSnapshot[] }[] {
-  return tagsByCategory(categoryOptions(catalog.categories), catalog.tags);
+/** Every category the catalog has, Uncategorized included and last, each with its tags, as the Tags tab shows them. */
+function tagCategories(catalog: TagCatalogSnapshot): CategoryGroup<CatalogTagSnapshot>[] {
+  return groupByCategory(catalog.categories, catalog.tags, (tag) => tag, { withEmpty: true });
 }
 
 /**
@@ -101,9 +97,9 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
   const sources = store.sources.value ?? [];
   const catalog = store.tagCatalog.value;
   const categories = catalog ? tagCategories(catalog) : [];
-  const anyTag = categories.some(({ tags }) => tags.length > 0);
+  const anyTag = categories.some(({ items }) => items.length > 0);
   const categoryKeys = categories.map(({ category }) => categoryFold(category.id));
-  const tagKeys = categories.flatMap(({ tags }) => tags.map((tag) => tag.id));
+  const tagKeys = categories.flatMap(({ items }) => items.map((tag) => tag.id));
   const presets = store.presets.value;
   const presetsListed = store.presetsListed.value;
   const checked = (source: FilterSource) => checks === "all" || checks.has(source.id.toLowerCase());
@@ -282,7 +278,7 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
                   }}
                 />
               ) : null}
-              {(anyTag ? categories : []).map(({ category, tags }) => {
+              {(anyTag ? categories : []).map(({ category, items: tags }) => {
                 const shown = !unchecked.categories.has(categoryFold(category.id));
                 const keys = tags.map((tag) => tag.id);
                 return (

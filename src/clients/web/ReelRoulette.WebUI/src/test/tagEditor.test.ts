@@ -14,7 +14,7 @@ import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createAutoTag } from "../tags/autoTag";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createTagEditor, type TagEditor } from "../tags/tagEditor";
-import type { TagEditorModel } from "../tags/tagEditorModel";
+import { tagNameTakenMessage, type TagEditorModel } from "../tags/tagEditorModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
 import { REMOTE_CONNECTIONS_OFF, TAG_GONE } from "./serverReasons";
 
@@ -1022,7 +1022,7 @@ describe("Edit Tags", () => {
     editor.saveEdit();
     expect(context.notified).toEqual([]);
     expect(context.view().editing).toBe(true);
-    expect(context.view().pending.tagChanges).toEqual([]);
+    expect(context.view().pending.catalogChanges).toEqual([]);
 
     editor.typeEditName("Robert");
     editor.saveEdit();
@@ -1036,7 +1036,7 @@ describe("Edit Tags", () => {
 
 describe("Edit Tags dialogs", () => {
   const TAKEN_CATEGORY = { message: "Use a name no other category has." };
-  it("the Edit Tag dialog takes another tag's name without a problem, merging them with their held add or remove until Discard changes", async () => {
+  it("the Edit Tag dialog takes another tag's name without a problem, merging them in that tag's category with their held add or remove until Discard changes", async () => {
     const context = setup();
     const { editor } = context;
     const chips = () => context.view().categories?.flatMap((category) => category.chips.map((chip) => [category.id, chip.id, chip.name, chip.pending]));
@@ -1044,12 +1044,13 @@ describe("Edit Tags dialogs", () => {
     editor.toggleTag("t-bob", "add");
     editor.editTag("t-bob");
     editor.typeEditName("beach");
+    editor.chooseEditCategory("places");
     expect(context.view()).toMatchObject({ editNameProblem: null, editNameFlagged: false });
     editor.saveEdit();
     expect(context.view().editing).toBe(false);
-    expect(context.view().pending.tagChanges).toEqual([{ kind: "update-tag", id: "t-bob", name: "beach", categoryId: null }]);
-    // Beach, merged into, keeps its id, takes the new name, shows in Bob's category, and takes Bob's held add.
-    expect(chips()).toEqual([["people", "t-beach", "beach", "add"]]);
+    expect(context.view().pending.catalogChanges).toEqual([{ kind: "update-tag", id: "t-bob", name: "beach", categoryId: "places" }]);
+    // Beach, merged into, keeps its id and its category, takes the new name, and takes Bob's held add.
+    expect(chips()).toEqual([["places", "t-beach", "beach", "add"]]);
 
     editor.discardChanges();
     expect(chips()).toEqual([
@@ -1087,11 +1088,11 @@ describe("Edit Tags dialogs", () => {
     await editor.deleteEditedTag();
     expect(confirm.mock.calls).toEqual([[asked('Delete tag "Bob"?', "Delete")]]);
     expect(context.view()).toMatchObject({ editing: true, edit: { name: "Robert" } });
-    expect(context.view().pending.tagChanges).toEqual([]);
+    expect(context.view().pending.catalogChanges).toEqual([]);
 
     await editor.deleteEditedTag();
     expect(context.view().editing).toBe(false);
-    expect(context.view().pending.tagChanges).toEqual([{ kind: "delete-tag", id: "t-bob" }]);
+    expect(context.view().pending.catalogChanges).toEqual([{ kind: "delete-tag", id: "t-bob" }]);
     expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.[1]?.chips).toEqual([]);
   });
@@ -1179,10 +1180,10 @@ describe("Edit Tags dialogs", () => {
     expect(context.view().categoryEdit).toBeNull();
     expect(context.titles()).toEqual(["Places", "Uncategorized"]);
     expect(context.view().categories?.[1]?.chips.map((chip) => chip.name)).toEqual(["Bob"]);
-    expect([...context.view().pending.deleteCategoryIds]).toEqual(["people"]);
+    expect(context.view().pending.catalogChanges).toEqual([{ kind: "delete-category", categoryId: "people" }]);
   });
 
-  it("the new tag name disables Add tag while it is empty or another tag's", async () => {
+  it("the new tag name disables Add tag while it is empty or the name of another tag in the category chosen", async () => {
     const context = setup();
     const { editor } = context;
     await openOn(context);
@@ -1190,15 +1191,22 @@ describe("Edit Tags dialogs", () => {
     editor.addTag();
     expect(context.view().savePending).toBe(false);
 
+    editor.chooseNewTagCategory("people");
     editor.typeNewTag(" bob ");
     expect(context.view()).toMatchObject({
-      newTagProblem: { message: "Use a name no other tag has." },
+      newTagProblem: { message: tagNameTakenMessage("People", false) },
       newTagFlagged: true,
       addTagDisabled: true
     });
     editor.addTag();
     expect(context.view().newTagName).toBe(" bob ");
     expect(context.view().savePending).toBe(false);
+
+    // Another category may have a tag of the name, and choosing it checks the name again.
+    editor.chooseNewTagCategory("places");
+    expect(context.view()).toMatchObject({ newTagProblem: null, addTagDisabled: false });
+    editor.addTag();
+    expect(context.view().pending.catalogChanges).toEqual([expect.objectContaining({ kind: "create-tag", name: "bob", categoryId: "places" })]);
   });
 
   it.each([
@@ -1236,13 +1244,13 @@ describe("Edit Tags dialogs", () => {
     editor.chooseNewTagCategory("people");
     editor.typeNewTag("  Sunset ");
     editor.addTag();
-    expect(context.view().pending.tagChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "people" }]);
+    expect(context.view().pending.catalogChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "people" }]);
     expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.find((category) => category.id === "people")?.collapsed).toBe(false);
     expect(remembered.values.get("rr_device.tags.expandedCategories")).toBe('["people"]');
     expect(context.view().newTagName).toBe("");
     editor.addTag();
-    expect(context.view().pending.tagChanges).toHaveLength(1);
+    expect(context.view().pending.catalogChanges).toHaveLength(1);
   });
 });
 
@@ -1261,7 +1269,7 @@ describe("profiles", () => {
     editor.chooseNewTagCategory("people");
     editor.typeNewTag("Sunset");
     editor.addTag();
-    expect(context.view().pending.tagChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "people" }]);
+    expect(context.view().pending.catalogChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "people" }]);
     expect(chipsIn(context, "people")).toContain("Sunset");
     editor.editTag("new-1");
     expect(context.view().edit?.showIn).toEqual(everywhere);
@@ -1286,7 +1294,7 @@ describe("profiles", () => {
     expect(context.view().categoryOptions).toEqual([]);
     editor.typeNewTag("Sunset");
     editor.addTag();
-    expect(context.view().pending.tagChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "uncategorized" }]);
+    expect(context.view().pending.catalogChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "uncategorized" }]);
   });
 
   it("moves a held Show in to the tag another device merged its tag into, and drops it with another device's delete", async () => {
@@ -1699,10 +1707,10 @@ describe("Auto Tag", () => {
     ]
   };
 
-  /** The tag names of the rows Auto Tag shows, from the catalog. */
+  /** The tag names of the rows Auto Tag shows, from the catalog, across their categories. */
   function rowNames(autoTag: ReturnType<typeof setup>["autoTag"]): string[] {
     const results = autoTag.view.value.results;
-    return results.kind === "rows" ? results.rows.map((entry) => entry.name) : [];
+    return results.kind === "rows" ? results.groups.flatMap((group) => group.items.map((entry) => entry.name)) : [];
   }
 
   it("loads, saves, scans, and applies Auto Tag's rows nothing while the server runs without a library, with no notice", async () => {

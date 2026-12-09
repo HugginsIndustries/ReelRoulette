@@ -5,6 +5,7 @@ import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { NOTHING_HIDDEN } from "../profileFixtures";
+import { tagNameTakenMessage } from "../../tags/tagEditorModel";
 import { TAG_GONE } from "../serverReasons";
 import {
   backGesture,
@@ -1609,6 +1610,101 @@ describe("Edit Tags", () => {
     ]);
   });
 
+  it("Delete in Edit Category names a tag that will merge into Uncategorized's of its name, a new one included, whose held add follows it, and Save sends them in the order made", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await addTag("loose", "cat-people");
+    expect(chipNames("People")).toEqual(["Alice", "Bob", "loose"]);
+    await click(chipButton("loose", "Add"));
+
+    await editCategory("People");
+    await press(dialogButton(nameDialog("Edit Category"), "Delete"));
+    expect(confirmMessage()).toContain('"loose"');
+    expect(confirmMessage()).not.toContain('"Bob"');
+    await answer("Delete");
+    expect(chipNames("Uncategorized")).toEqual(["Alice", "Bob", "Loose"]);
+    expect(chipState("Loose").pending).toBe("add");
+
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "loose", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/delete-category", body: { categoryId: "cat-people", newCategoryId: null } },
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTagIds: ["t-loose"], removeTagIds: [] } }
+    ]);
+  });
+
+  it("deleting a new category that holds a new tag moves the tag to Uncategorized, merging it there, and Save creates the category to delete it", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await newCategory();
+    await typeInto(nameField("New Category"), "Snacks");
+    await press(dialogButton(nameDialog("New Category"), "Save"));
+    const snacks = Array.from(footerCategory().options).find((option) => option.textContent === "Snacks")!.value;
+    await addTag("LOOSE", snacks);
+
+    await openCategoryMenu("Snacks");
+    await pick("Delete…");
+    expect(confirmMessage()).toContain('"LOOSE"');
+    await answer("Delete");
+    expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+    expect(chipNames("Uncategorized")).toEqual(["Loose"]);
+
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-category", body: { id: snacks, name: "Snacks", sortOrder: 3 } },
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "LOOSE", categoryId: snacks } },
+      { path: "/api/tag-editor/delete-category", body: { categoryId: snacks, newCategoryId: null } }
+    ]);
+  });
+
+  it("deleting a new category a held change still names keeps it for Save, which creates it and then deletes it, though its tag moved out", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await newCategory();
+    await typeInto(nameField("New Category"), "Snacks");
+    await press(dialogButton(nameDialog("New Category"), "Save"));
+    const snacks = Array.from(footerCategory().options).find((option) => option.textContent === "Snacks")!.value;
+    await addTag("loose", snacks);
+    await editTag("loose");
+    await choose(modalCategory(), "uncategorized");
+    await click(modalButton("Save"));
+    // Moved into Uncategorized, the new tag merges into Loose there.
+    expect(chipNames("Uncategorized")).toEqual(["Loose"]);
+
+    await openCategoryMenu("Snacks");
+    await pick("Delete…");
+    await answer("Delete");
+    expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/upsert-category", body: { id: snacks, name: "Snacks", sortOrder: 3 } },
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "loose", categoryId: snacks } },
+      { path: "/api/tag-editor/update-tag", body: { id: expect.any(String), name: null, categoryId: "uncategorized" } },
+      { path: "/api/tag-editor/delete-category", body: { categoryId: snacks, newCategoryId: null } }
+    ]);
+  });
+
+  it("deleting the new tag that kept a deleted new category held drops the category too, leaving nothing to save", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await newCategory();
+    await typeInto(nameField("New Category"), "Snacks");
+    await press(dialogButton(nameDialog("New Category"), "Save"));
+    const snacks = Array.from(footerCategory().options).find((option) => option.textContent === "Snacks")!.value;
+    await addTag("Chips", snacks);
+    await openCategoryMenu("Snacks");
+    await pick("Delete…");
+    await answer("Delete");
+    expect(chipNames("Uncategorized")).toEqual(["Chips", "Loose"]);
+    expect(savePending()).toBe(true);
+
+    await openTagMenu("Chips");
+    await pick("Delete…");
+    await answer("Delete");
+    expect(savePending()).toBe(false);
+    expect(tags.saves()).toEqual([]);
+  });
+
   it("New Category disables Save while the name is empty or another category's, and adds before Uncategorized", async () => {
     const { tags } = await mountTags();
     await openEditor();
@@ -1647,17 +1743,17 @@ describe("Edit Tags", () => {
     expect(tags.saves()[0]!.body.id).not.toBe("");
   });
 
-  it("Enter in New tag name adds the tag while Add tag is enabled, and does nothing while the name is empty or another tag's", async () => {
+  it("Enter in New tag name adds the tag while Add tag is enabled, and does nothing while the name is empty or another tag's in the category", async () => {
     const { tags } = await mountTags();
     await openEditor();
     await choose(footerCategory(), "cat-people");
 
     await pressEnter(newTagField());
-    await typeInto(newTagField(), "beach");
+    await typeInto(newTagField(), "bob");
     expect(addTagButton().disabled).toBe(true);
     await pressEnter(newTagField());
     expect(chipNames("People")).toEqual(["Alice", "Bob"]);
-    expect(newTagField().value).toBe("beach");
+    expect(newTagField().value).toBe("bob");
     expect(savePending()).toBe(false);
 
     await typeInto(newTagField(), "Sunset");
@@ -1722,9 +1818,10 @@ describe("Edit Tags", () => {
     expect(footerCategory().value).toBe("cat-people");
   });
 
-  it("the new tag name flags another tag's name, and Add tag is disabled while the name is empty or taken", async () => {
+  it("the new tag name flags the name of another tag in the category chosen, and Add tag is disabled while the name is empty or taken", async () => {
     await mountTags();
     await openEditor();
+    await choose(footerCategory(), "cat-mood");
     const field = newTagField();
     expect(fieldProblem(field)).toBeNull();
     expect(disabledWithoutIcon(addTagButton())).toBe(true);
@@ -1736,7 +1833,7 @@ describe("Edit Tags", () => {
     expect(disabledWithoutIcon(addTagButton())).toBe(true);
 
     await typeInto(field, " CALM ");
-    expect(fieldProblem(field)).toBe("Use a name no other tag has.");
+    expect(fieldProblem(field)).toBe(tagNameTakenMessage("Mood", false));
     expect(disabledWithoutIcon(addTagButton())).toBe(true);
     await click(addTagButton());
     expect(field.value).toBe(" CALM ");
@@ -1747,12 +1844,32 @@ describe("Edit Tags", () => {
     expect(addTagButton().disabled).toBe(false);
   });
 
+  it("the new tag name takes a name only another category has, checking it again when the category changes", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await choose(footerCategory(), "cat-mood");
+    await typeInto(newTagField(), "bob");
+    expect(fieldProblem(newTagField())).toBeNull();
+
+    await choose(footerCategory(), "cat-people");
+    expect(fieldProblem(newTagField())).toBe(tagNameTakenMessage("People", false));
+    expect(addTagButton().disabled).toBe(true);
+
+    await choose(footerCategory(), "cat-mood");
+    expect(fieldProblem(newTagField())).toBeNull();
+    await click(addTagButton());
+    expect(chipNames("Mood")).toEqual(["bob", "Calm"]);
+    expect(chipNames("People")).toEqual(["Alice", "Bob"]);
+    await save();
+    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "bob", categoryId: "cat-mood" } }]);
+  });
+
   it("the new tag name's red icon fades out once the name is free, rendered until it has faded", async () => {
     await mountTags();
     await openEditor();
     const field = newTagField();
     const icon = () => field.closest(".vfield")!.querySelector(".vfield-icon");
-    await typeInto(field, "Calm");
+    await typeInto(field, "Alps");
     expect(icon()?.classList.contains("is-fading-out")).toBe(false);
 
     await typeInto(field, "Sunset");
@@ -1887,6 +2004,31 @@ describe("Edit Tags", () => {
       { path: "/api/tag-editor/update-tag", body: { id: "t-alice", name: "calm", categoryId: null } }
     ]);
     expect(created).toEqual(expect.any(String));
+  });
+
+  it("the delete confirmation names a tag's category only while another category has a tag of its name", async () => {
+    await mountTags({ setup: (_, tags) => tags.model.tags.push({ id: "t-calm-people", name: "calm", categoryId: "cat-people" }) });
+    await openEditor();
+    await openTagMenu("Calm");
+    await pick("Delete…");
+    expect(confirmMessage()).toContain("Mood");
+    await answer("Cancel");
+    await openTagMenu("calm");
+    await pick("Delete…");
+    expect(confirmMessage()).toContain("People");
+    await answer("Cancel");
+    await openTagMenu("Beach");
+    await pick("Delete…");
+    expect(confirmMessage()).not.toContain("Places");
+    await answer("Cancel");
+
+    // A held rename that ends the sharing ends the category's mention.
+    await editTag("calm");
+    await typeInto(modalName(), "Serene");
+    await press(modalButton("Save"));
+    await openTagMenu("Calm");
+    await pick("Delete…");
+    expect(confirmMessage()).not.toContain("Mood");
   });
 
   it("Delete in Edit Tag asks above it, Cancel goes back to it, and confirming deletes the tag with any change held for it", async () => {
@@ -2190,6 +2332,43 @@ describe("selecting tags", () => {
       { path: "/api/tag-editor/update-tag", body: { id: "t-alps", name: null, categoryId: "cat-people" } },
       { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: null, categoryId: "cat-people" } },
       { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Shore", categoryId: null } }
+    ]);
+  });
+
+  it("Edit Tag merges a rename only into the tag of its new name in the tag's category, and not into another category's", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await editTag("Calm");
+    await typeInto(modalName(), "bob");
+    await click(modalButton("Save"));
+    expect(chipNames("Mood")).toEqual(["bob"]);
+    expect(chipNames("People")).toEqual(["Alice", "Bob"]);
+
+    await editTag("alps");
+    await typeInto(modalName(), "BEACH");
+    await click(modalButton("Save"));
+    expect(chipNames("Places")).toEqual(["BEACH"]);
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/update-tag", body: { id: "t-calm", name: "bob", categoryId: null } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-alps", name: "BEACH", categoryId: null } }
+    ]);
+  });
+
+  it("Edit {n} Tags merges a tag it moves into the tag of its name in the category chosen, which keeps its own name, and moves the others", async () => {
+    const { tags } = await mountTags({ setup: (_, fake) => fake.model.tags.push({ id: "t-bob-places", name: "BOB", categoryId: "cat-places" }) });
+    await openEditor();
+    expect(chipNames("Places")).toEqual(["alps", "Beach", "BOB"]);
+    await selectTags("BOB", "Calm");
+    const dialog = await editSelected("Calm");
+    await choose(within(dialog).getByLabelText("Category") as HTMLSelectElement, "cat-people");
+    await press(dialogButton(dialog, "Save"));
+    expect(chipNames("People")).toEqual(["Alice", "Bob", "Calm"]);
+    expect(chipNames("Places")).toEqual(["alps", "Beach"]);
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/update-tag", body: { id: "t-bob-places", name: null, categoryId: "cat-people" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-calm", name: null, categoryId: "cat-people" } }
     ]);
   });
 });
@@ -2865,13 +3044,15 @@ describe("profiles", () => {
 
   it("a new name a hidden tag or category has is flagged, saying the profile hides it", async () => {
     await mountIn(KIDS);
-    await typeInto(newTagField(), "calm");
-    expect(fieldProblem(newTagField())).toBe("Use a name no other tag has. A tag this profile hides has it.");
-    expect(addTagButton().disabled).toBe(true);
+    await choose(footerCategory(), "cat-people");
     await typeInto(newTagField(), "BOB");
-    expect(fieldProblem(newTagField())).toBe("Use a name no other tag has. A tag this profile hides has it.");
+    expect(fieldProblem(newTagField())).toBe(tagNameTakenMessage("People", true));
+    expect(addTagButton().disabled).toBe(true);
     await typeInto(newTagField(), "alice");
-    expect(fieldProblem(newTagField())).toBe("Use a name no other tag has.");
+    expect(fieldProblem(newTagField())).toBe(tagNameTakenMessage("People", false));
+    // A tag in a hidden category has another category's name.
+    await typeInto(newTagField(), "calm");
+    expect(fieldProblem(newTagField())).toBeNull();
 
     await newCategory();
     await typeInto(nameField("New Category"), "mood");
@@ -2883,6 +3064,19 @@ describe("profiles", () => {
     await editCategory("Places");
     await typeInto(nameField("Edit Category"), "Mood");
     expect(fieldProblem(nameField("Edit Category"))).toBe("Use a name no other category has. A category this profile hides has it.");
+  });
+
+  it("a category's delete confirmation names a merging tag the profile shows, and not one it hides", async () => {
+    const hidesLoose: Profile = { ...KIDS, hiddenCategoryIds: [], hiddenTagIds: ["t-loose-places"] };
+    await mountIn(hidesLoose, [MAIN_PROFILE, hidesLoose], (_, tags) => {
+      tags.model.tags.push({ id: "t-loose-places", name: "LOOSE", categoryId: "cat-places" }, { id: "t-calm-places", name: "CALM", categoryId: "cat-places" });
+      tags.model.tags.find((tag) => tag.id === "t-calm")!.categoryId = "";
+    });
+    await editCategory("Places");
+    await press(dialogButton(nameDialog("Edit Category"), "Delete"));
+    expect(confirmMessage()).toContain('"CALM"');
+    expect(confirmMessage()).not.toContain("LOOSE");
+    await answer("Cancel");
   });
 
   it("Add tag, New tag in this category, and New Category ask nothing in another profile, and Save creates them for every profile", async () => {
@@ -3329,6 +3523,39 @@ describe("Auto Tag", () => {
     for (const name of rowNames()) {
       expect(getComputedStyle(row(name).querySelector(".autotag-row-main") as HTMLElement).gridTemplateColumns).toBe(columns);
     }
+  });
+
+  it("shows each row under its tag's category's heading, two tags of one name each under its own, in name order within it", async () => {
+    await mountTags({
+      setup: (_server, fake) => {
+        fake.model.tags.push(
+          { id: "t-comedy-places", name: "Comedy", categoryId: "cat-places" },
+          { id: "t-comedy-mood", name: "Comedy", categoryId: "cat-mood" }
+        );
+        fake.scan = {
+          rows: ["t-comedy-mood", "t-calm", "t-comedy-places", "t-beach", "t-loose"].map((tagId, index) => ({
+            tagId,
+            totalMatchedCount: 1,
+            wouldChangeCount: 1,
+            files: [{ itemId: `item-c${index}`, fullPath: `C:\\media\\clip ${index}.mp4`, displayPath: `clip ${index}.mp4`, needsChange: true }]
+          }))
+        };
+      }
+    });
+    await openEditor();
+    await openAutoTag();
+    await scan();
+
+    /** The block under a category's heading, found by its name. */
+    const group = (name: string) => within(results()).getByRole("heading", { name }).parentElement!;
+    const groupRowNames = (name: string) =>
+      Array.from(group(name).querySelectorAll<HTMLElement>(".autotag-result")).map((element) => rowCells(element)[0]!);
+    // The categories come in the Tags tab's order, with Uncategorized last.
+    expect(within(results()).getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["Places", "Mood", "Uncategorized"]);
+    expect(groupRowNames("Places")).toEqual(["Beach", "Comedy"]);
+    expect(groupRowNames("Mood")).toEqual(["Calm", "Comedy"]);
+    expect(groupRowNames("Uncategorized")).toEqual(["Loose"]);
+    expect(within(group("Places")).getByRole("checkbox", { name: "Apply Comedy" })).not.toBe(within(group("Mood")).getByRole("checkbox", { name: "Apply Comedy" }));
   });
 
   it("a row's box selects its files, and shows when only some are selected", async () => {

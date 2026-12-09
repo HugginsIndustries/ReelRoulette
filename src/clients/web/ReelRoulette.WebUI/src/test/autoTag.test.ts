@@ -140,7 +140,7 @@ function setup(options: { throughEditor?: boolean } = {}) {
   /** The rows' tag names, as the results area shows them. */
   const shownNames = () => {
     const results = autoTag.view.value.results;
-    return results.kind === "rows" ? results.rows.map((entry) => entry.name) : [];
+    return results.kind === "rows" ? results.groups.flatMap((group) => group.items.map((entry) => entry.name)) : [];
   };
   const catalogLoads = () => server.posts.filter((post) => post.path === "/api/tag-editor/model").length;
   return { autoTag, tagCatalog, server, emit, sent, refusals, notices, shownNames, catalogLoads };

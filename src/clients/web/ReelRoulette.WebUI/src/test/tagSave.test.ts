@@ -23,8 +23,7 @@ describe("planTagEditorSave", () => {
     const steps = planTagEditorSave({
       baselineCategories: [people, places],
       displayCategories: [people, places],
-      deleteCategoryIds: [],
-      tagChanges: [],
+      catalogChanges: [],
       itemIds: ["item-1"],
       addTagIds: ["Night"],
       removeTagIds: [],
@@ -55,8 +54,7 @@ describe("planTagEditorSave", () => {
         { ...people, sortOrder: 1 },
         years
       ],
-      deleteCategoryIds: [],
-      tagChanges: [],
+      catalogChanges: [],
       itemIds: [],
       addTagIds: [],
       removeTagIds: [],
@@ -76,8 +74,7 @@ describe("planTagEditorSave", () => {
         { id: "people", name: "People", sortOrder: 0 },
         { id: "places", name: "Places", sortOrder: 1 }
       ],
-      deleteCategoryIds: [],
-      tagChanges: [],
+      catalogChanges: [],
       itemIds: ["item-1"],
       addTagIds: ["Night"],
       removeTagIds: [],
@@ -93,8 +90,7 @@ describe("planTagEditorSave", () => {
     const steps = planTagEditorSave({
       baselineCategories: [people],
       displayCategories: [{ id: "people", name: "people", sortOrder: 0 }],
-      deleteCategoryIds: [],
-      tagChanges: [],
+      catalogChanges: [],
       itemIds: [],
       addTagIds: [],
       removeTagIds: [],
@@ -116,8 +112,7 @@ describe("planTagEditorSave in profiles", () => {
     const steps = planTagEditorSave({
       baselineCategories: [people],
       displayCategories: [people, places],
-      deleteCategoryIds: [],
-      tagChanges: [
+      catalogChanges: [
         { kind: "create-tag", id: "t-night", name: "Night", categoryId: "places" },
         { kind: "delete-tag", id: "t-dusk" }
       ],
@@ -136,28 +131,29 @@ describe("planTagEditorSave in profiles", () => {
     ]);
   });
 
-  it("sends the tags' changes in the order they were made, so a new tag can take a name a rename freed and a rename can merge into a new tag", () => {
-    const tagChanges = [
+  it("sends the catalog's changes in the order they were made, so a new tag can take a name a rename freed, a rename can merge into a new tag, and a category's delete moves the tags it holds by then", () => {
+    const catalogChanges = [
       { kind: "update-tag" as const, id: "t-comedy", name: "Comedies", categoryId: null },
       { kind: "create-tag" as const, id: "t-new", name: "Comedy", categoryId: "" },
       { kind: "update-tag" as const, id: "t-funny", name: "Comedy", categoryId: "people" },
+      { kind: "delete-category" as const, categoryId: "people" },
       { kind: "delete-tag" as const, id: "t-old" }
     ];
     const steps = planTagEditorSave({
       baselineCategories: [people],
       displayCategories: [people],
-      deleteCategoryIds: [],
-      tagChanges,
+      catalogChanges,
       itemIds: [],
       addTagIds: [],
       removeTagIds: [],
       autoTagAssignments: []
     });
     expect(steps).toEqual([
-      tagChanges[0],
-      { ...tagChanges[1], categoryId: "uncategorized" },
-      tagChanges[2],
-      tagChanges[3]
+      catalogChanges[0],
+      { ...catalogChanges[1], categoryId: "uncategorized" },
+      catalogChanges[2],
+      catalogChanges[3],
+      catalogChanges[4]
     ]);
   });
 

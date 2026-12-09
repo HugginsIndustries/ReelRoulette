@@ -1,7 +1,7 @@
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { isRecord } from "../state/deviceStore";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
-import { categoriesWithTags } from "../tags/tagEditorModel";
+import { groupByCategory } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
 import type { FieldProblem } from "../validation/fieldValidation";
 
@@ -113,7 +113,7 @@ export function spreadCategories(catalog: TagCatalogSnapshot | null, hidden: Pro
     return null;
   }
   const shown = shownCatalog(catalog, hidden);
-  return categoriesWithTags(shown.categories, shown.tags).map(({ category }) => ({ id: category.id, name: category.name }));
+  return groupByCategory(shown.categories, shown.tags, (tag) => tag).map(({ category }) => ({ id: category.id, name: category.name }));
 }
 
 /**

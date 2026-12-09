@@ -11,19 +11,24 @@ export type TagSaveCategory = {
 
 /**
  * A change to a tag, by its id: a new tag, with the id the app made for it; a rename, a move to another category, or
- * both, which merges it into another tag that has the new name, a null name or category keeping the tag's own, so a
- * move keeps a rename another device made meanwhile; or a delete.
+ * both, which merges it into the tag of its name in the category it ends in, a null name or category keeping the tag's
+ * own, so a move keeps a rename another device made meanwhile; or a delete.
  */
 export type TagChangeStep =
   | { kind: "create-tag"; id: string; name: string; categoryId: string }
   | { kind: "update-tag"; id: string; name: string | null; categoryId: string | null }
   | { kind: "delete-tag"; id: string };
 
+/** A category's delete, which moves its tags to Uncategorized, each merging into a tag of its name there. */
+export type CategoryDeleteStep = { kind: "delete-category"; categoryId: string };
+
+/** A change to the catalog that lands as it is sent, a tag's or a category's delete, which Save sends in the order made. */
+export type CatalogChangeStep = TagChangeStep | CategoryDeleteStep;
+
 /** One request of a save. */
 export type TagSaveStep =
   | { kind: "upsert-category"; id: string; name: string; sortOrder: number }
-  | { kind: "delete-category"; categoryId: string }
-  | TagChangeStep
+  | CatalogChangeStep
   | { kind: "set-visibility"; request: SetVisibilityRequest }
   | { kind: "apply-item-tags"; itemIds: string[]; addTagIds: string[]; removeTagIds: string[] }
   | { kind: "apply-auto-tag"; assignments: AutoTagSaveAssignment[] };
@@ -35,12 +40,12 @@ export type TagSavePlanInput = {
   baselineCategories: readonly TagSaveCategory[];
   /** The categories in the order shown. */
   displayCategories: readonly TagSaveCategory[];
-  deleteCategoryIds: readonly string[];
   /**
-   * The tags to create, update, and delete, in the order the changes were made, which Save keeps, since each lands as
-   * it is sent: a new tag can take the name a rename before it freed, and a rename onto a new tag's name merges into it.
+   * The tags to create, update, and delete, and the categories to delete, in the order the changes were made, which
+   * Save keeps, since each lands as it is sent: a new tag can take the name a rename before it freed, a rename onto a
+   * new tag's name merges into it, and a category's delete merges only the tags it holds by then into Uncategorized's.
    */
-  tagChanges: readonly TagChangeStep[];
+  catalogChanges: readonly CatalogChangeStep[];
   /** The Show in choices to save, sent once the catalog's tags and categories are as the save leaves them, or none. */
   visibility?: SetVisibilityRequest | null;
   itemIds: readonly string[];
@@ -118,15 +123,14 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
     steps.push({ kind: "upsert-category", id, name: category.name.trim(), sortOrder: index });
   });
 
-  for (const categoryId of input.deleteCategoryIds) {
-    const id = categoryId.trim();
-    if (!id || isUncategorizedCategoryId(id)) {
+  for (const change of input.catalogChanges) {
+    if (change.kind === "delete-category") {
+      const categoryId = change.categoryId.trim();
+      if (categoryId && !isUncategorizedCategoryId(categoryId)) {
+        steps.push({ kind: "delete-category", categoryId });
+      }
       continue;
     }
-    steps.push({ kind: "delete-category", categoryId: id });
-  }
-
-  for (const change of input.tagChanges) {
     const id = change.id.trim();
     if (!id) {
       continue;

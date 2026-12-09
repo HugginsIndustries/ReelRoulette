@@ -615,15 +615,16 @@ Reconnect/resync behavior:
   - No item ids answer no counts and an `itemCount` of 0.
   - Categories are ordered by `sortOrder`, then by name.
   - Tags are ordered by name.
-  - Names are compared lower-cased by character code, with an exact character-code comparison when they differ only in case, so `_` sorts after digits and before letters and `{|}~` sort after letters.
-  - The WebUI sorts tag and category names, including tags still pending in the editor and auto-tag scan rows, with this same rule.
-  - The server and WebUI order is guaranteed identical only for ASCII names, because JavaScript `toLowerCase` and .NET `ToLowerInvariant` lower-case some non-ASCII letters differently (for example, a final sigma).
+  - Names are compared by their fold, trimmed and lower-cased one character at a time, by character code, with an exact character-code comparison when they differ only in case, so `_` sorts after digits and before letters and `{|}~` sort after letters.
+  - The WebUI sorts tag and category names, including tags still pending in the editor and auto-tag scan rows, with this same rule and the same fold, which `shared/fixtures/tag-name-fold.json` locks on both sides, so the two orders match for every name.
   - Uncategorized is included in that response when the table has no such row, and that read does not write one.
   - The tag table is the catalog's tag list, and every tag an item holds is in it.
-- `POST /api/tag-editor/create-tag` (`{ id, name, categoryId? }`) creates a tag with the id the WebUI made for it, as a category's is, in its category or Uncategorized, and refuses a name another tag has, ignoring case, in any category, or an id that is already a tag's.
+  - A tag's name is unique within its category, by that fold, while tags in different categories can share a name.
+- `POST /api/tag-editor/create-tag` (`{ id, name, categoryId? }`) creates a tag with the id the WebUI made for it, as a category's is, in its category or Uncategorized, and refuses an id that is already a tag's, or a name another tag in its category has, ignoring case, with "{Category} already has a tag named "{name}".".
 - `POST /api/tag-editor/update-tag` (`{ id, name?, categoryId? }`) renames the tag, moves it to the category named, or both, changing only the tag; a null name or category keeps its own, so the WebUI sends a move with no name, which keeps a rename another device made meanwhile.
-  - When another tag has the new name, ignoring case, it merges into that one, which keeps its id and its own visibility, takes the new name, and moves to the category of the two that isn't Uncategorized, the older tag's when neither is: every item, preset, and profile filter that held the merged tag holds that one instead, in one write.
+  - When another tag in the category it ends in has its name, ignoring case, it merges into that one, which keeps its id, its category, and its own visibility, and takes the new name of a rename, or keeps its own for a move: every item, preset, and profile filter that held the merged tag holds that one instead, in one write. A tag in another category with the name is left alone.
 - `POST /api/tag-editor/delete-tag` (`{ id }`) deletes the tag from the catalog, every item, presets, and profile filters, in one write.
+- `POST /api/tag-editor/delete-category` (`{ categoryId, newCategoryId? }`) moves the category's tags to the category named, or Uncategorized, merging each whose name a tag there has into that tag, as a move does, in the same write.
 - Upsert category, create, update, and delete tag, and delete category publish `tagCatalogChanged`, which lists a merge in `merges`, and no `itemTagsChanged`, and answer 200 with no body.
 - `POST /api/tag-editor/apply-item-tags` (`{ itemIds, addTagIds, removeTagIds }`) adds and removes the tags on every named item in one write, creating none, skipping item ids no item has, answers `{ count }`, how many named items are in the library, as the bulk routes do, and publishes one `itemTagsChanged` listing every named item in the library, or `resyncRequired` in its place past 1,000.
   - It writes one `last.log` line with its counts and elapsed time.
@@ -722,8 +723,8 @@ Reconnect/resync behavior:
   - A missing file is reported with its `itemId` and `fullPath`, and that row stays.
   - It publishes one `itemsRemoved` for the items it removed, when it removed any, or `resyncRequired` in its place past 1,000, writes delete files' `last.log` lines named `Duplicate apply`, and takes delete files' admin check, with the same **403** and warning line for any other caller.
 - `POST /api/autotag/scan` — body `scanFullLibrary` and an optional `profileId`. The scan reads catalog rows. `scanFullLibrary: true` scans every item in the profile's sources, and `false` only those in enabled sources (zero enabled sources scans nothing). Each matched file carries its `itemId` beside `fullPath`.
-  - A tag matches a file whose name, or path inside its source, contains the tag's name, ignoring case. The source's own folder isn't matched, so a tag named after it doesn't match every file in that source.
-  - Each row names its tag by `tagId`.
+  - A tag matches a file whose name, or path inside its source, contains the tag's name, by the tags' fold. The source's own folder isn't matched, so a tag named after it doesn't match every file in that source.
+  - Each row names its tag by `tagId`, one row per tag, so two tags of one name in different categories each get a row matching the same files.
 - `POST /api/autotag/apply` (`{ assignments: [{ tagId, itemIds }] }`) adds each assignment's tag to its items, by item id, skipping an id no item has, and returns `applied`, one entry per tag that was newly written, by `tagId`, with only the files that gained that tag by item id in `changedItemIds`.
   - It creates no tag: an assignment whose tag the catalog no longer has, as after another device deleted it, refuses the whole apply with **409**, applying nothing.
   - When any file gains a tag, it publishes one `itemTagsChanged` event per tag that was newly applied, listing only the files that gained that tag in `resolvedItemIds`, except that one `resyncRequired`, published after them, stands in for every tag's event that would list more than 1,000.

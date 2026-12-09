@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Randomization;
 using ReelRoulette.Core.Storage;
+using ReelRoulette.Core.Tags;
 
 namespace ReelRoulette.Core.Library;
 
@@ -2601,7 +2602,8 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// Creates a tag, shown in every profile, with the id whoever creates it gives it. False, changing nothing, when the
-    /// catalog has a tag of that id or of that name, ignoring case, since names are unique across the library.
+    /// catalog has a tag of that id, or a tag of that name, ignoring case, in the same category, since a name is unique
+    /// within its category. A tag of that name in another category doesn't stop it.
     /// </summary>
     public bool CreateTag(string id, string name, string? categoryId)
     {
@@ -2612,7 +2614,7 @@ public sealed class LibraryCatalogSession
 
         var tagId = id.Trim();
         var trimmed = name.Trim();
-        var fold = LibraryCatalogStore.Fold(trimmed);
+        var fold = TagNameFold.Fold(trimmed);
         var category = LibraryCatalogStore.NormalizeCategoryId(categoryId);
         return Commit((connection, transaction) =>
         {
@@ -2620,9 +2622,10 @@ public sealed class LibraryCatalogSession
             if (ScalarString(
                     connection,
                     transaction,
-                    "SELECT id FROM tags WHERE id = $id OR name_fold = $fold LIMIT 1;",
+                    "SELECT id FROM tags WHERE id = $id OR (name_fold = $fold AND category_id = $category COLLATE NOCASE) LIMIT 1;",
                     ("$id", tagId),
-                    ("$fold", fold)) != null)
+                    ("$fold", fold),
+                    ("$category", category)) != null)
             {
                 return false;
             }
@@ -2641,18 +2644,14 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    public bool UpdateTag(string id, string? name, string? categoryId)
-    {
-        return UpdateTag(id, name, categoryId, out _);
-    }
-
     /// <summary>
     /// Renames a tag, moves it to the category named, or both, changing only its own row; with no name it keeps its
-    /// own, and with no category named it stays where it is. When another tag has the new name, ignoring case, the tag merges into that one, which keeps its
-    /// id and its own visibility, takes the new name, and moves to the category of the two that isn't Uncategorized, the
-    /// older one's when neither is: every item and stored filter that held the merged tag holds that one instead, an
-    /// item holding both keeping one, all in one transaction. False when the catalog doesn't have the tag.
-    /// <paramref name="mergedIntoId"/> is the id of the tag it merged into, or null when it didn't merge.
+    /// own, and with no category named it stays where it is. When another tag in the category it ends in has the name
+    /// it ends with, ignoring case, the tag merges into that one, as <see cref="MergeTagRows"/> says, in one
+    /// transaction: that tag keeps its id, its category, and its own visibility, and takes the new name when one is
+    /// given, or keeps its own on a move. A tag of that name in another category is left alone. False when the catalog
+    /// doesn't have the tag. <paramref name="mergedIntoId"/> is the id of the tag it merged into, or null when it didn't
+    /// merge.
     /// </summary>
     public bool UpdateTag(string id, string? name, string? categoryId, out string? mergedIntoId)
     {
@@ -2674,10 +2673,9 @@ public sealed class LibraryCatalogSession
             }
 
             var trimmed = name?.Trim() ?? tag.Name;
-            var fold = LibraryCatalogStore.Fold(trimmed);
-
+            var fold = TagNameFold.Fold(trimmed);
             var category = categoryId != null ? LibraryCatalogStore.NormalizeCategoryId(categoryId) : tag.CategoryId;
-            var into = tags.FirstOrDefault(row => row.NameFold == fold && row.Id != tagId);
+            var into = tags.FirstOrDefault(row => row.Id != tagId && row.NameFold == fold && IsInCategory(row, category));
             if (into == null)
             {
                 return LibraryCatalogStore.Execute(
@@ -2690,25 +2688,17 @@ public sealed class LibraryCatalogSession
                     ("$category", category)) > 0;
             }
 
-            // The tags list in the order they were added, so the older one's category wins between two that aren't Uncategorized.
-            var merged = tags.IndexOf(tag) < tags.IndexOf(into)
-                ? WinningCategory([category, into.CategoryId])
-                : WinningCategory([into.CategoryId, category]);
-            LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                """
-                DELETE FROM item_tags WHERE tag_id = $from AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = $into);
-                UPDATE item_tags SET tag_id = $into WHERE tag_id = $from;
-                DELETE FROM tags WHERE id = $from;
-                UPDATE tags SET name = $name, name_fold = $fold, category_id = $category WHERE id = $into;
-                """,
-                ("$from", tagId),
-                ("$into", into.Id),
-                ("$name", trimmed),
-                ("$fold", fold),
-                ("$category", merged));
-            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, tagId);
+            MergeTagRows(connection, transaction, tagId, into.Id);
+            if (name != null)
+            {
+                LibraryCatalogStore.Execute(
+                    connection,
+                    transaction,
+                    "UPDATE tags SET name = $name WHERE id = $into;",
+                    ("$into", into.Id),
+                    ("$name", trimmed));
+            }
+
             LibraryCatalogStoredValues.Revise(connection, transaction, LibraryCatalogStoredValues.ReplacingTag(tagId, into.Id), reviseRandomization: null);
             intoId = into.Id;
             return true;
@@ -2750,10 +2740,13 @@ public sealed class LibraryCatalogSession
     /// <summary>
     /// Deletes a category and its visibility, moving its tags, which keep their own, to the category named or
     /// Uncategorized, and removes its id from stored filters' match modes and stored randomization settings' tag spread,
-    /// in one transaction. Uncategorized itself can't be deleted.
+    /// in one transaction. A tag whose name a tag already there has, ignoring case, merges into that tag instead, as a
+    /// move onto it does in <see cref="UpdateTag(string, string?, string?, out string?)"/>, in the same transaction.
+    /// <paramref name="merges"/> lists each tag merged with the tag it merged into. Uncategorized itself can't be deleted.
     /// </summary>
-    public bool DeleteCategory(string categoryId, string? newCategoryId)
+    public bool DeleteCategory(string categoryId, string? newCategoryId, out IReadOnlyList<(string FromId, string IntoId)> merges)
     {
+        merges = [];
         if (string.IsNullOrWhiteSpace(categoryId))
         {
             return false;
@@ -2768,10 +2761,29 @@ public sealed class LibraryCatalogSession
         var targetId = newCategoryId == null
             ? LibraryCatalogStore.UncategorizedCategoryId
             : LibraryCatalogStore.NormalizeCategoryId(newCategoryId);
-        return Commit((connection, transaction) =>
+        var merged = new List<(string FromId, string IntoId)>();
+        var deleted = Commit((connection, transaction) =>
         {
             DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Category, sourceId);
             var changed = LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM categories WHERE id = $id COLLATE NOCASE;", ("$id", sourceId)) > 0;
+
+            var tags = ReadCatalogTags(connection, transaction);
+            var intoByFold = new Dictionary<string, LibraryCatalogTag>(StringComparer.Ordinal);
+            foreach (var tag in tags.Where(tag => IsInCategory(tag, targetId) && !IsInCategory(tag, sourceId)))
+            {
+                intoByFold.TryAdd(tag.NameFold, tag);
+            }
+
+            foreach (var tag in tags.Where(tag => IsInCategory(tag, sourceId)))
+            {
+                if (intoByFold.TryGetValue(tag.NameFold, out var into))
+                {
+                    MergeTagRows(connection, transaction, tag.Id, into.Id);
+                    merged.Add((tag.Id, into.Id));
+                }
+            }
+
+            changed |= merged.Count > 0;
             changed |= LibraryCatalogStore.Execute(
                 connection,
                 transaction,
@@ -2780,16 +2792,52 @@ public sealed class LibraryCatalogSession
                 ("$source", sourceId)) > 0;
             if (changed)
             {
+                List<Func<JsonObject, bool>> revisions =
+                [
+                    LibraryCatalogStoredValues.RemovingCategory(sourceId),
+                    .. merged.Select(merge => LibraryCatalogStoredValues.ReplacingTag(merge.FromId, merge.IntoId))
+                ];
                 LibraryCatalogStoredValues.Revise(
                     connection,
                     transaction,
-                    LibraryCatalogStoredValues.RemovingCategory(sourceId),
+                    filter => revisions.Aggregate(false, (revised, revise) => revise(filter) | revised),
                     LibraryCatalogStoredValues.RemovingSpreadCategory(sourceId));
             }
 
             return changed;
         });
+        if (deleted)
+        {
+            merges = merged;
+        }
+
+        return deleted;
     }
+
+    /// <summary>
+    /// Merges tag <paramref name="fromId"/> into tag <paramref name="intoId"/>: every item that held it holds that one
+    /// instead, an item holding both keeping one, and the merged tag goes with its visibility rows, so the tag merged
+    /// into keeps its own. The caller revises stored filters with <see cref="LibraryCatalogStoredValues.ReplacingTag"/>
+    /// in the same transaction.
+    /// </summary>
+    private static void MergeTagRows(SqliteConnection connection, SqliteTransaction transaction, string fromId, string intoId)
+    {
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            """
+            DELETE FROM item_tags WHERE tag_id = $from AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = $into);
+            UPDATE item_tags SET tag_id = $into WHERE tag_id = $from;
+            DELETE FROM tags WHERE id = $from;
+            """,
+            ("$from", fromId),
+            ("$into", intoId));
+        DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, fromId);
+    }
+
+    /// <summary>Whether the tag is in the category, its id compared as the catalog compares category ids, ignoring case.</summary>
+    private static bool IsInCategory(LibraryCatalogTag tag, string categoryId) =>
+        string.Equals(LibraryCatalogStore.NormalizeCategoryId(tag.CategoryId), LibraryCatalogStore.NormalizeCategoryId(categoryId), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The tag catalog, how many of the named items hold each tag, and how many of them are in the library. No named
@@ -3351,27 +3399,6 @@ public sealed class LibraryCatalogSession
         }
 
         return command.ExecuteScalar();
-    }
-
-    /// <summary>
-    /// The category a merge leaves its tag in: the first of <paramref name="categoryIds"/>, the older tag's first, unless
-    /// it is Uncategorized and a later one isn't.
-    /// </summary>
-    private static string WinningCategory(IReadOnlyList<string> categoryIds)
-    {
-        var winner = LibraryCatalogStore.NormalizeCategoryId(categoryIds[0]);
-        for (var i = 1; i < categoryIds.Count; i++)
-        {
-            var candidate = LibraryCatalogStore.NormalizeCategoryId(categoryIds[i]);
-            var winnerUncategorized = string.Equals(winner, LibraryCatalogStore.UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase);
-            var candidateUncategorized = string.Equals(candidate, LibraryCatalogStore.UncategorizedCategoryId, StringComparison.OrdinalIgnoreCase);
-            if (winnerUncategorized && !candidateUncategorized)
-            {
-                winner = candidate;
-            }
-        }
-
-        return winner;
     }
 
     private static int ScalarCount(SqliteConnection connection, string where, LibraryCatalogListSql.SqlArgs args)

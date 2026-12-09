@@ -29,7 +29,7 @@ import {
   INFO_NO_LIBRARY_REASON,
   INFO_NOT_PAIRED_REASON,
   libraryCards,
-  orderTags,
+  tagGroupsOf,
   type InfoFileView,
   type InfoLibraryView,
   type InfoSeveralView,
@@ -171,15 +171,15 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     item: LibraryProjectionItem | null,
     lastPlayedFor: (itemLastPlayedUtcMs: number | null) => number | null,
     adjustment: string | null
-  ): Pick<InfoFileView, "rows" | "rating" | "tags"> {
+  ): Pick<InfoFileView, "rows" | "rating" | "tagGroups"> {
     if (!item) {
-      return { rows: null, rating: null, tags: [] };
+      return { rows: null, rating: null, tagGroups: [] };
     }
     return {
       rows: fileRows(item, lastPlayedFor(item.lastPlayedUtcMs), Date.now(), adjustment, exactTimes.value),
       rating: ratings.shown(item.id, item.rating),
       // The item's read isn't scoped to the profile, so the tags it hides are left out here.
-      tags: orderTags(item.tagIds, tagCatalog.catalog.value, store.profileHidden.value)
+      tagGroups: tagGroupsOf(item.tagIds, tagCatalog.catalog.value, store.profileHidden.value)
     };
   }
 
@@ -238,7 +238,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       selectedSeveral = {
         count: summary?.count ?? target.itemIds.length,
         rows: summary && summaryRows(summary, Date.now(), exactTimes.value),
-        tags: summary ? orderTags(summary.details.tagIds, tagCatalog.catalog.value, store.profileHidden.value) : []
+        tagGroups: summary ? tagGroupsOf(summary.details.tagIds, tagCatalog.catalog.value, store.profileHidden.value) : []
       };
     }
     return { file, selected: selectedFile, selectedSeveral, library };

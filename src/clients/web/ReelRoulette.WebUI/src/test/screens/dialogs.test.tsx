@@ -89,7 +89,7 @@ function EditTagHarness({ saved }: { saved: (name: string) => void }) {
   const problem: FieldProblem | null = !name.trim()
     ? EMPTY_FIELD
     : name.trim().toLowerCase() === "bob"
-      ? { message: "Use a name no other tag has." }
+      ? { message: "Use a name nothing else has." }
       : null;
   return (
     <>
@@ -261,7 +261,7 @@ describe("the dialog component", () => {
 
     await type(name, "BOB");
     expect(name.closest(".vfield")!.querySelector(".vfield-icon")).not.toBeNull();
-    expect(name.closest(".vfield")!.querySelector(".vfield-tip")?.textContent).toBe("Use a name no other tag has.");
+    expect(name.closest(".vfield")!.querySelector(".vfield-tip")?.textContent).toBe("Use a name nothing else has.");
     expect(save.disabled).toBe(true);
     expect(save.classList.contains("shows-problem")).toBe(false);
     fireEvent.keyDown(name, { key: "Enter" });

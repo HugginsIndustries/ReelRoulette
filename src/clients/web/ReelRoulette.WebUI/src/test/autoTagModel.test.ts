@@ -20,6 +20,7 @@ import {
   selectAllAutoTagFiles,
   selectFile,
   selectRowFiles,
+  shownAutoTagFile,
   visibleAutoTagRows,
   type AutoTagRow
 } from "../tags/autoTagModel";
@@ -77,13 +78,13 @@ function select(list: AutoTagRow[], tagId: string, itemId: string): AutoTagRow[]
   return list.map((row) => (row.tagId === tagId ? selectFile(row, itemId, true) : row));
 }
 
-/** The rows the results area shows, or none for a placeholder or a hint. */
+/** The rows the results area shows, across their categories, or none for a placeholder or a hint. */
 function shownRows(list: readonly AutoTagRow[], viewAll: boolean) {
-  const shown = autoTagResults(list, viewAll, true, BY_ID);
+  const shown = autoTagResults(list, viewAll, true, [], BY_ID);
   if (shown.kind !== "rows") {
     throw new Error("Expected rows.");
   }
-  return shown.rows;
+  return shown.groups.flatMap((group) => group.items);
 }
 
 describe("scan rows", () => {
@@ -110,20 +111,55 @@ describe("scan rows", () => {
       ["t-sunset", "Sunset"]
     ]);
     const renamed = tagsById({ categories: [], tags: CATALOG_TAGS.map((tag) => (tag.id === "t-sunset" ? { ...tag, name: "Dusk" } : tag)) });
-    const shown = autoTagResults(rows(), false, true, renamed);
-    expect(shown.kind === "rows" && shown.rows.map((entry) => entry.name)).toEqual(["beach", "Dusk"]);
-    const unnamed = autoTagResults(rows(), false, true, tagsById(null));
-    expect(unnamed.kind === "rows" && unnamed.rows.map((entry) => entry.name)).toEqual(["", ""]);
+    const shown = autoTagResults(rows(), false, true, [], renamed);
+    expect(shown.kind === "rows" && shown.groups.flatMap((group) => group.items.map((entry) => entry.name))).toEqual(["beach", "Dusk"]);
+    const unnamed = autoTagResults(rows(), false, true, [], tagsById(null));
+    expect(unnamed.kind === "rows" && unnamed.groups.flatMap((group) => group.items.map((entry) => entry.name))).toEqual(["", ""]);
+  });
+
+  it("shows each row under its tag's category, in the Tags tab's category order, two tags of one name each under its own", () => {
+    const catalog = {
+      categories: [
+        { id: "cat-mood", name: "Mood", sortOrder: 1 },
+        { id: "cat-genre", name: "Genre", sortOrder: 0 }
+      ],
+      tags: [
+        { id: "t-comedy-genre", name: "Comedy", categoryId: "cat-genre" },
+        { id: "t-comedy-mood", name: "Comedy", categoryId: "cat-mood" },
+        { id: "t-action", name: "action", categoryId: "cat-genre" },
+        { id: "t-loose", name: "Loose", categoryId: "" }
+      ]
+    };
+    const scanned = autoTagRowsFromScan({
+      rows: ["t-loose", "t-comedy-mood", "t-comedy-genre", "t-action"].map((tagId, index) => ({
+        tagId,
+        totalMatchedCount: 1,
+        wouldChangeCount: 1,
+        files: [{ itemId: `i${index}`, fullPath: `C:\\comedy ${index}.mp4`, displayPath: `comedy ${index}.mp4`, needsChange: true }]
+      }))
+    });
+    const shown = autoTagResults(scanned, false, true, catalog.categories, tagsById(catalog));
+    if (shown.kind !== "rows") {
+      throw new Error("Expected rows.");
+    }
+
+    // Each category's rows are in name order, and Uncategorized comes last.
+    expect(shown.groups.map((group) => [group.category.name, group.items.map((entry) => entry.row.tagId)])).toEqual([
+      ["Genre", ["t-action", "t-comedy-genre"]],
+      ["Mood", ["t-comedy-mood"]],
+      ["Uncategorized", ["t-loose"]]
+    ]);
+    expect(shownAutoTagFile(shown, "i1")?.displayPath).toBe("comedy 1.mp4");
   });
 });
 
 describe("results and status", () => {
   it("shows a placeholder before a scan and another after one that found nothing, a hint for no rows, and otherwise each row with its box", () => {
-    expect(autoTagResults(rows(), false, false, BY_ID)).toEqual({ kind: "placeholder", text: AUTO_TAG_BEFORE_SCAN });
+    expect(autoTagResults(rows(), false, false, [], BY_ID)).toEqual({ kind: "placeholder", text: AUTO_TAG_BEFORE_SCAN });
     expect(AUTO_TAG_BEFORE_SCAN).toBe("Scan to find files whose names contain a tag's name.");
-    expect(autoTagResults([], false, true, BY_ID)).toEqual({ kind: "placeholder", text: AUTO_TAG_NOTHING_FOUND });
+    expect(autoTagResults([], false, true, [], BY_ID)).toEqual({ kind: "placeholder", text: AUTO_TAG_NOTHING_FOUND });
     expect(AUTO_TAG_NOTHING_FOUND).toBe("No file names contain any tag's name.");
-    expect(autoTagResults([byTag(rows(), "t-alps")], false, true, BY_ID)).toEqual({ kind: "hint", text: AUTO_TAG_NO_ROWS });
+    expect(autoTagResults([byTag(rows(), "t-alps")], false, true, [], BY_ID)).toEqual({ kind: "hint", text: AUTO_TAG_NO_ROWS });
 
     const list = select(rows(), "t-beach", "b1");
     expect(shownRows(list, false).map((entry) => [entry.name, entry.files.length, entry.checked, entry.indeterminate, entry.disabled])).toEqual([

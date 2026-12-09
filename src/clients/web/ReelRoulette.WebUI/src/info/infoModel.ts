@@ -1,13 +1,10 @@
 import { METADATA_FIELDS } from "../library/itemMetadata";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
-import { compareTagNames } from "../library/tagNameOrder";
 import type { NormalizationAdjustment } from "../playback/loudnessNormalization";
 import { formatPlaybackTime } from "../playback/nowPlaying";
 import { showsTag, type ProfileHidden } from "../profiles/profileVisibility";
 import { ratingText } from "../rating/rating";
-import { catalogTagsOf, tagsById, type CatalogTagSnapshot, type TagCatalogSnapshot } from "../tags/tagCatalog";
-import { bySortOrderThenName } from "../tags/tagEditorModel";
-import { isUncategorizedCategoryId } from "../tags/uncategorized";
+import { catalogTagsOf, groupByCategory, tagsById, type CatalogTagSnapshot, type CategoryGroup, type TagCatalogSnapshot } from "../tags/tagCatalog";
 import { exactTimeText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
 
@@ -38,8 +35,8 @@ export interface InfoFileView {
   rows: InfoRow[] | null;
   /** Its rating in stars, or null for none, which shows with the rows. */
   rating: number | null;
-  /** Its tags in the tag catalog's order, in a row of their own below the rows. */
-  tags: CatalogTagSnapshot[];
+  /** Its tags under their categories' headings, below the rows. */
+  tagGroups: CategoryGroup<CatalogTagSnapshot>[];
   /** Why its info doesn't show, which is why its Edit can't open, or null while it shows. */
   infoReason: string | null;
 }
@@ -62,8 +59,8 @@ export interface InfoSeveralView {
   count: number;
   /** Each row's shared value, "Mixed", or a total, or null until the summary loads. */
   rows: InfoRow[] | null;
-  /** The tags every file has, in the tag catalog's order. */
-  tags: CatalogTagSnapshot[];
+  /** The tags every file has, under their categories' headings. */
+  tagGroups: CategoryGroup<CatalogTagSnapshot>[];
 }
 
 /** A row's value where the selected files differ. */
@@ -259,19 +256,12 @@ export function libraryCards(stats: LibraryStats): StatsCard[] {
 }
 
 /**
- * The catalog's tags of a file's tag ids, `ids`, that the active profile shows, leaving out those it hides, `hidden`, in
- * the order the Tags tab shows them: by category, in the categories' saved order, then by name, with tags that have no
- * category last. An id the catalog lacks, such as a tag another device deleted, has no name to show and is left out, as
- * is every tag without a catalog.
+ * The catalog's tags of a file's tag ids, `ids`, that the active profile shows, leaving out those it hides, `hidden`,
+ * under their categories as the Tags tab shows them: the categories in their saved order, then by name, with
+ * Uncategorized last, and each category's tags by name. An id the catalog lacks, such as a tag another device deleted,
+ * has no name to show and is left out, as is every tag without a catalog.
  */
-export function orderTags(ids: readonly string[], catalog: TagCatalogSnapshot | null, hidden: ProfileHidden | null): CatalogTagSnapshot[] {
-  const categoryRank = new Map<string, number>();
-  [...(catalog?.categories ?? [])]
-    .filter((category) => !isUncategorizedCategoryId(category.id))
-    .sort(bySortOrderThenName)
-    .forEach((category, index) => categoryRank.set(category.id, index));
-  const rank = (tag: CatalogTagSnapshot) => categoryRank.get(tag.categoryId) ?? Number.MAX_SAFE_INTEGER;
-  return catalogTagsOf(ids, tagsById(catalog))
-    .filter((tag) => showsTag(hidden, tag.id))
-    .sort((a, b) => rank(a) - rank(b) || compareTagNames(a.name, b.name));
+export function tagGroupsOf(ids: readonly string[], catalog: TagCatalogSnapshot | null, hidden: ProfileHidden | null): CategoryGroup<CatalogTagSnapshot>[] {
+  const tags = catalogTagsOf(ids, tagsById(catalog)).filter((tag) => showsTag(hidden, tag.id));
+  return groupByCategory(catalog?.categories ?? [], tags, (tag) => tag);
 }

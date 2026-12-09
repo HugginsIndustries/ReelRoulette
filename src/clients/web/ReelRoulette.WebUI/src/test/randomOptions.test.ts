@@ -72,18 +72,22 @@ describe("randomPickOptionsRequest", () => {
 });
 
 describe("spreadCategories", () => {
-  it("lists the categories with tags by sort order, then name, and nothing before the catalog loads", () => {
+  it("lists the categories with tags by sort order, then name, Uncategorized last for a tag without a category, and nothing before the catalog loads", () => {
     expect(CATEGORIES).toEqual([
       { id: "people", name: "People" },
       { id: "animals", name: "Animals" },
-      { id: "places", name: "Places" }
+      { id: "places", name: "Places" },
+      { id: "uncategorized", name: "Uncategorized" }
     ]);
     expect(spreadCategories(null, null)).toBeNull();
   });
 
   it("leaves out the categories the active profile hides, and those whose every tag it hides", () => {
     const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["people"], hiddenTagIds: ["t-cat"] }, CATALOG.tags);
-    expect(spreadCategories(CATALOG, hidden)).toEqual([{ id: "places", name: "Places" }]);
+    expect(spreadCategories(CATALOG, hidden)).toEqual([
+      { id: "places", name: "Places" },
+      { id: "uncategorized", name: "Uncategorized" }
+    ]);
   });
 
   it("chooses categories by id, in the list's order, leaving out one the list no longer has", () => {

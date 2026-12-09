@@ -2,7 +2,7 @@ import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 import type { InfoFileView, InfoLibraryView, InfoRow, InfoSeveralView } from "../info/infoModel";
 import type { EditedSection, MetadataEditorView } from "../info/metadataEditor";
-import type { CatalogTagSnapshot } from "../tags/tagCatalog";
+import type { CatalogTagSnapshot, CategoryGroup } from "../tags/tagCatalog";
 import { countText } from "../text/countText";
 import { useApp } from "./appContext";
 import { Icon } from "./Icon";
@@ -158,8 +158,8 @@ function EditedFile({ section, view }: { section: EditedSection; view: MetadataE
 /**
  * A file's title, or else its name without the extension, and its full path, each with a menu that copies the title it
  * shows, the file's name, or its path, or shows the file in the file manager, then once they load its rating, its rows,
- * and its tags in a row of their own, which a file without tags doesn't show, each with a menu that filters by it or
- * copies its name. `openMenu` opens the name's and the path's menus in place of the context menu's own open.
+ * and its tags under their categories' headings, which a file without tags doesn't show, each with a menu that filters
+ * by it or copies its name. `openMenu` opens the name's and the path's menus in place of the context menu's own open.
  */
 function FileInfo({ file, openMenu }: { file: InfoFileView; openMenu?: MenuSurfaceOptions["open"] }) {
   const { infoTab, fileLocation } = useApp();
@@ -183,7 +183,7 @@ function FileInfo({ file, openMenu }: { file: InfoFileView; openMenu?: MenuSurfa
             <span class="info-rating-label">Rating</span>
             <RatingStars rating={file.rating} onSet={(rating) => infoTab.setRating(file, rating)} />
           </div>
-          <InfoDetails rows={file.rows} tags={file.tags} />
+          <InfoDetails rows={file.rows} tagGroups={file.tagGroups} />
         </>
       ) : null}
     </>
@@ -198,16 +198,16 @@ function SeveralInfo({ several }: { several: InfoSeveralView }) {
   return (
     <>
       <p class="info-file-name">{countText(several.count, "item")}</p>
-      {several.rows ? <InfoDetails rows={several.rows} tags={several.tags} /> : null}
+      {several.rows ? <InfoDetails rows={several.rows} tagGroups={several.tagGroups} /> : null}
     </>
   );
 }
 
 /**
- * A file's rows, or several files' together, every other one shaded, then the tags in a row of their own, each with
- * its menu, none without tags.
+ * A file's rows, or several files' together, every other one shaded, then the tags, each category's under its name as
+ * a heading, each tag with its menu, none without tags.
  */
-function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly CatalogTagSnapshot[] }) {
+function InfoDetails({ rows, tagGroups }: { rows: readonly InfoRow[]; tagGroups: readonly CategoryGroup<CatalogTagSnapshot>[] }) {
   return (
     <>
       <dl class="info-table shaded-rows">
@@ -218,13 +218,16 @@ function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly 
           </div>
         ))}
       </dl>
-      {tags.length > 0 ? (
-        <div class="info-tags">
-          {tags.map((tag) => (
-            <InfoTag key={tag.id} tag={tag} />
-          ))}
+      {tagGroups.map((group) => (
+        <div key={group.category.id} class="info-tag-group">
+          <h4 class="group-title">{group.category.name}</h4>
+          <div class="info-tags">
+            {group.items.map((tag) => (
+              <InfoTag key={tag.id} tag={tag} />
+            ))}
+          </div>
         </div>
-      ) : null}
+      ))}
     </>
   );
 }

@@ -109,7 +109,7 @@ public sealed class LibraryCatalogSessionTests
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
         Assert.True(session.CreateTag("foo-id", "foo", "alpha"));
-        Assert.True(session.CreateTag("bar-id", "bar", "beta"));
+        Assert.True(session.CreateTag("bar-id", "bar", "alpha"));
         Assert.True(session.InsertItem(new LibraryCatalogItem
         {
             Id = "only-foo",
@@ -132,9 +132,9 @@ public sealed class LibraryCatalogSessionTests
             TagIds = ["foo-id", "bar-id"]
         }));
 
-        Assert.True(session.UpdateTag("foo-id", "Bar", null));
+        Assert.True(session.UpdateTag("foo-id", "Bar", null, out _));
 
-        // The tag merged into keeps its id, takes the name as typed, and the older tag's category.
+        // The tag merged into keeps its id and its category, and takes the name as typed.
         var catalog = LibraryCatalogStore.Read(session.DatabasePath);
         var tag = Assert.Single(catalog.Tags);
         Assert.Equal(("bar-id", "Bar", "alpha"), (tag.Id, tag.Name, tag.CategoryId));
@@ -142,44 +142,6 @@ public sealed class LibraryCatalogSessionTests
         Assert.Equal(["bar-id"], items["only-foo"].TagIds);
         Assert.Equal(["bar-id"], items["only-bar"].TagIds);
         Assert.Equal(["bar-id"], items["both"].TagIds);
-    }
-
-    [Fact]
-    public void UpdateTag_OntoEarlierName_KeepsEarlierCategory()
-    {
-        using var dir = new TempDirectory();
-        var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.CreateTag("bar-id", "bar", "beta"));
-        Assert.True(session.CreateTag("foo-id", "foo", "alpha"));
-
-        Assert.True(session.UpdateTag("foo-id", "bar", null));
-
-        var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal(("bar-id", "bar", "beta"), (tag.Id, tag.Name, tag.CategoryId));
-    }
-
-    [Fact]
-    public void UpdateTag_Merging_UncategorizedLosesToRealCategory_InEitherOrder()
-    {
-        using var dir = new TempDirectory();
-        var session = CatalogOpen.Open(dir.Path).Session!;
-        Assert.True(session.CreateTag("foo-id", "foo", null));
-        Assert.True(session.CreateTag("bar-id", "bar", "beta"));
-
-        Assert.True(session.UpdateTag("foo-id", "bar", null));
-
-        var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
-        Assert.Equal("beta", tag.CategoryId);
-
-        using var other = new TempDirectory();
-        var later = CatalogOpen.Open(other.Path).Session!;
-        Assert.True(later.CreateTag("bar-id", "bar", null));
-        Assert.True(later.CreateTag("foo-id", "foo", "alpha"));
-
-        Assert.True(later.UpdateTag("foo-id", "bar", null));
-
-        var kept = Assert.Single(LibraryCatalogStore.Read(later.DatabasePath).Tags);
-        Assert.Equal("alpha", kept.CategoryId);
     }
 
     [Fact]
@@ -235,16 +197,15 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
-    public void CreateTag_WithAnIdOrANameAnotherTagHas_IgnoringCase_InAnyCategory_ChangesNothing()
+    public void CreateTag_WithAnIdOrANameAnotherTagInItsCategoryHas_IgnoringCase_ChangesNothing()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
         Assert.True(session.CreateTag("foo-id", "Foo", "beta"));
         var revision = session.Revision;
 
-        Assert.False(session.CreateTag("other-id", "foo", null));
         Assert.False(session.CreateTag("other-id", "foo", "beta"));
-        Assert.False(session.CreateTag("other-id", " FOO ", "alpha"));
+        Assert.False(session.CreateTag("other-id", " FOO ", "BETA"));
         Assert.False(session.CreateTag("foo-id", "Bar", "beta"));
 
         var tag = Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Tags);
@@ -353,7 +314,7 @@ public sealed class LibraryCatalogSessionTests
         Assert.True(session.CreateTag("new-id", "New", "people"));
 
         Assert.True(session.ApplyItemTagEdits(["item-1", "ITEM-2"], ["new-id"], ["old-id"]));
-        Assert.True(session.UpdateTag("new-id", "Fresh", "people"));
+        Assert.True(session.UpdateTag("new-id", "Fresh", "people", out _));
         Assert.True(session.DeleteTag("new-id"));
         Assert.True(session.CreateTag("auto-id", "Auto", "people"));
         var applied = session.ApplyAutoTagAssignments(
@@ -433,11 +394,11 @@ public sealed class LibraryCatalogSessionTests
             command.ExecuteNonQuery();
         }
 
-        Assert.True(session.UpdateTag("night-id", "Night", "places"));
+        Assert.True(session.UpdateTag("night-id", "Night", "places", out _));
         var moved = Assert.Single(session.ReadTagEditor(null).Tags);
         Assert.Equal(("night-id", "Night", "places"), (moved.Id, moved.Name, moved.CategoryId));
 
-        Assert.True(session.UpdateTag("night-id", "Late", null));
+        Assert.True(session.UpdateTag("night-id", "Late", null, out _));
         var renamed = Assert.Single(session.ReadTagEditor(null).Tags);
         Assert.Equal(("night-id", "Late", "places"), (renamed.Id, renamed.Name, renamed.CategoryId));
         Assert.Equal(["night-id"], session.ReadListedItem("kept")!.TagIds);

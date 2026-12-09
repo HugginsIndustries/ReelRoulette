@@ -544,7 +544,7 @@ public sealed class LibraryOperationsService
 
     /// <summary>
     /// Creates a tag, shown in every profile, with the id the request gives it. False, changing nothing, when another
-    /// tag has its name, ignoring case, or its id.
+    /// tag in its category has its name, ignoring case, or a tag has its id. A tag in another category may have its name.
     /// </summary>
     public bool CreateTag(CreateTagRequest request)
     {
@@ -559,14 +559,22 @@ public sealed class LibraryOperationsService
         }
     }
 
-    public bool UpdateTag(UpdateTagRequest request)
+    /// <summary>
+    /// The name of the category of this id, as the tag editor shows it, Uncategorized for none, or the id itself when the
+    /// catalog has no such category.
+    /// </summary>
+    public string CategoryName(string? categoryId)
     {
-        return UpdateTag(request, out _);
+        var id = LibraryCatalogStore.NormalizeCategoryId(categoryId);
+        var category = GetTagEditorModel(new TagEditorModelRequest()).Categories
+            .FirstOrDefault(category => string.Equals(category.Id, id, StringComparison.OrdinalIgnoreCase));
+        return category?.Name ?? id;
     }
 
     /// <summary>
-    /// Renames a tag, moves it, or both, merging it into another tag that has the new name, whose id
-    /// <paramref name="mergedIntoId"/> is then; a null name keeps its own. False when the catalog doesn't have the tag.
+    /// Renames a tag, moves it, or both, merging it into another tag in the category it ends in that has the name it
+    /// ends with, whose id <paramref name="mergedIntoId"/> is then; a null name keeps its own. False when the catalog
+    /// doesn't have the tag.
     /// </summary>
     public bool UpdateTag(UpdateTagRequest request, out string? mergedIntoId)
     {
@@ -596,8 +604,14 @@ public sealed class LibraryOperationsService
         }
     }
 
-    public bool DeleteCategory(DeleteCategoryRequest request)
+    /// <summary>
+    /// Deletes a category, moving its tags to the category named or Uncategorized, and merging each whose name a tag
+    /// there has into that tag, as <paramref name="merges"/> lists, in one write. False when the catalog doesn't have
+    /// the category, or it is Uncategorized.
+    /// </summary>
+    public bool DeleteCategory(DeleteCategoryRequest request, out IReadOnlyList<(string FromId, string IntoId)> merges)
     {
+        merges = [];
         if (string.IsNullOrWhiteSpace(request.CategoryId))
         {
             return false;
@@ -605,7 +619,7 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            return _catalog.Session.DeleteCategory(request.CategoryId, request.NewCategoryId);
+            return _catalog.Session.DeleteCategory(request.CategoryId, request.NewCategoryId, out merges);
         }
     }
 
@@ -889,28 +903,31 @@ public sealed class LibraryOperationsService
 
     /// <summary>
     /// Matches every catalog tag the profile shows against the items in its sources (<paramref name="profile"/>, null
-    /// for everything): all of them for a full-library scan, and otherwise those in enabled sources.
+    /// for everything): all of them for a full-library scan, and otherwise those in enabled sources. Each tag that
+    /// matches gets its own row, so two tags of one name in different categories each get one, matching the same items.
     /// </summary>
     public AutoTagScanResponse ScanAutoTags(AutoTagScanRequest request, LibraryProfileView? profile = null)
     {
         lock (_lock)
         {
             var tags = _catalog.Session.ReadAutoTagTags(profile)
-                .Select(tag => (tag.Id, Name: tag.Name.Trim()))
-                .Where(tag => !string.IsNullOrWhiteSpace(tag.Name))
-                .DistinctBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(tag => (tag.Id, tag.Name, Fold: TagNameFold.Fold(tag.Name)))
+                .Where(tag => tag.Fold.Length > 0)
                 .OrderBy(tag => tag.Name, TagNameComparer.Instance)
                 .ToList();
 
             var scanItems = _catalog.Session.ReadAutoTagScanItems(
-                request.ScanFullLibrary ? CatalogAutoTagScanScope.All : CatalogAutoTagScanScope.EnabledSources,
-                profile);
+                    request.ScanFullLibrary ? CatalogAutoTagScanScope.All : CatalogAutoTagScanScope.EnabledSources,
+                    profile)
+                .Select(item => (Item: item, Texts: AutoTagTexts(item)))
+                .ToList();
 
             var response = new AutoTagScanResponse();
-            foreach (var (tagId, tagName) in tags)
+            foreach (var (tagId, _, tagFold) in tags)
             {
                 var matches = scanItems
-                    .Where(item => ItemMatchesTag(item, tagName))
+                    .Where(scan => scan.Texts.Any(text => text.Contains(tagFold, StringComparison.Ordinal)))
+                    .Select(scan => scan.Item)
                     .ToList();
                 if (matches.Count == 0)
                 {
@@ -1009,29 +1026,22 @@ public sealed class LibraryOperationsService
     private static bool IsReadyFingerprint(CatalogDuplicateScanItem item) =>
         item.FingerprintStatus == 1 && !string.IsNullOrWhiteSpace(item.Fingerprint);
 
-    private static bool ItemMatchesTag(CatalogAutoTagScanItem item, string tagName)
+    /// <summary>
+    /// The texts of an item that Auto Tag matches a tag's name in, each folded as tag names are, so a tag matches where
+    /// its fold is part of one: the file name without its extension, and the path inside the source, with
+    /// <c>/</c> between folders. Folding trims the texts, which loses no match, since a tag's fold doesn't start or end
+    /// with whitespace.
+    /// </summary>
+    private static string[] AutoTagTexts(CatalogAutoTagScanItem item)
     {
-        if (string.IsNullOrWhiteSpace(tagName))
-        {
-            return false;
-        }
-
-        var fileName = item.FileName;
-        if (string.IsNullOrWhiteSpace(fileName))
-        {
-            fileName = Path.GetFileName(item.FullPath);
-        }
-
-        var fileNameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
-        if (!string.IsNullOrWhiteSpace(fileNameWithoutExtension) &&
-            fileNameWithoutExtension.Contains(tagName, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
+        var fileName = string.IsNullOrWhiteSpace(item.FileName) ? Path.GetFileName(item.FullPath) : item.FileName;
 
         // The path inside the source only: the source's own folder would match every file in it.
-        return !string.IsNullOrWhiteSpace(item.RelativePath) &&
-               item.RelativePath.Replace('\\', '/').Contains(tagName, StringComparison.OrdinalIgnoreCase);
+        return
+        [
+            TagNameFold.Fold(Path.GetFileNameWithoutExtension(fileName)),
+            TagNameFold.Fold(item.RelativePath.Replace('\\', '/'))
+        ];
     }
 
     /// <summary>Sets or clears one item's flag, and returns the item's flag change, or null when the item isn't in the library.</summary>

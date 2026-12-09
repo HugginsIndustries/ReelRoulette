@@ -12,6 +12,7 @@ import { sameShowIn, type ShowInChoice } from "../profiles/profileVisibility";
 import {
   createTagSaveSession,
   runTagEditorSave,
+  type CatalogChangeStep,
   type TagSaveHandle,
   type TagSaveStep,
   type TaggedItem
@@ -26,8 +27,11 @@ import type { ServerEventPayloads } from "../types/serverContracts";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
 import type { TagCatalog } from "./tagCatalog";
 import { tagCatalogChange, type TagCatalogChange } from "./tagCatalogChange";
+import { tagNameInText } from "./tagNameText";
 import {
   addCategoryToOrder,
+  categoryDeleteMerges,
+  categoryDeleteMergeText,
   categoryNameProblem,
   categoryOptions,
   categoryShowInBase,
@@ -47,6 +51,7 @@ import {
   tagSaveRequest,
   tagShowInBase,
   toggleItemTagChange,
+  withoutUnnamedNewCategories,
   withTagDeletes,
   withTagEdit,
   type CatalogTag,
@@ -58,7 +63,7 @@ import {
   type TagEditDraft,
   type TagEditorModel
 } from "./tagEditorModel";
-import { UNCATEGORIZED_CATEGORY_ID } from "./uncategorized";
+import { UNCATEGORIZED_CATEGORY_ID, UNCATEGORIZED_CATEGORY_NAME } from "./uncategorized";
 
 const EXPANDED_CATEGORIES_KEY = "tags.expandedCategories";
 const SAVE_SUCCEEDED = "Tag editor changes applied";
@@ -354,6 +359,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     let allCategories: TagCategory[] = [];
     let options: TagCategory[] = [];
     let editOptions: TagCategory[] = [];
+    let newTagCategory: TagCategory = { id: UNCATEGORIZED_CATEGORY_ID, name: UNCATEGORIZED_CATEGORY_NAME, sortOrder: 0 };
     let tags: CatalogTag[] = [];
     const shown = tagRowsShown(store.profileHidden.peek(), store.activeProfile.peek(), rowShowIn(next));
     if (next.model) {
@@ -369,17 +375,19 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       const newTagCategoryId = options.some((option) => option.id === next.newTagCategoryId)
         ? next.newTagCategoryId
         : (options[0]?.id ?? "");
+      newTagCategory = offered.find((option) => option.id === newTagCategoryId) ?? newTagCategory;
       // An order emptied to start over stays empty until the next tag model sets it.
       next = { ...next, order: next.order.length > 0 ? display.order : next.order, newTagCategoryId };
     }
     state = next;
     const editNameProblem = next.edit ? editTagNameProblem(next.edit.name) : null;
-    // New names are checked against the whole catalog, the categories and tags the profile hides included.
+    // New names are checked against the whole catalog, the categories and tags the profile hides included: a category's
+    // against every category, and a tag's against every tag in the category chosen for it.
     const categoryEditProblem = next.categoryEdit
       ? categoryNameProblem(next.categoryEdit.name, allCategories, next.categoryEdit.categoryId, shown.category)
       : null;
     const newCategoryProblem = next.newCategory ? categoryNameProblem(next.newCategory.name, allCategories, null, shown.category) : null;
-    const newTagProblem = newTagNameProblem(next.newTagName, tags, shown.tag);
+    const newTagProblem = newTagNameProblem(next.newTagName, newTagCategory, tags, shown.tag);
     const playingId = store.current.peek()?.itemId || "";
     const editsSeveral = next.target.kind === "selection";
     const editingFor = editsSeveral
@@ -777,10 +785,19 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return view.peek()?.categories?.find((category) => category.id === categoryId);
   }
 
-  /** The names the editor shows the tags of these ids by, for asking about them. */
+  /**
+   * The names the editor shows the tags of these ids by, for asking about them outside their categories, each with its
+   * category's name when another category has a tag of its name, with the held changes.
+   */
   function shownNames(tagIds: readonly string[]): string[] {
-    const tags = state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags : [];
-    return tagIds.flatMap((id) => tags.find((tag) => tag.id === id)?.name ?? []);
+    if (!state.model) {
+      return [];
+    }
+    const display = tagEditorDisplay(state.model, state.pending, state.order);
+    return tagIds.flatMap((id) => {
+      const tag = display.tags.find((candidate) => candidate.id === id);
+      return tag ? [tagNameInText(tag, display)] : [];
+    });
   }
 
   /** Asks once before deleting one tag or several. */
@@ -789,9 +806,14 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return dialogs.confirm({ message, confirmLabel: "Delete", danger: true });
   }
 
-  /** Asks before deleting a category, as Edit Category's Delete and a category's menu do. */
+  /**
+   * Asks before deleting a category, as Edit Category's Delete and a category's menu do, naming the tags that would
+   * merge into Uncategorized's tags of their names, and counting those the active profile hides.
+   */
   function askToDeleteCategory(category: TagCategoryRow): Promise<boolean> {
-    const message = `Delete category "${category.name || "Category"}"? Tags will become Uncategorized.`;
+    const shown = tagRowsShown(store.profileHidden.peek(), store.activeProfile.peek(), rowShowIn(state));
+    const merges = categoryDeleteMergeText(categoryDeleteMerges(state.model, state.pending, category.id), shown.tag);
+    const message = [`Delete category "${category.name || "Category"}"? Tags will become Uncategorized.`, merges].filter(Boolean).join(" ");
     return dialogs.confirm({ message, confirmLabel: "Delete", danger: true });
   }
 
@@ -830,22 +852,28 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Deletes a category, its tags becoming Uncategorized, and drops its held Show in, as part of `change`, or only drops
-   * it while Save hasn't created it. Uncategorized expands when tags move into it, so the change is visible.
+   * Deletes a category, its tags becoming Uncategorized, each merging into a tag of its name there, and drops its held
+   * Show in, as part of `change`. A category Save hasn't created yet is only dropped while no held new tag or move names
+   * it, since the server has no category to delete; while one does, it stays held, so Save creates it before that
+   * request and deletes it after, as the tab shows. Held adds and removes follow the merges. Uncategorized expands when
+   * tags move into it, so the change is visible.
    */
   function deleteCategory(categoryId: string, change: Partial<TagEditorState>): void {
+    const saved = new Set((state.model?.categories ?? []).map((category) => category.id));
+    const holdsTags = tagEditorDisplay(state.model, state.pending, state.order).tags.some((tag) => tag.categoryId === categoryId);
     const upsertCategories = new Map(state.pending.upsertCategories);
-    upsertCategories.delete(categoryId);
+    if (saved.has(categoryId)) {
+      upsertCategories.delete(categoryId);
+    }
     const categoryShowIn = new Map(state.pending.categoryShowIn);
     categoryShowIn.delete(categoryId);
-    // A category Save hasn't created yet is only dropped: the server has no category to delete.
-    const saved = (state.model?.categories ?? []).some((category) => category.id === categoryId);
-    const deleteCategoryIds = saved ? new Set(state.pending.deleteCategoryIds).add(categoryId) : state.pending.deleteCategoryIds;
-    const hadTags = (findCategory(categoryId)?.chips.length ?? 0) > 0;
+    const catalogChanges: readonly CatalogChangeStep[] = [...state.pending.catalogChanges, { kind: "delete-category", categoryId }];
+    const pending = withoutUnnamedNewCategories({ ...state.pending, catalogChanges, upsertCategories, categoryShowIn }, (id) => saved.has(id));
     update({
       ...change,
-      ...(hadTags ? { expanded: withExpanded([UNCATEGORIZED_CATEGORY_ID], true) } : {}),
-      pending: { ...state.pending, deleteCategoryIds, upsertCategories, categoryShowIn },
+      ...(holdsTags ? { expanded: withExpanded([UNCATEGORIZED_CATEGORY_ID], true) } : {}),
+      pending,
+      itemTagChanges: itemTagChangesAfterMerges(state.model, pending, state.itemTagChanges),
       order: state.order.filter((id) => id !== categoryId)
     });
   }
@@ -1086,9 +1114,9 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
       const name = state.newTagName.trim();
       const categoryId = state.newTagCategoryId || UNCATEGORIZED_CATEGORY_ID;
-      const tagChanges = [...state.pending.tagChanges, { kind: "create-tag" as const, id: newId(), name, categoryId }];
+      const catalogChanges = [...state.pending.catalogChanges, { kind: "create-tag" as const, id: newId(), name, categoryId }];
       const expanded = state.expanded.has(categoryId) ? state.expanded : withExpanded([categoryId], true);
-      update({ pending: { ...state.pending, tagChanges }, expanded, newTagName: "" });
+      update({ pending: { ...state.pending, catalogChanges }, expanded, newTagName: "" });
     },
 
     editTag(tagId, onSaved) {
@@ -1133,7 +1161,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
 
     async deleteEditedTag() {
       const edit = state.edit;
-      if (!edit || !state.editing || !(await askToDeleteTags([edit.oldName]))) {
+      if (!edit || !state.editing || !(await askToDeleteTags(shownNames([edit.id])))) {
         return;
       }
       // The dialog may have closed while it asked.

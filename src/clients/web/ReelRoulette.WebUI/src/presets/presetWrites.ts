@@ -1,4 +1,4 @@
-import { namesEqualIgnoringCase } from "../text/names";
+import { namesEqualIgnoringCase, quotedNames } from "../text/names";
 import type { PresetBase } from "./presetNames";
 
 /** What a kind's presets hold: how two compare, and what the messages call it. */
@@ -170,12 +170,6 @@ export function sameLists<R extends PresetBase>(a: readonly R[], b: readonly R[]
       return row.id === other.id && row.name === other.name && same(row, other);
     })
   );
-}
-
-/** Names in quotes, as `"A" and "B"` or `"A", "B", and "C"`. */
-function quotedNames(names: readonly string[]): string {
-  const quoted = names.map((name) => `"${name}"`);
-  return quoted.length <= 2 ? quoted.join(" and ") : `${quoted.slice(0, -1).join(", ")}, and ${quoted.at(-1)}`;
 }
 
 /**

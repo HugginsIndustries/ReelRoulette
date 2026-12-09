@@ -34,17 +34,58 @@ public sealed class TagEditorRouteTests : IDisposable
         _profiles = new LibraryProfileService(_host, _state);
     }
 
+    // People and Uncategorized each have a Bob, so the refusal names the category the new tag was to go in.
     [Theory]
-    [InlineData(null)]
-    [InlineData("people")]
-    public void CreateTag_RefusesANameAnotherTagHas_InAnyCategory(string? categoryId)
+    [InlineData("people", "People")]
+    [InlineData(null, "Uncategorized")]
+    public void CreateTag_RefusesANameAnotherTagInItsCategoryHas_NamingTheCategory(string? categoryId, string categoryName)
     {
+        Assert.True(_host.Session.CreateTag("loose-bob", "Bob", null));
         var tags = DescribeTags();
 
-        var result = ServerHostComposition.CreateTag(new CreateTagRequest { Id = "new", Name = " Bob ", CategoryId = categoryId }, _state, _operations);
+        var result = ServerHostComposition.CreateTag(new CreateTagRequest { Id = "new", Name = " BOB ", CategoryId = categoryId }, _state, _operations);
 
-        AssertRefused(result, "A tag named \"Bob\" already exists.");
+        AssertRefused(result, ServerHostComposition.TagNameTaken(categoryName, "BOB"));
         Assert.Equal(tags, DescribeTags());
+    }
+
+    // Places' ANN moves to People, which has an Ann, so it merges into that Ann, which keeps its own name.
+    [Fact]
+    public void UpdateTag_AMoveOntoANameTheTargetCategoryHas_PublishesTheMerge()
+    {
+        Assert.True(_host.Session.UpsertCategory("places", "Places", 1));
+        Assert.True(_host.Session.CreateTag("places-ann", "ANN", "places"));
+
+        var result = ServerHostComposition.UpdateTag(
+            new UpdateTagRequest { Id = "places-ann", CategoryId = "people" },
+            _state,
+            new LibraryPresetService(_state),
+            _operations,
+            _profiles);
+
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal([[("places-ann", "ann")]], PublishedMerges());
+        Assert.Equal(["ann Ann people", "bob Bob people"], DescribeTags());
+    }
+
+    // Places' Bob merges into People's, and its Cid moves there plainly.
+    [Fact]
+    public void DeleteCategory_PublishesTheTagsItMergedIntoTheTargetCategorysTags()
+    {
+        Assert.True(_host.Session.UpsertCategory("places", "Places", 1));
+        Assert.True(_host.Session.CreateTag("places-bob", "bob", "places"));
+        Assert.True(_host.Session.CreateTag("cid", "Cid", "places"));
+
+        var result = ServerHostComposition.DeleteCategory(
+            new DeleteCategoryRequest { CategoryId = "places", NewCategoryId = "people" },
+            _state,
+            new LibraryPresetService(_state),
+            _operations,
+            _profiles);
+
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal([[("places-bob", "bob")]], PublishedMerges());
+        Assert.Equal(["ann Ann people", "bob Bob people", "cid Cid people"], DescribeTags());
     }
 
     [Fact]
@@ -161,6 +202,12 @@ public sealed class TagEditorRouteTests : IDisposable
             Directory.Delete(_tempDir, recursive: true);
         }
     }
+
+    /// <summary>The merges each published <c>tagCatalogChanged</c> lists, in the order they were published.</summary>
+    private List<List<(string FromId, string IntoId)>> PublishedMerges() =>
+        [.. _state.GetReplayAfter(0).Events
+            .Where(envelope => envelope.EventType == "tagCatalogChanged")
+            .Select(envelope => Assert.IsType<TagCatalogChangedPayload>(envelope.Payload).Merges.Select(merge => (merge.FromId, merge.IntoId)).ToList())];
 
     /// <summary>Each tag as "id name category" lines, in the catalog's order.</summary>
     private List<string> DescribeTags() =>

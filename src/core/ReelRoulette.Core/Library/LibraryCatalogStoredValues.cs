@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using ReelRoulette.Core.Tags;
 
 namespace ReelRoulette.Core.Library;
 
@@ -197,7 +198,7 @@ internal static class LibraryCatalogStoredValues
             foreach (var name in names)
             {
                 if (Text(name) is { } text &&
-                    idByFold.TryGetValue(LibraryCatalogStore.Fold(text.Trim()), out var id) &&
+                    idByFold.TryGetValue(TagNameFold.Fold(text), out var id) &&
                     !ids.Contains(id, StringComparer.Ordinal))
                 {
                     ids.Add(id);

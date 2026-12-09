@@ -233,9 +233,13 @@ ReelRoulette is a thin-client, API-first system:
 - Opening the catalog does not read it whole.
 - The source list and source changes read and write catalog rows, so an added source is listed and can be changed without a restart.
 - The tag table is the catalog's tag list.
-  - Items, tag visibility, and stored filters hold a tag by its id, so a rename or a move changes only the tag's row, while the API still names tags.
+  - Items, tag visibility, and stored filters hold a tag by its id, so a rename or a move changes only the tag's row.
+  - A tag's name is unique within its category, ignoring case, by a unique index on the category and the name's fold, while tags in different categories can share a name.
+    - Creating a tag whose name its category has is refused with "{Category} already has a tag named "{name}".", naming that category.
+    - A rename or a move onto a name the category it ends in has merges the tag into that one, which keeps its id, its category, and its own visibility, and takes the new name of a rename or keeps its own for a move.
   - A tag's delete or merge changes its items, its visibility, and every preset's and profile's filter in one write.
-  - A category's delete removes its id from stored filters' match modes and stored randomization settings in its own write.
+  - A category's delete moves its tags to Uncategorized, merging each into a tag of its name there, and removes its id from stored filters' match modes and stored randomization settings, in one write.
+  - Names compare by one fold, trimmed and lower-cased one character at a time, in the server and the WebUI alike, which `shared/fixtures/tag-name-fold.json` locks; tag and category names sort by it too.
 - `POST /api/play/{itemId}` (persisted library **id** only): returns `PlaybackItemResponse`, the item a random pick carries, records playback server-side, and emits `playbackRecorded` on SSE, unless its body's `recordPlayback` is false, which answers the same without either; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
   - The play read is that item and its source.
   - Direct play does not block blacklisted items; callers must not double-call `record-playback` for the same start.
@@ -261,7 +265,7 @@ ReelRoulette is a thin-client, API-first system:
 - Profiles: each a named view of the library, with a color, every source, following newly added ones, or a chosen list, and its own default filter, null for the built-in one, kept in the catalog with the default profile first.
   - `GET /api/profiles` lists them in the order they were added, each with what it hides, and what a profile added later would hide, and `POST /api/profiles/add`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with the same and the request's `clientId`.
   - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, the default profile can't be deleted or given a chosen list or anything to hide, and a new profile takes the default profile's default filter.
-  - A tag rename or delete rewrites each profile's default filter as it rewrites presets, and publishes one `profilesChanged` when that, or what a profile hides, changed.
+  - A tag's delete or merge rewrites each profile's default filter as it rewrites presets, and publishes one `profilesChanged` when that, or what a profile hides, changed.
   - The library query and both its counts, the ids-only query, random picks and their cycle numbers, library stats' totals, and Auto Tag's scan take an optional `profileId` and keep to its sources, outside the filter.
   - No profile, or an id the library doesn't have, sees every source, and each such id gets one `last.log` line the first time it comes.
 - Each profile also keeps what its devices share: its settings and randomization options, each with the preset it came from, and its current filter, with its preset and whether it was that preset's own.
@@ -272,12 +276,12 @@ ReelRoulette is a thin-client, API-first system:
   - Updating a preset also updates every profile using it unchanged, in the same write: one that remembers it and still has exactly its values, or whose current filter is still its own. A profile that changed any keeps its own.
   - A current filter saved as its filter preset's own is stored as the preset has it now, so a page that hasn't heard of the preset's update, or that leaves out what its profile hides, can't put another filter there.
   - These writes publish nothing, so other pages keep theirs until they load or switch profile.
-  - A tag rename or delete rewrites each profile's current filter too, and deleting a profile deletes what it keeps.
+  - A tag's delete or merge rewrites each profile's current filter too, and deleting a profile deletes what it keeps.
 - Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
   - A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/create-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/add`.
   - `POST /api/profiles/visibility` takes a list of tags, categories, and presets and sets, for each, whether new profiles show it and which other profiles show it, in one write that skips any the catalog doesn't have.
   - A profile's create and update take what it hides, `hiddenTagIds`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
-  - A tag rename keeps its visibility, a rename that merges two tags shows the result in every profile, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own.
+  - A tag's rename or move keeps its visibility, a merge keeps the visibility of the tag merged into, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own, apart from one merged into a tag of its name in Uncategorized.
   - Each visibility write, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
   - In a profile, the library query and both its counts, the ids-only query, and random picks and their cycle numbers leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides, by the rule `shared/fixtures/profile-filter-projection.json` locks.
   - In a profile, random picks' tag spread counts only the tags it shows.
@@ -538,7 +542,7 @@ ReelRoulette is a thin-client, API-first system:
 - The preset matches compare filters without their conditions on hidden tags and with their sources cut to the profile's own, a list naming all of them reading as every source, so the "modified" marker ignores what the profile hides: the dropdown's and the Filter tab's heading's star, Load, Add Preset's and Update's checks, and which presets Apply updates.
 - Add Preset, Update, and a preset row's Update from filter are disabled with "A preset this profile hides already has this filter." while a preset the profile hides has the tab's filter, wherever the server stores the tab's filter as it is: all but an Update into a saved preset that holds a condition on what the profile hides, or made in a profile that hides a source, which the server's own refusal covers.
   - Update on Default writes the profile's default filter, which the server never compares with presets, so a hidden preset doesn't hold it back.
-- A new tag, category, or preset name is checked against the whole catalog, and a name only a hidden one has is flagged with "Use a name no other tag has. A tag this profile hides has it.", "Use a name no other category has. A category this profile hides has it.", or "Use a name no other preset has. A preset this profile hides has it."
+- A new tag, category, or preset name is checked against the whole catalog, a tag's against the tags of the category chosen for it, and a name only a hidden one has is flagged with "Use a name no other tag in {category} has. A tag this profile hides has it.", "Use a name no other category has. A category this profile hides has it.", or "Use a name no other preset has. A preset this profile hides has it."
 - Reordering categories or presets in a profile moves only the dragged one, right before the shown one it was dropped in front of, or right after the last shown one when dropped at the end, every other one, hidden ones included, keeping its order, and several drags apply in turn.
 - Other devices popups leave out a change to a preset the profile hides, when its event came or when the popups show, and a change only to its conditions on what the profile hides.
 - The applied preset's change on another device always reaches the applied filter, so its conditions on what the profile hides stay the preset's own, but only a change the profile sees starts the library over and pops up.
@@ -931,7 +935,7 @@ ReelRoulette is a thin-client, API-first system:
   - Its one line reads "No scan yet." until a scan, then "Found {n} groups with {n} files.", and "Deleted {n} files." after Apply, ending in an ellipsis where it doesn't fit, with the whole line as its tooltip.
   - Scan is disabled with "Running without a library." without one and with "A scan is running." while one runs, and an answer that comes after review closed, as when admin closes, is dropped.
   - A scan that finds groups opens duplicate review in place of admin's bar and tabs, which keep their state: its own bar with a back arrow, "Duplicate review", and the group count, each group as "Group {n} of {total}" with Keep All beside it, and a footer.
-  - Each file's card shows its thumbnail, file name, folder and size, rating ("3.5 stars" or "Not rated"), plays with Favorite or Blacklisted, tags or "No tags", and "Keep this one"; the kept file is outlined green and the others in its group red, their thumbnails dimmed.
+  - Each file's card shows its thumbnail, file name, folder and size, rating ("3.5 stars" or "Not rated"), plays with Favorite or Blacklisted, tags or "No tags", a tag followed by its category's name, as "Comedy (Genre)", only while another category has a tag of that name, and "Keep this one"; the kept file is outlined green and the others in its group red, their thumbnails dimmed.
   - Select Best keeps the highest-rated file, an unrated one counting below any rating, then the one with the most plays, then the newest by its date created.
   - A file card's menu holds Keep this one, Copy path, and Show in File Manager while the version check lists it.
   - The footer says "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
@@ -966,12 +970,12 @@ ReelRoulette is a thin-client, API-first system:
 - The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
 - With nothing playing, Current file says "Nothing is playing yet."
   - Otherwise it shows the playing item's title, or else its file name without the extension, and the file's full path, each with a menu of the file items, whose Copy title copies the name shown and Copy name the whole file name, as Context menus below describes.
-  - Then, from `POST /api/library/item`, the Rating line, Release date while it's set, as stored, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, and the file's tags as chips in a row of their own below them, right-aligned and wrapping, with no label, and nothing there for a file without tags.
+  - Then, from `POST /api/library/item`, the Rating line, Release date while it's set, as stored, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, and the file's tags as chips below them, grouped under their categories' names as headings, in the Tags tab's category order with Uncategorized last, each group's chips by name, left-aligned and wrapping, and nothing there for a file without tags.
 - Selected file shows the file that Show info or Edit metadata… on one tile in the library's menus chose, the same way as Current file but without Adjustment, and its rating can be changed there too. With nothing chosen, it says "Nothing is selected."
 - For the selection Show info or Edit metadata… on it chose, the section reads "Selected files", over "{n} items" and the files together, from `POST /api/library/item-summary` with `details`, which the tab's loads read, a selection of one item included.
   - Title, Release date, Rating, Added, Created, Favorite, and Blacklisted show the value every file shares, or "Mixed" where they differ, the metadata left out where none has one.
   - Plays and, with videos among them, Duration add up, Last played is the latest play, or "Never", and Has audio is as the videos share it.
-  - The tags every one has show as chips under the rows; no path, Loudness, True peak, or Adjustment shows.
+  - The tags every one has show as chips under the rows, grouped by category as one file's are; no path, Loudness, True peak, or Adjustment shows.
   - A selection it shows is followed while it lasts, and its items are kept once it ends.
   - Show info and Edit metadata… open the tab and scroll to the section, with the info the menu already had. It scrolls there again once the tab's load finishes, since Current file's info can load above it and push it down.
   - The file stays until Show info or Edit metadata… chooses another file or the selection, the profile is switched, the page reloads, or its read answers 404 because it left the library.
@@ -1166,19 +1170,20 @@ ReelRoulette is a thin-client, API-first system:
   - Uncategorized's handle is dimmed and disabled.
 - Tags and categories have no edit button: Edit Tag (name, category, Show in, and Delete) and Edit Category (name, Show in, and Delete) open from Edit… in their menus.
   - Edit {n} Tags (category, Show in, and Delete, with no name) opens from several selected tags' menu. Category starts on the category they share, or on Keep current, its first entry while they differ, which leaves each tag in its own.
-  - Each new tag, rename or move, and delete is held in the order it was made, and Save sends them all in that order, so a rename keeps an earlier move, a new tag or a rename can take a name a rename or delete before it freed, and a rename onto a new tag's name merges into it.
+  - Each new tag, rename or move, tag delete, and category delete is held in the order it was made, and Save sends them all in that order, so a rename keeps an earlier move, a new tag or a rename can take a name a rename or delete before it freed, a rename onto a new tag's name merges into it, and a category's delete moves the tags it holds by then.
   - A tag keeps its id through a rename or move, so its held add or remove, its Show in, and the filters and presets that hold it stay with it.
   - Edit Tag, Edit {n} Tags, Edit Category, and New Category, from the add category button, are in-app dialogs.
-  - Delete asks first in one stacked above, with the tag or category as it was when the dialog opened.
+  - Delete asks first in one stacked above, with the tag or category as it was when the dialog opened, a tag's name followed by its category's, as "Comedy (Genre)", only while another category has a tag of that name.
   - New Category and Edit Category flag a name another category has, or Uncategorized's even while its row is hidden, ignoring case.
-  - The New tag name flags another tag's name, as the tab shows the tags with its held changes, which disables Add tag, so a name a held rename or delete freed is free.
+  - The New tag name flags the name of another tag in the category chosen beside it, "Use a name no other tag in {category} has.", as the tab shows the tags with its held changes, which disables Add tag, so a name only another category has, or a held rename or delete freed, is free. Choosing another category checks the name again.
   - A name only a category or tag the active profile hides has is flagged with its own message, as Profile visibility describes.
-  - Edit Tag can take another tag's name, which merges the two, as the server does at Save.
-    - The tab shows them as one tag at once, the tag merged into, in the renamed tag's category, though the server can put it in the other's category at Save, with that tag's own Show in, as the server keeps it. The merged tag's held add or remove moves to it, unless it has one.
+  - Edit Tag and Edit {n} Tags can take the name of another tag in the category they leave a tag in, by a rename or a move, which merges the two, as the server does at Save; a tag in another category with that name stays its own tag.
+    - The tab shows them as one tag at once, the tag merged into, in its own category, with its own Show in, as the server keeps it, and the new name of a rename, or its own name for a move. The merged tag's held add or remove moves to it, unless it has one.
+    - A held category delete merges each tag it holds by then, a new or moved one included, into a tag of its name in Uncategorized the same way, and its confirmation names those tags the profile shows, after "Tags will become Uncategorized.", and counts those it hides.
     - Presets and filters that held both tags keep the tag merged into once.
     - Renaming it back keeps it one tag, and Discard changes undoes the merge.
   - Edit Tag flags only an empty name: it can take a deleted tag's name, since Save deletes that tag first, and a renamed tag can take its old name back.
-  - Deleting a tag or category Save hasn't created yet only drops it, with the tag's held changes, so Save sends nothing for it, and a saved tag merged into that new tag is deleted with it. Any other deleted tag keeps the changes held before it, which another tag's may need, and Save deletes it after them.
+  - Deleting a tag or category Save hasn't created yet only drops it, with the tag's held changes, so Save sends nothing for it, and a saved tag merged into that new tag is deleted with it. A new category that a held new tag or move names is held instead, so Save creates it before that request and deletes it after, as the tab shows, until no held change names it. Any other deleted tag keeps the changes held before it, which another tag's may need, and Save deletes it after them.
   - Saving an unchanged name closes the dialog without a change.
 - Add tag, or Enter in New tag name while Add tag is enabled, creates the tag in the chosen category, expanding the category, without putting it on the playing item.
 - Tag categories, here and in the Filter tab's Tags section, expand and collapse when their header's name or padding is tapped or clicked, with no arrows, while the drag handle and the Filter tab's match mode select keep their own actions.
@@ -1225,7 +1230,8 @@ ReelRoulette is a thin-client, API-first system:
   - It sends `scanFullLibrary` (`false` scans enabled sources on the server), then `POST /api/autotag/scan` and `POST /api/autotag/apply` only (no client-side matching).
   - Its own **Apply**, at the right of its footer, posts the selected files in the background and shows them as having their tag, putting the rows back if the server refuses.
   - **Cancel**, to its left, clears the scan and closes it, and the X or Android's back gesture closes it and keeps the scan, all three waiting while a scan runs.
-  - Its rows name their tags from the tag catalog, which loads with the scan, and a kept scan clears once one of its rows' tags leaves the catalog, deleted or merged into another, by a save or by another client. A rename or move keeps it, its rows showing the new name.
+  - Its rows name their tags from the tag catalog, which loads with the scan, under their categories' headings, in the Tags tab's category order, each category's rows by name. Two tags of one name in different categories each have a row, matching the same files, and applying one adds only that tag.
+  - A kept scan clears once one of its rows' tags leaves the catalog, deleted or merged into another, by a save or by another client. A rename or move keeps it, its rows showing the new name under the new category.
   - Apply refused because a row's tag was deleted since the scan shows "Auto-tag apply failed: One of the tags no longer exists." and puts the rows back.
 - Each `tagCatalogChanged`, from this page's save or another client's, moves the editor's held adds, removes, tag changes, Show in, and selection from a tag merged into another to that tag, and drops those of a tag the catalog no longer has, keeping a new tag Save hasn't created, so Save sends no tag the catalog lacks.
 - With View all matches, files that already have the tag show checked and disabled and are never sent.

@@ -1,7 +1,6 @@
-import { compareTagNames } from "../library/tagNameOrder";
 import { planTagEditorSave, type AutoTagSaveAssignment, type TagSaveStep } from "../library/tagSave";
 import type { components } from "../types/openapi.generated";
-import type { CatalogTagSnapshot } from "./tagCatalog";
+import { groupByCategory, type CatalogTagSnapshot, type CategoryGroup, type TagCatalogSnapshot } from "./tagCatalog";
 
 export const AUTO_TAG_SCANNING = "Scanning…";
 export const AUTO_TAG_NO_MATCHES = "Scan complete: no matching tags found.";
@@ -30,11 +29,14 @@ export interface AutoTagRow {
   files: AutoTagFile[];
 }
 
-/** What the results area shows: a placeholder before any scan and after one that found nothing, a hint, or rows. */
+/**
+ * What the results area shows: a placeholder before any scan and after one that found nothing, a hint, or rows, under
+ * their tags' categories.
+ */
 export type AutoTagResults =
   | { kind: "placeholder"; text: string }
   | { kind: "hint"; text: string }
-  | { kind: "rows"; rows: AutoTagRowView[] };
+  | { kind: "rows"; groups: CategoryGroup<AutoTagRowView>[] };
 
 export interface AutoTagRowView {
   row: AutoTagRow;
@@ -61,10 +63,12 @@ export function shownAutoTagFile(results: AutoTagResults, itemId: string | undef
   if (results.kind !== "rows" || !itemId) {
     return null;
   }
-  for (const { files } of results.rows) {
-    const file = files.find((candidate) => candidate.itemId === itemId);
-    if (file) {
-      return file;
+  for (const { items } of results.groups) {
+    for (const { files } of items) {
+      const file = files.find((candidate) => candidate.itemId === itemId);
+      if (file) {
+        return file;
+      }
     }
   }
   return null;
@@ -112,11 +116,15 @@ export function visibleAutoTagRows(rows: readonly AutoTagRow[], viewAll: boolean
   return rows.filter((row) => viewAll || (row.wouldChangeCount || 0) > 0);
 }
 
-/** What the results area shows, each row's tag named from the catalog's tags by id, `tagsById`, and in name order. */
+/**
+ * What the results area shows, each row's tag named from the catalog's tags by id, `tagsById`, and its rows under
+ * their tags' categories, the catalog's `categories`, in the Tags tab's order, each category's rows in name order.
+ */
 export function autoTagResults(
   rows: readonly AutoTagRow[],
   viewAll: boolean,
   hasRun: boolean,
+  categories: TagCatalogSnapshot["categories"],
   tagsById: ReadonlyMap<string, CatalogTagSnapshot>
 ): AutoTagResults {
   if (!hasRun) {
@@ -129,22 +137,21 @@ export function autoTagResults(
   if (visible.length === 0) {
     return { kind: "hint", text: AUTO_TAG_NO_ROWS };
   }
+  const views = visible.map((row): AutoTagRowView => {
+    const files = visibleAutoTagFiles(row, viewAll);
+    const checked = files.filter(autoTagFileChecked).length;
+    return {
+      row,
+      name: tagsById.get(row.tagId)?.name ?? "",
+      files,
+      checked: checked > 0 && checked === files.length,
+      indeterminate: checked > 0 && checked < files.length,
+      disabled: !row.files.some((file) => file.needsChange)
+    };
+  });
   return {
     kind: "rows",
-    rows: visible
-      .map((row) => {
-        const files = visibleAutoTagFiles(row, viewAll);
-        const checked = files.filter(autoTagFileChecked).length;
-        return {
-          row,
-          name: tagsById.get(row.tagId)?.name ?? "",
-          files,
-          checked: checked > 0 && checked === files.length,
-          indeterminate: checked > 0 && checked < files.length,
-          disabled: !row.files.some((file) => file.needsChange)
-        };
-      })
-      .sort((a, b) => compareTagNames(a.name, b.name))
+    groups: groupByCategory(categories, views, (view) => ({ categoryId: tagsById.get(view.row.tagId)?.categoryId ?? "", name: view.name }))
   };
 }
 
@@ -200,8 +207,7 @@ export function planAutoTagApply(assignments: readonly AutoTagSaveAssignment[]):
   return planTagEditorSave({
     baselineCategories: [],
     displayCategories: [],
-    deleteCategoryIds: [],
-    tagChanges: [],
+    catalogChanges: [],
     itemIds: [],
     addTagIds: [],
     removeTagIds: [],

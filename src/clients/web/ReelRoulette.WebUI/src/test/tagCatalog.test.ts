@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { describe, expect, it, vi } from "vitest";
 import { UnauthorizedError } from "../api/serverRequest";
 import type { AppApi } from "../state/appApi";
-import { createTagCatalog } from "../tags/tagCatalog";
+import { createTagCatalog, groupByCategory } from "../tags/tagCatalog";
 
 const CATALOG = {
   categories: [{ id: "cat-places", name: "Places", sortOrder: 0 }],
@@ -118,5 +118,65 @@ describe("tag catalog", () => {
 
     expect(postJson).toHaveBeenCalledTimes(1);
     expect(catalog.catalog.value?.tags).toEqual(CATALOG.tags);
+  });
+});
+
+describe("grouping by category", () => {
+  const CATEGORIES = [
+    { id: "cat-people", name: "People", sortOrder: 1 },
+    { id: "cat-places", name: "Places", sortOrder: 0 },
+    { id: "cat-mood", name: "mood", sortOrder: 1 },
+    { id: "cat-empty", name: "Empty", sortOrder: 0 },
+    // The server may give Uncategorized any sort order; it still comes last.
+    { id: "uncategorized", name: "Uncategorized", sortOrder: -5 }
+  ];
+  const grouped = (items: { name: string; categoryId: string }[]) =>
+    groupByCategory(CATEGORIES, items, (item) => item).map((group) => [group.category.id, group.category.name, group.items.map((item) => item.name)]);
+
+  it("orders the categories as the Tags tab does, by saved order, then name, with Uncategorized last, and each one's items by name", () => {
+    expect(
+      grouped([
+        { name: "Zed", categoryId: "uncategorized" },
+        { name: "Bob", categoryId: "cat-people" },
+        { name: "Calm", categoryId: "CAT-MOOD" },
+        { name: "Alice", categoryId: "cat-people" },
+        { name: "Beach", categoryId: "cat-places" }
+      ])
+    ).toEqual([
+      ["cat-places", "Places", ["Beach"]],
+      ["cat-mood", "mood", ["Calm"]],
+      ["cat-people", "People", ["Alice", "Bob"]],
+      ["uncategorized", "Uncategorized", ["Zed"]]
+    ]);
+  });
+
+  it("puts an item without a category, or with one the catalog lacks, under Uncategorized, and leaves out categories without items", () => {
+    expect(
+      grouped([
+        { name: "Loose", categoryId: "" },
+        { name: "Stray", categoryId: "cat-gone" },
+        { name: "Beach", categoryId: "cat-places" }
+      ])
+    ).toEqual([
+      ["cat-places", "Places", ["Beach"]],
+      ["uncategorized", "Uncategorized", ["Loose", "Stray"]]
+    ]);
+    expect(groupByCategory([], [{ name: "Beach", categoryId: "cat-places" }], (item) => item).map((group) => group.category.name)).toEqual(["Uncategorized"]);
+    expect(groupByCategory(CATEGORIES, [], (item: { name: string; categoryId: string }) => item)).toEqual([]);
+  });
+
+  it("lists every category with withEmpty, Uncategorized included though nothing is in it", () => {
+    expect(
+      groupByCategory(CATEGORIES, [{ name: "Beach", categoryId: "cat-places" }], (item) => item, { withEmpty: true }).map((group) => [
+        group.category.id,
+        group.items.length
+      ])
+    ).toEqual([
+      ["cat-empty", 0],
+      ["cat-places", 1],
+      ["cat-mood", 0],
+      ["cat-people", 0],
+      ["uncategorized", 0]
+    ]);
   });
 });

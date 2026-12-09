@@ -5,8 +5,9 @@ import { compareTagNames } from "../library/tagNameOrder";
 import { basenameFromPath } from "../playback/nowPlaying";
 import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
-import { catalogTagsOf, tagsById, type CatalogTagSnapshot, type TagCatalog } from "../tags/tagCatalog";
+import { catalogTagsOf, tagsById, type TagCatalog, type TagCatalogSnapshot } from "../tags/tagCatalog";
 import { mergeTagIds, tagCatalogChange } from "../tags/tagCatalogChange";
+import { tagNameInText } from "../tags/tagNameText";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 
@@ -113,18 +114,22 @@ export function playsLine(file: DuplicateFile): string {
 }
 
 /**
- * A file's tags, named from the catalog's tags by id, `byId`, in name order. An id the catalog lacks, such as a tag
- * another device deleted, has no name to show and is left out.
+ * A file's tags, named from the tag catalog by id, each with its category when another category has a tag of its
+ * name, as "Comedy (Genre)", in name order. An id the catalog lacks, such as a tag another device deleted, has no name
+ * to show and is left out, as is every tag without a catalog.
  */
-export function fileTagNames(file: DuplicateFile, byId: ReadonlyMap<string, CatalogTagSnapshot>): string[] {
-  return catalogTagsOf(file.tagIds, byId)
-    .map((tag) => tag.name)
+export function fileTagsInText(file: DuplicateFile, catalog: TagCatalogSnapshot | null): string[] {
+  if (!catalog) {
+    return [];
+  }
+  return catalogTagsOf(file.tagIds, tagsById(catalog))
+    .map((tag) => tagNameInText(tag, catalog))
     .sort(compareTagNames);
 }
 
-/** A file card's tags, named from the catalog's tags by id, `byId`, or that it has none. */
-export function tagsLine(file: DuplicateFile, byId: ReadonlyMap<string, CatalogTagSnapshot>): string {
-  const names = fileTagNames(file, byId);
+/** A file card's tags, named from the tag catalog by id, or that it has none. */
+export function tagsLine(file: DuplicateFile, catalog: TagCatalogSnapshot | null): string {
+  const names = fileTagsInText(file, catalog);
   return names.length > 0 ? `Tags: ${names.join(", ")}` : "No tags";
 }
 
@@ -141,8 +146,8 @@ export interface DuplicateReview {
   readonly scanning: ReadonlySignal<boolean>;
   /** The groups under review, or null while review doesn't show. */
   readonly groups: ReadonlySignal<ReviewGroup[] | null>;
-  /** The tag catalog's tags by id, which name the files' tags. */
-  readonly tagsById: ReadonlySignal<ReadonlyMap<string, CatalogTagSnapshot>>;
+  /** The tag catalog, which names the files' tags, or null before it has loaded. */
+  readonly tagCatalog: ReadonlySignal<TagCatalogSnapshot | null>;
   /** Whether review shows its groups, whose files' tags the catalog names, so it loads while they show. */
   readonly needsTagCatalog: ReadonlySignal<boolean>;
   setScope(scope: DuplicateScope): void;
@@ -221,7 +226,7 @@ export function createDuplicateReview({ control, dialogs, device, tagCatalog, co
     line,
     scanning,
     groups,
-    tagsById: computed(() => tagsById(tagCatalog.catalog.value)),
+    tagCatalog: tagCatalog.catalog,
     needsTagCatalog: computed(() => groups.value !== null),
 
     setScope(next) {

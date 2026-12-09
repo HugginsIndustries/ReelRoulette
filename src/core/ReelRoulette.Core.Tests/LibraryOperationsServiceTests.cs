@@ -434,10 +434,10 @@ public sealed class LibraryOperationsServiceTests
                 RemoveTagIds = ["old"]
             }, out _));
             Assert.True(service.UpsertCategory(new UpsertCategoryRequest { Id = "places", Name = "Places", SortOrder = 2 }));
-            Assert.True(service.UpdateTag(new UpdateTagRequest { Id = "fresh", Name = "Fresh", CategoryId = "places" }));
+            Assert.True(service.UpdateTag(new UpdateTagRequest { Id = "fresh", Name = "Fresh", CategoryId = "places" }, out _));
             // The tag moves, keeping its id and its name.
             Assert.Equal(("fresh", "Fresh", "places"), host.Session.ReadTags().Where(tag => tag.Id == "fresh").Select(tag => (tag.Id, tag.Name, tag.CategoryId)).Single());
-            Assert.True(service.UpdateTag(new UpdateTagRequest { Id = "fresh", Name = "Newer" }));
+            Assert.True(service.UpdateTag(new UpdateTagRequest { Id = "fresh", Name = "Newer" }, out _));
             Assert.True(service.CreateTag(new CreateTagRequest { Id = "auto", Name = "Auto" }));
             var applied = service.ApplyAutoTags(new AutoTagApplyRequest
             {
@@ -456,7 +456,7 @@ public sealed class LibraryOperationsServiceTests
             Assert.Equal(1, model.ItemCount);
 
             Assert.True(service.DeleteTag(new DeleteTagRequest { Id = "fresh" }));
-            Assert.True(service.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }));
+            Assert.True(service.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, out _));
             var afterDelete = service.GetTagEditorModel(new TagEditorModelRequest { ItemIds = ["item-1"] });
             Assert.DoesNotContain(afterDelete.Tags, tag => tag.Id == "fresh");
             Assert.DoesNotContain(afterDelete.Categories, category => category.Id == "places");
@@ -471,12 +471,12 @@ public sealed class LibraryOperationsServiceTests
         }
     }
 
-    // A create names a new tag, so one whose name another tag has, in any category, or whose id is a tag's, changes nothing.
+    // A create names a new tag, so one whose name another tag in its category has, or whose id is a tag's, changes nothing.
     [Theory]
-    [InlineData("new", " old ", null)]
-    [InlineData("new", "OLD", "places")]
-    [InlineData("old", "Other", "people")]
-    public void CreateTag_WithANameOrIdAnotherTagHas_IsRefused_AndChangesNothing(string id, string name, string? categoryId)
+    [InlineData("new", " old ", "people")]
+    [InlineData("new", "OLD", "PEOPLE")]
+    [InlineData("old", "Other", "places")]
+    public void CreateTag_WithANameAnotherTagInItsCategoryHasOrAnIdATagHas_IsRefused_AndChangesNothing(string id, string name, string? categoryId)
     {
         var appDataRoot = CreateTempAppDataRoot();
         try
@@ -522,7 +522,7 @@ public sealed class LibraryOperationsServiceTests
                 ]);
 
             var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
-            Assert.True(service.UpdateTag(new UpdateTagRequest { Id = "tag-a", Name = "TagB" }));
+            Assert.True(service.UpdateTag(new UpdateTagRequest { Id = "tag-a", Name = "TagB" }, out _));
             Assert.Equal(["TagB"], LoadLibrary(appDataRoot).Tags.Select(tag => tag.Name));
             Assert.True(service.DeleteTag(new DeleteTagRequest { Id = "tag-a" }));
 
@@ -1737,6 +1737,53 @@ public sealed class LibraryOperationsServiceTests
         }
     }
 
+    // One name can be a tag in two categories, such as a person in People and in Director, so each tag gets its own row
+    // matching the same files, and applying one row adds only its tag.
+    [Fact]
+    public void ScanAutoTags_GivesEachOfTwoTagsOfOneNameItsOwnRow_AndApplyingOneAddsOnlyItsTag()
+    {
+        var appDataRoot = CreateTempAppDataRoot();
+        try
+        {
+            CatalogSeed.Write(
+                appDataRoot,
+                sources: [new SeedSource("on", "/media/on")],
+                categories: [new SeedCategory("genre", "Genre", 0), new SeedCategory("mood", "Mood", 1)],
+                tags: [new SeedTag("Comedy", "genre", "genre-comedy"), new SeedTag("comedy", "mood", "mood-comedy")],
+                items:
+                [
+                    new SeedItem("named", "/media/on/Comedy Night.mp4") { SourceId = "on", RelativePath = "Comedy Night.mp4" },
+                    new SeedItem("nested", "/media/on/COMEDY/clip.mp4") { SourceId = "on", RelativePath = "COMEDY/clip.mp4" },
+                    new SeedItem("plain", "/media/on/plain.mp4") { SourceId = "on", RelativePath = "plain.mp4" }
+                ]);
+            var host = LibraryCatalogHost.Open(appDataRoot);
+            var service = new LibraryOperationsService(host, new ServerLogService(appDataRoot));
+
+            var rows = service.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = false }).Rows;
+
+            Assert.Equal(
+                ["genre-comedy: named, nested", "mood-comedy: named, nested"],
+                rows.Select(row => $"{row.TagId}: {string.Join(", ", row.Files.Select(file => file.ItemId))}").Order(StringComparer.Ordinal));
+
+            var genre = Assert.Single(rows, row => row.TagId == "genre-comedy");
+            service.ApplyAutoTags(new AutoTagApplyRequest
+            {
+                Assignments = [new AutoTagAssignment { TagId = genre.TagId, ItemIds = [.. genre.Files.Select(file => file.ItemId)] }]
+            });
+
+            Assert.Equal(["genre-comedy"], host.Session.ReadListedItem("named")!.TagIds);
+            Assert.Equal(["genre-comedy"], host.Session.ReadListedItem("nested")!.TagIds);
+            Assert.Empty(host.Session.ReadListedItem("plain")!.TagIds);
+        }
+        finally
+        {
+            if (Directory.Exists(appDataRoot))
+            {
+                Directory.Delete(appDataRoot, recursive: true);
+            }
+        }
+    }
+
     [Fact]
     public void ApplyDuplicateSelection_NeverDeletesTheKeptFilesPath()
     {
@@ -2013,8 +2060,8 @@ public sealed class LibraryOperationsServiceTests
             Assert.True(service.UpsertCategory(new UpsertCategoryRequest { Id = "people", Name = "People", SortOrder = 1 }));
             AssertHasUncategorized(host);
 
-            Assert.False(service.DeleteCategory(new DeleteCategoryRequest { CategoryId = "uncategorized" }));
-            Assert.False(service.DeleteCategory(new DeleteCategoryRequest { CategoryId = "UNCATEGORIZED", NewCategoryId = "people" }));
+            Assert.False(service.DeleteCategory(new DeleteCategoryRequest { CategoryId = "uncategorized" }, out _));
+            Assert.False(service.DeleteCategory(new DeleteCategoryRequest { CategoryId = "UNCATEGORIZED", NewCategoryId = "people" }, out _));
             AssertHasUncategorized(host);
         }
         finally

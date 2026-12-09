@@ -1407,11 +1407,12 @@ export interface paths {
         /**
          * Rename a tag, move it to another category, or both
          * @description Renames the tag, moves it to the category named, or both, changing only the tag, and publishes only
-         *     `tagCatalogChanged`. When another tag has the new name, ignoring case, the tag merges into that one, which
-         *     keeps its id and its own visibility, takes the new name, and moves to the category of the two that isn't
-         *     Uncategorized, the older tag's when neither is: every item, preset, and profile filter that held the merged tag
-         *     holds that one instead, in one write, and `tagCatalogChanged` lists the merge in `merges`. A merge publishes
-         *     `profilesChanged` too when a profile hid the merged tag or a default filter named it.
+         *     `tagCatalogChanged`. When another tag in the category it ends in has its name, ignoring case, the tag merges into
+         *     that one, which keeps its id and its own visibility, and takes the new name when the request renames, or keeps
+         *     its own when it only moves: every item, preset, and profile filter that held the merged tag holds that one
+         *     instead, in one write, and `tagCatalogChanged` lists the merge in `merges`. A tag in another category with the
+         *     name is left alone. A merge publishes `profilesChanged` too when a profile hid the merged tag or a default filter
+         *     named it.
          */
         post: operations["postTagEditorUpdateTag"];
         delete?: never;
@@ -1453,10 +1454,12 @@ export interface paths {
         put?: never;
         /**
          * Delete a category and optionally reassign tags
-         * @description Its tags keep their own visibility, and its id leaves the match modes of presets' and profiles' filters and the
-         *     tag spread of their randomization settings, in one write, from which each device drops the id when
-         *     `tagCatalogChanged` arrives. Publishes `profilesChanged` too when a profile hid the category or a default filter
-         *     had its match mode.
+         * @description Its tags move to the category `newCategoryId` names, or Uncategorized, keeping their own visibility, except that
+         *     one whose name a tag there already has, ignoring case, merges into that tag, as a move does in `update-tag`, and
+         *     `tagCatalogChanged` lists the merge in `merges`. Its id leaves the match modes of presets' and profiles' filters
+         *     and the tag spread of their randomization settings, in the same write, from which each device drops the id when
+         *     `tagCatalogChanged` arrives. Publishes `profilesChanged` too when a profile hid the category or a merged tag, or a
+         *     default filter had its match mode or named a merged tag.
          */
         post: operations["postTagEditorDeleteCategory"];
         delete?: never;
@@ -3621,7 +3624,7 @@ export interface components {
             reason: string;
             categories: components["schemas"]["TagCategorySnapshot"][];
             tags: components["schemas"]["TagSnapshot"][];
-            /** @description The tags the change merged into another, none for any other change. */
+            /** @description The tags the change merged into another: a rename's or a move's, or a category delete's, of the tags it moved onto a name already in their new category; none for any other change. */
             merges: components["schemas"]["TagMerge"][];
         };
         /** @description A tag merged into another, whose id items, filters, presets, and profiles now hold in its place. */
@@ -6881,7 +6884,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Another tag has the name, ignoring case, in any category, or the id is already a tag's. */
+            /** @description Another tag in the same category has the name, ignoring case, or the id is already a tag's. A tag in another category may have the name. `error` names the category. */
             409: {
                 headers: {
                     [name: string]: unknown;
