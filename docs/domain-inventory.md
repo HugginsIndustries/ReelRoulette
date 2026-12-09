@@ -32,6 +32,8 @@ Core/server domain services own business rules and persisted state semantics.
   - the media types a source can take, by the names the catalog stores and the API uses, and the one rule for which files and items they take.
 - `src/core/ReelRoulette.Core/Library/SourceContents.cs`
   - what a source can hold, any files or movies, by the names the catalog stores and the API uses.
+- `src/core/ReelRoulette.Core/Library/TmdbMoviePath.cs`
+  - the TMDB movie a path names: the `{tmdb-N}` in its file name or its own folder's name, never a folder further up, and the `{edition-X}` in its file name, with `/` and `\` alike.
 - `src/core/ReelRoulette.Core/Library/LibraryCatalogStore.cs` and `LibraryCatalogSession.cs`
   - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 14) is the live library store.
   - Opening a catalog at an older version from 2 upgrades it in place in one transaction, one step per version:
@@ -76,7 +78,9 @@ Core/server domain services own business rules and persisted state semantics.
   - A tag's name is unique within its category, by `TagNameFold` (`ReelRoulette.Core/Tags`), which `name_fold` holds and the WebUI's `tagNameFold` matches, both locked to `shared/fixtures/tag-name-fold.json`: a create of a name its category has is refused, and a rename, a move, or a category's delete that leaves a tag on a name its category has merges it into that tag.
   - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `mergeTagId` and `removeTagId` to `shared/fixtures/filter-tag-merge-delete.json`), and a category's delete removes its id from stored filters and randomization settings.
   - Favorite, blacklist, rating, metadata, record-playback, and clear-stats update those rows.
-  - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by clear-stats' own rule, in chunks of ids.
+  - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback stats to clear, by clear-stats' own rule, and are in enabled sources of movies, in chunks of ids.
+  - `ReadTmdbItems` reads each video of an enabled source of movies with its full path and its TMDB columns, every one or the named ones, for TMDB's fetch.
+  - `WriteTmdbMovie` writes a fetched movie in one transaction: its title, release date, title fold, and name sort key through the row writer `SetItemsMetadata` shares; its tags in Genre, Director, Collection, and Edition, each category found by its name's fold or added after the others, and each tag found by its fold within its category or added there, with ids the caller makes, replacing the movie's tags in those categories; and its TMDB columns.
   - Library stats are one SQL pass grouped by source id and media type and include the loudness baseline and the count of rated items.
   - The sources list, library stats, and an uploaded library's sources share one order, by the name each shows ignoring case, then by folder (`LibrarySourcePath.OrderByName`).
   - A single-item read returns one row by its catalog id.
@@ -122,7 +126,20 @@ Core/server domain services own business rules and persisted state semantics.
   - There is no thumbnail file-count or byte cap.
   - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap.
   - `TryHoldRuns` holds refreshes back for an import or a source's move, a refresh started meanwhile refused with the hold's own sentence.
+  - The TMDB stage, between `nameSortKeys` and `fingerprintScan`, has `TmdbMetadataService` fetch the movies due, and keeps how it went.
   - Overlap guards, status snapshots, duration/loudness scans (loudness one video at a time, with each result's loudness analysis version), server-scheduled **auto-refresh**, and **list-query thumbnail metadata enrichment** at serve time stay here.
+- `src/core/ReelRoulette.Server/Services/TmdbMetadataService.cs`
+  - TMDB's fetch of movies' metadata, one per server, for the refresh's TMDB stage and for the fetch of named items, whatever their fetch state; its gate sends one request at a time between them.
+  - A refresh fetches a movie never fetched, whose path names another TMDB id or edition, or fetched more than six months ago.
+  - A 404 or another failure for one movie counts as failed and fetching goes on; no token, a refused token (401), TMDB unreachable (no connection, the time limit, or three server errors in a row), or three 429s for one movie, each after a 10-second wait, stop it.
+  - Each written movie publishes `tagCatalogChanged` when it added a tag or a category, then `itemTagsChanged` with its own tags, then `itemMetadataChanged`, each only for what changed.
+  - The token's save checks it with TMDB: a refused one isn't saved, and one TMDB can't check is saved unchecked.
+  - Its `last.log` lines hold counts, status codes, exception types, and elapsed times.
+- `src/core/ReelRoulette.Server/Services/TmdbClient.cs` and `TmdbMovieMapping.cs`
+  - TMDB's API through the named `tmdb` client, registered without its loggers: a movie's details with its credits in English, and the token's check, each answered as an outcome, with the token as `Authorization: Bearer`, a user agent naming ReelRoulette and its version, and a 15-second limit of its own.
+  - What a movie takes from TMDB's answer and its path: its title, its release date when it reads as a day, its genres, directors, and collection, and its path's edition, each left empty or unreadable cleared.
+- `src/core/ReelRoulette.Server/Services/LibraryChangeEvents.cs`
+  - publishes `itemMetadataChanged`, `itemTagsChanged`, and `tagCatalogChanged`, for the routes that change them and TMDB's fetch.
 - `src/core/ReelRoulette.Server/Services/MovedFileMatching.cs`
   - the one rule that pairs a refresh's missing items with the files they moved to, within a source and between sources, the one rule for which items a file could be by type and size, and what the refresh reads of a file it found.
 - `src/core/ReelRoulette.Server/Services/ServerStateService.cs`
@@ -152,6 +169,7 @@ Core/server domain services own business rules and persisted state semantics.
   - It reads what each profile keeps for its devices, its settings, randomization options, and current filter, with whether each kind's values are still exactly their preset's, or Default's. It changes only the values a save names, or replaces every one and remembers the preset they came from, and stores a current filter saved as its preset's own as that preset has it now, publishing nothing.
 - `src/core/ReelRoulette.Server/Services/CoreSettingsService.cs`
   - core-owned runtime settings persistence/flow where applicable.
+  - the server owner's TMDB token, in `core-settings.json`'s `tmdb` section, which no settings read returns; only TMDB's fetch and its check read it.
 
 Boundary:
 
@@ -168,6 +186,7 @@ Boundary:
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.
+  - `POST /api/library/tmdb-fetch`, which has `TmdbMetadataService` fetch the named items' movies and answers its counts and problem, and `GET` and `POST /control/tmdb-settings`, which answer whether the TMDB token is set, never the token, and save it once TMDB accepts it or can't check it, refusing one TMDB refuses with 400.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
   - the source routes but `GET /api/sources`, the library export, the import routes, and the backup list, admin actions accepted by the same check (`RefuseNonAdmin`).
   - `POST /api/tag-editor/apply-item-tags` and `POST /api/autotag/apply`, whose `itemTagsChanged` lists the items.
@@ -261,7 +280,7 @@ Boundary:
 
 Includes:
 
-- control-plane surfaces (`/control/status`, `/control/settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, `/control/log-viewer`),
+- control-plane surfaces (`/control/status`, `/control/settings`, `/control/tmdb-settings`, `/control/pair`, `/control/access`, `/control/restart`, `/control/stop`, `/control/update/*`, `/control/log-viewer`),
 - control-plane auth in `src/core/ReelRoulette.Server/Auth/ServerPairingAuthMiddleware.cs` (localhost trusted, as `LocalRequest` decides; every other address needs the control token), whose one check the admin actions on `/api` routes use too (deleting files, duplicate apply, every source route but `GET /api/sources`, the library export, the library import, and the backup list), and control token generation in `CoreSettingsService`,
 - startup-launch control surface (`/control/startup`),
 - admin diagnostics.
@@ -624,6 +643,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason.
     - Server: its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons.
     - Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern.
+    - TMDB: the token's password field, which never shows a saved token, with Save and Clear as icon buttons, the line saying whether a token is set, and TMDB's credit, its logo from `public/assets/tmdb-logo.svg` through an `<img>`, linking to TMDB, and its notice.
     - Sources: each source's row with its switch, name, path, statistics, Edit, and menu; the heading's Refresh sources and Add source icon buttons; and one dialog for Add Source and Edit Source, with the path, which the server checks as it is typed, when editing only once it names another folder, which moves the source and waits for a running refresh, the name, optional when adding with the folder's name from the check as its placeholder, the media types, and what the source holds.
     - Connected clients and API events, each box with a menu that copies all of it.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
@@ -889,7 +909,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playingItemMenus.ts`
   - the menus on the playing item, each closing when another item plays:
     - a menu over the player (`showOverPlayer`), which holds the controls while it is open and shows them as it closes only when the user closed it, for the scrub bar's menu and the picture's.
-    - the player's picture's, once the library's read of the item says whether it has playback stats, with favorites and the blacklist through the player's toggles, Rate…, which opens the player's rating popover, Show info, Edit tags…, Edit metadata…, once the read worked, which opens Current file's editor, Clear playback stats…, and Delete file… from the library menus' item builders, and the file items, holding the player's controls while it is open and showing them as it closes only when the user closed it.
+    - the player's picture's, once the library's read of the item says whether it has playback stats, with favorites and the blacklist through the player's toggles, Rate…, which opens the player's rating popover, Show info, Edit tags…, Edit metadata…, once the read worked, which opens Current file's editor, Fetch from TMDB, while the item is in a source of movies or that can't be told, Clear playback stats…, and Delete file… from the library menus' item builders, and the file items, holding the player's controls while it is open and showing them as it closes only when the user closed it.
     - the header's now-playing name's, with Show info and the file items.
     - those on the file's name and path in the Info tab's Current file, whose items the tab gives.
 - `src/clients/web/ReelRoulette.WebUI/src/text/countText.ts`
@@ -927,6 +947,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - It opens the library's menus:
     - Selection actions, and a tile's menu at a right-click or a long press, on the selection when the tile is selected and otherwise on that tile alone, which the grid rings while the menu is open and whose menu starts with Select.
       - each once what it acts on is known, from the loaded tiles or, for one item not loaded, from `POST /api/library/item`, a read the player's menu uses too, and for several, from `POST /api/library/item-summary`, whose answer a newer open, a close, or a change to the selection drops, and whose failure only logs and shows every add and remove.
+      - the loaded tiles' sources of movies, for Fetch from TMDB, from the source list, which a menu loads when it hasn't loaded, at once with the item's read, and whose failure only logs; a selection past the loaded tiles takes the server's count instead.
     - one shows at a time, and a tile's closes when its tile leaves the loaded window or a message replaces the grid, when the tab hides, and when a selection it acts on ends.
   - A refresh that keeps a source's items because its folder listed no media files shows a notice naming each folder once per page load, loading the source list when it hasn't loaded or lacks the source.
   - It remembers whether the controls are collapsed, and the sort and its direction, in the per-device store; the search text is not remembered.
@@ -1075,14 +1096,17 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/bulkActions.ts`
   - the library menus' actions, the Selection actions menu's and a tile's, on every selected id, loaded or not, or on one tile's, each one request:
     - favorites and the blacklist (`POST /api/bulk/item-state` with the device's `clientId`).
-    - Rate… and Clear rating (`POST /api/bulk/rating`), the dialog starting at the item's rating when it rates one, with the builders of Edit tags…, Clear playback stats…, and Delete files… that the player's menu shares.
+    - Rate… and Clear rating (`POST /api/bulk/rating`), the dialog starting at the item's rating when it rates one, with the builders of Edit tags…, Fetch from TMDB, Clear playback stats…, and Delete files… that the player's menu shares.
+    - Fetch from TMDB (`POST /api/library/tmdb-fetch` with the device's `clientId`), which pops up that it's fetching as it's picked, then what it fetched in that popup's place.
     - Edit tags…, which hands what the menu acts on to the tag editor and shows the Tags tab unless its Discard changes? was cancelled.
     - Edit metadata… and Show info, on the selection, or on one item once the menu's read of it worked, which show the Info tab and hand it the items: Edit metadata… opens Selected file's editor on them, and Show info shows them, Show info's label and icon shared with the menus on the playing item.
     - Clear playback stats… after its confirmation (`POST /api/playback/clear-stats`).
     - Delete files…, after the control access check and its confirmation, which ends selection when it acts on the selection, so its answer never ends a later one (`POST /api/library/delete-files`), shows a notice for files that couldn't be deleted, and moves the player on, as Next does, when it deleted the playing item.
     - on one item, Copy title, Copy name, Copy path, and Show in File Manager through `fileLocation.ts`.
-  - the menus' items, one list for both: each with its icon, the favorite and blacklist adds and removes only while they would change something, from a summary of what the menu acts on, or all four without one, Clear playback stats… disabled with its reason while nothing has stats to clear, and Delete file… for one item; and the summary of loaded tiles.
+  - the menus' items, one list for both: each with its icon, the favorite and blacklist adds and removes only while they would change something, from a summary of what the menu acts on, or all four without one, Fetch from TMDB while one of the items is in an enabled source of movies, from the loaded tiles' sources or the item summary's `inMovieSourceCount`, or while that can't be told, as when the source list or the menu's read fails, Clear playback stats… disabled with its reason while nothing has stats to clear, and Delete file… for one item; and the summary of loaded tiles, whose count of items in sources of movies is unknown without the source list.
   - Each says what it did in a Your actions popup with the count the server answered, under one key, and a failure shows in the notice.
+- `src/clients/web/ReelRoulette.WebUI/src/library/tmdbFetch.ts`
+  - Fetch from TMDB's label and icon, the words for what stopped TMDB's fetch, which a refresh's summary shares, how a fetch's start and answer are worded, and the enabled sources of movies from the source list.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/saveFile.ts`
   - saves a file as a plain browser download, as the library export does.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/copyText.ts`
@@ -1157,13 +1181,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
   - the admin service.
     - Opening behind the control access, and the page shown.
-    - What it has read: status, update status, web, control, startup, refresh, and backup settings, the library's totals, and the last refresh's status.
+    - What it has read: status, update status, web, control, startup, TMDB, refresh, and backup settings, the library's totals, and the last refresh's status.
     - Reading the status every 3 seconds and the update status every 15 while it shows, and reading the totals again on source changes, finished refreshes, removed items, and resyncs.
     - Asking for the token again when the control session ends.
     - The update actions with this page's download under way, restart, stop, and starting a refresh.
     - Checking a source's path, adding a source, saving its name, media types, and contents (asking first when that removes items), turning it on or off, and removing it after asking.
     - Clearing every item's playback stats.
-    - The saves: the Web access and Control cards' fields reset by their own revisions, and the refresh and backup saves sending only the fields that changed.
+    - The saves: the Web access and Control cards' fields reset by their own revisions, the refresh and backup saves sending only the fields that changed, and the TMDB token's save, which the server checks with TMDB, and its clear, which asks first.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
   - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, their tag ids following a merge, each card's tags with a shared name's category, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`

@@ -23,6 +23,7 @@ type ServerUpdateActionResponse = Schemas["ServerUpdateActionResponse"];
 type WebRuntimeSettingsSnapshot = Schemas["WebRuntimeSettingsSnapshot"];
 type ControlRuntimeSettingsSnapshot = Schemas["ControlRuntimeSettingsSnapshot"];
 type StartupLaunchStatus = Schemas["StartupLaunchStatus"];
+type TmdbSettingsResponse = Schemas["TmdbSettingsResponse"];
 type LibraryStatsResponse = Schemas["LibraryStatsResponse"];
 type SourceStatsResponse = Schemas["SourceStatsResponse"];
 type SourceMediaTypes = Schemas["SourceMediaTypes"];
@@ -42,6 +43,8 @@ export interface AdminData {
   web: WebRuntimeSettingsSnapshot | null;
   control: ControlRuntimeSettingsSnapshot | null;
   startup: StartupLaunchStatus | null;
+  /** Whether the TMDB token is set, never the token. */
+  tmdb: TmdbSettingsResponse | null;
   /** The library's totals, which name no profile, so they cover every source; null without a library. */
   library: LibraryStatsResponse | null;
   /**
@@ -130,6 +133,13 @@ export interface Admin {
   saveWebAccess(values: WebAccessValues): Promise<boolean>;
   saveControl(values: ControlValues): Promise<boolean>;
   /**
+   * Saves the TMDB token, trimmed, which the server checks with TMDB first, answering whether it was saved. A token TMDB
+   * refuses shows in the notice, and one TMDB couldn't check is saved and said so.
+   */
+  saveTmdbToken(token: string): Promise<boolean>;
+  /** Asks first, then clears the TMDB token, answering whether it was cleared. */
+  clearTmdbToken(): Promise<boolean>;
+  /**
    * Asks the server whether the folder at `rootPath` can be added, and the name a source added there would show. A check
    * that fails answers no message and no name, so the dialog's Save, which the server checks again, decides. With
    * `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder, and
@@ -196,7 +206,18 @@ const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
 ];
 /** What enabling, disabling, and removing a source pop up after their acknowledgment. */
 const EVERYWHERE = "ReelRoulette updates the library everywhere it's open.";
-const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, library: null, refresh: null, refreshSettings: null, backup: null };
+const EMPTY_DATA: AdminData = {
+  status: null,
+  update: null,
+  web: null,
+  control: null,
+  startup: null,
+  tmdb: null,
+  library: null,
+  refresh: null,
+  refreshSettings: null,
+  backup: null
+};
 
 export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax, tagCatalog }: AdminOptions): Admin {
   const control = createControlRequests(api);
@@ -368,13 +389,14 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
 
   async function loadSettings(): Promise<void> {
     try {
-      const [web, settings, startup] = await Promise.all([
+      const [web, settings, startup, tmdb] = await Promise.all([
         control.get("/api/web-runtime/settings"),
         control.get("/control/settings"),
-        control.get("/control/startup")
+        control.get("/control/startup"),
+        control.get("/control/tmdb-settings")
       ]);
       batch(() => {
-        set({ web, control: settings, startup });
+        set({ web, control: settings, startup, tmdb });
         webRevision.value++;
         controlRevision.value++;
       });
@@ -595,6 +617,36 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       controlRevision.value++;
       if (saved) done("Control settings saved.");
       return saved;
+    },
+
+    async saveTmdbToken(token) {
+      try {
+        const answer = await control.post("/control/tmdb-settings", { token: token.trim() });
+        set({ tmdb: { tokenSet: answer.tokenSet } });
+        done(answer.checked ? "TMDB token saved." : "TMDB token saved. TMDB couldn't be reached to check it, so the next fetch will tell.");
+        return true;
+      } catch (error) {
+        failed("Saving the TMDB token failed", error);
+        return false;
+      }
+    },
+
+    async clearTmdbToken() {
+      const confirmed = await dialogs.confirm({
+        message: "Clear the TMDB token? Movies won't be fetched from TMDB until a token is saved again.",
+        confirmLabel: "Clear Token",
+        danger: true
+      });
+      if (!confirmed) return false;
+      try {
+        const answer = await control.post("/control/tmdb-settings", { token: null });
+        set({ tmdb: { tokenSet: answer.tokenSet } });
+        done("TMDB token cleared.");
+        return true;
+      } catch (error) {
+        failed("Clearing the TMDB token failed", error);
+        return false;
+      }
     },
 
     async checkSourcePath(rootPath, options) {

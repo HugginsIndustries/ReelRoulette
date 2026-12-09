@@ -71,6 +71,7 @@ describe("event helpers", () => {
       { sourceRefresh: { moved: 1 } },
       { fingerprintScan: { changed: 1 } },
       { durationScan: { changed: 1 } },
+      { tmdbMetadata: { changed: 1 } },
       // A rescan the user turned on runs once, so its result is news even when it changed nothing.
       { loudnessScan: { forced: true } }
     ]) {
@@ -136,6 +137,32 @@ describe("event helpers", () => {
     ).toBe("1 added · Durations rescanned: 2 changed · 1 thumbnail failed");
   });
 
+  it("names the movies TMDB updated after the library's changes, and those it couldn't fetch and what stopped it among the problems", () => {
+    const summary = (overrides: Parameters<typeof refreshStatus>[0]) => refreshSummary(refreshStatus(overrides));
+    expect(summary({ stages: { tmdbMetadata: { changed: 3 } } })).toBe("3 movies updated from TMDB");
+    expect(summary({ stages: { sourceRefresh: { added: 1 }, tmdbMetadata: { changed: 1 }, durationScan: { changed: 2 } } })).toBe(
+      "1 added · 1 movie updated from TMDB · Durations rescanned: 2 changed"
+    );
+    expect(summary({ stages: { tmdbMetadata: { failed: 2 }, thumbnailGeneration: { failed: 1 } } })).toBe(
+      "1 thumbnail failed, 2 movies couldn't be fetched from TMDB"
+    );
+    expect(summary({ stages: { tmdbMetadata: { changed: 4, failed: 1, problem: "unreachable" } } })).toBe(
+      "4 movies updated from TMDB · 1 movie couldn't be fetched from TMDB, TMDB couldn't be reached"
+    );
+    for (const [problem, words] of [
+      ["noToken", "No TMDB token"],
+      ["tokenRefused", "TMDB refused the token"],
+      ["unreachable", "TMDB couldn't be reached"],
+      ["rateLimited", "TMDB limited requests"]
+    ] as const) {
+      expect(refreshOutcome(refreshStatus({ completedUtc: "2026-03-29T12:00:00Z", stages: { tmdbMetadata: { problem } } }))).toEqual({
+        result: "finished",
+        summary: words,
+        changed: false
+      });
+    }
+  });
+
   it("names a missing ffmpeg or ffprobe once", () => {
     expect(refreshSummary(refreshStatus({ ffmpegNotFound: true, stages: { sourceRefresh: { added: 12 } } }))).toBe(
       "12 added · ffmpeg not found"
@@ -186,6 +213,7 @@ describe("event helpers", () => {
     const stages = [
       ["sourceRefresh", "Refreshing sources"],
       ["nameSortKeys", "Sorting names"],
+      ["tmdbMetadata", "Fetching movie metadata"],
       ["fingerprintScan", "Fingerprinting files"],
       ["durationScan", "Scanning durations"],
       ["loudnessScan", "Scanning loudness"],
@@ -210,6 +238,8 @@ describe("event helpers", () => {
       line({ currentStage: "sourceRefresh", stages: { sourceRefresh: { source: 2, sourceCount: 3, newFilesFingerprinted: 120, newFilesToFingerprint: 400 } } })
     ).toBe("120 of 400 new files");
     expect(line({ currentStage: "nameSortKeys", stages: { nameSortKeys: { processed: 1234, total: 49455 } } })).toBe(`${n(1234)} of ${n(49455)} files`);
+    expect(line({ currentStage: "tmdbMetadata", stages: { tmdbMetadata: { processed: 12, total: 50 } } })).toBe("12 of 50 movies");
+    expect(line({ currentStage: "tmdbMetadata", stages: { tmdbMetadata: { processed: 0, total: 1 } } })).toBe("0 of 1 movie");
     expect(line({ currentStage: "fingerprintScan", stages: { fingerprintScan: { phase: "checking", processed: 12000, total: 49455 } } })).toBe(
       `Checking ${n(12000)} of ${n(49455)} files`
     );
@@ -226,6 +256,7 @@ describe("event helpers", () => {
     );
     // A stage with nothing to do.
     expect(line({ currentStage: "durationScan", stages: { durationScan: { isComplete: true, percent: 100 } } })).toBeNull();
+    expect(line({ currentStage: "tmdbMetadata", stages: { tmdbMetadata: { isComplete: true, percent: 100 } } })).toBeNull();
     expect(line({ currentStage: "thumbnailGeneration", stages: { thumbnailGeneration: { phase: "cleanup" } } })).toBeNull();
   });
 });

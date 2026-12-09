@@ -40,6 +40,7 @@ export function refreshStatus(overrides: RefreshStatusOverrides = {}): RefreshSt
         ...stages.sourceRefresh
       },
       nameSortKeys: { percent: 0, isComplete: false, processed: 0, total: 0, ...stages.nameSortKeys },
+      tmdbMetadata: { percent: 0, isComplete: false, processed: 0, total: 0, changed: 0, failed: 0, problem: null, ...stages.tmdbMetadata },
       fingerprintScan: {
         percent: 0,
         isComplete: false,

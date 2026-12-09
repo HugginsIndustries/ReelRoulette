@@ -256,6 +256,7 @@ public sealed partial class RefreshPipelineServiceTests
         [
             final.Stages.SourceRefresh,
             final.Stages.NameSortKeys,
+            final.Stages.TmdbMetadata,
             final.Stages.FingerprintScan,
             final.Stages.DurationScan,
             final.Stages.LoudnessScan,
@@ -273,7 +274,7 @@ public sealed partial class RefreshPipelineServiceTests
             .Distinct()
             .ToArray();
         Assert.Equal(
-            ["sourceRefresh", "nameSortKeys", "fingerprintScan", "durationScan", "loudnessScan", "thumbnailGeneration"],
+            ["sourceRefresh", "nameSortKeys", "tmdbMetadata", "fingerprintScan", "durationScan", "loudnessScan", "thumbnailGeneration"],
             stageOrder);
     }
 
@@ -981,12 +982,10 @@ public sealed partial class RefreshPipelineServiceTests
         using var scope = new DataFolderScope();
         var options = new ServerRuntimeOptions { AutoRefreshEnabled = false, AutoRefreshIntervalMinutes = 15 };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
-        var service = new RefreshPipelineService(
+        var service = NewService(
             new ServerStateService(),
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>(),
             coreSettings,
-            CatalogOpen.Host(scope.RootPath),
-            new ServerLogService(scope.RootPath),
             scope.RootPath);
 
         var before = DateTimeOffset.UtcNow;
@@ -1022,7 +1021,7 @@ public sealed partial class RefreshPipelineServiceTests
             ForceRescanLoudness = false
         };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
-        var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), new ServerLogService(scope.RootPath), scope.RootPath);
+        var service = NewService(state, logger, coreSettings, scope.RootPath);
         service.SetMediaToolsAvailable();
 
         Assert.True(service.TryStartManual().Accepted);
@@ -1451,6 +1450,7 @@ public sealed partial class RefreshPipelineServiceTests
     {
         "sourceRefresh" => stages.SourceRefresh,
         "nameSortKeys" => stages.NameSortKeys,
+        "tmdbMetadata" => stages.TmdbMetadata,
         "fingerprintScan" => stages.FingerprintScan,
         "durationScan" => stages.DurationScan,
         "loudnessScan" => stages.LoudnessScan,
@@ -1472,6 +1472,7 @@ public sealed partial class RefreshPipelineServiceTests
         OpenApiSpec.AssertMatchesSchema(stages, "RefreshStages");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("sourceRefresh"), "RefreshSourceStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("nameSortKeys"), "RefreshNameSortKeysStage");
+        OpenApiSpec.AssertMatchesSchema(stages.GetProperty("tmdbMetadata"), "RefreshTmdbMetadataStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("fingerprintScan"), "RefreshFingerprintStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("durationScan"), "RefreshMediaScanStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("loudnessScan"), "RefreshMediaScanStage");
@@ -1535,12 +1536,10 @@ public sealed partial class RefreshPipelineServiceTests
             FingerprintScanMaxDegreeOfParallelism = 8
         };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
-        var service = new RefreshPipelineService(
+        var service = NewService(
             new ServerStateService(),
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>(),
             coreSettings,
-            CatalogOpen.Host(scope.RootPath),
-            new ServerLogService(scope.RootPath),
             scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
@@ -1597,7 +1596,7 @@ public sealed partial class RefreshPipelineServiceTests
             AutoRefreshIntervalMinutes = 5
         };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
-        var service = new RefreshPipelineService(state, logger, coreSettings, CatalogOpen.Host(scope.RootPath), new ServerLogService(scope.RootPath), scope.RootPath);
+        var service = NewService(state, logger, coreSettings, scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
         var final = await TestWait.ForRefreshToCompleteAsync(service);
@@ -2297,7 +2296,20 @@ public sealed partial class RefreshPipelineServiceTests
             AutoRefreshIntervalMinutes = 15
         };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(appDataPathOverride), appDataPathOverride);
-        return new RefreshPipelineService(state, logger, coreSettings, catalog ?? CatalogOpen.Host(appDataPathOverride), new ServerLogService(appDataPathOverride), appDataPathOverride);
+        return NewService(state, logger, coreSettings, appDataPathOverride, catalog);
+    }
+
+    /// <summary>A refresh over the catalog in <paramref name="directory"/>, or <paramref name="catalog"/>, whose TMDB stage expects no request.</summary>
+    private static RefreshPipelineService NewService(
+        ServerStateService state,
+        Microsoft.Extensions.Logging.ILogger<RefreshPipelineService> logger,
+        CoreSettingsService coreSettings,
+        string directory,
+        LibraryCatalogHost? catalog = null)
+    {
+        var host = catalog ?? CatalogOpen.Host(directory);
+        var log = new ServerLogService(directory);
+        return new RefreshPipelineService(state, logger, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), directory);
     }
 
     /// <summary>

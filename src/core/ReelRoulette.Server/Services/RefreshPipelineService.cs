@@ -38,6 +38,7 @@ public sealed class RefreshPipelineService : BackgroundService
     // The stages' ids, as the status's currentStage names them.
     private const string SourceRefreshStage = "sourceRefresh";
     private const string NameSortKeysStage = "nameSortKeys";
+    private const string TmdbMetadataStage = "tmdbMetadata";
     private const string FingerprintScanStage = "fingerprintScan";
     private const string DurationScanStage = "durationScan";
     private const string LoudnessScanStage = "loudnessScan";
@@ -65,6 +66,7 @@ public sealed class RefreshPipelineService : BackgroundService
     private readonly TaskCompletionSource _thumbnailCleanupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string _thumbnailDir;
     private readonly CoreSettingsService _coreSettings;
+    private readonly TmdbMetadataService _tmdb;
     private RefreshStatusSnapshot _status = new();
     private DateTimeOffset _nextAutoRunUtc;
     private bool _isRunLoopActive;
@@ -91,11 +93,13 @@ public sealed class RefreshPipelineService : BackgroundService
         CoreSettingsService coreSettings,
         LibraryCatalogHost catalog,
         ServerLogService serverLog,
+        TmdbMetadataService tmdb,
         string? appDataPathOverride = null)
     {
         _state = state;
         _logger = logger;
         _serverLog = serverLog;
+        _tmdb = tmdb;
         _coreSettings = coreSettings;
         _catalog = catalog;
         _readCandidate = _fingerprintService.ComputeFingerprint;
@@ -550,6 +554,7 @@ public sealed class RefreshPipelineService : BackgroundService
         {
             await RunSourceRefreshAsync(cancellationToken);
             RunNameSortKeyStage(cancellationToken);
+            await RunTmdbStageAsync(cancellationToken);
             await RunFingerprintStageAsync(cancellationToken);
             await RunDurationStageWithOneShotAsync(cancellationToken);
             await RunLoudnessStageWithOneShotAsync(cancellationToken);
@@ -914,6 +919,35 @@ public sealed class RefreshPipelineService : BackgroundService
         }
 
         CompleteStage(NameSortKeysStage, status => SetCount(status.Stages.NameSortKeys, processed, total));
+    }
+
+    /// <summary>
+    /// Fetches the movies due from TMDB, in sources of movies, as <see cref="TmdbMetadataService.FetchDueMoviesAsync"/>
+    /// says, publishing its count of them first and its progress at most once per interval. TMDB failing never fails the
+    /// run: a problem completes the stage with it, and the next refresh tries again.
+    /// </summary>
+    internal async Task RunTmdbStageAsync(CancellationToken cancellationToken)
+    {
+        StartStage(TmdbMetadataStage);
+        var progressThrottle = new RefreshProgressThrottle(ScanProgressInterval, _progressClock);
+        var result = await _tmdb.FetchDueMoviesAsync(
+            progress =>
+            {
+                if (progressThrottle.TryEnter(force: progress.Processed == 0))
+                {
+                    UpdateStage(TmdbMetadataStage, status => SetTmdbCounts(status.Stages.TmdbMetadata, progress));
+                }
+            },
+            cancellationToken);
+        CompleteStage(TmdbMetadataStage, status => SetTmdbCounts(status.Stages.TmdbMetadata, result));
+    }
+
+    private static void SetTmdbCounts(RefreshTmdbMetadataStage stage, TmdbFetchResult result)
+    {
+        SetCount(stage, result.Processed, result.Total);
+        stage.Changed = result.Changed;
+        stage.Failed = result.Failed;
+        stage.Problem = result.Problem is { } problem ? TmdbMetadataService.ProblemName(problem) : null;
     }
 
     internal async Task RunFingerprintStageAsync(CancellationToken cancellationToken)
@@ -2090,6 +2124,7 @@ public sealed class RefreshPipelineService : BackgroundService
     {
         SourceRefreshStage => stages.SourceRefresh,
         NameSortKeysStage => stages.NameSortKeys,
+        TmdbMetadataStage => stages.TmdbMetadata,
         FingerprintScanStage => stages.FingerprintScan,
         DurationScanStage => stages.DurationScan,
         LoudnessScanStage => stages.LoudnessScan,
@@ -2164,6 +2199,7 @@ public sealed class RefreshPipelineService : BackgroundService
             {
                 SourceRefresh = source.Stages.SourceRefresh with { },
                 NameSortKeys = source.Stages.NameSortKeys with { },
+                TmdbMetadata = source.Stages.TmdbMetadata with { },
                 FingerprintScan = source.Stages.FingerprintScan with { },
                 DurationScan = source.Stages.DurationScan with { },
                 LoudnessScan = source.Stages.LoudnessScan with { },

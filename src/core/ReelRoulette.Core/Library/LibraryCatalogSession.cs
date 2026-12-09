@@ -22,6 +22,13 @@ public sealed class LibraryCatalogSession
     private const string InEnabledSourceSql =
         "EXISTS (SELECT 1 FROM sources WHERE sources.is_enabled != 0 AND sources.id = items.source_id COLLATE NOCASE)";
 
+    /// <summary>
+    /// The condition an item is in an enabled source of movies under, where TMDB's fetch finds its movies, for reads that
+    /// don't join the sources.
+    /// </summary>
+    private const string InMovieSourceSql =
+        $"EXISTS (SELECT 1 FROM sources WHERE sources.is_enabled != 0 AND sources.contents = '{SourceContents.Movies}' AND sources.id = items.source_id COLLATE NOCASE)";
+
     private readonly string _databasePath;
     private readonly AsyncLocal<WriteScope?> _writeScope = new();
     private readonly object _listCountLock = new();
@@ -342,8 +349,9 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, and have
-    /// playback stats to clear, from one read. Ids match exactly, and each counts once; no ids counts none.
+    /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, have
+    /// playback stats to clear, and are in sources of movies, from one read. Ids match exactly, and each counts once; no
+    /// ids counts none.
     /// </summary>
     public CatalogItemSummary SummarizeItems(IReadOnlyCollection<string>? itemIds) => Summarize(itemIds, withDetails: false).Summary;
 
@@ -359,7 +367,7 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>The figures each chunk of ids reads for <see cref="Summarize"/>, its counts first.</summary>
-    private const string ItemCountsSql = $"COUNT(*), COALESCE(SUM(is_favorite != 0), 0), COALESCE(SUM(is_blacklisted != 0), 0), COALESCE(SUM({HasPlaybackStatsSql}), 0)";
+    private const string ItemCountsSql = $"COUNT(*), COALESCE(SUM(is_favorite != 0), 0), COALESCE(SUM(is_blacklisted != 0), 0), COALESCE(SUM({HasPlaybackStatsSql}), 0), COALESCE(SUM({InMovieSourceSql}), 0)";
 
     /// <summary>A video, as the Info tab counts one: an item that isn't a photo.</summary>
     private const string IsVideoSql = "media_type != 1";
@@ -404,8 +412,9 @@ public sealed class LibraryCatalogSession
                     summary.Count + reader.GetInt32(0),
                     summary.FavoriteCount + reader.GetInt32(1),
                     summary.BlacklistedCount + reader.GetInt32(2),
-                    summary.PlayedCount + reader.GetInt32(3));
-                details?.Read(reader, 4);
+                    summary.PlayedCount + reader.GetInt32(3),
+                    summary.InMovieSourceCount + reader.GetInt32(4));
+                details?.Read(reader, 5);
             });
         if (details != null)
         {
@@ -2325,18 +2334,7 @@ public sealed class LibraryCatalogSession
                 ids,
                 "id, full_path, source_id, file_name, title, release_date",
                 reader => (FullPath: reader.GetString(1), SourceId: reader.GetString(2), FileName: reader.GetString(3), Metadata: ReadMetadata(reader, 4)));
-            using var write = connection.CreateCommand();
-            write.Transaction = transaction;
-            write.CommandText = """
-                UPDATE items
-                SET title = $title, title_fold = $titleFold, release_date = $releaseDate, name_sort_key = $nameKey
-                WHERE id = $id;
-                """;
-            var id = write.Parameters.Add("$id", SqliteType.Text);
-            var title = write.Parameters.Add("$title", SqliteType.Text);
-            var titleFold = write.Parameters.Add("$titleFold", SqliteType.Text);
-            var releaseDate = write.Parameters.Add("$releaseDate", SqliteType.Text);
-            var nameKey = write.Parameters.Add("$nameKey", SqliteType.Blob);
+            using var write = new MetadataRowWriter(connection, transaction);
             var changed = false;
             foreach (var itemId in ids)
             {
@@ -2360,17 +2358,297 @@ public sealed class LibraryCatalogSession
                     continue;
                 }
 
-                id.Value = itemId;
-                title.Value = (object?)after.Title ?? DBNull.Value;
-                titleFold.Value = after.Title is { } text ? LibraryCatalogStore.Fold(text) : DBNull.Value;
-                releaseDate.Value = StoredReleaseDate(after.ReleaseDate);
-                nameKey.Value = LibraryCatalogNameSortKey.Compute(ItemMetadata.SortName(after.Title, before.FileName));
-                changed |= write.ExecuteNonQuery() > 0;
+                changed |= write.Write(itemId, after, before.FileName);
             }
 
             return changed;
         });
         return changes;
+    }
+
+    /// <summary>
+    /// Writes items' metadata, with the title's fold and the name sort key that follow the title, through one statement
+    /// prepared for the write and run with each item's values.
+    /// </summary>
+    private sealed class MetadataRowWriter : IDisposable
+    {
+        private readonly SqliteCommand _write;
+        private readonly SqliteParameter _id;
+        private readonly SqliteParameter _title;
+        private readonly SqliteParameter _titleFold;
+        private readonly SqliteParameter _releaseDate;
+        private readonly SqliteParameter _nameKey;
+
+        public MetadataRowWriter(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            _write = connection.CreateCommand();
+            _write.Transaction = transaction;
+            _write.CommandText = """
+                UPDATE items
+                SET title = $title, title_fold = $titleFold, release_date = $releaseDate, name_sort_key = $nameKey
+                WHERE id = $id;
+                """;
+            _id = _write.Parameters.Add("$id", SqliteType.Text);
+            _title = _write.Parameters.Add("$title", SqliteType.Text);
+            _titleFold = _write.Parameters.Add("$titleFold", SqliteType.Text);
+            _releaseDate = _write.Parameters.Add("$releaseDate", SqliteType.Text);
+            _nameKey = _write.Parameters.Add("$nameKey", SqliteType.Blob);
+        }
+
+        /// <summary>Sets the item's metadata to <paramref name="metadata"/>, and returns whether the item is in the catalog.</summary>
+        public bool Write(string itemId, ItemMetadata metadata, string fileName)
+        {
+            _id.Value = itemId;
+            _title.Value = (object?)metadata.Title ?? DBNull.Value;
+            _titleFold.Value = metadata.Title is { } text ? LibraryCatalogStore.Fold(text) : DBNull.Value;
+            _releaseDate.Value = StoredReleaseDate(metadata.ReleaseDate);
+            _nameKey.Value = LibraryCatalogNameSortKey.Compute(ItemMetadata.SortName(metadata.Title, fileName));
+            return _write.ExecuteNonQuery() > 0;
+        }
+
+        public void Dispose() => _write.Dispose();
+    }
+
+    /// <summary>
+    /// Each video in an enabled source of movies, with its full path and what its metadata was last fetched from TMDB for,
+    /// in the library's order, for TMDB's fetch to tell its movies and which of them to fetch. With
+    /// <paramref name="itemIds"/>, only those of the named items; an id no item has is skipped.
+    /// </summary>
+    public IReadOnlyList<CatalogTmdbItem> ReadTmdbItems(IReadOnlyCollection<string>? itemIds = null)
+    {
+        const string Columns = "position, id, full_path, tmdb_id, tmdb_edition, tmdb_fetched_utc";
+        const string Where = $"{IsVideoSql} AND {InMovieSourceSql}";
+        var rows = new List<(int Position, CatalogTmdbItem Item)>();
+        void ReadRows(SqliteCommand command)
+        {
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                rows.Add((reader.GetInt32(0), new CatalogTmdbItem
+                {
+                    Id = reader.GetString(1),
+                    FullPath = reader.GetString(2),
+                    TmdbId = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    TmdbEdition = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    TmdbFetchedUtc = LibraryCatalogStore.ReadUtc(reader, 5)
+                }));
+            }
+        }
+
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        if (itemIds == null)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT {Columns} FROM items WHERE {Where};";
+            ReadRows(command);
+        }
+        else
+        {
+            ForEachIdChunk(connection, null, DistinctIds(itemIds), $"SELECT {Columns} FROM items WHERE id IN ({{0}}) AND {Where};", ReadRows);
+        }
+
+        return rows.OrderBy(row => row.Position).Select(row => row.Item).ToList();
+    }
+
+    /// <summary>
+    /// Writes what TMDB's fetch found for a movie, in one transaction: its metadata, with the title's fold and the name
+    /// sort key; its tags in each of the movie's tag categories, which replace the ones it had there, in the order given,
+    /// and leave its tags in other categories alone; and what it was fetched for, at <paramref name="fetchedUtc"/>.
+    /// <para>
+    /// Each category is found by its name, ignoring case, the first in the categories' order when several are, and one
+    /// that isn't is added after the other categories, when there's a name to put in it. Each name, given trimmed, is the
+    /// tag of that name in its category, ignoring case, or else a new tag there, even when another category has a tag of
+    /// that name, so a name given twice is one tag.
+    /// What it adds shows in every profile, with an id from <paramref name="newId"/>. Returns what changed, or null,
+    /// writing nothing, when the item isn't in the catalog.
+    /// </para>
+    /// </summary>
+    public CatalogTmdbMovieChange? WriteTmdbMovie(string itemId, CatalogTmdbMovie movie, DateTime fetchedUtc, Func<string> newId)
+    {
+        ArgumentNullException.ThrowIfNull(movie);
+        ArgumentNullException.ThrowIfNull(newId);
+        CatalogTmdbMovieChange? change = null;
+        Commit((connection, transaction) =>
+        {
+            change = null;
+            var rows = ReadItemRows(
+                connection,
+                transaction,
+                [itemId.Trim()],
+                "id, full_path, source_id, file_name, title, release_date",
+                reader => (Id: reader.GetString(0), FullPath: reader.GetString(1), SourceId: reader.GetString(2), FileName: reader.GetString(3), Metadata: ReadMetadata(reader, 4)));
+            if (rows.Count == 0)
+            {
+                return false;
+            }
+
+            var item = rows.Values.Single();
+            var created = false;
+            var categories = ReadCategoryOrder(connection, transaction);
+            var categoryIds = new List<string>();
+            var tagIds = new List<string>();
+            foreach (var group in movie.Tags)
+            {
+                var names = group.Names;
+                var categoryId = categories.FirstOrDefault(category => TagNameFold.Fold(category.Name) == TagNameFold.Fold(group.Category))?.Id;
+                if (categoryId == null)
+                {
+                    if (names.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    categoryId = newId();
+                    InsertCategoryAfterTheOthers(connection, transaction, categoryId, group.Category);
+                    categories.Add(new LibraryCatalogCategory { Id = categoryId, Name = group.Category });
+                    created = true;
+                }
+
+                categoryIds.Add(categoryId);
+                foreach (var name in names)
+                {
+                    var fold = TagNameFold.Fold(name);
+                    var tagId = ScalarString(
+                        connection,
+                        transaction,
+                        "SELECT id FROM tags WHERE name_fold = $fold AND category_id = $category COLLATE NOCASE LIMIT 1;",
+                        ("$fold", fold),
+                        ("$category", categoryId));
+                    if (tagId == null)
+                    {
+                        tagId = newId();
+                        InsertTag(connection, transaction, tagId, name, fold, categoryId);
+                        created = true;
+                    }
+
+                    tagIds.Add(tagId);
+                }
+            }
+
+            var held = ReadItemTagsIn(connection, transaction, item.Id, categoryIds);
+            var removed = held.Where(tagId => !tagIds.Contains(tagId, StringComparer.Ordinal)).ToList();
+            var added = new List<string>();
+            using (var writer = new ItemTagWriter(connection, transaction))
+            {
+                foreach (var tagId in removed)
+                {
+                    writer.RemoveTag(item.Id, tagId);
+                }
+
+                foreach (var tagId in tagIds)
+                {
+                    if (writer.AddTagIfMissing(item.Id, tagId))
+                    {
+                        added.Add(tagId);
+                    }
+                }
+            }
+
+            var metadata = movie.Metadata;
+            if (metadata != item.Metadata)
+            {
+                using var write = new MetadataRowWriter(connection, transaction);
+                write.Write(item.Id, metadata, item.FileName);
+            }
+
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                """
+                UPDATE items
+                SET tmdb_id = $tmdbId, tmdb_edition = $edition, tmdb_fetched_utc = $fetched, tmdb_poster_path = $poster
+                WHERE id = $id;
+                """,
+                ("$id", item.Id),
+                ("$tmdbId", movie.TmdbId),
+                ("$edition", (object?)movie.Edition ?? DBNull.Value),
+                ("$fetched", fetchedUtc.ToUniversalTime().Ticks),
+                ("$poster", (object?)movie.PosterPath ?? DBNull.Value));
+            change = new CatalogTmdbMovieChange
+            {
+                Metadata = new CatalogItemMetadataChange
+                {
+                    Id = item.Id,
+                    FullPath = item.FullPath,
+                    SourceId = item.SourceId,
+                    Metadata = metadata,
+                    PreviousMetadata = item.Metadata
+                },
+                AddedTagIds = added,
+                RemovedTagIds = removed,
+                CreatedTagsOrCategories = created
+            };
+            return true;
+        });
+        return change;
+    }
+
+    /// <summary>Every category, in the categories' order: by sort order, then as they were added.</summary>
+    private static List<LibraryCatalogCategory> ReadCategoryOrder(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT id, name, sort_order FROM categories ORDER BY sort_order, position;";
+        using var reader = command.ExecuteReader();
+        var categories = new List<LibraryCatalogCategory>();
+        while (reader.Read())
+        {
+            categories.Add(new LibraryCatalogCategory { Id = reader.GetString(0), Name = reader.GetString(1), SortOrder = reader.GetInt32(2) });
+        }
+
+        return categories;
+    }
+
+    /// <summary>Adds a category, shown in every profile, after every other category but Uncategorized, which stays last.</summary>
+    private static void InsertCategoryAfterTheOthers(SqliteConnection connection, SqliteTransaction transaction, string id, string name)
+    {
+        var last = ScalarInt(
+            connection,
+            transaction,
+            "SELECT MAX(sort_order) FROM categories WHERE id != $uncategorized COLLATE NOCASE;",
+            ("$uncategorized", LibraryCatalogStore.UncategorizedCategoryId));
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            "INSERT INTO categories (id, position, name, sort_order) VALUES ($id, $position, $name, $sort);",
+            ("$id", id),
+            ("$position", NextPosition(connection, transaction, "categories")),
+            ("$name", name),
+            ("$sort", last is { } sortOrder ? sortOrder + 1 : 0));
+    }
+
+    /// <summary>The ids of the item's tags in the named categories, as they're held.</summary>
+    private static List<string> ReadItemTagsIn(SqliteConnection connection, SqliteTransaction transaction, string itemId, IReadOnlyList<string> categoryIds)
+    {
+        var tagIds = new List<string>();
+        if (categoryIds.Count == 0)
+        {
+            return tagIds;
+        }
+
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        var parameters = categoryIds.Select((categoryId, index) =>
+        {
+            var name = "$c" + index.ToString(CultureInfo.InvariantCulture);
+            command.Parameters.AddWithValue(name, categoryId);
+            return name;
+        }).ToList();
+        command.Parameters.AddWithValue("$item", itemId);
+        command.CommandText = $"""
+            SELECT item_tags.tag_id
+            FROM item_tags
+            JOIN tags ON tags.id = item_tags.tag_id
+            WHERE item_tags.item_id = $item AND tags.category_id COLLATE NOCASE IN ({string.Join(", ", parameters)})
+            ORDER BY item_tags.position;
+            """;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            tagIds.Add(reader.GetString(0));
+        }
+
+        return tagIds;
     }
 
     public CatalogItemState? RecordPlayback(string identifier)
@@ -2694,19 +2972,23 @@ public sealed class LibraryCatalogSession
                 return false;
             }
 
-            return LibraryCatalogStore.Execute(
-                connection,
-                transaction,
-                """
-                INSERT INTO tags (id, position, name, name_fold, category_id)
-                SELECT $id, COALESCE(MAX(position), -1) + 1, $name, $fold, $category FROM tags;
-                """,
-                ("$id", tagId),
-                ("$name", trimmed),
-                ("$fold", fold),
-                ("$category", category)) > 0;
+            return InsertTag(connection, transaction, tagId, trimmed, fold, category);
         });
     }
+
+    /// <summary>Adds a tag, shown in every profile, after the other tags, and returns whether it did.</summary>
+    private static bool InsertTag(SqliteConnection connection, SqliteTransaction transaction, string id, string name, string fold, string categoryId) =>
+        LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            """
+            INSERT INTO tags (id, position, name, name_fold, category_id)
+            SELECT $id, COALESCE(MAX(position), -1) + 1, $name, $fold, $category FROM tags;
+            """,
+            ("$id", id),
+            ("$name", name),
+            ("$fold", fold),
+            ("$category", categoryId)) > 0;
 
     /// <summary>
     /// Renames a tag, moves it to the category named, or both, changing only its own row; with no name it keeps its
@@ -3959,10 +4241,10 @@ public sealed class CatalogItemState
 public readonly record struct CatalogPlaybackStatsClear(int Count, int Changed);
 
 /// <summary>
-/// How many of the named items are in the library, and how many of them are favorites, are blacklisted, and have
-/// playback stats to clear.
+/// How many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback
+/// stats to clear, and are in enabled sources of movies, which TMDB's fetch reads.
 /// </summary>
-public readonly record struct CatalogItemSummary(int Count, int FavoriteCount, int BlacklistedCount, int PlayedCount);
+public readonly record struct CatalogItemSummary(int Count, int FavoriteCount, int BlacklistedCount, int PlayedCount, int InMovieSourceCount);
 
 /// <summary>
 /// A number field across several items: the value every one of them has, null when none has one, or, with
@@ -4039,6 +4321,67 @@ public sealed class CatalogItemMetadataChange
     public ItemMetadata PreviousMetadata { get; init; } = ItemMetadata.None;
 
     public bool Changed => Metadata != PreviousMetadata;
+}
+
+/// <summary>A video in an enabled source of movies, with what its metadata was last fetched from TMDB for.</summary>
+public sealed class CatalogTmdbItem
+{
+    public string Id { get; init; } = string.Empty;
+    public string FullPath { get; init; } = string.Empty;
+
+    /// <summary>The TMDB id its metadata was last fetched for, or null until it's fetched.</summary>
+    public int? TmdbId { get; init; }
+
+    /// <summary>The edition its path named at that fetch, or null for none.</summary>
+    public string? TmdbEdition { get; init; }
+
+    public DateTime? TmdbFetchedUtc { get; init; }
+}
+
+/// <summary>What TMDB's fetch found for a movie, as <see cref="LibraryCatalogSession.WriteTmdbMovie"/> writes it.</summary>
+public sealed class CatalogTmdbMovie
+{
+    /// <summary>The TMDB id it was fetched for.</summary>
+    public int TmdbId { get; init; }
+
+    /// <summary>The edition its path named, or null for none.</summary>
+    public string? Edition { get; init; }
+
+    /// <summary>TMDB's path of its poster, or null for none.</summary>
+    public string? PosterPath { get; init; }
+
+    /// <summary>Its title, stored as given, and release date, each null to clear it.</summary>
+    public ItemMetadata Metadata { get; init; } = ItemMetadata.None;
+
+    /// <summary>
+    /// Its tags in each of the categories the fetch fills, by the category's name, each name trimmed and not blank: every
+    /// category whose tags the fetch replaces, with no names to take the movie's tags there away.
+    /// </summary>
+    public IReadOnlyList<CatalogTmdbTagNames> Tags { get; init; } = [];
+}
+
+/// <summary>A category's name, and the names of the movie's tags in it, in order.</summary>
+public sealed record CatalogTmdbTagNames(string Category, IReadOnlyList<string> Names);
+
+/// <summary>What writing a fetched movie changed.</summary>
+public sealed class CatalogTmdbMovieChange
+{
+    /// <summary>The movie's metadata before and after.</summary>
+    public CatalogItemMetadataChange Metadata { get; init; } = new();
+
+    /// <summary>The ids of the tags the movie gained.</summary>
+    public IReadOnlyList<string> AddedTagIds { get; init; } = [];
+
+    /// <summary>The ids of the tags the movie lost.</summary>
+    public IReadOnlyList<string> RemovedTagIds { get; init; } = [];
+
+    /// <summary>Whether the write added a tag or a category to the catalog.</summary>
+    public bool CreatedTagsOrCategories { get; init; }
+
+    public bool TagsChanged => AddedTagIds.Count > 0 || RemovedTagIds.Count > 0;
+
+    /// <summary>Whether the movie's metadata or tags changed, apart from what it was fetched for.</summary>
+    public bool Changed => Metadata.Changed || TagsChanged;
 }
 
 /// <summary>One item's rating, in half stars or null for none, before and after a rating change.</summary>

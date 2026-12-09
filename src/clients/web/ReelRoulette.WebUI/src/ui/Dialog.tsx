@@ -199,6 +199,8 @@ export interface SubmitFieldProps<F extends string = string> {
   inputType?: "text" | "password";
   /** The input's classes. Defaults to the shared `ctl`. */
   class?: string;
+  /** The classes of the field around the input, such as `text-field` for its width in a card. */
+  fieldClass?: string;
   placeholder?: string;
   value: string;
   /** The field's problem, from the field validation pattern. */
@@ -215,9 +217,10 @@ export interface SubmitFieldProps<F extends string = string> {
 
 /** A text field using the field validation pattern, whose Enter submits what it's in, such as a dialog's Save. */
 export function SubmitField<F extends string = string>(props: SubmitFieldProps<F>) {
-  const { id, ariaLabel, inputType = "text", class: classes = "ctl", placeholder, value, problem, flagged, controlRef, reveal, onInput, onEnter } = props;
+  const { id, ariaLabel, inputType = "text", class: classes = "ctl", fieldClass, placeholder, value, problem, flagged, controlRef, reveal } = props;
+  const { onInput, onEnter } = props;
   return (
-    <ValidatedField problem={problem} flagged={flagged} controlRef={controlRef} reveal={reveal}>
+    <ValidatedField class={fieldClass} problem={problem} flagged={flagged} controlRef={controlRef} reveal={reveal}>
       {(control) => (
         <input
           {...control}

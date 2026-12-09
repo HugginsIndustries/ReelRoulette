@@ -106,6 +106,7 @@ flowchart LR
   - On one item the menus also have Copy path and Show in File Manager, and a delete that removes the playing item moves the player on, as Next does.
   - Edit tags… points the Tags tab's tag editor at the selection or the one tile's item, and the editor reads its items' tags as counts (`POST /api/tag-editor/model`), for one item too, and saves the adds and removes for every item in one `POST /api/tag-editor/apply-item-tags`.
   - The menus show only the add and remove actions that apply, from the loaded tiles, or, as they open, for one item not loaded from `POST /api/library/item`, and for several that reach items not loaded from `POST /api/library/item-summary`.
+  - Fetch from TMDB shows only while the items include one in an enabled source of movies, which the menus tell from the source list the store keeps, loading it as a menu opens when it hasn't, since an item carries only its source's id, or from the item summary's count for items not loaded.
   - The app has one context menu at a time (`src/ui/menuModel.ts`), drawn in the fullscreen stage so a panel never clips it.
 - WebUI Info tab reads library stats from `GET /api/library/stats`, the playing item and the selected file, the one Show info or Edit metadata… on one tile chose, from `POST /api/library/item`, and the time before this play from the `playbackRecorded` event's `previousLastPlayedUtc`.
   - It loads only while it shows, coalescing a burst of events into one load, and loads again as the selection Selected files follows changes, as it can beside the Library.
@@ -199,6 +200,18 @@ Control-plane endpoints under `/control/*` provide:
   - When the thumbnail stage completes, a JPEG whose item is not in the catalog is deleted. Opening the catalog does not delete those files.
   - Refresh does not delete thumbnails for items still in the library to stay under a file-count or byte cap. JPEG files stay in the local thumbnail directory.
 - Clients render status and results; they do not own processing authority.
+
+## Movie Metadata from TMDB
+
+- `TmdbMetadataService` owns fetching movies' metadata from TMDB, for the refresh's TMDB stage, between `nameSortKeys` and `fingerprintScan`, and for a fetch of named items. One server has one, and each movie's request and write hold its gate, so the two send one request at a time between them and never write one movie twice at once, whatever locks the refresh's and the library operations' other writes take.
+- A movie is a video in an enabled source of movies whose path names a TMDB id, read by Core's `TmdbMoviePath`, so the server needs no matching table: the id it was last fetched for, its edition, and when are item columns, which a refresh compares with the path to tell the movies due.
+- `TmdbClient` is the server's only outgoing HTTP besides the update check: the named `tmdb` client from `AddHttpClient`, registered without its loggers, so no log holds a request's URL.
+  - The token goes only in `Authorization: Bearer`, never in a URL.
+  - Each request has its own time limit, linked to the caller's cancel, so a time out counts as TMDB unreachable while a refresh's cancel still stops it.
+  - It answers TMDB's statuses as outcomes and throws only for the caller's cancel, so TMDB failing never fails a refresh.
+- A fetched movie is written in one transaction (`LibraryCatalogSession.WriteTmdbMovie`), creating the categories and tags it needs with server-made ids, since **A tag is known by its id**, and its events go out after it: the tag catalog first, so every device knows the tags the movie's own events name.
+- The token lives in `core-settings.json`'s `tmdb` section. Its own control routes answer only whether one is set, since the settings snapshots pair each read with its update, and no route returns it.
+- The stage's counts and the problem that stopped it are in the refresh status, as every stage's are; a problem completes the stage and never fails the run.
 
 ## Logging and Diagnostics
 

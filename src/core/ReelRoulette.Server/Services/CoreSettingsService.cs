@@ -32,6 +32,7 @@ public sealed class CoreSettingsService
     private readonly BackupSettingsSnapshot _backupSettings;
     private readonly WebRuntimeSettingsSnapshot _webRuntimeSettings;
     private readonly ControlRuntimeSettingsSnapshot _controlRuntimeSettings;
+    private readonly TmdbSettings _tmdbSettings;
     public event Action<WebRuntimeSettingsSnapshot>? WebRuntimeSettingsChanged;
 
     /// <summary>
@@ -62,7 +63,7 @@ public sealed class CoreSettingsService
         _backupDirectory = Path.Combine(dataDirectory, "backups");
         _openForWrite = openForWrite;
         var loaded = LoadSettings(options);
-        (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings) = loaded.Settings;
+        (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings, _tmdbSettings) = loaded.Settings;
         var needsPersist = loaded.NeedsStartupBackfillPersist;
         if (!string.Equals(_controlRuntimeSettings.AdminAuthMode, ControlAuthMode, StringComparison.Ordinal))
         {
@@ -280,7 +281,43 @@ public sealed class CoreSettingsService
         }
     }
 
-    private ((RefreshSettingsSnapshot Refresh, BackupSettingsSnapshot Backup, WebRuntimeSettingsSnapshot WebRuntime, ControlRuntimeSettingsSnapshot ControlRuntime) Settings, bool NeedsStartupBackfillPersist) LoadSettings(ServerRuntimeOptions options)
+    /// <summary>Whether the server owner has set a TMDB token.</summary>
+    public bool HasTmdbToken
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _tmdbSettings.ApiReadAccessToken != null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The TMDB token, for TMDB's requests alone: it is never returned by a route or written to a log, so only TMDB's
+    /// fetch and its check read it.
+    /// </summary>
+    internal string? GetTmdbToken()
+    {
+        lock (_lock)
+        {
+            return _tmdbSettings.ApiReadAccessToken;
+        }
+    }
+
+    /// <summary>Saves the TMDB token, trimmed, or clears it for null or blank.</summary>
+    public void SetTmdbToken(string? token)
+    {
+        lock (_lock)
+        {
+            _tmdbSettings.ApiReadAccessToken = StoredToken(token);
+            PersistSettings();
+        }
+    }
+
+    private static string? StoredToken(string? token) => string.IsNullOrWhiteSpace(token) ? null : token.Trim();
+
+    private ((RefreshSettingsSnapshot Refresh, BackupSettingsSnapshot Backup, WebRuntimeSettingsSnapshot WebRuntime, ControlRuntimeSettingsSnapshot ControlRuntime, TmdbSettings Tmdb) Settings, bool NeedsStartupBackfillPersist) LoadSettings(ServerRuntimeOptions options)
     {
         var refresh = new RefreshSettingsSnapshot
         {
@@ -303,6 +340,7 @@ public sealed class CoreSettingsService
             AdminAuthMode = ControlAuthMode,
             AdminSharedToken = string.IsNullOrWhiteSpace(options.ControlAdminSharedToken) ? null : options.ControlAdminSharedToken.Trim()
         };
+        var tmdb = new TmdbSettings();
         var needsStartupBackfillPersist = !File.Exists(_settingsPath);
         if (File.Exists(_settingsPath))
         {
@@ -356,8 +394,9 @@ public sealed class CoreSettingsService
                     controlRuntime.DevChannelEnabled = parsed.ControlRuntime.DevChannelEnabled ?? false;
                 }
 
+                tmdb.ApiReadAccessToken = StoredToken(parsed.Tmdb?.ApiReadAccessToken);
                 MinimumLogLevel = ReadMinimumLogLevel(parsed.Logging?.MinimumLevel);
-                return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
+                return ((refresh, backup, webRuntime, controlRuntime, tmdb), needsStartupBackfillPersist);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
@@ -367,7 +406,7 @@ public sealed class CoreSettingsService
             }
         }
 
-        return ((refresh, backup, webRuntime, controlRuntime), needsStartupBackfillPersist);
+        return ((refresh, backup, webRuntime, controlRuntime, tmdb), needsStartupBackfillPersist);
     }
 
     /// <summary>The level a setting names, ignoring case, or <c>info</c> without one or, with a warning, for an unknown name.</summary>
@@ -426,6 +465,7 @@ public sealed class CoreSettingsService
             Backup = _backupSettings,
             WebRuntime = _webRuntimeSettings,
             ControlRuntime = _controlRuntimeSettings,
+            Tmdb = _tmdbSettings,
             Logging = new LoggingSettings { MinimumLevel = MinimumLogLevel.ToString().ToLowerInvariant() }
         }, JsonOptions);
         var temporaryPath = _settingsPath + ".tmp";
@@ -491,6 +531,11 @@ public sealed class CoreSettingsService
                 controlRuntime.ValueKind != JsonValueKind.Object ||
                 !HasObjectProperty(controlRuntime, "adminAuthMode") ||
                 !HasObjectProperty(controlRuntime, "adminSharedToken"))
+            {
+                return true;
+            }
+
+            if (!root.TryGetProperty("tmdb", out var tmdb) || !HasObjectProperty(tmdb, "apiReadAccessToken"))
             {
                 return true;
             }
@@ -571,7 +616,14 @@ public sealed class CoreSettingsService
         public BackupSettingsSnapshot? Backup { get; set; }
         public WebRuntimeSettingsSnapshot? WebRuntime { get; set; }
         public ControlRuntimeSettingsSnapshot? ControlRuntime { get; set; }
+        public TmdbSettings? Tmdb { get; set; }
         public LoggingSettings? Logging { get; set; }
+    }
+
+    /// <summary>The server owner's TMDB API Read Access Token, which no settings read returns.</summary>
+    private sealed class TmdbSettings
+    {
+        public string? ApiReadAccessToken { get; set; }
     }
 
     private sealed class LoggingSettings

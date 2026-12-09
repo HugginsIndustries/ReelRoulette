@@ -130,6 +130,21 @@ export const REFRESH_RUNNING_REASON = "A refresh is running.";
  */
 export const MOVE_WHILE_REFRESHING_REASON = "A refresh is running. Change the folder once it finishes.";
 
+/** The TMDB card's Save's tooltip while no token is typed. */
+export const TMDB_TYPE_TOKEN_REASON = "Type a token first.";
+
+/** The TMDB card's Clear's tooltip while no token is set. */
+export const TMDB_NO_TOKEN_REASON = "No token is set.";
+
+/** TMDB's notice, which its terms ask an app using its API to show. */
+export const TMDB_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
+
+/** The TMDB card's line saying whether a token is set, never the token, or nothing before admin has read it. */
+export function tmdbTokenLine(tmdb: { tokenSet: boolean } | null): string {
+  if (!tmdb) return "";
+  return tmdb.tokenSet ? "A token is set. It's never shown again." : "No token is set, so movies aren't fetched from TMDB.";
+}
+
 /** The Library refresh card's line before the server's first refresh since it started, which it keeps only in memory. */
 export const NO_REFRESH_YET = "No refresh since the server started.";
 

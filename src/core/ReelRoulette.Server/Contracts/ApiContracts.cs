@@ -467,6 +467,49 @@ public sealed class ItemMetadataRequest
     public string? ClientId { get; set; }
 }
 
+/// <summary><c>GET /control/tmdb-settings</c>'s answer: whether the TMDB token is set, never the token.</summary>
+public sealed class TmdbSettingsResponse
+{
+    public bool TokenSet { get; set; }
+}
+
+/// <summary>
+/// The TMDB token to save, or null or blank to clear it. It's required, so a body without it is refused rather than read
+/// as a clear.
+/// </summary>
+public sealed class TmdbSettingsRequest
+{
+    public required string? Token { get; set; }
+}
+
+/// <summary><c>POST /control/tmdb-settings</c>'s answer: whether a token is set now, and whether TMDB checked it.</summary>
+public sealed class TmdbTokenSaveResponse
+{
+    public bool TokenSet { get; set; }
+
+    /// <summary>True when TMDB accepted the token; false when it was saved unchecked, or cleared.</summary>
+    public bool Checked { get; set; }
+}
+
+/// <summary>Fetches the named items' movies from TMDB.</summary>
+public sealed class TmdbFetchRequest
+{
+    public List<string>? ItemIds { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+/// <summary>How a fetch from TMDB went, among the named items' movies.</summary>
+public sealed class TmdbFetchResponse
+{
+    public int Fetched { get; set; }
+    public int Changed { get; set; }
+    public int Failed { get; set; }
+
+    /// <summary>What stopped the fetch, by its API name, or null when nothing did.</summary>
+    public string? Problem { get; set; }
+}
+
 /// <summary>Changes the same metadata fields on several items in one write.</summary>
 public sealed class BulkItemMetadataRequest
 {
@@ -999,6 +1042,7 @@ public sealed class RefreshStages
 {
     public RefreshSourceStage SourceRefresh { get; set; } = new();
     public RefreshNameSortKeysStage NameSortKeys { get; set; } = new();
+    public RefreshTmdbMetadataStage TmdbMetadata { get; set; } = new();
     public RefreshFingerprintStage FingerprintScan { get; set; } = new();
     public RefreshMediaScanStage DurationScan { get; set; } = new();
     public RefreshMediaScanStage LoudnessScan { get; set; } = new();
@@ -1047,6 +1091,19 @@ public sealed record RefreshSourceStage : RefreshStageProgress
 }
 
 public sealed record RefreshNameSortKeysStage : RefreshCountedStageProgress;
+
+/// <summary>The TMDB stage, which counts the movies it fetches, and the problem that stopped it, if one did.</summary>
+public sealed record RefreshTmdbMetadataStage : RefreshCountedStageProgress
+{
+    /// <summary>Movies whose title, release date, or tags in Genre, Director, Collection, or Edition the fetch changed.</summary>
+    public int Changed { get; set; }
+
+    /// <summary>Movies TMDB didn't find, or whose fetch failed otherwise.</summary>
+    public int Failed { get; set; }
+
+    /// <summary>What stopped the stage, by its API name, such as <c>tokenRefused</c>, or null when nothing did.</summary>
+    public string? Problem { get; set; }
+}
 
 public sealed record RefreshFingerprintStage : RefreshCountedStageProgress
 {
@@ -1522,6 +1579,9 @@ public sealed class LibraryItemSummaryResponse
 
     /// <summary>How many have playback stats to clear: a play count or a last played time.</summary>
     public int PlayedCount { get; set; }
+
+    /// <summary>How many are in enabled sources of movies, where Fetch from TMDB finds its movies.</summary>
+    public int InMovieSourceCount { get; set; }
 
     /// <summary>The items' figures together, when the request asked for them, or null.</summary>
     public LibraryItemSummaryDetails? Details { get; set; }

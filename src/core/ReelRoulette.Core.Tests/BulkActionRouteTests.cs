@@ -1042,8 +1042,8 @@ public sealed class BulkActionRouteTests : IDisposable
 
         var logLines = LogLines().Where(line => line.Contains("Library item summary", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, logLines.Count);
-        Assert.Contains("requested=6 count=4 favorites=1 blacklisted=1 played=1 details=false elapsedMs=", logLines[0]);
-        Assert.Contains("requested=0 count=0 favorites=0 blacklisted=0 played=0 details=false elapsedMs=", logLines[1]);
+        Assert.Contains("requested=6 count=4 favorites=1 blacklisted=1 played=1 inMovieSources=0 details=false elapsedMs=", logLines[0]);
+        Assert.Contains("requested=0 count=0 favorites=0 blacklisted=0 played=0 inMovieSources=0 details=false elapsedMs=", logLines[1]);
         Assert.Null(response.Details);
     }
 
@@ -1097,7 +1097,7 @@ public sealed class BulkActionRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.DateAddedUtc), "SharedDateTimeValue");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Rating), "SharedNumberValue");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.HasAudio), "SharedBooleanValue");
-        Assert.Contains(LogLines(), line => line.Contains("requested=2 count=2 favorites=0 blacklisted=0 played=2 details=true elapsedMs=", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.Contains("requested=2 count=2 favorites=0 blacklisted=0 played=2 inMovieSources=0 details=true elapsedMs=", StringComparison.Ordinal));
     }
 
     /// <summary>

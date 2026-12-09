@@ -1,3 +1,4 @@
+import { moviesNotFetchedText, TMDB_PROBLEM_TEXT } from "../library/tmdbFetch";
 import { countText, ofText } from "../text/countText";
 import type { RefreshKeptSource, RefreshStages, RefreshStatusSnapshot } from "../types/serverContracts";
 
@@ -31,6 +32,7 @@ export interface RefreshProgress {
 export const REFRESH_STAGE_LABELS: Readonly<Record<RefreshStageId, string>> = {
   sourceRefresh: "Refreshing sources",
   nameSortKeys: "Sorting names",
+  tmdbMetadata: "Fetching movie metadata",
   fingerprintScan: "Fingerprinting files",
   durationScan: "Scanning durations",
   loudnessScan: "Scanning loudness",
@@ -53,7 +55,7 @@ function countLine(done: number, total: number, noun: string, lead = ""): string
  * first stage and for a stage that hasn't counted its work.
  */
 function refreshProgressLine(snapshot: RefreshStatusSnapshot): string | null {
-  const { sourceRefresh, nameSortKeys, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
+  const { sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
   switch (snapshot.currentStage) {
     case "sourceRefresh":
       return (
@@ -62,6 +64,8 @@ function refreshProgressLine(snapshot: RefreshStatusSnapshot): string | null {
       );
     case "nameSortKeys":
       return countLine(nameSortKeys.processed, nameSortKeys.total, "file");
+    case "tmdbMetadata":
+      return countLine(tmdbMetadata.processed, tmdbMetadata.total, "movie");
     case "fingerprintScan":
       return countLine(fingerprintScan.processed, fingerprintScan.total, "file", fingerprintScan.phase === "checking" ? "Checking " : "");
     case "durationScan":
@@ -99,16 +103,22 @@ function rescanSegment(name: string, stage: RefreshStages["durationScan"]): stri
   return stage.forced ? `${name} rescanned: no changes` : null;
 }
 
-/** A finished refresh's summary in its parts: the library's changes and each rescan, then its problems. */
+/**
+ * A finished refresh's summary in its parts: the library's changes, the movies TMDB updated, and each rescan, then its
+ * problems.
+ */
 interface RefreshSummaryParts {
-  /** The library's changes, joined by ", ", then each rescan's segment, with nothing left empty. */
+  /**
+   * The library's changes, joined by ", ", then the movies TMDB updated, then each rescan's segment, with nothing left
+   * empty.
+   */
   changes: string[];
   /** The problems, joined by ", ", or empty. */
   problems: string;
 }
 
 function refreshSummaryParts(snapshot: RefreshStatusSnapshot): RefreshSummaryParts {
-  const { sourceRefresh, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
+  const { sourceRefresh, tmdbMetadata, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
   const changes = nonzeroCounts([
     [sourceRefresh.added, "added"],
     [sourceRefresh.removed, "removed"],
@@ -116,6 +126,7 @@ function refreshSummaryParts(snapshot: RefreshStatusSnapshot): RefreshSummaryPar
     [sourceRefresh.moved, "moved"],
     [fingerprintScan.changed, "changed"]
   ]);
+  const tmdbUpdates = tmdbMetadata.changed > 0 ? `${countText(tmdbMetadata.changed, "movie")} updated from TMDB` : null;
   const rescans = [rescanSegment("Durations", durationScan), rescanSegment("Loudness", loudnessScan)];
   const failures: ReadonlyArray<readonly [number, string]> = [
     [fingerprintScan.failed, "fingerprint"],
@@ -125,7 +136,9 @@ function refreshSummaryParts(snapshot: RefreshStatusSnapshot): RefreshSummaryPar
   ];
   const problems = [
     ...nonzeroCounts([[sourceRefresh.unmatched, "left unmatched"]]),
-    ...failures.filter(([count]) => count > 0).map(([count, noun]) => `${countText(count, noun)} failed`)
+    ...failures.filter(([count]) => count > 0).map(([count, noun]) => `${countText(count, noun)} failed`),
+    ...(tmdbMetadata.failed > 0 ? [moviesNotFetchedText(tmdbMetadata.failed)] : []),
+    ...(tmdbMetadata.problem ? [TMDB_PROBLEM_TEXT[tmdbMetadata.problem]] : [])
   ];
   const missingTools = [snapshot.ffmpegNotFound ? "ffmpeg" : null, snapshot.ffprobeNotFound ? "ffprobe" : null].filter(
     (tool) => tool !== null
@@ -134,15 +147,15 @@ function refreshSummaryParts(snapshot: RefreshStatusSnapshot): RefreshSummaryPar
     problems.push(`${missingTools.join(" and ")} not found`);
   }
   return {
-    changes: [changes.join(", "), ...rescans].filter((segment): segment is string => !!segment),
+    changes: [changes.join(", "), tmdbUpdates, ...rescans].filter((segment): segment is string => !!segment),
     problems: problems.join(", ")
   };
 }
 
 /**
- * A finished refresh's summary, naming only what changed: the library's changes, then each rescan, then any problems,
- * joined by " · ", such as "12 added, 3 removed · 2 thumbnails failed", or "No changes" when nothing did. The work done
- * for new files is left out, since "added" covers it.
+ * A finished refresh's summary, naming only what changed: the library's changes, then the movies TMDB updated, then
+ * each rescan, then any problems, joined by " · ", such as "12 added, 3 removed · 2 thumbnails failed", or "No changes"
+ * when nothing did. The work done for new files is left out, since "added" covers it.
  */
 export function refreshSummary(snapshot: RefreshStatusSnapshot): string {
   return summaryText(refreshSummaryParts(snapshot));
@@ -161,8 +174,8 @@ function summaryText({ changes, problems }: RefreshSummaryParts): string {
 export type RefreshOutcome =
   | { result: "failed"; stage: string }
   /**
-   * `changed`: the summary names a library change or a rescan, rather than nothing or only problems, which come back
-   * on every refresh until they're fixed.
+   * `changed`: the summary names a library change, movies TMDB updated, or a rescan, rather than nothing or only
+   * problems, which come back on every refresh until they're fixed.
    */
   | { result: "finished"; summary: string; changed: boolean }
   | { result: "idle" };

@@ -87,6 +87,27 @@ public sealed class ControlTokenTests : IDisposable
     }
 
     [Fact]
+    public async Task TmdbSettings_FromAnotherMachine_NeedTheControlToken()
+    {
+        var settings = CreateSettings(SavedOffSettings);
+        var token = settings.GetControlRuntimeSettings().AdminSharedToken;
+        var options = new ServerRuntimeOptions { RequireAuth = false };
+
+        var (refused, refusedContext) = await InvokeMiddleware(options, new ServerSessionStore(), settings, "/control/tmdb-settings", LanClient);
+        var (allowed, _) = await InvokeMiddleware(
+            options,
+            new ServerSessionStore(),
+            settings,
+            "/control/tmdb-settings",
+            LanClient,
+            context => context.Request.Headers.Authorization = $"Bearer {token}");
+
+        Assert.False(refused);
+        Assert.Equal(StatusCodes.Status401Unauthorized, refusedContext.Response.StatusCode);
+        Assert.True(allowed);
+    }
+
+    [Fact]
     public async Task NonLocalControlRequest_WithBearerToken_IsAllowed_AndWithWrongTokenIsNot()
     {
         var settings = CreateSettings(SavedOffSettings);

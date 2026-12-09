@@ -120,7 +120,8 @@ public sealed class LibraryCatalogMigrationTests
         var log = new ServerLogService(dir.Path);
         var state = new ServerStateService(log);
         var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dir.Path), dir.Path);
-        var refresh = new RefreshPipelineService(state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, new ServerLogService(dir.Path), dir.Path);
+        var refresh = new RefreshPipelineService(
+            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), dir.Path);
         var transfer = new LibraryCatalogTransferService(
             host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), coreSettings, log, TimeProvider.System);
 

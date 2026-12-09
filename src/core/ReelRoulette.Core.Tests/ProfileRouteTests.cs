@@ -42,12 +42,16 @@ public sealed class ProfileRouteTests : IDisposable
         _profiles = new LibraryProfileService(host, _state);
         _operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
         _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
+        var refreshState = new ServerStateService();
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
+        var log = new ServerLogService(_dataDir);
         _refresh = new RefreshPipelineService(
-            new ServerStateService(),
+            refreshState,
             NullLogger<RefreshPipelineService>.Instance,
-            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir),
+            settings,
             host,
-            new ServerLogService(_dataDir),
+            log,
+            TmdbTestSupport.Service(host, settings, refreshState, log),
             _dataDir);
     }
 

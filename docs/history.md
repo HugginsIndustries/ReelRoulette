@@ -2,6 +2,16 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-09
+
+### M14e - Movie Metadata from TMDB
+
+- A source can hold movies, and each refresh fills its movies' titles and release dates from TMDB with their genres, directors, collection, and edition as tags in Genre, Director, Collection, and Edition, matched by the `{tmdb-N}` the developer's renaming script writes into their folder names, and Fetch from TMDB does it on demand (the developer's: "basically something to automatically handle adding the metadata to my movie collection without having to do it by hand").
+- A fetched name matches a tag only within its own category, TMDB's values replace the movie's tags in those four categories, a movie is fetched when new, renamed, or six months old, only in enabled sources, and a failed fetch waits for the next refresh without failing it.
+- Admin's TMDB card takes the owner's own API Read Access Token, sent only as a Bearer header, never logged or returned, and credits TMDB with its logo, downloaded unchanged (the developer's: "Download it").
+- Admin's Sources card adds and edits a source in one dialog, a new source can be named as it's added, and Edit Source changes a source's folder, keeping every item, by the rule an import's remap uses (the developer's: "you'd be able to change a sources path without having to import an exported copy").
+- The developer's spot checks passed on the Sources card ("looks good. the sources card looks much cleaner too."), on moving a source's folder ("seems fine, the refresh after had no changes so it worked correctly."), and on fetching their movies from TMDB with their own token ("Test passed").
+
 ## 2026-12-08
 
 ### M14e: Let Edit Source change a source's folder

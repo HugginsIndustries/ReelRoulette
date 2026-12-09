@@ -926,12 +926,15 @@ public sealed class SourceRouteTests : IDisposable
     {
         var host = CatalogOpen.Host(_dataDir);
         var profiles = new LibraryProfileService(host, _state);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
+        var log = new ServerLogService(_dataDir);
         var refresh = new RefreshPipelineService(
             _state,
             NullLogger<RefreshPipelineService>.Instance,
-            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir),
+            settings,
             host,
-            new ServerLogService(_dataDir),
+            log,
+            TmdbTestSupport.Service(host, settings, _state, log),
             _dataDir);
         // The refresh skips the work that needs ffmpeg and ffprobe, whatever the machine has.
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);

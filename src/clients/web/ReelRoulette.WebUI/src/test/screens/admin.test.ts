@@ -143,6 +143,7 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /control/settings": () => json(CONTROL_SETTINGS),
     "POST /control/settings": (call) => json({ settings: call.body, result: { accepted: true, restartRequired: false, message: "Applied. No restart required.", errors: [] } }),
     "GET /control/startup": () => json({ supported: true, launchServerOnStartup: true, message: "Launch Server on Startup is enabled." }),
+    "GET /control/tmdb-settings": () => json({ tokenSet: false }),
     "POST /control/startup": (call) => json({ accepted: true, supported: true, launchServerOnStartup: call.body.launchServerOnStartup, message: "Saved." }),
     "POST /control/update/check": () => json({ ...updateStatus("updateAvailable", "0.15.1"), accepted: true, message: "Update available: 0.15.1." }),
     "POST /control/restart": () => json({ accepted: true, message: "Restart scheduled." }),
@@ -1830,6 +1831,121 @@ describe("admin settings", () => {
   });
 });
 
+describe("admin TMDB", () => {
+  const SAVE = "admin-tmdb-save";
+  const CLEAR = "admin-tmdb-clear";
+  const REFUSED = "TMDB refused that token. Use the API Read Access Token from the API page of your TMDB account's settings.";
+
+  /** The TMDB route as the server answers it: whether a token is set, which each save or clear changes. */
+  function serveTmdb(saveAnswer: (token: string | null) => Response | null = () => null): FakeServer {
+    let tokenSet = false;
+    return serveAdmin(new FakeServer(), {
+      "GET /control/tmdb-settings": () => json({ tokenSet }),
+      "POST /control/tmdb-settings": (call) => {
+        const token: string | null = call.body.token;
+        const answered = saveAnswer(token);
+        if (answered) return answered;
+        tokenSet = token !== null && token.trim() !== "";
+        return json({ tokenSet, checked: tokenSet });
+      }
+    });
+  }
+
+  function stateLine(): string {
+    return byId("admin-tmdb-state").textContent ?? "";
+  }
+
+  it("shows whether a token is set, never the token, with Save held until one is typed and Clear while none is set", async () => {
+    await mountAdmin(serveTmdb());
+    await openAdmin();
+
+    expect(byId<HTMLInputElement>("admin-tmdb-token").type).toBe("password");
+    expect(byId<HTMLInputElement>("admin-tmdb-token").value).toBe("");
+    expect(stateLine()).toBe("No token is set, so movies aren't fetched from TMDB.");
+    expect([byId<HTMLButtonElement>(SAVE).disabled, byId(SAVE).title]).toEqual([true, "Type a token first."]);
+    expect([byId<HTMLButtonElement>(CLEAR).disabled, byId(CLEAR).title]).toEqual([true, "No token is set."]);
+
+    await type(byId("admin-tmdb-token"), "   ");
+    expect(byId<HTMLButtonElement>(SAVE).disabled).toBe(true);
+    await type(byId("admin-tmdb-token"), "read-token");
+    expect([byId<HTMLButtonElement>(SAVE).disabled, byId(SAVE).title]).toEqual([false, "Save the token"]);
+  });
+
+  it("saves a typed token, trimmed, from Save or Enter, then shows it's set and empties the field", async () => {
+    const server = await mountAdmin(serveTmdb());
+    await openAdmin();
+
+    await type(byId("admin-tmdb-token"), "  read-token  ");
+    await click(byId(SAVE));
+
+    await waitFor(() => expect(popupsShown()).toContain("TMDB token saved."));
+    expect(server.requests("POST", "/control/tmdb-settings").map((call) => call.body)).toEqual([{ token: "read-token" }]);
+    expect(stateLine()).toBe("A token is set. It's never shown again.");
+    expect(byId<HTMLInputElement>("admin-tmdb-token").value).toBe("");
+    expect([byId<HTMLButtonElement>(CLEAR).disabled, byId(CLEAR).title]).toEqual([false, "Clear the token"]);
+
+    await type(byId("admin-tmdb-token"), "other-token");
+    fireEvent.keyDown(byId("admin-tmdb-token"), { key: "Enter" });
+    await waitFor(() => expect(server.requests("POST", "/control/tmdb-settings")).toHaveLength(2));
+    expect(server.requests("POST", "/control/tmdb-settings")[1]!.body).toEqual({ token: "other-token" });
+  });
+
+  it("says a token TMDB couldn't check was saved unchecked", async () => {
+    await mountAdmin(serveTmdb((token) => json({ tokenSet: token !== null, checked: false })));
+    await openAdmin();
+
+    await type(byId("admin-tmdb-token"), "read-token");
+    await click(byId(SAVE));
+
+    await waitFor(() => expect(popupsShown()).toContain("TMDB token saved. TMDB couldn't be reached to check it, so the next fetch will tell."));
+    expect(stateLine()).toBe("A token is set. It's never shown again.");
+  });
+
+  it("shows a token TMDB refuses in the notice, with the server's reason, and keeps what was typed", async () => {
+    await mountAdmin(serveTmdb(() => json({ error: REFUSED }, 400)));
+    await openAdmin();
+
+    await type(byId("admin-tmdb-token"), "wrong-token");
+    await click(byId(SAVE));
+
+    await waitFor(() => expect(openNotices()).toContain(`Saving the TMDB token failed: ${REFUSED}`));
+    expect(stateLine()).toBe("No token is set, so movies aren't fetched from TMDB.");
+    expect(byId<HTMLInputElement>("admin-tmdb-token").value).toBe("wrong-token");
+  });
+
+  it("asks before clearing the token, sends nothing on Cancel, and clears it on Clear Token", async () => {
+    const server = await mountAdmin(serveTmdb());
+    await openAdmin();
+    await type(byId("admin-tmdb-token"), "read-token");
+    await click(byId(SAVE));
+    await waitFor(() => expect(stateLine()).toBe("A token is set. It's never shown again."));
+
+    const question = "Clear the TMDB token? Movies won't be fetched from TMDB until a token is saved again.";
+    await click(byId(CLEAR));
+    expect(buttonIn(dialogWith(question), "Clear Token").classList.contains("btn-danger")).toBe(true);
+    await click(buttonIn(dialogWith(question), "Cancel"));
+    expect(server.requests("POST", "/control/tmdb-settings")).toHaveLength(1);
+
+    await click(byId(CLEAR));
+    await click(buttonIn(dialogWith(question), "Clear Token"));
+    await waitFor(() => expect(popupsShown()).toContain("TMDB token cleared."));
+    expect(server.requests("POST", "/control/tmdb-settings")[1]!.body).toEqual({ token: null });
+    expect(stateLine()).toBe("No token is set, so movies aren't fetched from TMDB.");
+  });
+
+  it("credits TMDB with its logo, linking to TMDB, and its notice", async () => {
+    await mountAdmin(serveTmdb());
+    await openAdmin();
+
+    const card = byId("admin-card-tmdb");
+    expect(within(card).getByText("This product uses the TMDB API but is not endorsed or certified by TMDB.")).not.toBeNull();
+    const logo = within(card).getByRole("img", { name: "TMDB" }) as HTMLImageElement;
+    expect(logo.getAttribute("src")).toBe("/assets/tmdb-logo.svg");
+    const link = logo.closest("a")!;
+    expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")]).toEqual(["https://www.themoviedb.org/", "_blank", "noopener noreferrer"]);
+  });
+});
+
 describe("admin activity", () => {
   it.each([
     [false, "\\d\\d:\\d\\d"],
@@ -2572,9 +2688,9 @@ describe("admin Edit Layout", () => {
    * Each card's height as measured, each list card's with its list at its least: Sources' 210 px, which rounds up to 11
    * steps, 220 px, and Backups' 420 px, 21 steps.
    */
-  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, sources: 210, duplicates: 240 };
+  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, sources: 210, tmdb: 260, duplicates: 240 };
   /** The cards in their default order. */
-  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "sources", "duplicates"];
+  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"];
   // One column of 380 px for each card, with 12 px gaps, so the default layout gives each card a column of its own.
   const WIDTH = DEFAULT_ORDER.length * 380 + (DEFAULT_ORDER.length - 1) * 12;
   const LEFTS = DEFAULT_ORDER.map((_, i) => i * 392);
@@ -2712,13 +2828,14 @@ describe("admin Edit Layout", () => {
     await moveTo(360, 101);
     expect(document.querySelector(".drop-spot")!.classList.contains("is-bar")).toBe(true);
     await release(360, 101);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources"]]);
+    // TMDB, which the saved layout predates, takes its default place, after Sources.
+    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "tmdb"]]);
 
     await press(card("server"), 100, 100);
     await moveTo(1700, 50);
     await moveTo(1700, 51);
     await release(1700, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources"], ["server"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "tmdb"], ["server"]]);
   });
 
   it("closes up the dragged card's own column behind it while it is dragged", async () => {

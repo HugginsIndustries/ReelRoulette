@@ -509,6 +509,52 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(0, ReadSettingsFile()["backup"]!["dailyBackupDays"]!.GetValue<int>());
     }
 
+    [Fact]
+    public void TmdbToken_IsSavedTrimmedInItsOwnSection_KeptAcrossARestart_AndClearedByABlankOne()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+        Assert.False(service.HasTmdbToken);
+
+        service.SetTmdbToken("  read-token  ");
+
+        Assert.Equal("read-token", ReadSettingsFile()["tmdb"]!["apiReadAccessToken"]!.GetValue<string>());
+        var reload = CreateService();
+        Assert.True(reload.HasTmdbToken);
+        Assert.Equal("read-token", reload.GetTmdbToken());
+
+        reload.SetTmdbToken("  ");
+
+        Assert.False(reload.HasTmdbToken);
+        Assert.True(ReadSettingsFile()["tmdb"]!.AsObject().ContainsKey("apiReadAccessToken"));
+        Assert.Null(ReadSettingsFile()["tmdb"]!["apiReadAccessToken"]);
+        Assert.False(CreateService().HasTmdbToken);
+    }
+
+    // A file an older version saved has no tmdb section, so the server adds it, without a token, once, when it starts.
+    [Fact]
+    public void Constructor_WithoutTheTmdbSection_AddsItOnceOnStartup()
+    {
+        Directory.CreateDirectory(_tempDir);
+        _ = CreateService();
+        var saved = ReadSettingsFile().AsObject();
+        saved.Remove("tmdb");
+        File.WriteAllText(SettingsPath, saved.ToJsonString());
+        var writes = 0;
+        CoreSettingsService Start() => new(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path =>
+        {
+            writes++;
+            return new FileStream(path, FileMode.Create, FileAccess.Write);
+        });
+
+        Assert.False(Start().HasTmdbToken);
+        Assert.Equal(1, writes);
+        Assert.Null(ReadSettingsFile()["tmdb"]!["apiReadAccessToken"]);
+
+        _ = Start();
+        Assert.Equal(1, writes);
+    }
+
     [Theory]
     [InlineData(0, 0, -1, 1, 1, 0)]
     [InlineData(20000, 500, 400, 10080, 100, 365)]

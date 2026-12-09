@@ -2517,6 +2517,11 @@ html.theme-light .panel {
 .logbox { overflow: auto; border: 1px solid var(--surface-border); border-radius: 6px; padding: 8px; background: var(--surface); white-space: pre; }
 /* A text field as wide as its card allows, up to a comfortable width. */
 .text-field { width: 100%; max-width: 22rem; }
+/* TMDB's credit in its admin card: its logo, linking to TMDB, then its notice. The logo stays well below the header's
+   30px lockup, as TMDB's terms ask it to be less prominent than the app's own. */
+.tmdb-credit { display: flex; align-items: center; gap: 10px; }
+.tmdb-link { flex: none; line-height: 0; }
+.tmdb-logo { display: block; height: 12px; width: auto; }
 /* Admin, over the whole page as Auto Tag is (`.page-overlay`). Its bar has the Admin and Activity tabs, the Admin tab's
    Edit Layout, and Close. */
 .admin-bar { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }

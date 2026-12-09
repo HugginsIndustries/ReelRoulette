@@ -197,6 +197,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/control/tmdb-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get whether the TMDB token is set
+         * @description Whether the server owner's TMDB API Read Access Token is set, which TMDB's fetch needs. The token itself is
+         *     never returned, by this route or any other.
+         */
+        get: operations["getControlTmdbSettings"];
+        put?: never;
+        /**
+         * Save or clear the TMDB token
+         * @description Saves the server owner's TMDB API Read Access Token, trimmed, once TMDB accepts it, checked with TMDB's
+         *     `GET /3/authentication`, or clears it for a null or blank one. A body without `token` answers 400. A token TMDB refuses isn't saved, keeping the
+         *     one before, and answers 400. One TMDB can't check, as when it can't be reached, is saved unchecked, which the
+         *     answer's `checked` says. The token goes only to TMDB, as a bearer header, and is never returned or logged;
+         *     `last.log` gets a line saying it was saved, refused, or cleared.
+         */
+        post: operations["postControlTmdbSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/control/startup": {
         parameters: {
             query?: never;
@@ -769,9 +798,9 @@ export interface paths {
         put?: never;
         /**
          * Count the named library items and their states, and summarize them together
-         * @description How many of the named items are in the library, and how many of those are favorites, are blacklisted, and have
+         * @description How many of the named items are in the library, and how many of those are favorites, are blacklisted, have
          *     playback stats to clear, which is a play count or a last played time, as `POST /api/playback/clear-stats`
-         *     counts them. The library menus ask it when they act on several items, some of which the client hasn't loaded,
+         *     counts them, and are in enabled sources of movies. The library menus ask it when they act on several items, some of which the client hasn't loaded,
          *     to offer only the actions that would change something; a menu on one item reads it with
          *     `POST /api/library/item` instead. With `details`, it also answers the items' figures together, which the
          *     WebUI's Info tab shows for a selection: totals, the latest play, the tags every one has, and each compared
@@ -780,6 +809,33 @@ export interface paths {
          *     the counts, whether it read the details, and the elapsed time.
          */
         post: operations["postLibraryItemSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/tmdb-fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch the named movies' metadata from TMDB
+         * @description Fetches from TMDB each movie among the named items, whatever its fetch state: a video in an enabled source of
+         *     movies whose file name or own folder's name carries `{tmdb-N}`. Other items are skipped. It sends one request
+         *     at a time, sharing that with a refresh's TMDB stage, and writes each movie as the stage does: its title and
+         *     release date, and its tags in Genre, Director, Collection, and Edition, replacing its tags there and adding the
+         *     categories and tags it needs. Each movie publishes `tagCatalogChanged` (reason `tmdbFetch`) when it added a tag
+         *     or a category, then `itemTagsChanged` with its own tags, then `itemMetadataChanged` naming the client, each
+         *     only for what changed. A movie TMDB doesn't find counts as failed, and the fetch goes on; a `problem` stops it.
+         *     It answers once every movie is done, and writes one `last.log` line with the counts and the elapsed time.
+         */
+        post: operations["postLibraryTmdbFetch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2226,6 +2282,11 @@ export interface components {
              * @description How many of them have playback stats to clear, a play count or a last played time.
              */
             playedCount: number;
+            /**
+             * Format: int32
+             * @description How many of them are in enabled sources of movies, where Fetch from TMDB finds its movies.
+             */
+            inMovieSourceCount: number;
             /** @description The items' figures together, when the request asked for `details`, or null. */
             details: components["schemas"]["LibraryItemSummaryDetails"] | null;
         };
@@ -3489,7 +3550,7 @@ export interface components {
              * @description The stage the run is in, null before its first stage and once it finishes or is cancelled. A failed run keeps the stage it stopped in.
              * @enum {string|null}
              */
-            currentStage: "sourceRefresh" | "nameSortKeys" | "fingerprintScan" | "durationScan" | "loudnessScan" | "thumbnailGeneration" | null;
+            currentStage: "sourceRefresh" | "nameSortKeys" | "tmdbMetadata" | "fingerprintScan" | "durationScan" | "loudnessScan" | "thumbnailGeneration" | null;
             /** @description True for a run that failed, which also sets `completedUtc`. The status leaves its error out, since it can name a file, and the server logs it instead. */
             failed: boolean;
             /** @description True when the run had videos to scan for loudness or to make thumbnails of, and ffmpeg wasn't found. */
@@ -3504,6 +3565,7 @@ export interface components {
         RefreshStages: {
             sourceRefresh: components["schemas"]["RefreshSourceStage"];
             nameSortKeys: components["schemas"]["RefreshNameSortKeysStage"];
+            tmdbMetadata: components["schemas"]["RefreshTmdbMetadataStage"];
             fingerprintScan: components["schemas"]["RefreshFingerprintStage"];
             durationScan: components["schemas"]["RefreshMediaScanStage"];
             loudnessScan: components["schemas"]["RefreshMediaScanStage"];
@@ -3563,6 +3625,79 @@ export interface components {
              * @description The files whose key the stage writes.
              */
             total: number;
+        };
+        /** @description The TMDB stage fetches each movie in an enabled source of movies that was never fetched, whose path now names another TMDB id or edition, or that was fetched more than six months ago, one request at a time. A movie TMDB doesn't find, or another failure for one movie, counts as failed, and the stage goes on. A `problem` stops it, leaving the rest for the next refresh, and never fails the run. With no movie to fetch, it completes at once. */
+        RefreshTmdbMetadataStage: {
+            /** Format: int32 */
+            percent: number;
+            isComplete: boolean;
+            /**
+             * Format: int32
+             * @description The movies fetched or failed so far.
+             */
+            processed: number;
+            /**
+             * Format: int32
+             * @description The movies the stage fetches.
+             */
+            total: number;
+            /**
+             * Format: int32
+             * @description Movies whose title, release date, or tags in Genre, Director, Collection, or Edition the fetch changed.
+             */
+            changed: number;
+            /**
+             * Format: int32
+             * @description Movies TMDB didn't find, or whose fetch failed otherwise, fetched again on the next refresh.
+             */
+            failed: number;
+            /** @description What stopped the stage, or null when nothing did. */
+            problem: components["schemas"]["TmdbProblem"] | null;
+        };
+        /**
+         * @description What stopped TMDB's fetch, leaving the movies it hadn't fetched for the next refresh: no token is set while a movie needed fetching, TMDB refused the token, TMDB couldn't be reached (no connection, a request past 15 seconds, or three server errors in a row), or TMDB limited requests three times for one movie, each after a 10-second wait.
+         * @enum {string}
+         */
+        TmdbProblem: "noToken" | "tokenRefused" | "unreachable" | "rateLimited";
+        /** @description Whether the server owner's TMDB token is set. The token itself is never returned. */
+        TmdbSettingsResponse: {
+            tokenSet: boolean;
+        };
+        /** @description The TMDB API Read Access Token to save, or null or blank to clear it. `token` is required, so a body without it is refused rather than read as a clear. */
+        TmdbSettingsRequest: {
+            token: string | null;
+        };
+        /** @description How saving or clearing the TMDB token went. The token itself is never returned. */
+        TmdbTokenSaveResponse: {
+            tokenSet: boolean;
+            /** @description True when TMDB accepted the token as it was saved; false when TMDB couldn't check it, so it was saved unchecked, or when the token was cleared. */
+            checked: boolean;
+        };
+        TmdbFetchRequest: {
+            /** @description Catalog item ids. Items that aren't movies, and ids no item has, are skipped. */
+            itemIds: string[];
+            /** @description The client asking, which the fetch's `itemMetadataChanged` names. */
+            clientId?: string | null;
+        };
+        /** @description How a fetch from TMDB went, counting only the movies among the named items. */
+        TmdbFetchResponse: {
+            /**
+             * Format: int32
+             * @description Movies fetched and written.
+             */
+            fetched: number;
+            /**
+             * Format: int32
+             * @description Movies whose title, release date, or tags in Genre, Director, Collection, or Edition the fetch changed.
+             */
+            changed: number;
+            /**
+             * Format: int32
+             * @description Movies TMDB didn't find, or whose fetch failed otherwise.
+             */
+            failed: number;
+            /** @description What stopped the fetch, leaving the movies after it unfetched, or null when nothing did. */
+            problem: components["schemas"]["TmdbProblem"] | null;
         };
         /** @description The fingerprint stage checks every file, then hashes those that need it. `processed` and `total` count the phase it's in, so its percent starts again at 0 when hashing starts. */
         RefreshFingerprintStage: {
@@ -4206,6 +4341,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlSettingsApplyResponse"];
+                };
+            };
+            /** @description Unauthorized when a non-local request has no control session or control token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden when the request is from another device and remote connections are off */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getControlTmdbSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the token is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TmdbSettingsResponse"];
+                };
+            };
+            /** @description Unauthorized when a non-local request has no control session or control token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden when the request is from another device and remote connections are off */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postControlTmdbSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TmdbSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The token was saved or cleared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TmdbTokenSaveResponse"];
+                };
+            };
+            /** @description TMDB refused the token, so it wasn't saved, or the body has no `token` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unauthorized when a non-local request has no control session or control token */
@@ -5575,6 +5799,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryItemSummaryResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postLibraryTmdbFetch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TmdbFetchRequest"];
+            };
+        };
+        responses: {
+            /** @description How the fetch went */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TmdbFetchResponse"];
+                };
+            };
+            /** @description No item ids */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unauthorized when auth is required and request is not paired */

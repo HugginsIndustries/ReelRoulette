@@ -210,10 +210,10 @@ public sealed class LibraryOperationsService
     }
 
     /// <summary>
-    /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, and have
-    /// playback stats to clear, for the library menus, and with <see cref="LibraryItemSummaryRequest.Details"/> their
-    /// figures together, for the Info tab. It writes one <c>last.log</c> line with the counts, whether it read the
-    /// details, and the elapsed time.
+    /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback
+    /// stats to clear, and are in sources of movies, for the library menus, and with
+    /// <see cref="LibraryItemSummaryRequest.Details"/> their figures together, for the Info tab. It writes one
+    /// <c>last.log</c> line with the counts, whether it read the details, and the elapsed time.
     /// </summary>
     public LibraryItemSummaryResponse SummarizeItems(LibraryItemSummaryRequest? request)
     {
@@ -236,13 +236,14 @@ public sealed class LibraryOperationsService
 
         _serverLog.Append(
             ServerLogLevel.Info,
-            $"Library item summary requested={itemIds.Distinct(StringComparer.Ordinal).Count()} count={summary.Count} favorites={summary.FavoriteCount} blacklisted={summary.BlacklistedCount} played={summary.PlayedCount} details={(withDetails ? "true" : "false")} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+            $"Library item summary requested={itemIds.Distinct(StringComparer.Ordinal).Count()} count={summary.Count} favorites={summary.FavoriteCount} blacklisted={summary.BlacklistedCount} played={summary.PlayedCount} inMovieSources={summary.InMovieSourceCount} details={(withDetails ? "true" : "false")} elapsedMs={stopwatch.ElapsedMilliseconds}.");
         return new LibraryItemSummaryResponse
         {
             Count = summary.Count,
             FavoriteCount = summary.FavoriteCount,
             BlacklistedCount = summary.BlacklistedCount,
             PlayedCount = summary.PlayedCount,
+            InMovieSourceCount = summary.InMovieSourceCount,
             Details = details == null ? null : DetailsResponse(details)
         };
     }

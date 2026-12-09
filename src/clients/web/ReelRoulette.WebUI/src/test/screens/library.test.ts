@@ -153,6 +153,8 @@ interface FakeLibrary {
   failures: number[];
   /** While set, query replies wait until `release`. */
   holding: boolean;
+  /** The sources `GET /api/sources` lists: by default the one every item is in, holding any files. */
+  sources: Array<{ id: string; rootPath: string; displayName: string; isEnabled: boolean; mediaTypes: string; contents: "any" | "movies" }>;
   /** Lets every held reply go, and stops holding new ones. */
   release(): Promise<void>;
   /** The bodies of the queries the page sent, oldest first. */
@@ -167,6 +169,7 @@ function serveLibrary(server: FakeServer, items: LibraryRow[]): FakeLibrary {
     searchBaselineCount: null,
     failures: [],
     holding: false,
+    sources: [{ id: "source-1", rootPath: "C:\\media", displayName: "Media", isEnabled: true, mediaTypes: "all", contents: "any" }],
     async release() {
       library.holding = false;
       for (const resolve of held.splice(0)) {
@@ -201,15 +204,19 @@ function serveLibrary(server: FakeServer, items: LibraryRow[]): FakeLibrary {
     const asked = call.body?.itemIds ? new Set<string>(call.body.itemIds) : null;
     return json({ ids: asked ? ids.filter((id) => asked.has(id)) : ids });
   });
+  server.on("GET", "/api/sources", () => json(library.sources));
   // As the server does: how many of the named items are in the library, and how many of them are in each state.
   server.on("POST", "/api/library/item-summary", (call) => {
     const asked = new Set<string>(call.body?.itemIds ?? []);
     const named = library.items.filter((item) => asked.has(String(item.id)));
+    const movieSources = new Set(library.sources.filter((source) => source.isEnabled && source.contents === "movies").map((source) => source.id));
     return json({
       count: named.length,
       favoriteCount: named.filter((item) => item.isFavorite).length,
       blacklistedCount: named.filter((item) => item.isBlacklisted).length,
-      playedCount: named.filter((item) => item.playCount > 0 || (item as Record<string, unknown>).lastPlayedUtc != null).length
+      playedCount: named.filter((item) => item.playCount > 0 || (item as Record<string, unknown>).lastPlayedUtc != null).length,
+      inMovieSourceCount: named.filter((item) => movieSources.has(item.sourceId)).length,
+      details: null
     });
   });
   return library;
@@ -3695,7 +3702,7 @@ describe("a menu on one item's file", () => {
     await waitFor(() => expect(writeText.mock.calls).toEqual([["Rooftop at sunset"]]));
   });
 
-  it("Selection actions on one selected item whose read fails has every add and remove and no file items, and logs it", async () => {
+  it("Selection actions on one selected item whose read fails has every add and remove, Fetch from TMDB, and no file items, and logs it", async () => {
     const { server, library } = await mountLibrary(libraryItems(MATCHING), (fake) => {
       offerFileManager(fake);
       fake.on("POST", "/api/library/item", () => json({ error: "The library is busy." }, 503));
@@ -3717,6 +3724,8 @@ describe("a menu on one item's file", () => {
         "Edit tags…",
         "Edit metadata…",
         "Show info",
+        // Whether the item is in a source of movies is unknown, so the menu offers it, as it does every add and remove.
+        "Fetch from TMDB",
         "Clear playback stats…",
         "Delete file…"
       ])

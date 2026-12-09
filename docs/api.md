@@ -149,7 +149,7 @@ Reconnect/resync behavior:
   - The WebUI updates its loaded tiles and the playing item from `items`, and a client whose `clientId` isn't the event's pops up one message for the batch, such as "Added 3 items to favorites on another device".
 - `bulkItemRatingChanged`, from `POST /api/bulk/rating`, includes `rating`, the rating the request set in stars or null for none, `count`, `items`, the ones whose rating changed, each with `itemId`, `sourceId`, `rating`, and `previousRating`, and `clientId`, published once for the request when `count` is above 0.
   - The WebUI applies it as it applies `itemRatingChanged` to each item, and another client pops up one message for the batch, such as "Rated 3 items 3.5 stars on another device".
-- `itemMetadataChanged`, from `POST /api/metadata` and `POST /api/bulk/metadata`, includes `items`, the ones the write changed, each with `itemId`, `sourceId`, and `metadata`, both fields after the change, each null when not set, and `clientId`, from the request, or null when it named none.
+- `itemMetadataChanged`, from `POST /api/metadata`, `POST /api/bulk/metadata`, and TMDB's fetch, in a refresh or from `POST /api/library/tmdb-fetch`, includes `items`, the ones the write changed, each with `itemId`, `sourceId`, and `metadata`, both fields after the change, each null when not set, and `clientId`, from the request, or null when it named none.
   - It is published once for the write, only when it changed an item, and goes to every client.
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
 - `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
@@ -157,6 +157,7 @@ Reconnect/resync behavior:
   - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
 - `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once.
 - `sourceAdded` and `sourceUpdated`, from changing a source's name, media types, contents, or more than one, include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
+- A movie TMDB's fetch writes publishes `tagCatalogChanged` with reason `tmdbFetch` when it added a tag or a category, then `itemTagsChanged` with that movie's own added and removed tags, then `itemMetadataChanged`, each only for what changed, so every device knows the tags the movie's events name. The refresh's fetch names no client.
 - `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to, which the WebUI matches tiles and its own saves by, and `addedTagIds` and `removedTagIds`.
 - The WebUI matches every item event to loaded tiles and the playing item by item id only, so two files whose paths differ only in case stay apart. It names items by id in favorite, blacklist, rating, record-playback, and tag-editor requests.
 
@@ -518,13 +519,20 @@ Reconnect/resync behavior:
   - With `itemIds`, only those of them that match, each once, for checking which selected items still do; ids match exactly, and an empty list answers none.
   - Each request writes one `Library ids query` line to `last.log` with the count, how many ids `itemIds` named when the request has it, and its elapsed time.
   - A non-object `filterState` returns **400**.
-- `POST /api/library/item-summary` — for `{ itemIds }`, how many of the named items are in the library, and how many of those are favorites, are blacklisted, and have playback stats to clear, a play count or a last played time, as `POST /api/playback/clear-stats` counts them, as `{ count, favoriteCount, blacklistedCount, playedCount, details }`.
+- `POST /api/library/item-summary` — for `{ itemIds }`, how many of the named items are in the library, and how many of those are favorites, are blacklisted, have playback stats to clear, a play count or a last played time, as `POST /api/playback/clear-stats` counts them, and are in enabled sources of movies, as `{ count, favoriteCount, blacklistedCount, playedCount, inMovieSourceCount, details }`.
   - With `details: true` it also answers `details`, the items' figures together, which the WebUI's Info tab shows for a selection: `playCount` added up, `lastPlayedUtc` the latest play, `videoCount`, `durationSeconds` the videos' known durations added up, `tagIds` the ids of the tags every one has, and for `dateAddedUtc`, `dateCreatedUtc`, `rating`, `hasAudio` (among the videos), `releaseDate`, and `title`, `{ mixed, value }`: the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included.
   - Without it, `details` is null, and the menus' reads don't pay for the figures.
   - The WebUI's library menus ask it when they open on several items that reach items they haven't loaded, to show only the actions that would change something; a menu on one item reads that item with `POST /api/library/item` instead.
   - Ids match exactly and each counts once, an id no item has isn't counted, and an empty or missing list answers zeros.
   - It publishes no event.
   - Each request writes one `Library item summary` line to `last.log` with how many ids it named, the counts, and its elapsed time.
+- `POST /api/library/tmdb-fetch` (`{ itemIds, clientId? }`) — fetches from TMDB each movie among the named items, whatever its fetch state, and answers `{ fetched, changed, failed, problem }` once every movie is done.
+  - A movie is a video in an enabled source of movies whose file name or own folder's name carries `{tmdb-N}`; other items are skipped.
+  - It writes each movie as the refresh's `tmdbMetadata` stage does, sending one request at a time, shared with that stage, and publishes each movie's `tagCatalogChanged`, `itemTagsChanged`, and `itemMetadataChanged`, the last naming the request's `clientId`.
+  - `fetched` counts the movies written, `changed` those whose title, release date, or tags in Genre, Director, Collection, or Edition changed, and `failed` those TMDB didn't find or whose fetch failed otherwise.
+  - `problem` is what stopped it, leaving the movies after it unfetched, as the stage's `problem` is, or null.
+  - No item ids answers **400**.
+  - Each request writes one `TMDB fetch` line to `last.log` with how many movies it named, the counts, and its elapsed time.
 - `POST /api/library/delete-files` (`{ itemIds }`) — deletes each named item's file from disk and then removes the item, with its tags, from the library, answering `{ deletedCount, failedItemIds }`.
   - The WebUI's Delete files… sends it for the selection, and Delete file… for one item from a tile's menu or the player's, after `GET /control/access` and, from another machine without a control session, the control token.
   - An item whose file isn't on disk, or can't be deleted, stays in the library and is listed in `failedItemIds`, and an id no item has is skipped.
@@ -692,7 +700,7 @@ Reconnect/resync behavior:
   - `isRunning`, `runId`, `trigger` (`manual` or `auto`), `startedUtc`, `completedUtc`, `failed`, and `keptSources`.
   - `currentStage`, the id of the stage the run is in, null before its first stage and once it finishes or is cancelled.
   - `ffmpegNotFound` and `ffprobeNotFound`, set once for the run when a stage had work for that tool and didn't find it.
-  - `stages`, one object per stage, `sourceRefresh`, `nameSortKeys`, `fingerprintScan`, `durationScan`, `loudnessScan`, and `thumbnailGeneration`, each with its `percent` and `isComplete` and the counts below, as plain numbers with no wording, which the WebUI words. Every run starts them at 0.
+  - `stages`, one object per stage, `sourceRefresh`, `nameSortKeys`, `tmdbMetadata`, `fingerprintScan`, `durationScan`, `loudnessScan`, and `thumbnailGeneration`, each with its `percent` and `isComplete` and the counts below, as plain numbers with no wording, which the WebUI words. Every run starts them at 0.
 - The source stage lists every enabled source, matches missing files with new ones, within a source and between sources, and only then saves what changed.
   - It counts `source`, the source it is listing from 1, or the last one once it has listed them all, of `sourceCount`, and its percent follows them.
   - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. The counts stay at N of N until it lists the sources again or the stage ends.
@@ -705,6 +713,10 @@ Reconnect/resync behavior:
     - and new files left out because they couldn't be read or might be files that were just moved.
 - The other stages count `processed` of `total` in the phase they're in, with `percent` following that count:
   - `nameSortKeys` counts the files whose key it writes.
+  - `tmdbMetadata` counts the movies it fetches from TMDB: each video in an enabled source of movies, named by the `{tmdb-N}` in its file name or own folder's name, that was never fetched, whose path now names another TMDB id or edition, or that was fetched more than six months ago. It publishes its count before the first movie.
+    - It counts `changed`, movies whose title, release date, or tags in Genre, Director, Collection, or Edition changed, and `failed`, movies TMDB didn't find (404) or whose fetch failed otherwise, which the next refresh fetches again.
+    - `problem` is what stopped it, or null: `noToken` (no TMDB token while a movie needed fetching), `tokenRefused` (401), `unreachable` (no connection, a request past 15 seconds, or three server errors in a row, each before the third failing its movie), or `rateLimited` (a 429 three times for one movie, each after a 10-second wait). The movies it didn't reach wait for the next refresh, and the run goes on.
+    - With no movie to fetch it completes at once, and it writes one `TMDB refresh stage` line to `last.log` with the counts and its elapsed time, and a warning naming the problem, with its status code or error type, when one stopped it.
   - `fingerprintScan` has `phase` `checking`, over every file, then `hashing`, over the files to hash, starting again at 0, and counts `changed`, files hashed again because their size or write time changed, apart from new files, and `failed` hashes.
   - `durationScan` and `loudnessScan` count only the videos they still have to scan, or every video in a forced rescan, which `forced` marks once the stage's tool is found, and count `changed`, a stored value the scan changed apart from a first measurement, and `failed` scans, which the next refresh tries again.
   - `thumbnailGeneration` has `phase` `generating`, over every file, then `cleanup`, over the thumbnails it removes, starting again at 0, and counts `failed` thumbnails, not counting videos while ffmpeg isn't found.
@@ -803,6 +815,13 @@ Reconnect/resync behavior:
   - `adminSharedToken` (the control token; `POST` rejects an empty value and `restartRequired` is always `false`).
   - optional `devChannelEnabled` (defaults to `false` / stable update channel; when toggled, the server runs an immediate Velopack **check** against the persisted value and continues periodic **check-only** background polls on schedule).
 
+- `GET /control/tmdb-settings` / `POST /control/tmdb-settings` — the server owner's TMDB API Read Access Token, which TMDB's fetch sends as a bearer header and which no route ever returns.
+  - `GET` answers `{ tokenSet }`.
+  - `POST` takes `{ token }`, trimmed, and checks it with TMDB's `GET /3/authentication` before saving it, answering `{ tokenSet, checked }`. A token TMDB can't check, as when it can't be reached, is saved with `checked` false.
+  - A token TMDB refuses isn't saved, keeping the one before, and answers **400** with "TMDB refused that token. Use the API Read Access Token from the API page of your TMDB account's settings." as its `error`.
+  - A null or blank `token` clears it, answering `tokenSet` false. `token` is required, so a body without it answers **400** rather than clearing it.
+  - Each save writes one `last.log` line saying it was saved, checked or not, refused, or cleared, never the token.
+
 - `GET /control/startup` / `POST /control/startup` — Launch Server on Startup. `GET` returns `supported`, `launchServerOnStartup`, and `message`. `POST` takes `{ launchServerOnStartup }` and returns `accepted`, `supported`, `launchServerOnStartup`, and `message`, with **409** and the same body when the change is not applied (for example, an unsupported platform, or a server run through `dotnet` rather than its app binary on Linux).
 
 - `GET /control/update/status` — current Velopack self-update phase (`notInstalled`, `idle`, `noReleases`, `checkFailed`, `upToDate`, `updateAvailable`, `downloading`, `updateReady`, `restarting`), running/target versions when relevant, and `velopackInstalled`.
@@ -817,6 +836,8 @@ Reconnect/resync behavior:
 - `POST /control/settings`
 - `GET /control/startup`
 - `POST /control/startup`
+- `GET /control/tmdb-settings`
+- `POST /control/tmdb-settings`
 - `POST /control/pair`
 - `GET /control/access`
 - `POST /control/restart`

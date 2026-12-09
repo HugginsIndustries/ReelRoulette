@@ -4314,6 +4314,33 @@ describe("the player's menu", () => {
     await flush();
   }
 
+  it("offers Fetch from TMDB for a playing item in a source of movies, and fetches it", async () => {
+    const server = menuServer();
+    server.on("GET", "/api/sources", () =>
+      json([{ id: "source-1", rootPath: "/media", displayName: "Movies", isEnabled: true, mediaTypes: "all", contents: "movies" }])
+    );
+    server.on("POST", "/api/library/tmdb-fetch", () => json({ fetched: 1, changed: 1, failed: 0, problem: null }));
+    await mountAndPlay(server);
+
+    expect(menuLabels(await openMenu())).toEqual(new Set([...PLAYING_ITEM_ACTIONS, "Fetch from TMDB"]));
+    await pick("Fetch from TMDB");
+
+    await waitFor(() => expect(popupsShown()).toContain("Fetched 1 movie from TMDB."));
+    expect(server.requests("POST", "/api/library/tmdb-fetch").map((call) => call.body)).toEqual([{ itemIds: [VIDEO_ITEM.itemId], clientId: expect.any(String) }]);
+  });
+
+  it("keeps the playing item's actions when the source list fails, offering Fetch from TMDB, and logs it", async () => {
+    const server = menuServer({ playCount: 0, lastPlayedUtc: null });
+    server.on("GET", "/api/sources", () => json({ error: "The library is busy." }, 503));
+    await mountAndPlay(server);
+
+    const menu = await openMenu();
+    expect(menuLabels(menu)).toEqual(new Set([...PLAYING_ITEM_ACTIONS, "Fetch from TMDB"]));
+    const clear = menuItemIn(menu, "Clear playback stats…");
+    expect([clear.disabled, clear.title]).toEqual([true, "No playback stats to clear"]);
+    await waitFor(() => expect(server.logLines()).toContain("library=menu-sources-failed"));
+  });
+
   it("opens at a right-click on the picture, in place of the browser's menu, with the playing item's actions, leaving the picture untinted", async () => {
     stubContextMenuSize(MENU_WIDTH, MENU_HEIGHT);
     const server = menuServer();
@@ -4664,14 +4691,15 @@ describe("the player's menu", () => {
   it.each([
     [503, "The library is busy."],
     [404, FILE_NOT_IN_LIBRARY]
-  ])("opens with Clear playback stats… enabled and without Edit metadata… when the item's read answers %i, and logs it", async (answered, reason) => {
+  ])("opens with Clear playback stats… enabled, Fetch from TMDB, and without Edit metadata… when the item's read answers %i, and logs it", async (answered, reason) => {
     const server = menuServer();
     server.on("POST", "/api/library/item", () => json({ error: reason }, answered));
     await mountAndPlay(server);
 
     const menu = await openMenu();
-    // Edit metadata… starts at the item's values, so it waits for a read that works.
-    expect(menuLabels(menu)).toEqual(new Set([...PLAYING_ITEM_ACTIONS].filter((label) => label !== "Edit metadata…")));
+    // Edit metadata… starts at the item's values, so it waits for a read that works; whether the item is in a source of
+    // movies is unknown, so Fetch from TMDB shows.
+    expect(menuLabels(menu)).toEqual(new Set([...[...PLAYING_ITEM_ACTIONS].filter((label) => label !== "Edit metadata…"), "Fetch from TMDB"]));
     expect(menuItemIn(menu, "Clear playback stats…").disabled).toBe(false);
     await waitFor(() => expect(server.logLines()).toContain(`library=item-read-failed status=${answered}`));
     expect(openNotices()).toEqual([]);

@@ -21,7 +21,8 @@ export interface PlayingItemMenus {
    * The player's picture's menu, at `point`, once the playing item's playback stats are known: Add to or Remove from
    * favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
    * shows the Tags tab on the item, Edit metadata…, which shows Current file in the Info tab ready to edit, once the
-   * item's read worked, Show info, and Clear playback stats…, disabled with its reason while the item has none to clear;
+   * item's read worked, Show info, Fetch from TMDB, while the item is in a source of movies or that can't be told, and
+   * Clear playback stats…, disabled with its reason while the item has none to clear;
    * Copy title, Copy name, Copy path, and Show in File Manager; and Delete file…, held over the player as
    * `showOverPlayer` holds it. With nothing playing, nothing opens.
    */
@@ -50,8 +51,11 @@ export interface PlayingItemMenusOptions {
   playerRating: Pick<PlayerRating, "openPopover">;
   playerControls: Pick<PlayerControls, "hold">;
   panel: Pick<PanelHost, "showTab">;
-  /** The playing item's read, and Edit tags…, Clear playback stats…, and Delete file…, from the library's menus. */
-  library: Pick<Library, "bulk" | "readMenuItem">;
+  /**
+   * The playing item's read and the sources of movies, and Edit tags…, Fetch from TMDB, Clear playback stats…, and
+   * Delete file…, from the library's menus.
+   */
+  library: Pick<Library, "bulk" | "readMenuItem" | "readMovieSourceIds">;
   /** Edit metadata…: shows the Info tab with Current file ready to edit, at the playing item as the menu read it. */
   editMetadata: (read: LibraryProjectionItem) => Promise<void>;
   fileLocation: Pick<FileLocation, "menuItems">;
@@ -107,10 +111,14 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     return { label: action.label, icon: action.icon, onPick: () => void toggle() };
   }
 
-  /** The player's menu's groups for `item`, whose playback stats `known` gives, or none when its read failed. */
-  function playerGroups(item: PlayingItem, known: LibraryProjectionItem | null): MenuGroups {
+  /**
+   * The player's menu's groups for `item`, whose playback stats and source `known` gives, or none when its read failed,
+   * with `movieSources`, the enabled sources of movies, or null when they couldn't be read.
+   */
+  function playerGroups(item: PlayingItem, known: LibraryProjectionItem | null, movieSources: ReadonlySet<string> | null): MenuGroups {
     const target: BulkTarget = { kind: "item", itemId: item.itemId };
     const { bulk } = library;
+    const summary = known && summarizeLoaded([known.id], [known], movieSources);
     return [
       [
         flagItem("favorite", player.favorite.peek(), player.toggleFavorite),
@@ -121,7 +129,8 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
         bulk.editTagsItem(target),
         ...(known ? [{ ...EDIT_METADATA, onPick: () => void options.editMetadata(known) }] : []),
         showInfo,
-        bulk.clearPlaybackStatsItem(target, known && summarizeLoaded([known.id], [known]))
+        ...bulk.fetchFromTmdbItems(target, summary),
+        bulk.clearPlaybackStatsItem(target, summary)
       ],
       fileItems(item),
       [bulk.deleteFilesItem(target)]
@@ -152,8 +161,9 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
       const request = new AbortController();
       read = request;
       let known: LibraryProjectionItem | null | "unauthorized";
+      let movieSources: ReadonlySet<string> | null;
       try {
-        known = await library.readMenuItem(item.itemId, request.signal);
+        [known, movieSources] = await Promise.all([library.readMenuItem(item.itemId, request.signal), library.readMovieSourceIds()]);
       } finally {
         if (read === request) {
           read = null;
@@ -162,7 +172,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
       if (request.signal.aborted || known === "unauthorized") {
         return;
       }
-      showOverPlayer(point, playerGroups(item, known));
+      showOverPlayer(point, playerGroups(item, known, movieSources));
     },
 
     showOverPlayer,

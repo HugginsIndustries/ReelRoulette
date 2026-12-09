@@ -11,11 +11,14 @@ namespace ReelRoulette.Server.Contracts;
 
 public static class ApiContractMapper
 {
+    /// <summary>The server app's version, as <c>/api/version</c> answers it and the server names itself to TMDB.</summary>
+    public static string AppVersion => Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "dev";
+
     public static VersionResponse MapVersion(string assetsVersion)
     {
         return new VersionResponse
         {
-            AppVersion = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "dev",
+            AppVersion = AppVersion,
             AssetsVersion = assetsVersion
         };
     }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -206,6 +207,40 @@ public sealed class ServerAppHostTests : IDisposable
         // Those all reach last.log, except the request, which nothing of the app's logs.
         Assert.Contains(TestLog.Entries(_directory), entry => entry.Msg == "an update check");
         Assert.Contains(TestLog.Entries(_directory), entry => entry.Msg == "a tray action");
+    }
+
+    [Fact]
+    public async Task TheTmdbClient_HasNoLoggingHandler_SoNoLogHoldsARequestsUrl()
+    {
+        await using var app = Build();
+
+        var chain = new List<HttpMessageHandler>();
+        for (HttpMessageHandler? handler = app.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(TmdbClient.HttpClientName);
+             handler != null;
+             handler = (handler as DelegatingHandler)?.InnerHandler)
+        {
+            chain.Add(handler);
+        }
+
+        Assert.NotEmpty(chain);
+        Assert.DoesNotContain(chain, handler => handler.GetType().Namespace == "Microsoft.Extensions.Http.Logging");
+    }
+
+    [Fact]
+    public async Task TheTmdbTokenRoute_RefusesABodyWithoutAToken_AndClearsForANullOne()
+    {
+        await RunAsync(async app =>
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            Task<HttpResponseMessage> Post(string body) =>
+                client.PostAsync("/control/tmdb-settings", new StringContent(body, Encoding.UTF8, "application/json"));
+
+            Assert.Equal(HttpStatusCode.BadRequest, (await Post("")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Post("{}")).StatusCode);
+            var cleared = await Post("""{"token":null}""");
+            Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+            Assert.Equal("""{"tokenSet":false,"checked":false}""", await cleared.Content.ReadAsStringAsync());
+        });
     }
 
     private static WebApplication Build(string listenUrl = AnyPort, params string[] args) =>

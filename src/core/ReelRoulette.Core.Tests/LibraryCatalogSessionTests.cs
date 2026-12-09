@@ -609,13 +609,13 @@ public sealed class LibraryCatalogSessionTests
         // A repeated id counts once, and an id in other casing or one no item has isn't counted.
         var named = Enumerable.Range(0, 501).Select(index => $"item-{index:D3}");
         Assert.Equal(
-            new CatalogItemSummary(501, 251, 101, 112),
+            new CatalogItemSummary(501, 251, 101, 112, 0),
             session.SummarizeItems([.. named, "item-000", "ITEM-001", "missing"]));
 
-        Assert.Equal(new CatalogItemSummary(1, 0, 0, 1), session.SummarizeItems(["item-007"]));
-        Assert.Equal(new CatalogItemSummary(1, 0, 0, 1), session.SummarizeItems(["item-011"]));
-        Assert.Equal(new CatalogItemSummary(1, 1, 1, 1), session.SummarizeItems(["item-500"]));
-        Assert.Equal(new CatalogItemSummary(1, 0, 0, 0), session.SummarizeItems(["item-001"]));
+        Assert.Equal(new CatalogItemSummary(1, 0, 0, 1, 0), session.SummarizeItems(["item-007"]));
+        Assert.Equal(new CatalogItemSummary(1, 0, 0, 1, 0), session.SummarizeItems(["item-011"]));
+        Assert.Equal(new CatalogItemSummary(1, 1, 1, 1, 0), session.SummarizeItems(["item-500"]));
+        Assert.Equal(new CatalogItemSummary(1, 0, 0, 0, 0), session.SummarizeItems(["item-001"]));
         Assert.Equal(default, session.SummarizeItems(["ITEM-001", "missing"]));
         Assert.Equal(default, session.SummarizeItems([]));
         Assert.Equal(default, session.SummarizeItems(null));
@@ -662,7 +662,7 @@ public sealed class LibraryCatalogSessionTests
 
         var (summary, details) = session.SummarizeItemsWithDetails(named);
 
-        Assert.Equal(new CatalogItemSummary(502, 0, 0, 501), summary);
+        Assert.Equal(new CatalogItemSummary(502, 0, 0, 501, 0), summary);
         Assert.Equal((504L, latestPlay, 501, TimeSpan.FromSeconds(5010).Ticks), (details.PlayCount, details.LastPlayedUtc, details.VideoCount, details.DurationTicks));
         Assert.Equal(new CatalogSharedNumber(false, added.Ticks), details.DateAddedUtc);
         // Has audio is shared among the videos; the photo has none.

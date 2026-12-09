@@ -6,7 +6,7 @@ import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } fro
 import { autoScrollStep, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { trackDrag, type DragPointer } from "./drag";
-import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, WebAccessCard, type CardRef } from "./AdminCards";
+import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, TmdbCard, WebAccessCard, type CardRef } from "./AdminCards";
 import { BackupsCard, DuplicatesCard, RefreshCard, TransferCard } from "./AdminLibraryCards";
 import { DuplicateReview } from "./DuplicateReview";
 import { Dialog } from "./Dialog";
@@ -112,6 +112,7 @@ function AdminTab({ shown }: { shown: boolean }) {
           <TransferCard cardRef={cardLayout.card("transfer")} />
           <BackupsCard cardRef={cardLayout.card("backups")} resizable={editing} />
           <SourcesCard cardRef={cardLayout.card("sources")} resizable={editing} />
+          <TmdbCard cardRef={cardLayout.card("tmdb")} />
           <DuplicatesCard cardRef={cardLayout.card("duplicates")} />
           <div class="drop-spot" ref={cardLayout.dropSpot} hidden></div>
         </div>

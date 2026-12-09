@@ -15,6 +15,7 @@ import type { FileLocation } from "./fileLocation";
 import { shownName } from "./itemMetadata";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
 import type { LibrarySelection } from "./librarySelection";
+import { FETCH_FROM_TMDB, fetchingFromTmdbText, tmdbFetchMessage } from "./tmdbFetch";
 
 type BulkFlag = components["schemas"]["BulkItemStateRequest"]["flag"];
 
@@ -41,13 +42,15 @@ export type InfoTarget = { kind: "selection" } | { kind: "item"; item: LibraryPr
 
 /**
  * What the items a menu acts on are, as its items need: how many are in the library, and how many of them are
- * favorites, are blacklisted, or have playback stats to clear.
+ * favorites, are blacklisted, have playback stats to clear, or are in enabled sources of movies.
  */
 export interface BulkSummary {
   count: number;
   favoriteCount: number;
   blacklistedCount: number;
   playedCount: number;
+  /** Null while the sources of movies aren't known, as when the source list couldn't load. */
+  inMovieSourceCount: number | null;
 }
 
 /** A favorite or blacklist action of the library's menus. */
@@ -108,12 +111,18 @@ export interface MenuFacts {
 }
 
 /**
- * The summary of the items `ids` name from the loaded tiles, or null when one of them isn't loaded, so only the server
- * can say.
+ * The summary of the items `ids` name from the loaded tiles, with `movieSources`, the ids, lower-cased, of the enabled
+ * sources of movies, or null when one of them isn't loaded, so only the server can say. Without `movieSources`, its
+ * count of items in them is unknown, and the rest stands.
  */
-export function summarizeLoaded(ids: readonly string[], loaded: readonly LibraryProjectionItem[]): BulkSummary | null {
+export function summarizeLoaded(
+  ids: readonly string[],
+  loaded: readonly LibraryProjectionItem[],
+  movieSources: ReadonlySet<string> | null
+): BulkSummary | null {
   const byId = new Map(loaded.map((item) => [item.id, item]));
-  const summary: BulkSummary = { count: 0, favoriteCount: 0, blacklistedCount: 0, playedCount: 0 };
+  let inMovieSourceCount = 0;
+  const summary: BulkSummary = { count: 0, favoriteCount: 0, blacklistedCount: 0, playedCount: 0, inMovieSourceCount: null };
   for (const id of new Set(ids)) {
     const item = byId.get(id);
     if (!item) {
@@ -123,8 +132,17 @@ export function summarizeLoaded(ids: readonly string[], loaded: readonly Library
     summary.favoriteCount += item.isFavorite ? 1 : 0;
     summary.blacklistedCount += item.isBlacklisted ? 1 : 0;
     summary.playedCount += item.playCount > 0 || item.lastPlayedUtcMs !== null ? 1 : 0;
+    inMovieSourceCount += movieSources?.has(item.sourceId.toLowerCase()) ? 1 : 0;
   }
-  return summary;
+  return movieSources ? { ...summary, inMovieSourceCount } : summary;
+}
+
+/**
+ * Whether Fetch from TMDB applies to the items `summary` describes: while one is in a source of movies, or that can't be
+ * told.
+ */
+function fetchFromTmdbApplies(summary: BulkSummary | null): boolean {
+  return summary?.inMovieSourceCount == null || summary.inMovieSourceCount > 0;
 }
 
 /** The Rate dialog while it shows: how many items it rates, and the rating chosen, or null while none is. */
@@ -162,11 +180,14 @@ export interface BulkActions {
   /**
    * A menu's items for `target`, in their groups: the favorite and blacklist actions that apply to the items the
    * summary describes, or all four while it is null, as when its read failed; Rate…, which starts at the rating of the
-   * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Clear
-   * playback stats…, disabled with its reason while none has stats to clear; Copy title, Copy name, Copy path, and Show
-   * in File Manager, only on one item; and Delete files…, which names one file for one item.
+   * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Fetch from
+   * TMDB, while one of the items is in a source of movies, or while that can't be told; Clear playback stats…,
+   * disabled with its reason while none has stats to clear; Copy title, Copy name, Copy path, and Show in File Manager,
+   * only on one item; and Delete files…, which names one file for one item.
    */
   menuGroups(target: BulkTarget, facts: MenuFacts): MenuGroups;
+  /** Fetch from TMDB, which the player's menu shares, on `target`, offered while `summary` says it applies. */
+  fetchFromTmdbItems(target: BulkTarget, summary: BulkSummary | null): MenuItem[];
   /** Edit tags…, which the player's menu shares, on `target`. */
   editTagsItem(target: BulkTarget): MenuItem;
   /**
@@ -177,6 +198,12 @@ export interface BulkActions {
   /** Delete files…, which the player's menu shares, on `target`, reading Delete file… for one item. */
   deleteFilesItem(target: BulkTarget): MenuItem;
   setFlag(action: BulkFlagAction, target: BulkTarget): Promise<void>;
+  /**
+   * Fetch from TMDB: pops up that it's fetching the `movieCount` movies, or the items when that isn't known, fetches the
+   * movies among the items, whatever their fetch state, and pops up how many it fetched, or shows what failed or stopped
+   * it in the notice.
+   */
+  fetchFromTmdb(target: BulkTarget, movieCount: number | null): Promise<void>;
   /** Rate…: opens the Rate dialog at `rating`, the item's own when it rates one, or with none chosen. */
   openRate(target: BulkTarget, rating: number | null): void;
   /** The dialog's stars choose a rating, which sets nothing yet. */
@@ -280,6 +307,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
                 { ...SHOW_INFO, onPick: () => void options.showInfo(info) }
               ]
             : []),
+          ...actions.fetchFromTmdbItems(target, summary),
           actions.clearPlaybackStatsItem(target, summary)
         ],
         file,
@@ -288,6 +316,11 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
     },
 
     editTagsItem: (target) => ({ label: "Edit tags…", icon: "tag", onPick: () => void options.editTags(target) }),
+
+    fetchFromTmdbItems: (target, summary) =>
+      fetchFromTmdbApplies(summary)
+        ? [{ ...FETCH_FROM_TMDB, onPick: () => void actions.fetchFromTmdb(target, summary?.inMovieSourceCount ?? null) }]
+        : [],
 
     clearPlaybackStatsItem: (target, summary) => ({
       label: "Clear playback stats…",
@@ -313,6 +346,24 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       });
       if (answer) {
         popup(action.done(countText(answer.count, "item")));
+      }
+    },
+
+    async fetchFromTmdb(target, movieCount) {
+      // A fetch of many movies takes a while, so it says at once that it's under way; its outcome's popup replaces this.
+      popup(fetchingFromTmdbText(movieCount));
+      const answer = await post("Fetch from TMDB failed", "/api/library/tmdb-fetch", {
+        itemIds: targetIds(target),
+        clientId: store.identity.clientId
+      });
+      if (!answer) {
+        return;
+      }
+      const message = tmdbFetchMessage(answer);
+      if (message.failed) {
+        void dialogs.notice(message.text);
+      } else {
+        popup(message.text);
       }
     },
 

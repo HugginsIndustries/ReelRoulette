@@ -18,6 +18,8 @@ ReelRoulette plays your own videos and photos at random. It runs on the computer
   - [The main screen](#the-main-screen)
   - [Playing](#playing)
   - [Rating, favorites, and the blacklist](#rating-favorites-and-the-blacklist)
+  - [Titles and other metadata](#titles-and-other-metadata)
+  - [Movies from TMDB](#movies-from-tmdb)
   - [Browsing the library](#browsing-the-library)
   - [Selecting several files](#selecting-several-files)
   - [Tags](#tags)
@@ -232,6 +234,17 @@ reel.example.com {
 - A file without a title starts its **Title** field at the name it shows, ready to change. Leave it as it is, or empty it, and the file keeps showing that name.
 - **Copy title** copies the name a file shows, and **Copy name** its whole file name, in the menus of a tile, the player, the playing file's name, and the Info tab.
 
+### Movies from TMDB
+
+- ReelRoulette can fill in your movies' titles, release dates, genres, directors, collections, and editions from TMDB, The Movie Database.
+- Set the folder of your movies to hold them: in the admin section's **Sources** card, **Edit** the folder and set **Holds** to **Movies**.
+- Name each movie with its TMDB id, `{tmdb-N}`, in its file name or its own folder's name, and its edition, if any, with `{edition-X}` in its file name, such as `Arrival (2016) {tmdb-329865}/Arrival (2016) {edition-Theatrical}.mkv`. A video in a folder below the movie's own, such as an extra, isn't a movie.
+- Give ReelRoulette your own TMDB token: sign in to themoviedb.org, copy the **API Read Access Token** from the API page of your account's settings, and save it in the admin section's **TMDB** card. It goes only to TMDB, with the ids of the movies being fetched.
+- Each refresh then fetches the movies that are new, renamed to another id or edition, or fetched more than six months ago. A movie gets its title and release date, and tags in **Genre**, **Director**, **Collection**, and **Edition**, categories ReelRoulette adds if you don't have them.
+- TMDB's values replace a movie's title, release date, and tags in those four categories at each fetch, so change them on TMDB rather than in ReelRoulette. The movie's other tags stay as they are.
+- **Fetch from TMDB** in a tile's menu, the selection's menu, or the player's menu fetches a movie at once, such as after you correct its id.
+- When TMDB can't be reached or refuses the token, the refresh says so in its summary, and the next refresh tries again.
+
 ### Browsing the library
 
 - The **Library** tab shows your library as a grid of thumbnails, with how many are shown out of the total.
@@ -371,6 +384,9 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
   - **Updates** checks for, downloads, and applies updates, as [Updating](#updating) describes.
 - **Web access:** **Allow remote connections**, the **Port**, mDNS and the **LAN hostname**, **Authentication**, and the **Shared token**. Changes here apply after a restart.
 - **Control:** the control token, the dev update channel, and **Launch Server on Startup**. Press its **Save** to keep a change. Changing the control token signs other devices out of the admin section.
+- **TMDB:** your TMDB token, which movies take their titles and tags from, as [Movies from TMDB](#movies-from-tmdb) describes.
+  - Paste it, then press **Save the token**, the check mark. ReelRoulette checks it with TMDB first. Afterwards the card says only that a token is set, never the token.
+  - **Clear the token**, the bin, removes it, after asking.
 - **Sources:** your library's folders.
   - Add a folder with **Add source**, the plus button, using its path on the server computer.
   - Each folder's checkbox turns it on or off, and **Edit** renames it, changes its media type or what it **Holds**, **Any files** or **Movies**, or removes it. Removing a folder takes its files out of the library but leaves them on disk.
@@ -421,6 +437,13 @@ In the data folder:
 - Make sure the file is executable, as [Linux](#linux) describes.
 - Install FUSE 2, as [What you need](#what-you-need) describes.
 - Or run it with `--appimage-extract-and-run` after its path, which needs no FUSE.
+
+### Movies don't get their titles from TMDB
+
+- Check that the folder's **Holds** is **Movies** in the **Sources** card, and that it's turned on.
+- Check that each movie's file name or own folder's name has its TMDB id, as `{tmdb-329865}`.
+- Check the **TMDB** card says a token is set. A refresh's summary says "No TMDB token" or "TMDB refused the token" when the token is the problem.
+- A movie TMDB doesn't know shows in the refresh's summary as one that couldn't be fetched. Correct its id, then use **Fetch from TMDB** on it.
 
 ### Files are missing, or can't be deleted
 
@@ -496,3 +519,5 @@ ReelRoulette uses **FFmpeg** (including **ffprobe**) to read media files.
   - Its license text ships beside them as `runtimes/win-x64/native/FFmpeg-LICENSE.txt`, and is `licenses/GPL-3.0.txt` in this repository.
   - FFmpeg's source code is at [https://ffmpeg.org](https://ffmpeg.org), and the build's scripts are in the BtbN repository.
 - **Linux** packages bundle **no** FFmpeg; install **ffmpeg** and **ffprobe** from your distribution.
+
+ReelRoulette uses the [TMDB](https://www.themoviedb.org/) API for movies' metadata, with the token of the server's owner, but is not endorsed or certified by TMDB. The admin section's **TMDB** card shows TMDB's logo and notice.

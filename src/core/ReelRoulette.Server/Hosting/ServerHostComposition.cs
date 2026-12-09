@@ -66,6 +66,10 @@ public static class ServerHostComposition
         services.AddSingleton<LibrarySourceService>();
         services.AddSingleton<LibraryCatalogGate>();
         services.AddSingleton<LibraryCatalogTransferService>();
+        // TMDB's client logs nothing of its own, so no log holds a request's URL.
+        services.AddHttpClient(TmdbClient.HttpClientName).RemoveAllLoggers();
+        services.AddSingleton<TmdbClient>();
+        services.AddSingleton<TmdbMetadataService>();
         services.AddSingleton<ServerSessionStore>();
         services.AddSingleton<ApiTelemetryService>();
         services.AddSingleton<ConnectedClientTracker>();
@@ -214,6 +218,10 @@ public static class ServerHostComposition
 
         app.MapGet("/control/log-viewer", GetLogViewer);
 
+        app.MapGet("/control/tmdb-settings", GetTmdbSettings);
+
+        app.MapPost("/control/tmdb-settings", SaveTmdbToken);
+
         app.MapGet("/api/presets", GetPresets);
 
         app.MapGet("/api/sources", (LibrarySourceService sources) => Results.Ok(sources.GetSources()));
@@ -235,6 +243,8 @@ public static class ServerHostComposition
         app.MapPost("/api/library/query-ids", QueryLibraryIds);
 
         app.MapPost("/api/library/item-summary", SummarizeItems);
+
+        app.MapPost("/api/library/tmdb-fetch", FetchFromTmdb);
 
         app.MapPost("/api/library/delete-files", DeleteFiles);
 
@@ -1018,7 +1028,7 @@ public static class ServerHostComposition
             return Results.NotFound(new { error = ItemNotInLibrary });
         }
 
-        var revision = PublishMetadataChanges(state, [change], request.ClientId) ?? state.GetCurrentRevision();
+        var revision = LibraryChangeEvents.PublishMetadataChanges(state, [change], NormalizeOptionalIdentity(request.ClientId)) ?? state.GetCurrentRevision();
         return Results.Ok(new ItemMetadataResponse
         {
             ItemId = change.Id,
@@ -1045,35 +1055,8 @@ public static class ServerHostComposition
         }
 
         var changes = operations.SetItemsMetadata(request.ItemIds!, update!);
-        PublishMetadataChanges(state, changes, request.ClientId);
+        LibraryChangeEvents.PublishMetadataChanges(state, changes, NormalizeOptionalIdentity(request.ClientId));
         return Results.Ok(new BulkChangeResponse { Count = changes.Count });
-    }
-
-    /// <summary>
-    /// Publishes one <c>itemMetadataChanged</c> for the changes that changed an item, or <c>resyncRequired</c> in its
-    /// place past <see cref="ServerStateService.MaxEventItems"/> of them, and returns its revision, or null when no item
-    /// changed.
-    /// </summary>
-    private static long? PublishMetadataChanges(ServerStateService state, IReadOnlyList<CatalogItemMetadataChange> changes, string? clientId)
-    {
-        var changed = changes.Where(change => change.Changed).ToList();
-        if (changed.Count == 0)
-        {
-            return null;
-        }
-
-        return state.PublishListingItems("itemMetadataChanged", changed.Count, () => new ItemMetadataChangedPayload
-        {
-            Items = changed
-                .Select(change => new ItemMetadataChangedItem
-                {
-                    ItemId = change.Id,
-                    SourceId = change.SourceId,
-                    Metadata = ItemMetadataSnapshot.From(change.Metadata)
-                })
-                .ToList(),
-            ClientId = NormalizeOptionalIdentity(clientId)
-        }).Revision;
     }
 
     /// <summary>
@@ -1501,12 +1484,53 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, and have
-    /// playback stats to clear.
+    /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback
+    /// stats to clear, and are in sources of movies.
     /// </summary>
     internal static IResult SummarizeItems(LibraryItemSummaryRequest? request, LibraryOperationsService operations)
     {
         return Results.Ok(operations.SummarizeItems(request));
+    }
+
+    /// <summary>Whether the TMDB token is set. The token itself is never returned.</summary>
+    internal static IResult GetTmdbSettings(CoreSettingsService settings) =>
+        Results.Ok(new TmdbSettingsResponse { TokenSet = settings.HasTmdbToken });
+
+    /// <summary>The reason a TMDB token TMDB refused wasn't saved.</summary>
+    internal const string TmdbTokenRefused =
+        "TMDB refused that token. Use the API Read Access Token from the API page of your TMDB account's settings.";
+
+    /// <summary>
+    /// Saves the TMDB token once TMDB accepts it, or unchecked when TMDB can't check it, refuses one TMDB refuses with 400,
+    /// keeping the one before, and clears it for a null or blank one. It never answers with the token.
+    /// </summary>
+    internal static async Task<IResult> SaveTmdbToken(TmdbSettingsRequest request, TmdbMetadataService tmdb, CancellationToken cancellationToken)
+    {
+        var saved = await tmdb.SaveTokenAsync(request.Token, cancellationToken);
+        return saved == TmdbTokenSave.Refused
+            ? Results.BadRequest(new { error = TmdbTokenRefused })
+            : Results.Ok(new TmdbTokenSaveResponse { TokenSet = saved != TmdbTokenSave.Cleared, Checked = saved == TmdbTokenSave.Saved });
+    }
+
+    /// <summary>
+    /// Fetches the named items' movies from TMDB, whatever their fetch state, and answers how it went once every movie is
+    /// done; its events name the client that asked.
+    /// </summary>
+    internal static async Task<IResult> FetchFromTmdb(TmdbFetchRequest request, TmdbMetadataService tmdb, CancellationToken cancellationToken)
+    {
+        if (!NamesAnyItem(request.ItemIds))
+        {
+            return Results.BadRequest(new { error = "itemIds is required" });
+        }
+
+        var result = await tmdb.FetchItemsAsync(request.ItemIds!, NormalizeOptionalIdentity(request.ClientId), cancellationToken);
+        return Results.Ok(new TmdbFetchResponse
+        {
+            Fetched = result.Fetched,
+            Changed = result.Changed,
+            Failed = result.Failed,
+            Problem = result.Problem is { } problem ? TmdbMetadataService.ProblemName(problem) : null
+        });
     }
 
     private static bool NamesAnyItem(IReadOnlyList<string>? itemIds) =>
@@ -1621,7 +1645,7 @@ public static class ServerHostComposition
         }
 
         _ = operations.UpsertCategory(request);
-        PublishTagCatalog(state, operations, "upsertCategory");
+        LibraryChangeEvents.PublishTagCatalog(state, operations, "upsertCategory");
         return Results.Ok();
     }
 
@@ -1642,7 +1666,7 @@ public static class ServerHostComposition
             return TagChangeRefused(TagNameTaken(operations.CategoryName(request.CategoryId), request.Name.Trim()));
         }
 
-        PublishTagCatalog(state, operations, "createTag");
+        LibraryChangeEvents.PublishTagCatalog(state, operations, "createTag");
         return Results.Ok();
     }
 
@@ -1673,7 +1697,7 @@ public static class ServerHostComposition
             return TagChangeRefused(TagGone);
         }
 
-        PublishTagCatalog(
+        LibraryChangeEvents.PublishTagCatalog(
             state,
             operations,
             "updateTag",
@@ -1703,7 +1727,7 @@ public static class ServerHostComposition
             return TagChangeRefused(TagGone);
         }
 
-        PublishTagCatalog(state, operations, "deleteTag");
+        LibraryChangeEvents.PublishTagCatalog(state, operations, "deleteTag");
         return Results.Ok();
     }
 
@@ -1735,7 +1759,7 @@ public static class ServerHostComposition
             return TagChangeRefused("That category doesn't exist.");
         }
 
-        PublishTagCatalog(
+        LibraryChangeEvents.PublishTagCatalog(
             state,
             operations,
             "deleteCategory",
@@ -1759,25 +1783,6 @@ public static class ServerHostComposition
     /// <summary>The 409 for a tag editor change the catalog didn't take, with its reason for the user.</summary>
     private static IResult TagChangeRefused(string reason) =>
         Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict);
-
-    /// <summary>
-    /// Publishes the tag catalog after a change named by <paramref name="reason"/>, with the tags it merged into another.
-    /// </summary>
-    private static void PublishTagCatalog(
-        ServerStateService state,
-        LibraryOperationsService operations,
-        string reason,
-        List<TagMerge>? merges = null)
-    {
-        var model = operations.GetTagEditorModel(new TagEditorModelRequest());
-        state.PublishExternal("tagCatalogChanged", new TagCatalogChangedPayload
-        {
-            Reason = reason,
-            Categories = model.Categories,
-            Tags = model.Tags,
-            Merges = merges ?? []
-        });
-    }
 
     /// <summary>
     /// Adds and removes tags on every named item in one write, answers how many of them are in the library, and
@@ -1805,12 +1810,7 @@ public static class ServerHostComposition
                 : TagChangeRefused("The tags were already that way.");
         }
 
-        state.PublishListingItems("itemTagsChanged", resolvedItemIds.Count, () => new ItemTagsChangedPayload
-        {
-            ResolvedItemIds = resolvedItemIds,
-            AddedTagIds = request.AddTagIds,
-            RemovedTagIds = request.RemoveTagIds
-        });
+        LibraryChangeEvents.PublishItemTags(state, resolvedItemIds, request.AddTagIds, request.RemoveTagIds);
         return Results.Ok(new BulkChangeResponse { Count = resolvedItemIds.Count });
     }
 

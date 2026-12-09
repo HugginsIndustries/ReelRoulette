@@ -46,12 +46,15 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             new ServerRuntimeOptions { AutoRefreshEnabled = true, AutoRefreshIntervalMinutes = 15 },
             new ServerLogService(dataDirectory),
             dataDirectory);
+        var state = new ServerStateService();
+        var log = new ServerLogService(dataDirectory);
         var refresh = new RefreshPipelineService(
-            new ServerStateService(),
+            state,
             NullLogger<RefreshPipelineService>.Instance,
             settings,
             catalog,
-            new ServerLogService(dataDirectory),
+            log,
+            TmdbTestSupport.Service(catalog, settings, state, log),
             dataDirectory);
         var nextAutoRun = typeof(RefreshPipelineService).GetField("_nextAutoRunUtc", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(nextAutoRun);

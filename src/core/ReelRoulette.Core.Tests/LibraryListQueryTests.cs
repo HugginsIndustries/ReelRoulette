@@ -1325,12 +1325,16 @@ public sealed class LibraryListQueryTests
             new ServerRuntimeOptions(),
             new ServerLogService(appData),
             appData);
+        var state = new ServerStateService();
+        var host = CatalogOpen.Host(appData);
+        var log = new ServerLogService(appData);
         return new RefreshPipelineService(
-            new ServerStateService(),
+            state,
             NullLogger<RefreshPipelineService>.Instance,
             settings,
-            CatalogOpen.Host(appData),
-            new ServerLogService(appData),
+            host,
+            log,
+            TmdbTestSupport.Service(host, settings, state, log),
             appData);
     }
 

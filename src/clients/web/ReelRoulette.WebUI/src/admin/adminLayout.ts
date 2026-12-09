@@ -18,6 +18,7 @@ export const ADMIN_CARDS: ReadonlyArray<{ key: string; height?: number }> = [
   { key: "transfer" },
   { key: "backups", height: 31 },
   { key: "sources", height: 25 },
+  { key: "tmdb" },
   { key: "duplicates" }
 ];
 export const ADMIN_CARD_ORDER = ADMIN_CARDS.map((card) => card.key);

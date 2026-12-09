@@ -62,6 +62,7 @@ import {
   type LibraryQuerySessionSnapshot
 } from "./libraryQuerySession";
 import { createLibrarySelection, type LibrarySelection } from "./librarySelection";
+import { movieSourceIds } from "./tmdbFetch";
 
 /**
  * What the Library tab's body shows: nothing before it first shows a message or tiles, a message, or the grid,
@@ -211,6 +212,12 @@ export interface Library {
    * pairing prompt is the only signal, so no menu opens.
    */
   readMenuItem(itemId: string, abort: AbortSignal): Promise<LibraryProjectionItem | null | "unauthorized">;
+  /**
+   * The ids, lower-cased, of the enabled sources of movies, for a menu about to open, from the source list, loaded
+   * first when it hasn't been; null when it couldn't load, which logs, so the menu can't tell whether Fetch from TMDB
+   * applies.
+   */
+  readMovieSourceIds(): Promise<ReadonlySet<string> | null>;
 }
 
 export interface LibraryOptions {
@@ -765,9 +772,11 @@ export function createLibrary(options: LibraryOptions): Library {
    * "unauthorized" for a 401, whose pairing prompt is the only signal, so no menu opens.
    */
   async function readMenuSummary(ids: string[], abort: AbortSignal): Promise<BulkSummary | null | "unauthorized"> {
-    const loaded = summarizeLoaded(ids, session.snapshot().items);
-    if (loaded) {
-      return loaded;
+    // The server's summary counts the items in sources of movies itself, so only the loaded tiles' summary waits for the
+    // source list.
+    const items = session.snapshot().items;
+    if (summarizeLoaded(ids, items, null)) {
+      return summarizeLoaded(ids, items, await readMovieSourceIds());
     }
     try {
       return await api.postJson("/api/library/item-summary", { itemIds: ids }, { signal: abort });
@@ -804,11 +813,20 @@ export function createLibrary(options: LibraryOptions): Library {
     }
   }
 
+  async function readMovieSourceIds(): Promise<ReadonlySet<string> | null> {
+    const listed = store.sources.peek() ?? (await loadSources());
+    if (listed === null) {
+      // A 401's pairing prompt is its only signal.
+      void api.relayLog("warn", "library=menu-sources-failed");
+    }
+    return Array.isArray(listed) ? movieSourceIds(listed) : null;
+  }
+
   /** What a menu about to open knows of `ids`: the one item, read whole, or the summary of several. */
   async function readMenuFacts(ids: string[], abort: AbortSignal): Promise<MenuFacts | "unauthorized"> {
     if (ids.length === 1) {
-      const item = await readMenuItem(ids[0]!, abort);
-      return item === "unauthorized" ? item : { summary: item && summarizeLoaded(ids, [item]), item };
+      const [item, movieSources] = await Promise.all([readMenuItem(ids[0]!, abort), readMovieSourceIds()]);
+      return item === "unauthorized" ? item : { summary: item && summarizeLoaded(ids, [item], movieSources), item };
     }
     const summary = await readMenuSummary(ids, abort);
     return summary === "unauthorized" ? summary : { summary, item: null };
@@ -1170,6 +1188,7 @@ export function createLibrary(options: LibraryOptions): Library {
     selectAll,
     toggleSelectionMenu,
     openTileMenu,
-    readMenuItem
+    readMenuItem,
+    readMovieSourceIds
   };
 }

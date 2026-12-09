@@ -53,6 +53,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On the phone and the iPad, edit one item's metadata and a selection's in the Info tab, and see the titles in the Library and the header.
 - [ ] On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
 - [ ] In the Tags tab, a new tag takes a name another category already has, and the Info tab shows both under their categories.
+- [ ] With your own TMDB token in admin's TMDB card, a refresh fills a newly added movie's title, release date, and Genre, Director, Collection, and Edition tags from TMDB.
 
 ## Release Flow
 

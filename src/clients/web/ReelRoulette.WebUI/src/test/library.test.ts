@@ -1563,9 +1563,13 @@ describe("selection", () => {
 describe("menus", () => {
   const POINT = { x: 40, y: 50 };
 
-  /** A library whose first page has loaded and whose tab shows, with its grid. */
+  /** The source every test item is in, holding any files, as the source list gives it. */
+  const SOURCE_1 = { id: "source-1", rootPath: "/media", displayName: "Media", isEnabled: true, mediaTypes: "all" as const, contents: "any" as const };
+
+  /** A library whose first page has loaded and whose tab shows, with its grid, and its source list loaded. */
   async function shown(items: Array<Record<string, unknown>> = libraryItems(3)) {
     const t = setup();
+    t.store.sources.value = [SOURCE_1];
     t.fakeLibrary.items = items;
     t.emit("serverReady");
     await settle();
@@ -1779,7 +1783,7 @@ describe("menus", () => {
     };
   }
 
-  const ALL_FAVORITES = { count: 250, favoriteCount: 250, blacklistedCount: 0, playedCount: 0 };
+  const ALL_FAVORITES = { count: 250, favoriteCount: 250, blacklistedCount: 0, playedCount: 0, inMovieSourceCount: 0 };
 
   it("asks the server once what a selection past the loaded tiles is, and opens only with its answer", async () => {
     const t = await selectedPastLoaded();
@@ -1839,6 +1843,161 @@ describe("menus", () => {
     expect(t.requests("/api/library/item-summary")).toHaveLength(2);
   });
 
+  describe("Fetch from TMDB", () => {
+    const MOVIES = { ...SOURCE_1, id: "source-movies", contents: "movies" as const };
+    const MOVIES_OFF = { ...SOURCE_1, id: "source-off", isEnabled: false, contents: "movies" as const };
+
+    /** A clip in the source of any files, a movie in the source of movies, its id in another case, and one in a source of movies turned off. */
+    async function moviesShown() {
+      const t = await shown([
+        ...libraryItems(1),
+        ...libraryItems(1, { id: "movie", sourceId: "Source-Movies" }),
+        ...libraryItems(1, { id: "off-movie", sourceId: "source-off" })
+      ]);
+      t.store.sources.value = [SOURCE_1, MOVIES, MOVIES_OFF];
+      return t;
+    }
+
+    const offered = (t: Shown) => tileMenuItems(t)!.includes("Fetch from TMDB");
+
+    it("shows on a tile in an enabled source of movies, and not on others", async () => {
+      const t = await moviesShown();
+
+      await t.library.openTileMenu("movie", POINT);
+      expect(offered(t)).toBe(true);
+      await t.library.openTileMenu("item-1", POINT);
+      expect(offered(t)).toBe(false);
+      await t.library.openTileMenu("off-movie", POINT);
+      expect(offered(t)).toBe(false);
+    });
+
+    it("keeps what applies to one item when the source list fails, offers Fetch from TMDB, and logs it", async () => {
+      const t = await moviesShown();
+      t.store.sources.value = null;
+      t.replies.set("/api/sources", () => json({ error: "The library is busy." }, 503));
+
+      await t.library.openTileMenu("item-1", POINT);
+
+      expect(tileMenuItems(t)).toEqual([
+        "Select",
+        "Add to favorites",
+        "Add to blacklist",
+        "Rate…",
+        "Edit tags…",
+        "Edit metadata…",
+        "Show info",
+        "Fetch from TMDB",
+        "Clear playback stats… (No playback stats to clear)",
+        "Copy title",
+        "Copy name",
+        "Copy path",
+        "Delete file…"
+      ]);
+      expect(t.relayed).toContain("library=menu-sources-failed");
+      expect(t.notices).toEqual([]);
+    });
+
+    it("loads the source list for a menu when it hasn't loaded", async () => {
+      const t = await moviesShown();
+      t.store.sources.value = null;
+      t.replies.set("/api/sources", () => json([SOURCE_1, MOVIES]));
+
+      await t.library.openTileMenu("movie", POINT);
+
+      expect(offered(t)).toBe(true);
+      expect(t.requests("/api/sources")).toHaveLength(1);
+    });
+
+    it("pops up that it's fetching, posts the items' ids with this client's id, and pops up how many movies it fetched in its place", async () => {
+      const t = await moviesShown();
+      let answer: (response: Response) => void = () => {};
+      t.replies.set("/api/library/tmdb-fetch", () => new Promise<Response>((resolve) => (answer = resolve)));
+
+      await t.library.openTileMenu("movie", POINT);
+      await pick(t, "Fetch from TMDB");
+      expect(t.notified.map((request) => [request.text, request.key])).toEqual([["Fetching 1 movie from TMDB…", "bulk"]]);
+
+      answer(json({ fetched: 1, changed: 1, failed: 0, problem: null }));
+      await settle();
+      expect(t.requests("/api/library/tmdb-fetch").map((request) => request.body)).toEqual([{ itemIds: ["movie"], clientId: "client-1" }]);
+      expect(t.notified.map((request) => [request.text, request.key])).toEqual([
+        ["Fetching 1 movie from TMDB…", "bulk"],
+        ["Fetched 1 movie from TMDB.", "bulk"]
+      ]);
+      expect(t.notices).toEqual([]);
+    });
+
+    it("shows what stopped the fetch, or the movies it couldn't fetch, in the notice", async () => {
+      const t = await moviesShown();
+      const answers = [
+        { fetched: 0, changed: 0, failed: 0, problem: "noToken" },
+        { fetched: 2, changed: 1, failed: 0, problem: "unreachable" },
+        { fetched: 2, changed: 1, failed: 1, problem: "rateLimited" },
+        { fetched: 0, changed: 0, failed: 1, problem: null },
+        { fetched: 3, changed: 0, failed: 2, problem: null }
+      ];
+      t.replies.set("/api/library/tmdb-fetch", () => json(answers.shift()));
+
+      for (let fetch = 0; fetch < 5; fetch++) {
+        await t.library.openTileMenu("movie", POINT);
+        await pick(t, "Fetch from TMDB");
+      }
+
+      expect(t.notices).toEqual([
+        "Fetch from TMDB stopped: No TMDB token. Save one in admin's TMDB card.",
+        "Fetch from TMDB stopped: TMDB couldn't be reached. It fetched 2 movies first.",
+        "Fetch from TMDB stopped: TMDB limited requests. It fetched 2 movies first. 1 movie couldn't be fetched.",
+        "1 movie couldn't be fetched from TMDB.",
+        "Fetched 3 movies from TMDB. 2 movies couldn't be fetched."
+      ]);
+    });
+
+    it("words a request that fails with the server's reason", async () => {
+      const t = await moviesShown();
+      t.replies.set("/api/library/tmdb-fetch", () => json({ error: "The library is busy." }, 503));
+
+      await t.library.openTileMenu("movie", POINT);
+      await pick(t, "Fetch from TMDB");
+
+      expect(t.notices).toEqual(["Fetch from TMDB failed: The library is busy."]);
+    });
+
+    it("shows on a selection past the loaded tiles by the server's count of its items in sources of movies, without the source list", async () => {
+      const t = await selectedPastLoaded();
+      t.store.sources.value = null;
+
+      t.replies.set("/api/library/item-summary", () => json(ALL_FAVORITES));
+      await t.library.toggleSelectionMenu();
+      expect(selectionMenuItems(t)).not.toContain("Fetch from TMDB");
+      await t.library.toggleSelectionMenu();
+
+      t.replies.set("/api/library/item-summary", () => json({ ...ALL_FAVORITES, inMovieSourceCount: 2 }));
+      await t.library.toggleSelectionMenu();
+      expect(selectionMenuItems(t)).toContain("Fetch from TMDB");
+      expect(t.requests("/api/sources")).toEqual([]);
+
+      t.replies.set("/api/library/tmdb-fetch", () => json({ fetched: 2, changed: 2, failed: 0, problem: null }));
+      t.library.selectionMenuGroups.peek().flat().find((item) => item.label === "Fetch from TMDB")!.onPick({} as HTMLElement);
+      await settle();
+      expect(t.notified.map((request) => request.text).slice(-2)).toEqual(["Fetching 2 movies from TMDB…", "Fetched 2 movies from TMDB."]);
+    });
+
+    it("shows on a selection of loaded tiles when one of them is in a source of movies", async () => {
+      const t = await moviesShown();
+      t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
+      await settle();
+      await t.library.toggleSelectionMenu();
+      expect(selectionMenuItems(t)).not.toContain("Fetch from TMDB");
+      await t.library.toggleSelectionMenu();
+
+      t.library.clickTile("movie", { ...PLAIN, onCheck: true });
+      await settle();
+      await t.library.toggleSelectionMenu();
+      expect(selectionMenuItems(t)).toContain("Fetch from TMDB");
+      expect(t.requests("/api/library/item-summary")).toEqual([]);
+    });
+  });
+
   it("opens with every add and remove item when the read fails, and logs it, and opens none when it answers 401", async () => {
     const t = await selectedPastLoaded();
     t.replies.set("/api/library/item-summary", () => json({ error: "The library is busy." }, 503));
@@ -1854,6 +2013,8 @@ describe("menus", () => {
       "Edit tags…",
       "Edit metadata…",
       "Show info",
+      // Whether the items are in a source of movies is unknown, so the menu offers it, as it does every add and remove.
+      "Fetch from TMDB",
       "Clear playback stats…",
       "Delete files…"
     ]);

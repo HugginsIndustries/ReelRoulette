@@ -17,12 +17,16 @@ public sealed class ThumbnailResponseTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(_appData, "thumbnails"));
         var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_appData), _appData);
+        var state = new ServerStateService();
+        var host = CatalogOpen.Host(_appData);
+        var log = new ServerLogService(_appData);
         _refresh = new RefreshPipelineService(
-            new ServerStateService(),
+            state,
             NullLogger<RefreshPipelineService>.Instance,
             coreSettings,
-            CatalogOpen.Host(_appData),
-            new ServerLogService(_appData),
+            host,
+            log,
+            TmdbTestSupport.Service(host, coreSettings, state, log),
             _appData);
     }
 

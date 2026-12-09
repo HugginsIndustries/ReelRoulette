@@ -85,7 +85,8 @@ public sealed class ServerLogEventTests : IDisposable
         var settings = new CoreSettingsService(new ServerRuntimeOptions(), log, _directory);
         var presets = new LibraryPresetService(state, host, log);
         var profiles = new LibraryProfileService(host, state, log);
-        var refresh = new RefreshPipelineService(state, TestLog.Logger<RefreshPipelineService>(_directory), settings, host, log, _directory);
+        var refresh = new RefreshPipelineService(
+            state, TestLog.Logger<RefreshPipelineService>(_directory), settings, host, log, TmdbTestSupport.Service(host, settings, state, log), _directory);
         var transfer = new LibraryCatalogTransferService(
             host, new LibraryCatalogGate(), refresh, state, presets, profiles, settings, log, TimeProvider.System, TestLog.Logger<LibraryCatalogTransferService>(_directory));
 

@@ -18,6 +18,10 @@ import {
   SOURCE_PATH_CHECK_MS,
   sourceNameProblem,
   sourceStatsLine,
+  TMDB_NO_TOKEN_REASON,
+  TMDB_NOTICE,
+  TMDB_TYPE_TOKEN_REASON,
+  tmdbTokenLine,
   updateView
 } from "../admin/adminModel";
 import { sourceName } from "../filter/filterDialogModel";
@@ -613,6 +617,81 @@ function SourceDialog(props: {
 }
 
 // ---- Connected clients and API events ----
+
+// ---- TMDB ----
+
+/**
+ * The server owner's TMDB API Read Access Token, saved and cleared, and shown only as whether one is set, then TMDB's
+ * credit: its logo, smaller than ReelRoulette's own and linking to TMDB, and its notice.
+ */
+export function TmdbCard({ cardRef }: { cardRef: CardRef }) {
+  const { admin } = useApp();
+  const tmdb = admin.data.value.tmdb;
+  const [token, setToken] = useState("");
+  const saveReason = token.trim() === "" ? TMDB_TYPE_TOKEN_REASON : null;
+  const clearReason = tmdb && !tmdb.tokenSet ? TMDB_NO_TOKEN_REASON : null;
+  async function save(): Promise<void> {
+    if (!tmdb || saveReason) return;
+    if (await admin.saveTmdbToken(token)) setToken("");
+  }
+  return (
+    <section class="card" id="admin-card-tmdb" ref={cardRef}>
+      <h3>
+        <Icon name="movie" />
+        TMDB
+      </h3>
+      <div class="setting">
+        <label class="setting-label" for="admin-tmdb-token">
+          API Read Access Token
+        </label>
+        <div class="card-row card-row-tight">
+          <SubmitField
+            id="admin-tmdb-token"
+            inputType="password"
+            fieldClass="text-field"
+            value={token}
+            problem={null}
+            flagged={false}
+            onInput={setToken}
+            onEnter={() => void save()}
+          />
+          <button
+            id="admin-tmdb-save"
+            type="button"
+            class="icon-btn"
+            aria-label="Save the token"
+            title={saveReason ?? "Save the token"}
+            disabled={!tmdb || saveReason !== null}
+            onClick={() => void save()}
+          >
+            <Icon name="check" />
+          </button>
+          <button
+            id="admin-tmdb-clear"
+            type="button"
+            class="icon-btn"
+            aria-label="Clear the token"
+            title={clearReason ?? "Clear the token"}
+            disabled={!tmdb || clearReason !== null}
+            onClick={() => void admin.clearTmdbToken()}
+          >
+            <Icon name="delete" />
+          </button>
+        </div>
+        <p class="setting-hint" id="admin-tmdb-state">
+          {tmdbTokenLine(tmdb)}
+        </p>
+        <p class="setting-hint">From the API page of your TMDB account's settings. It goes only to TMDB, with the ids of the movies being fetched.</p>
+      </div>
+      <div class="tmdb-credit">
+        <a class="tmdb-link" href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" title="TMDB">
+          <img class="tmdb-logo" src="/assets/tmdb-logo.svg" alt="TMDB" />
+        </a>
+        <p class="setting-hint">{TMDB_NOTICE}</p>
+      </div>
+    </section>
+  );
+}
 
 export function ClientsCard() {
   const { admin, settings, copyText } = useApp();

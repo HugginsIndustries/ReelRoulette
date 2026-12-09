@@ -77,6 +77,15 @@ internal sealed record SeedItem(string Id, string FullPath)
     /// tag in Uncategorized, as the 13 to 14 step makes one.
     /// </summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
+
+    /// <summary>
+    /// The TMDB id, edition, and time its metadata was last fetched for, written from schema version 14, all null until
+    /// it's fetched.
+    /// </summary>
+    public int? TmdbId { get; init; }
+
+    public string? TmdbEdition { get; init; }
+    public DateTime? TmdbFetchedUtc { get; init; }
 }
 
 /// <summary>
@@ -248,12 +257,12 @@ internal static class CatalogSeed
                                    (schemaVersion >= 4 ? ", loudness_analysis_version" : string.Empty) +
                                    (schemaVersion >= 7 ? ", rating" : string.Empty) +
                                    (schemaVersion >= 9 ? ", date_added_utc" : string.Empty) +
-                                   (schemaVersion >= 14 ? ", title, title_fold, release_date" : string.Empty);
+                                   (schemaVersion >= 14 ? ", title, title_fold, release_date, tmdb_id, tmdb_edition, tmdb_fetched_utc" : string.Empty);
                 var laterValues = (schemaVersion >= 3 ? ", $nameKey" : string.Empty) +
                                   (schemaVersion >= 4 ? ", $loudnessVersion" : string.Empty) +
                                   (schemaVersion >= 7 ? ", $rating" : string.Empty) +
                                   (schemaVersion >= 9 ? ", $added" : string.Empty) +
-                                  (schemaVersion >= 14 ? ", $title, $titleFold, $releaseDate" : string.Empty);
+                                  (schemaVersion >= 14 ? ", $title, $titleFold, $releaseDate, $tmdbId, $tmdbEdition, $tmdbFetched" : string.Empty);
                 var title = schemaVersion >= 14 ? item.Metadata.Title : null;
                 Execute(
                     connection,
@@ -307,7 +316,10 @@ internal static class CatalogSeed
                     ("$added", item.DateAddedUtc?.ToUniversalTime().Ticks),
                     ("$title", title),
                     ("$titleFold", title == null ? null : Fold(title)),
-                    ("$releaseDate", item.Metadata.ReleaseDate is { } releaseDate ? FilterDateRange.DayText(releaseDate) : null));
+                    ("$releaseDate", item.Metadata.ReleaseDate is { } releaseDate ? FilterDateRange.DayText(releaseDate) : null),
+                    ("$tmdbId", item.TmdbId),
+                    ("$tmdbEdition", item.TmdbEdition),
+                    ("$tmdbFetched", item.TmdbFetchedUtc?.ToUniversalTime().Ticks));
 
                 if (schemaVersion >= 14)
                 {

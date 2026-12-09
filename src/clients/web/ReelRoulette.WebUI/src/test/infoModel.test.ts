@@ -169,6 +169,7 @@ describe("several files together", () => {
       favoriteCount: 0,
       blacklistedCount: 3,
       playedCount: 0,
+      inMovieSourceCount: 0,
       ...counts,
       details: {
         playCount: 1234,
