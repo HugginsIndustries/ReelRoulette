@@ -38,7 +38,7 @@ internal static class TestWait
         await UntilAsync(
             () =>
             {
-                using var hold = refresh.TryHoldRuns();
+                using var hold = refresh.TryHoldRuns("The test waits for the refresh to stop.", out _);
                 return hold != null;
             },
             "The refresh didn't stop.");

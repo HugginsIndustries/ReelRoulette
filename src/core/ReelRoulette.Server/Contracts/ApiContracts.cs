@@ -170,6 +170,11 @@ public sealed class SourcePathRequest
 
     /// <summary>Checks only that the folder is a full path to a folder on the server, for an import's source folder.</summary>
     public bool ForImport { get; set; }
+
+    /// <summary>
+    /// The source being edited, for a new folder of its own, which the check leaves it out of and looks for its files in.
+    /// </summary>
+    public string? SourceId { get; set; }
 }
 
 /// <summary>An uploaded library, kept for its import: its sources, ordered by name ignoring case.</summary>
@@ -236,6 +241,9 @@ public sealed class SourcePathCheckResponse
 
 public sealed class UpdateSourceRequest
 {
+    /// <summary>The source's folder on the server, as the user typed it; another folder than its own moves the source there.</summary>
+    public string? RootPath { get; set; }
+
     /// <summary>The source's name; empty clears it, so the source shows its folder's name.</summary>
     public string? DisplayName { get; set; }
     public string? MediaTypes { get; set; }
@@ -1237,7 +1245,7 @@ public sealed class SourceAddedPayload
 }
 
 /// <summary>
-/// A source's name, its media types, its contents, or more than one changed, as the source list now shows it.
+/// A source's folder, its name, its media types, its contents, or more than one changed, as the source list now shows it.
 /// </summary>
 public sealed class SourceUpdatedPayload
 {
@@ -1318,7 +1326,10 @@ public sealed class ResyncRequiredPayload
     public const string RevisionGap = "revisionGap";
     public const string PlaybackStatsCleared = "playbackStatsCleared";
 
-    /// <summary><see cref="RevisionGap"/>, <see cref="PlaybackStatsCleared"/>, or the type of the event it replaces.</summary>
+    /// <summary>
+    /// <see cref="RevisionGap"/>, <see cref="PlaybackStatsCleared"/>, an import's <c>libraryReplaced</c>, a source move's
+    /// <c>sourceMoved</c>, or the type of the event it replaces.
+    /// </summary>
     public string Reason { get; set; } = string.Empty;
 
     /// <summary>For a revision gap, the client's last event ID; when published, the revision before this event's.</summary>

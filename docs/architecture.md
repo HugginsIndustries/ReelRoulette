@@ -119,6 +119,7 @@ flowchart LR
 - An import replaces the catalog while the server runs (`LibraryCatalogTransferService`), through `LibraryCatalogStore`'s replace, which keeps the old `library.db` aside until the new one is in place; `Open` recovers an interrupted replace on every start.
   - Nothing reads the catalog during the renames: requests pass `LibraryCatalogGate`, which the import holds while new requests wait, refreshes are held back, and backups are deferred. Catalog connections are unpooled and last one call, so none is then open, as Windows needs to rename the file.
   - The catalog host then holds a new session on the new file, the presets are read again, and `resyncRequired` makes every client read the library again.
+- Moving a source's folder (`LibrarySourceService.Update`) and an import's remap rewrite paths through one helper, `LibraryCatalogStore.MoveSourceRoot`, so one rule joins an item's kept relative path to a new folder, and the folder keys of its last picks follow. A move is refused while a refresh runs and holds refreshes back while it writes (`RefreshPipelineService.TryHoldRuns`), since a run writes back the items it read, old paths included.
 
 ## Contracts
 
@@ -151,7 +152,7 @@ Reconnect and recovery:
   - On it, the WebUI reloads the loaded library list, and the presets, the Filter tab while it shows, and the Tags tab while it shows without unsaved changes load again.
   - The Tags tab's save session stops waiting for item-tag events the resync may have replaced.
   - The player reads the playing item again (`POST /api/library/item`) for its favorite, blacklist, and rating.
-- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
+- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, after a source's folder moves, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
   - `ServerStateService` takes its revision and its `lastEventId` and `currentRevision` together.
 
 ## Auth and Access Model

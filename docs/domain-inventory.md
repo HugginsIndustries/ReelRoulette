@@ -54,6 +54,7 @@ Core/server domain services own business rules and persisted state semantics.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
   - Search matches the folded title, file name, and relative path with `instr`, and the `ReleaseDate` sort and a filter's released range read the release date's indexes.
   - Presets, profiles with their chosen sources, the visibility of tags, categories, and presets, and thumbnail revision, width, and height are catalog columns.
+  - `MoveSourceRoot` points a source at a new folder in a given transaction: its root, each item's full path from its kept relative path through `LibraryRelativePath.CombineRootAndRelative`, their folds, and the folder keys of the items' last picks by the random pick's own `GetFolderKey`. An import's remap calls it per remapped source in its standalone write, and the session's `MoveSource` in one commit with the source's other values.
   - Core settings stay in `core-settings.json`.
   - Startup opens it without reading the whole catalog and updates catalog rows in place.
   - A catalog that a newer version saved, including a replace file beside it, or one that cannot be opened or read at the moment, is left unchanged.
@@ -120,6 +121,7 @@ Core/server domain services own business rules and persisted state semantics.
   - The stage writes that item's revision, width, and height as the item finishes, and a completed stage deletes a JPEG whose item is not in the catalog.
   - There is no thumbnail file-count or byte cap.
   - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap.
+  - `TryHoldRuns` holds refreshes back for an import or a source's move, a refresh started meanwhile refused with the hold's own sentence.
   - Overlap guards, status snapshots, duration/loudness scans (loudness one video at a time, with each result's loudness analysis version), server-scheduled **auto-refresh**, and **list-query thumbnail metadata enrichment** at serve time stay here.
 - `src/core/ReelRoulette.Server/Services/MovedFileMatching.cs`
   - the one rule that pairs a refresh's missing items with the files they moved to, within a source and between sources, the one rule for which items a file could be by type and size, and what the refresh reads of a file it found.
@@ -137,6 +139,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`
   - the source list, the typed folder check, and add, update, enable and disable, and remove, read from and written to catalog rows on every call, each change publishing its event (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`) and writing to `last.log`.
   - The folder check takes a full path to a folder on the server that is not a source, inside one, or holding one, by Core's `LibrarySourcePath`, and words why not; add refuses with the same sentence.
+  - An update to another folder moves the source: checked as adding is, with the source left out, and for a sample of its files in the new folder, refused while a refresh runs, and written through the session's `MoveSource` while `RefreshPipelineService.TryHoldRuns` holds refreshes back, then `sourceUpdated`, `resyncRequired` (`sourceMoved`), and one refresh.
   - Adding or removing a source, or changing its media types or its contents, restarts a running refresh through `RefreshPipelineService.RestartForSourceChange`. Adding one and changing its media types or its contents also start one when none runs, so only the refresh brings in a source's files or removes the items it no longer takes.
   - Removing a source publishes `itemsRemoved` for its items and writes through `LibraryProfileService.WriteTrackingVisibility`, which publishes `profilesChanged` when a chosen list named it.
 - `src/core/ReelRoulette.Server/Services/LibraryProfileService.cs`
@@ -481,7 +484,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Info tab's service:
     - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server runs without a library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was waiting.
     - loads again on a new playing item, a new selected file, a change to the selection Selected files follows, and the server's events, `itemMetadataChanged` among them, through `coalescedRefresh.ts`.
-    - names each file by its title, or else its file name without the extension, the playing file by `playingTitle.ts`'s title until its read loads, and gives the file items that name and the file name.
+    - names each file by its title, or else its file name without the extension, the playing file by `playingDetails.ts`'s title until its read loads, and gives the file items that name and the file name.
     - Selected file shows one file, or the items Show info or Edit metadata… on the selection chose, followed while the selection lasts and read together with `POST /api/library/item-summary` and `details`, whose rows `infoModel.ts` words; Edit and the menus' Edit metadata… open the sections' editors, asking before an editor's changes are dropped.
     - keeps what it showed when a later load fails.
     - keeps what Selected file shows, which Show info or Edit metadata… in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
@@ -621,7 +624,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason.
     - Server: its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons.
     - Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern.
-    - Sources: each source's row with its switch, name, path, statistics, Edit, and menu; the heading's Refresh sources and Add source icon buttons; and one dialog for Add Source and Edit Source, with the path, which the server checks as it is typed when adding and which shows disabled when editing, the name, optional when adding with the folder's name from the check as its placeholder, the media types, and what the source holds.
+    - Sources: each source's row with its switch, name, path, statistics, Edit, and menu; the heading's Refresh sources and Add source icon buttons; and one dialog for Add Source and Edit Source, with the path, which the server checks as it is typed, when editing only once it names another folder, which moves the source and waits for a running refresh, the name, optional when adding with the folder's name from the check as its placeholder, the media types, and what the source holds.
     - Connected clients and API events, each box with a menu that copies all of it.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
@@ -881,8 +884,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the Info tab's two metadata editors, Current file's and Selected file's: each holds the items it opened on, one with its values or several by id, and its typed fields until Save lands or Cancel, and saves only the fields it changes, with its failure in the notice and a popup for several; `metadataEdit.ts` holds the fields' rules: what each starts at, an untitled item's Title at its file's name without the extension, what each changes, and the write it sends.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/MetadataFields.tsx`
   - an editor's fields, with Keep current, X, and undo for several items, and Discard changes and Save, icon buttons.
-- `src/clients/web/ReelRoulette.WebUI/src/playback/playingTitle.ts`
-  - the playing item's title, and each history entry's for the same item, kept in place from `itemMetadataChanged`, a history step's play answer, and the player's read after a resync, with a count of its changes that the header, the Info tab, and the Tags tab read.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/playingDetails.ts`
+  - the playing item's title and path, and each history entry's for the same item, kept in place from `itemMetadataChanged`, which gives the title, and a history step's play answer and the player's read after a resync, which give both, with a count of its changes that the header, the Info tab, and the Tags tab read.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playingItemMenus.ts`
   - the menus on the playing item, each closing when another item plays:
     - a menu over the player (`showOverPlayer`), which holds the controls while it is open and shows them as it closes only when the user closed it, for the scrub bar's menu and the picture's.

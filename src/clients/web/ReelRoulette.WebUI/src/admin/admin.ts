@@ -68,12 +68,16 @@ export interface ControlValues {
   launchOnStartup: boolean;
 }
 
-/** How adding a source went: added, refused with the sentence for the path field, or failed, as the notice said. */
-export type AddSourceResult = { added: true } | { added: false; problem: string | null };
+/**
+ * How adding or saving a source went: saved, refused with the sentence for the path field, or not saved, as the notice
+ * or the question before it said.
+ */
+export type SourceSaveResult = { saved: true } | { saved: false; problem: string | null };
 
 /**
- * The server's answer for a typed folder: why it can't be added, as the sentence for the path field, or null when it
- * can; and the name a source added there shows without one of its own, or null for a path that isn't a full one.
+ * The server's answer for a typed folder: why it can't be added, or a source can't move there, as the sentence for the
+ * path field, or null when it can; and the name a source added there shows without one of its own, or null for a path
+ * that isn't a full one.
  */
 export interface SourcePathCheck {
   message: string | null;
@@ -127,20 +131,22 @@ export interface Admin {
   saveControl(values: ControlValues): Promise<boolean>;
   /**
    * Asks the server whether the folder at `rootPath` can be added, and the name a source added there would show. A check
-   * that fails answers no message and no name, so Add Source, which the server checks again, decides. With
-   * `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder.
+   * that fails answers no message and no name, so the dialog's Save, which the server checks again, decides. With
+   * `forImport`, it asks only whether it is a full path to a folder on the server, for an import's source folder, and
+   * with `sourceId`, whether that source can move there.
    */
-  checkSourcePath(rootPath: string, options?: { forImport?: boolean }): Promise<SourcePathCheck>;
+  checkSourcePath(rootPath: string, options?: { forImport?: boolean; sourceId?: string }): Promise<SourcePathCheck>;
   /**
    * Adds the folder at `rootPath` as a source named `name`, trimmed, or after its folder when it's blank, that takes
    * `mediaTypes` and holds `contents`, which starts a refresh.
    */
-  addSource(rootPath: string, name: string, mediaTypes: SourceMediaTypes, contents: SourceContents): Promise<AddSourceResult>;
+  addSource(rootPath: string, name: string, mediaTypes: SourceMediaTypes, contents: SourceContents): Promise<SourceSaveResult>;
   /**
-   * Saves a source's name, media types, and contents, asking first when that would remove items, and answers whether it
-   * saved them, so Edit Source can close. A change to the media types or the contents starts a refresh.
+   * Saves a source's folder, name, media types, and contents, asking first when that would remove items, and answers
+   * how it went, so Edit Source can close or flag the folder. Another folder than its own moves the source there. A
+   * move, or a change to the media types or the contents, starts a refresh.
    */
-  updateSource(source: SourceStatsResponse, name: string, mediaTypes: SourceMediaTypes, contents: SourceContents): Promise<boolean>;
+  updateSource(source: SourceStatsResponse, rootPath: string, name: string, mediaTypes: SourceMediaTypes, contents: SourceContents): Promise<SourceSaveResult>;
   setSourceEnabled(source: SourceStatsResponse, enabled: boolean): Promise<void>;
   /** Asks first, then removes a source, its files staying on disk, answering whether it was removed. */
   removeSource(source: SourceStatsResponse): Promise<boolean>;
@@ -328,20 +334,25 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
    * Sends a change to a source and pops up `text`, answering whether it was made. Either way the library's totals are
    * read again, so the Sources card shows the sources as the server has them, a switch a failure left included.
    */
-  async function sourceChange(
-    source: SourceStatsResponse,
-    action: "update" | "enabled" | "remove",
-    body: unknown,
-    what: string,
-    text: string
-  ): Promise<boolean> {
+  async function sourceChange(source: SourceStatsResponse, action: "enabled" | "remove", body: unknown, what: string, text: string): Promise<boolean> {
+    const result = await saveSource(() => control.post(`/api/sources/{sourceId}/${action}`, body, { params: { sourceId: source.sourceId } }), what, text);
+    return result.saved;
+  }
+
+  /**
+   * Sends a source's change, pops up `text` once it's saved, and reads the sources again either way. With `folderTyped`,
+   * a 400 with a reason is the server's refusal of the folder typed, which changed since it was checked: its sentence is
+   * answered for the path field. Any other failure says what failed in the notice.
+   */
+  async function saveSource(send: () => Promise<unknown>, what: string, text: string, folderTyped = false): Promise<SourceSaveResult> {
     try {
-      await control.post(`/api/sources/{sourceId}/${action}`, body, { params: { sourceId: source.sourceId } });
+      await send();
       done(text);
-      return true;
+      return { saved: true };
     } catch (error) {
+      if (folderTyped && error instanceof HttpStatusError && error.status === 400 && error.reason) return { saved: false, problem: error.reason };
       failed(what, error);
-      return false;
+      return { saved: false, problem: null };
     } finally {
       await loadLibrary();
     }
@@ -587,7 +598,11 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     },
 
     async checkSourcePath(rootPath, options) {
-      const body: Schemas["SourcePathRequest"] = options?.forImport ? { rootPath, forImport: true } : { rootPath };
+      const body: Schemas["SourcePathRequest"] = options?.forImport
+        ? { rootPath, forImport: true }
+        : options?.sourceId
+          ? { rootPath, sourceId: options.sourceId }
+          : { rootPath };
       try {
         const answer = await control.post("/api/sources/check-path", body);
         return { message: answer.message?.trim() || null, defaultName: answer.defaultName?.trim() || null };
@@ -601,27 +616,21 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       // A blank name sends none, so the server names the source after its folder.
       const displayName = name.trim();
       const body: Schemas["AddSourceRequest"] = displayName ? { rootPath, displayName, mediaTypes, contents } : { rootPath, mediaTypes, contents };
-      try {
-        await control.post("/api/sources/add", body);
-        done("Source added. Refreshing the library…");
-        return { added: true };
-      } catch (error) {
-        // The folder changed since the path was checked: its sentence goes on the path field.
-        if (error instanceof HttpStatusError && error.status === 400 && error.reason) return { added: false, problem: error.reason };
-        failed("Adding the source failed", error);
-        return { added: false, problem: null };
-      } finally {
-        await loadLibrary();
-      }
+      return saveSource(() => control.post("/api/sources/add", body), "Adding the source failed", "Source added. Refreshing the library…", true);
     },
 
-    async updateSource(source, name, mediaTypes, contents) {
+    async updateSource(source, rootPath, name, mediaTypes, contents) {
       const message = removeItemsMessage(source, mediaTypes);
-      if (message && !(await dialogs.confirm({ message, confirmLabel: "Remove", danger: true }))) return false;
-      const body: Schemas["UpdateSourceRequest"] = { displayName: name.trim(), mediaTypes, contents };
-      const refreshes = mediaTypes !== source.mediaTypes || contents !== source.contents;
-      const saved = refreshes ? "Source saved. Refreshing the library…" : "Source saved.";
-      return sourceChange(source, "update", body, "Saving the source failed", saved);
+      if (message && !(await dialogs.confirm({ message, confirmLabel: "Remove", danger: true }))) return { saved: false, problem: null };
+      const body: Schemas["UpdateSourceRequest"] = { rootPath, displayName: name.trim(), mediaTypes, contents };
+      const moves = rootPath !== source.rootPath;
+      const refreshes = moves || mediaTypes !== source.mediaTypes || contents !== source.contents;
+      return saveSource(
+        () => control.post("/api/sources/{sourceId}/update", body, { params: { sourceId: source.sourceId } }),
+        "Saving the source failed",
+        refreshes ? "Source saved. Refreshing the library…" : "Source saved.",
+        moves
+      );
     },
 
     async setSourceEnabled(source, enabled) {

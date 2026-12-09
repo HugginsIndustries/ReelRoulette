@@ -23,7 +23,7 @@ import { createLoudnessNormalization, type LoudnessNormalization } from "../play
 import { createPlayer, type Player } from "../playback/player";
 import { createPlayerControls, type PlayerControls } from "../playback/playerControls";
 import { createPlayingItemMenus, type PlayingItemMenus } from "../playback/playingItemMenus";
-import { createPlayingTitle, type PlayingTitle } from "../playback/playingTitle";
+import { createPlayingDetails, type PlayingDetails } from "../playback/playingDetails";
 import { createItemRatings } from "../rating/itemRatings";
 import { createPlayerRating, type PlayerRating } from "../rating/playerRating";
 import { createStageFullscreen, type StageFullscreen } from "../playback/stageFullscreen";
@@ -84,7 +84,7 @@ export interface AppServices {
   connection: ServerConnection;
   player: Player;
   /** The playing item's title, kept as changes and reads give it, which the header names the item by. */
-  playingTitle: PlayingTitle;
+  playingDetails: PlayingDetails;
   /** The Info tab's metadata editors. */
   metadataEditor: MetadataEditor;
   /** Whether the player's controls show, as Hide player controls and its settings say. */
@@ -247,10 +247,10 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // which a history step's play answer reads again.
   const ratings = createItemRatings({ store, api, connection, dialogs, notifications });
   // The playing item's title, which the header, the Info tab, and the Tags tab name it by.
-  const playingTitle = createPlayingTitle({ store, connection });
+  const playingDetails = createPlayingDetails({ store, connection });
   // The Info tab's metadata editors, which its Edit and the menus' Edit metadata… open.
   const metadataEditor = createMetadataEditor({ store, api, dialogs, notifications });
-  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingTitle });
+  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingDetails });
   const playerRating = createPlayerRating({ store, ratings, audio });
   // A panel opening closes the list behind the bell and the rating's popover.
   let opened = { left: false, right: false };
@@ -363,7 +363,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     normalization,
     enhanced: audio.enhanced,
     ratings,
-    playingTitle,
+    playingDetails,
     device,
     editor: metadataEditor,
     selection: library.selection,
@@ -462,7 +462,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     admin,
     connection,
     player,
-    playingTitle,
+    playingDetails,
     metadataEditor,
     playerControls,
     playerRating,

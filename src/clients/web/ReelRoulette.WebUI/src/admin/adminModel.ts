@@ -124,6 +124,12 @@ export function libraryLine(state: LibraryState, stats: LibraryStatsResponse | n
 /** Why Refresh Now and Refresh sources can't be used while a refresh runs, which they would only cancel and start again. */
 export const REFRESH_RUNNING_REASON = "A refresh is running.";
 
+/**
+ * Why Edit Source's Save is disabled while a refresh runs and its Path names another folder: the refresh would write
+ * the old folder's paths back, so the server refuses the move with this sentence too.
+ */
+export const MOVE_WHILE_REFRESHING_REASON = "A refresh is running. Change the folder once it finishes.";
+
 /** The Library refresh card's line before the server's first refresh since it started, which it keeps only in memory. */
 export const NO_REFRESH_YET = "No refresh since the server started.";
 

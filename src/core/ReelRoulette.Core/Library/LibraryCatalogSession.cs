@@ -1868,6 +1868,60 @@ public sealed class LibraryCatalogSession
                 ("$contents", contents)) > 0);
     }
 
+    /// <summary>
+    /// Moves a source to a new folder, its files having moved there: sets its stored name, null for none, its media
+    /// types, and its contents, and points it and its items at the folder (<see cref="LibraryCatalogStore.MoveSourceRoot"/>),
+    /// in one write. Its items keep their ids and relative paths, and everything held by id. Answers the source's item
+    /// count, or null when it's gone.
+    /// </summary>
+    public int? MoveSource(string id, string newRoot, string? displayName, string mediaTypes, string contents)
+    {
+        int? moved = null;
+        Commit((connection, transaction) =>
+        {
+            moved = null;
+            if (LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "UPDATE sources SET display_name = $display, media_types = $mediaTypes, contents = $contents WHERE id = $id;",
+                ("$id", id),
+                ("$display", (object?)displayName ?? DBNull.Value),
+                ("$mediaTypes", mediaTypes),
+                ("$contents", contents)) == 0)
+            {
+                return false;
+            }
+
+            moved = LibraryCatalogStore.MoveSourceRoot(connection, transaction, id, newRoot);
+            return true;
+        });
+        return moved;
+    }
+
+    /// <summary>
+    /// Up to <paramref name="count"/> of a source's items' relative paths, spread evenly through them in path order, so a
+    /// sample takes in the source's folders rather than its first one.
+    /// </summary>
+    public IReadOnlyList<string> ReadSourceSample(string sourceId, int count)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT relative_path FROM items WHERE source_id = $source COLLATE NOCASE ORDER BY relative_path_fold;";
+        command.Parameters.AddWithValue("$source", sourceId);
+        var paths = new List<string>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                paths.Add(reader.GetString(0));
+            }
+        }
+
+        return paths.Count <= count
+            ? paths
+            : Enumerable.Range(0, count).Select(index => paths[(int)((long)index * paths.Count / count)]).ToList();
+    }
+
     public bool SetSourceEnabled(string id, bool isEnabled)
     {
         return Commit((connection, transaction) =>

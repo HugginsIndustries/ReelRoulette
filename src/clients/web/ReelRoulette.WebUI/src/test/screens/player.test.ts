@@ -4585,6 +4585,34 @@ describe("the player's menu", () => {
     await waitFor(() => expect(popups().map(({ detail }) => detail)).toEqual(["holiday clip"]));
   });
 
+  it("after a resync for a moved folder, Copy path in the player's and the header's menus copies the playing item's new path, and its video plays on", async () => {
+    const writeText = stubClipboard();
+    const moved = "/mnt/new-drive/holiday clip.mp4";
+    const freshUrl = "/api/media/item-video?token=fresh";
+    const server = menuServer();
+    const page = await mountAndPlay(server);
+
+    server.on("POST", "/api/library/item", () => json(libraryRow(VIDEO_ITEM, { fullPath: moved })));
+    page.stream().emit("resyncRequired", 3, { reason: "sourceMoved", lastEventId: 2, currentRevision: 3 });
+    await flush();
+
+    await openMenu();
+    await pick("Copy path");
+    expect(writeText.mock.calls.at(-1)).toEqual([moved]);
+    await openMenu(document.getElementById("now-playing-name")!);
+    await pick("Copy path");
+    expect(writeText.mock.calls.at(-1)).toEqual([moved]);
+
+    // Its old media URL fails once the file has moved, and it plays on from a fresh one as the same item's play.
+    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, id: moved, mediaUrl: freshUrl }));
+    stubElementProperty(video(), "duration", 65);
+    video().currentTime = 40;
+    fireEvent.error(video());
+    await flush();
+    expect(video().src).toBe(`${API_BASE_URL}${freshUrl}`);
+    expect(openNotices()).toEqual([]);
+  });
+
   it("Show in File Manager shows while the server lists it, and opens the server's file manager at the playing item", async () => {
     const server = menuServer();
     server.on("GET", "/api/version", () => json({ ...VERSION_ANSWER, capabilities: ["api.showInFileManager"] }));

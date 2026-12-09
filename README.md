@@ -374,6 +374,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Sources:** your library's folders.
   - Add a folder with **Add source**, the plus button, using its path on the server computer.
   - Each folder's checkbox turns it on or off, and **Edit** renames it, changes its media type or what it **Holds**, **Any files** or **Movies**, or removes it. Removing a folder takes its files out of the library but leaves them on disk.
+  - After moving a folder's files somewhere else, such as to a new drive or share, change its **Path** in **Edit** to where they are now. Its files keep their tags, ratings, and play history. ReelRoulette refuses a path that holds none of the folder's files, and **Save** can't change the path while a refresh runs.
   - **Refresh sources**, the button with two arrows, scans every folder for new, changed, and removed files.
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.

@@ -90,6 +90,9 @@ public sealed class LibraryImportTests : IDisposable
         var item = session.ReadListedItem("y1")!;
         Assert.Equal(Path.Combine(_videos, "clip.mp4"), item.FullPath);
         Assert.Equal(("r1", 320, 180), (item.ThumbnailRevision, item.ThumbnailWidth, item.ThumbnailHeight));
+        // Kids' last pick of y1 keeps its new folder, so Spread by folder still leaves it out.
+        var pick = Assert.Single(session.ReadRandomPicks("kids").RecentPicks);
+        Assert.Equal(("y1", _videos.ToLowerInvariant()), (pick.Id, pick.FolderKey));
         Assert.Empty(session.ReadItemsByIds(["x1"]));
         Assert.Equal(["New"], server.Presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Name));
         Assert.Contains(server.Profiles.GetProfileList().Profiles, profile => profile.Name == "Kids");
@@ -217,12 +220,17 @@ public sealed class LibraryImportTests : IDisposable
         server.Refresh.CancelRunsForShutdown();
         hold.SetResult();
 
-        // An import's hold refuses a refresh started by hand with a reason that fits a restore too.
+        // A hold refuses a refresh started by hand with its own sentence, the import's fitting a restore too, and another
+        // hold meanwhile with it as well, so a source's move during an import says why.
         var server2 = Server();
-        using (server2.Refresh.TryHoldRuns())
+        using (var importHold = server2.Refresh.TryHoldRuns(LibraryCatalogTransferService.Replacing, out var heldBy))
         {
+            Assert.NotNull(importHold);
+            Assert.Null(heldBy);
             var start = server2.Refresh.TryStartManual();
             Assert.Equal((false, "The library is being replaced."), (start.Accepted, start.Message));
+            Assert.Null(server2.Refresh.TryHoldRuns(LibrarySourceService.Moving, out var otherHeldBy));
+            Assert.Equal("The library is being replaced.", otherHeldBy);
         }
 
         Assert.True(server2.Refresh.TryStartManual().Accepted);

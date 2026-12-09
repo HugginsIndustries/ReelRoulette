@@ -66,7 +66,7 @@ export interface ServerConnectionEvents {
   sourceStateChanged: EventListener<"sourceStateChanged">;
   /** A source was added; a refresh brings in its files. */
   sourceAdded: EventListener<"sourceAdded">;
-  /** A source's name, its media types, its contents, or more than one changed. */
+  /** A source's folder, its name, its media types, its contents, or more than one changed. */
   sourceUpdated: EventListener<"sourceUpdated">;
   /** A source was removed with its items. */
   sourceRemoved: EventListener<"sourceRemoved">;

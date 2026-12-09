@@ -3246,7 +3246,7 @@ describe("admin Manage Sources", () => {
     await type(editName(), "Films");
     fireEvent.keyDown(editName(), { key: "Enter" });
     await waitFor(() => expect(findDialog("Edit Source")).toBeNull());
-    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ displayName: "Films", mediaTypes: "all", contents: "any" }]);
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ rootPath: "/media/videos", displayName: "Films", mediaTypes: "all", contents: "any" }]);
   });
 
   it("says in its row that a source holds movies, and Edit Source's Holds starts on what a source holds and saves a change with a refresh", async () => {
@@ -3264,7 +3264,7 @@ describe("admin Manage Sources", () => {
     expect(holdsIn(editSource()).value).toBe("any");
     await choose(holdsIn(editSource()), "Movies");
     await click(saveButton());
-    expect(server.requests("POST", "/api/sources/s3/update").map((call) => call.body)).toEqual([{ displayName: "Archive", mediaTypes: "all", contents: "movies" }]);
+    expect(server.requests("POST", "/api/sources/s3/update").map((call) => call.body)).toEqual([{ rootPath: "/mnt/archive", displayName: "Archive", mediaTypes: "all", contents: "movies" }]);
     await waitFor(() => expect(popupsShown()).toContain("Source saved. Refreshing the library…"));
     expect(findDialog("Edit Source")).toBeNull();
   });
@@ -3284,18 +3284,162 @@ describe("admin Manage Sources", () => {
     expect(openNotices()).toEqual([]);
   });
 
-  it("renames a source in Edit Source, which shows its path without changing it, saying so", async () => {
+  it("renames a source in Edit Source, which starts on its folder and keeps it without checking it, saying so", async () => {
     const server = await mountAdmin();
     await openAdmin();
 
     await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
     expect(editName().value).toBe("Videos");
-    expect([pathField().value, pathField().disabled]).toEqual(["/media/videos", true]);
+    expect([pathField().value, pathField().disabled, flagOf(pathField())]).toEqual(["/media/videos", false, null]);
     await type(editName(), "  Films ");
+    await new Promise((resolve) => setTimeout(resolve, SOURCE_PATH_CHECK_MS + 30));
     await click(saveButton());
-    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ displayName: "Films", mediaTypes: "all", contents: "any" }]);
+    expect(checkedPaths(server)).toEqual([]);
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ rootPath: "/media/videos", displayName: "Films", mediaTypes: "all", contents: "any" }]);
     await waitFor(() => expect(popupsShown()).toContain("Source saved."));
+    expect(popupsShown()).not.toContain("Source saved. Refreshing the library…");
     expect(findDialog("Edit Source")).toBeNull();
+  });
+
+  it("moves a source to a folder the server passes for it from Edit Source's Path, saying it refreshes the library", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+
+    await typePath("/mnt/new-drive/videos");
+    expect(server.requests("POST", "/api/sources/check-path").map((call) => call.body)).toEqual([{ rootPath: "/mnt/new-drive/videos", sourceId: "s1" }]);
+    expect([flagOf(pathField()), saveButton().disabled]).toEqual([null, false]);
+    await click(saveButton());
+
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([
+      { rootPath: "/mnt/new-drive/videos", displayName: "Videos", mediaTypes: "all", contents: "any" }
+    ]);
+    await waitFor(() => expect(popupsShown()).toContain("Source saved. Refreshing the library…"));
+    expect(findDialog("Edit Source")).toBeNull();
+  });
+
+  it("flags each reason the server gives for Edit Source's new path, and an emptied path with the server's sentence, disabling Save until the path is corrected", async () => {
+    const reasons: Record<string, string> = {
+      "": "Use a full path on the server, starting with /.",
+      "/media/phone": "That folder is already a source.",
+      "/media/nowhere": "No folder on the server has that path.",
+      "/media/empty": "None of this source's files are in that folder."
+    };
+    const server = serveAdmin(new FakeServer(), { "POST /api/sources/check-path": (call) => json({ message: reasons[call.body.rootPath] ?? null }) });
+    await mountAdmin(server);
+    await openAdmin();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+
+    for (const [path, reason] of Object.entries(reasons)) {
+      await typePath(path);
+      expect([path, flagOf(pathField()), saveButton().disabled, showsIcon(saveButton())]).toEqual([path, reason, true, false]);
+    }
+
+    // Its own folder again needs no check, and saves.
+    const checks = checkedPaths(server).length;
+    await typePath("/media/videos");
+    expect(checkedPaths(server)).toHaveLength(checks);
+    expect([flagOf(pathField()), saveButton().disabled]).toEqual([null, false]);
+  });
+
+  it("flags the path with the server's reason when a move is refused on Save, keeping Edit Source open", async () => {
+    const refused = "None of this source's files are in that folder.";
+    const server = serveAdmin(new FakeServer(), { "POST /api/sources/s1/update": () => json({ error: refused }, 400) });
+    await mountAdmin(server);
+    await openAdmin();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+    await typePath("/mnt/new-drive/videos");
+
+    await click(saveButton());
+    await settle();
+    expect([flagOf(pathField()), saveButton().disabled, pathField().value]).toEqual([refused, true, "/mnt/new-drive/videos"]);
+    expect(editSource().open).toBe(true);
+    expect(openNotices()).toEqual([]);
+  });
+
+  it("takes Edit Source's Path along when another device moves the source while Path still names its folder, and keeps a path typed since", async () => {
+    let videos = "/media/videos";
+    const server = serveAdmin(new FakeServer(), {
+      "GET /api/library/stats": () => json({ ...LIBRARY, sources: LIBRARY.sources.map((source) => (source.sourceId === "s1" ? { ...source, rootPath: videos } : source)) })
+    });
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+    await type(editName(), "Films");
+
+    videos = "/mnt/new-drive/videos";
+    emitEvent(page, "sourceUpdated", { source: { id: "s1", rootPath: videos, displayName: "Videos", isEnabled: true, mediaTypes: "all", contents: "any" } });
+    await waitFor(() => expect(pathField().value).toBe("/mnt/new-drive/videos"));
+    await new Promise((resolve) => setTimeout(resolve, SOURCE_PATH_CHECK_MS + 30));
+    expect([checkedPaths(server), flagOf(pathField()), editName().value]).toEqual([[], null, "Films"]);
+    await click(saveButton());
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([
+      { rootPath: "/mnt/new-drive/videos", displayName: "Films", mediaTypes: "all", contents: "any" }
+    ]);
+    await waitFor(() => expect(popupsShown()).toContain("Source saved."));
+
+    // A path typed in Edit Source stays when the source moves again.
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+    await typePath("/mnt/other/videos");
+    videos = "/mnt/third/videos";
+    emitEvent(page, "sourceUpdated", { source: { id: "s1", rootPath: videos, displayName: "Videos", isEnabled: true, mediaTypes: "all", contents: "any" } });
+    await waitFor(() => expect(sourceRow("Videos").textContent).toContain("/mnt/third/videos"));
+    await new Promise((resolve) => setTimeout(resolve, SOURCE_PATH_CHECK_MS + 30));
+    await settle();
+    expect(pathField().value).toBe("/mnt/other/videos");
+  });
+
+  it("checks Edit Source's new path once, though the sources read again after it", async () => {
+    const server = serveAdmin(new FakeServer());
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+    await typePath("/mnt/new-drive/videos");
+
+    const reads = server.requests("GET", "/api/library/stats").length;
+    emitEvent(page, "sourceStateChanged", { sourceId: "s3", isEnabled: false });
+    await waitFor(() => expect(server.requests("GET", "/api/library/stats").length).toBeGreaterThan(reads));
+    await new Promise((resolve) => setTimeout(resolve, SOURCE_PATH_CHECK_MS + 30));
+    await settle();
+    expect(checkedPaths(server)).toEqual(["/mnt/new-drive/videos"]);
+  });
+
+  it("disables Edit Source's Save with its reason while a refresh runs and the path names another folder, leaving it for the other fields", async () => {
+    const server = serveAdmin(new FakeServer());
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ isRunning: true, runId: "run-1", currentStage: "sourceRefresh" }) });
+    await flush();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+
+    await typePath("/mnt/new-drive/videos");
+    expect([flagOf(pathField()), saveButton().disabled, saveButton().title]).toEqual([null, true, "A refresh is running. Change the folder once it finishes."]);
+    fireEvent.keyDown(pathField(), { key: "Enter" });
+    await settle();
+    expect(server.requests("POST", "/api/sources/s1/update")).toEqual([]);
+
+    await typePath("/media/videos");
+    await type(editName(), "Films");
+    expect(saveButton().disabled).toBe(false);
+    await click(saveButton());
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ rootPath: "/media/videos", displayName: "Films", mediaTypes: "all", contents: "any" }]);
+  });
+
+  it("says why a move failed in the notice when a refresh starts as it's saved, keeping Edit Source open", async () => {
+    const running = "A refresh is running. Change the folder once it finishes.";
+    const server = serveAdmin(new FakeServer(), { "POST /api/sources/s1/update": () => json({ error: running }, 409) });
+    await mountAdmin(server);
+    await openAdmin();
+    await click(within(sourceRow("Videos")).getByRole("button", { name: "Edit source Videos" }));
+    await typePath("/mnt/new-drive/videos");
+
+    await click(saveButton());
+    await waitFor(() => expect(openNotices()).toEqual([`Saving the source failed: ${running}`]));
+    expect([flagOf(pathField()), editSource().open]).toEqual([null, true]);
+    expect(popupsShown()).not.toContain("Source saved. Refreshing the library…");
   });
 
   it("says in its row that a source takes only one type, starts Edit Source on it, and saves another that removes nothing without asking", async () => {
@@ -3309,7 +3453,7 @@ describe("admin Manage Sources", () => {
     expect([editName().value, mediaTypesIn(editSource()).value]).toEqual(["Videos", "videos"]);
     await choose(mediaTypesIn(editSource()), "All (Videos and Photos)");
     await click(saveButton());
-    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ displayName: "Videos", mediaTypes: "all", contents: "any" }]);
+    expect(server.requests("POST", "/api/sources/s1/update").map((call) => call.body)).toEqual([{ rootPath: "/media/videos", displayName: "Videos", mediaTypes: "all", contents: "any" }]);
     await waitFor(() => expect(popupsShown()).toContain("Source saved. Refreshing the library…"));
     expect(findDialog("Edit Source")).toBeNull();
   });
@@ -3330,7 +3474,7 @@ describe("admin Manage Sources", () => {
 
     await click(saveButton());
     await click(buttonIn(dialogWith(question), "Remove"));
-    expect(server.requests("POST", "/api/sources/s2/update").map((call) => call.body)).toEqual([{ displayName: "Phone videos", mediaTypes: "videos", contents: "any" }]);
+    expect(server.requests("POST", "/api/sources/s2/update").map((call) => call.body)).toEqual([{ rootPath: "/media/phone", displayName: "Phone videos", mediaTypes: "videos", contents: "any" }]);
     await waitFor(() => expect(popupsShown()).toContain("Source saved. Refreshing the library…"));
     expect(findDialog("Edit Source")).toBeNull();
   });

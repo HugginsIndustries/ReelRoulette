@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Randomization;
 using Xunit;
 
 namespace ReelRoulette.Core.Tests;
@@ -905,6 +906,83 @@ public sealed class LibraryCatalogSessionTests
         Assert.Equal(night, listed["tagged"].TagIds);
         Assert.Empty(listed["plain"].TagIds);
     }
+
+    [Fact]
+    public void MoveSource_PointsItAndItsItemsAtTheNewFolder_KeepingEverythingElse_AndLeavesOtherSourcesAlone()
+    {
+        using var dir = new TempDirectory();
+        var oldRoot = Path.Combine(dir.Path, "old", "Films");
+        var newRoot = Path.Combine(dir.Path, "New Drive", "Films");
+        var other = Path.Combine(dir.Path, "old", "Clips");
+        // .NET folds É, while SQLite's lower() folds ASCII only, so the fold must come from the catalog's own rule.
+        CatalogSeed.Write(
+            dir.Path,
+            sources: [new SeedSource("films", oldRoot, "Films"), new SeedSource("clips", other, "Clips")],
+            items:
+            [
+                new SeedItem("film", Path.Combine(oldRoot, "Drama", "Émile.mp4"))
+                {
+                    SourceId = "films",
+                    RelativePath = Path.Combine("Drama", "Émile.mp4"),
+                    Fingerprint = "hash-film",
+                    FingerprintStatus = 1,
+                    PlayCount = 3,
+                    IsFavorite = true,
+                    RatingHalfStars = 7,
+                    Tags = ["Drama"]
+                },
+                new SeedItem("short", Path.Combine(oldRoot, "short.mp4")) { SourceId = "FILMS", RelativePath = "short.mp4" },
+                new SeedItem("clip", Path.Combine(other, "clip.mp4")) { SourceId = "clips", RelativePath = "clip.mp4", PlayCount = 1 }
+            ]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var profile = LibraryCatalogStore.DefaultProfileId;
+        var when = new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+        foreach (var (itemId, folder) in new[] { ("film", Path.Combine(oldRoot, "Drama")), ("clip", other), ("film", Path.Combine(oldRoot, "Drama")) })
+        {
+            Assert.True(session.SaveRandomPick(profile, new RandomPickChange([], itemId, when, folder.ToLowerInvariant())));
+        }
+
+        string Json(string id) => LibraryCatalogSession.ToItemJson(session.ReadListedItem(id)!).ToJsonString();
+        var before = new[] { "film", "short", "clip" }.ToDictionary(id => id, Json);
+        var revision = session.Revision;
+
+        Assert.Equal(2, session.MoveSource("films", newRoot, "Movies", SourceMediaTypes.Videos, SourceContents.Movies));
+
+        Assert.Equal(revision + 1, session.Revision);
+        var snapshot = LibraryCatalogStore.Read(session.DatabasePath);
+        var films = Assert.Single(snapshot.Sources, source => source.Id == "films");
+        Assert.Equal((newRoot, newRoot.ToLowerInvariant(), "Movies"), (films.RootPath, films.RootPathFold, films.DisplayName));
+        var moved = Assert.Single(session.ReadSources(), source => source.Id == "films");
+        Assert.Equal((SourceMediaTypes.Videos, SourceContents.Movies), (moved.MediaTypes, moved.Contents));
+        Assert.Equal(other, Assert.Single(snapshot.Sources, source => source.Id == "clips").RootPath);
+
+        var film = Assert.Single(snapshot.Items, item => item.Id == "film");
+        var filmPath = Path.Combine(newRoot, "Drama", "Émile.mp4");
+        Assert.Equal((filmPath, filmPath.ToLowerInvariant()), (film.FullPath, film.FullPathFold));
+        Assert.Equal("hash-film", film.Fingerprint);
+        Assert.Equal(Path.Combine(newRoot, "short.mp4"), Assert.Single(snapshot.Items, item => item.Id == "short").FullPath);
+        // Only the full path changed: ids, relative paths, tags, plays, favorites, and ratings stay, and the other source's
+        // items stay as they were.
+        Assert.Equal(before["film"].Replace(Escaped(Path.Combine(oldRoot, "Drama")), Escaped(Path.Combine(newRoot, "Drama"))), Json("film"));
+        Assert.Equal(before["short"].Replace(Escaped(oldRoot), Escaped(newRoot)), Json("short"));
+        Assert.Equal(before["clip"], Json("clip"));
+
+        // Each last pick of a moved item keeps its new folder, as a pick would, and the other source's stays.
+        Assert.Equal(
+            [
+                ("film", Path.Combine(newRoot, "Drama").ToLowerInvariant()),
+                ("clip", other.ToLowerInvariant()),
+                ("film", Path.Combine(newRoot, "Drama").ToLowerInvariant())
+            ],
+            session.ReadRandomPicks(profile).RecentPicks.Select(pick => (pick.Id, pick.FolderKey)));
+
+        // A source no longer in the catalog changes nothing.
+        Assert.Null(session.MoveSource("gone", newRoot, null, SourceMediaTypes.All, SourceContents.Any));
+        Assert.Equal(revision + 1, session.Revision);
+    }
+
+    /// <summary>A path as the item JSON writes it, with its backslashes escaped on Windows.</summary>
+    private static string Escaped(string path) => System.Text.Json.JsonSerializer.Serialize(path)[1..^1];
 
     private sealed class TempDirectory : IDisposable
     {

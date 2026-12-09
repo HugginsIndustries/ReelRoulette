@@ -286,8 +286,8 @@ function setup(
     activation: new EventTarget()
   });
   const ratings = { takeRead: () => {} };
-  const playingTitle = { take: () => {} };
-  const player = createPlayer({ store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, playingTitle, frames });
+  const playingDetails = { take: () => {} };
+  const player = createPlayer({ store, audio: audioStandIn ?? audio, api, connection, profileLoader: options.profileLoader ?? LOADED_PROFILE, dialogs, notifications, ratings, playingDetails, frames });
   const elements = {
     video: options.frameTimings ? withFrameTimings(fakeVideo()) : fakeVideo(),
     photo: fakePhoto(),

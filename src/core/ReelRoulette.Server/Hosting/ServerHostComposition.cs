@@ -1317,7 +1317,7 @@ public static class ServerHostComposition
             ?? Results.Ok(
                 new SourcePathCheckResponse
                 {
-                    Message = sources.CheckPath(request?.RootPath, request?.ForImport == true),
+                    Message = sources.CheckPath(request?.RootPath, request?.ForImport == true, request?.SourceId),
                     DefaultName = LibrarySourceService.DefaultName(request?.RootPath)
                 });
     }
@@ -1336,7 +1336,7 @@ public static class ServerHostComposition
             ?? SourceWritten(sources.Add(request?.RootPath, request?.DisplayName, request?.MediaTypes, request?.Contents));
     }
 
-    /// <summary>Sets a source's name, media types, and contents, for an admin caller.</summary>
+    /// <summary>Sets a source's folder, which moves it, name, media types, and contents, for an admin caller.</summary>
     internal static IResult UpdateSource(
         HttpContext context,
         string sourceId,
@@ -1348,7 +1348,7 @@ public static class ServerHostComposition
         LibrarySourceService sources)
     {
         return RefuseSourceManagement(context, "Source update", options, sessions, settings, logs)
-            ?? SourceWritten(sources.Update(sourceId, request?.DisplayName, request?.MediaTypes, request?.Contents));
+            ?? SourceWritten(sources.Update(sourceId, request?.RootPath, request?.DisplayName, request?.MediaTypes, request?.Contents));
     }
 
     /// <summary>Enables or disables a source, for an admin caller.</summary>
@@ -1395,6 +1395,7 @@ public static class ServerHostComposition
         {
             SourceWriteStatus.Done => result.Source == null ? Results.Ok() : Results.Ok(result.Source),
             SourceWriteStatus.NotFound => Results.NotFound(new { error = result.Error }),
+            SourceWriteStatus.Busy => Results.Conflict(new { error = result.Error }),
             _ => Results.BadRequest(new { error = result.Error })
         };
     }

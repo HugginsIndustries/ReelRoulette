@@ -495,6 +495,219 @@ public sealed class SourceRouteTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_ToAnotherFolder_MovesTheSourceKeepingItsItems_PublishesSourceUpdatedThenAResync_AndTheRefreshAfterFindsNoChange()
+    {
+        var old = Folder("Old");
+        var moved = Folder("New Drive", create: true);
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("src-1", old, "Videos")],
+            items:
+            [
+                Hashed("clip", old, moved, "clip.mp4") with { PlayCount = 2, Tags = ["Beach"] },
+                Hashed("trip", old, moved, Path.Combine("Trips", "dunes.mp4"))
+            ]);
+        var (sources, refresh, _, host) = Create();
+        var revision = _state.GetCurrentRevision();
+
+        var source = Moved(Move(sources, "src-1", moved + Path.DirectorySeparatorChar, name: "Trips", contents: SourceContents.Movies));
+
+        Assert.Equal((moved, "Trips", SourceContents.Movies), (source.RootPath, source.DisplayName, source.Contents));
+        OpenApiSpec.AssertMatchesSchema(
+            OpenApiSpec.SerializeAsServer(new UpdateSourceRequest { RootPath = moved, DisplayName = "Trips", MediaTypes = SourceMediaTypes.All, Contents = SourceContents.Movies }),
+            "UpdateSourceRequest");
+        var events = _state.GetReplayAfter(revision).Events;
+        Assert.Equal(["sourceUpdated", "resyncRequired"], events.Select(envelope => envelope.EventType).Take(2));
+        Assert.Equal(moved, Assert.IsType<SourceUpdatedPayload>(events[0].Payload).Source.RootPath);
+        Assert.Equal("sourceMoved", Assert.IsType<ResyncRequiredPayload>(events[1].Payload).Reason);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(events[0].Payload), "SourceUpdatedPayload");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(events[1].Payload), "ResyncRequiredPayload");
+        Assert.Contains(LogLines(), line => line.EndsWith($"Source moved id=src-1 root={moved} items=2.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith("Source renamed id=src-1 name=Trips.", StringComparison.Ordinal));
+        var clip = host.Session.ReadListedItem("clip")!;
+        Assert.Equal((Path.Combine(moved, "clip.mp4"), 2, 1), (clip.FullPath, clip.PlayCount, clip.TagIds.Count));
+
+        // The refresh the move starts finds every file at its item: nothing added, removed, or hashed again.
+        var status = await TestWait.ForRefreshToCompleteAsync(refresh);
+        Assert.False(status.Failed);
+        var stage = status.Stages.SourceRefresh;
+        Assert.Equal((0, 0, 0, 0, 0), (stage.Added, stage.Removed, stage.Renamed, stage.Moved, stage.Unmatched));
+        Assert.Equal(0, status.Stages.FingerprintScan.Changed);
+        Assert.Equal(
+            [("clip", Path.Combine(moved, "clip.mp4")), ("trip", Path.Combine(moved, "Trips", "dunes.mp4"))],
+            LibraryCatalogStore.Read(host.Session.DatabasePath).Items.Select(item => (item.Id, item.FullPath)).OrderBy(item => item.Id));
+    }
+
+    [Fact]
+    public void Update_ToAFolderTheSourceCantMoveTo_IsRefusedWithItsSentence_AndChangesNothing()
+    {
+        var videos = Folder("Videos");
+        var clips = Folder("Clips", create: true);
+        Folder("Empty", create: true);
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("src-1", videos, "Videos"), new SeedSource("clips", clips, "Clips")],
+            items: [new SeedItem("clip", Path.Combine(videos, "clip.mp4")) { SourceId = "src-1", RelativePath = "clip.mp4" }]);
+        // The other source's own file is at the place the source's item would be, which is no reason to allow it.
+        File.WriteAllText(Path.Combine(clips, "clip.mp4"), "x");
+        var (sources, refresh, _, _) = Create();
+        refresh.CancelRunsForShutdown();
+        var notFullPath = OperatingSystem.IsWindows()
+            ? @"Use a full path on the server, starting with a drive letter, such as D:\."
+            : "Use a full path on the server, starting with /.";
+
+        foreach (var (path, error) in new[]
+        {
+            ("media/Videos", notFullPath),
+            ("   ", notFullPath),
+            (clips, "That folder is already a source."),
+            (Path.Combine(clips, "Inner"), "That folder is inside the source \"Clips\"."),
+            (_mediaDir, "That folder contains the source \"Clips\"."),
+            (Folder("Missing"), "No folder on the server has that path."),
+            (Folder("Empty"), "None of this source's files are in that folder.")
+        })
+        {
+            var refused = Move(sources, "src-1", path);
+            Assert.Equal((StatusCodes.Status400BadRequest, error), (Status(refused), Error(refused)));
+            Assert.Equal(error, CheckedFor(sources, path, "src-1"));
+        }
+
+        Assert.Equal(videos, Assert.Single(sources.GetSources(), source => source.Id == "src-1").RootPath);
+        Assert.Empty(_state.GetReplayAfter(0).Events);
+    }
+
+    [Fact]
+    public void Update_ToAFolderHoldingOnlyTheLastOfItsFolders_MovesIt_SinceTheFilesCheckSamplesTheWholeSource()
+    {
+        var videos = Folder("Videos");
+        var moved = Folder("Moved", create: true);
+        // 30 items in three folders, of which the sample of 20 takes every two of three in path order, so it reaches
+        // the last folder, Trips, whose files alone are in the new folder.
+        var items = new List<SeedItem>();
+        foreach (var folder in new[] { "Beach", "Snow", "Trips" })
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                var relative = Path.Combine(folder, $"{i:D2}.mp4");
+                items.Add(new SeedItem($"{folder}-{i}", Path.Combine(videos, relative)) { SourceId = "src-1", RelativePath = relative });
+            }
+        }
+
+        Directory.CreateDirectory(Path.Combine(moved, "Trips"));
+        foreach (var item in items.Where(item => item.RelativePath.StartsWith("Trips", StringComparison.Ordinal)))
+        {
+            File.WriteAllText(Path.Combine(moved, item.RelativePath), "x");
+        }
+
+        CatalogSeed.Write(_dataDir, sources: [new SeedSource("src-1", videos, "Videos")], items: items);
+        var (sources, refresh, _, host) = Create();
+        refresh.CancelRunsForShutdown();
+
+        Assert.Equal(LibrarySourceService.FilesCheckSample, host.Session.ReadSourceSample("src-1", LibrarySourceService.FilesCheckSample).Count);
+        Assert.Null(CheckedFor(sources, moved, "src-1"));
+        Assert.Equal(moved, Moved(Move(sources, "src-1", moved)).RootPath);
+    }
+
+    [Fact]
+    public void Update_ToItsOwnFolderWithATrailingSeparator_KeepsIt_WhileACaseOnlyRenameAndItsOwnSubfolderMoveIt()
+    {
+        var media = Folder("Media");
+        var renamed = Folder("media", create: true);
+        var inner = Path.Combine(renamed, "Inner");
+        File.WriteAllText(Path.Combine(renamed, "a.mp4"), "x");
+        Directory.CreateDirectory(inner);
+        File.WriteAllText(Path.Combine(inner, "a.mp4"), "x");
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("src-1", media, "Media")],
+            items: [new SeedItem("a", Path.Combine(media, "a.mp4")) { SourceId = "src-1", RelativePath = "a.mp4" }]);
+        var (sources, refresh, _, host) = Create();
+        refresh.CancelRunsForShutdown();
+
+        // The source's own folder is no change, and nothing checks it, so it needn't exist.
+        Assert.Null(CheckedFor(sources, media + Path.DirectorySeparatorChar, "src-1"));
+        Assert.Equal(media, Moved(Move(sources, "src-1", media + Path.DirectorySeparatorChar, name: "Media")).RootPath);
+        Assert.Empty(_state.GetReplayAfter(0).Events);
+
+        // A case-only rename is a move, as Linux tells the two folders apart; on Windows they're one folder.
+        var revision = _state.GetCurrentRevision();
+        Assert.Null(CheckedFor(sources, renamed, "src-1"));
+        Assert.Equal(renamed, Moved(Move(sources, "src-1", renamed, name: "Media")).RootPath);
+        Assert.Contains(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "resyncRequired");
+        Assert.Equal(Path.Combine(renamed, "a.mp4"), host.Session.ReadListedItem("a")!.FullPath);
+
+        // So is its own subfolder, which adding would refuse as inside the source.
+        Assert.Null(CheckedFor(sources, inner, "src-1"));
+        Assert.Equal(inner, Moved(Move(sources, "src-1", inner, name: "Media")).RootPath);
+        Assert.Equal(Path.Combine(inner, "a.mp4"), host.Session.ReadListedItem("a")!.FullPath);
+    }
+
+    [Fact]
+    public void Update_OfASourceWithoutItems_MovesItToAFolderWithoutFiles()
+    {
+        var empty = Folder("Empty", create: true);
+        CatalogSeed.Write(_dataDir, sources: [new SeedSource("src-1", Folder("Videos"), "Videos")]);
+        var (sources, refresh, _, _) = Create();
+        refresh.CancelRunsForShutdown();
+
+        Assert.Null(CheckedFor(sources, empty, "src-1"));
+        Assert.Equal(empty, Moved(Move(sources, "src-1", empty)).RootPath);
+        Assert.Contains(LogLines(), line => line.EndsWith($"Source moved id=src-1 root={empty} items=0.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Update_ToAnotherFolderWhileARefreshRunsOrTheLibraryIsReplaced_IsRefused_AndChangesNothing()
+    {
+        var videos = Folder("Videos");
+        var moved = Folder("Moved", create: true);
+        File.WriteAllText(Path.Combine(moved, "a.mp4"), "x");
+        CatalogSeed.Write(
+            _dataDir,
+            sources: [new SeedSource("src-1", videos, "Videos")],
+            items: [new SeedItem("a", Path.Combine(videos, "a.mp4")) { SourceId = "src-1", RelativePath = "a.mp4" }]);
+        var (sources, refresh, _, host) = Create();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        refresh.HoldNextToolCheck(hold.Task);
+        Assert.True(refresh.TryStartManual().Accepted);
+        await refresh.ToolCheckEntered.WaitAsync(TestWait.Limit);
+        var revision = _state.GetCurrentRevision();
+
+        var refused = Move(sources, "src-1", moved, name: "Moved");
+
+        Assert.Equal((StatusCodes.Status409Conflict, "A refresh is running. Change the folder once it finishes."), (Status(refused), Error(refused)));
+        refresh.CancelRunsForShutdown();
+        hold.SetResult();
+        await TestWait.ForRefreshToStopAsync(refresh);
+
+        using (refresh.TryHoldRuns(LibraryCatalogTransferService.Replacing, out _))
+        {
+            refused = Move(sources, "src-1", moved, name: "Moved");
+            Assert.Equal((StatusCodes.Status409Conflict, "The library is being replaced."), (Status(refused), Error(refused)));
+        }
+
+        // A refresh started while a move writes says why it waits.
+        using (refresh.TryHoldRuns(LibrarySourceService.Moving, out _))
+        {
+            var start = refresh.TryStartManual();
+            Assert.Equal((false, "A source's folder is being changed."), (start.Accepted, start.Message));
+        }
+
+        var source = Assert.Single(sources.GetSources());
+        Assert.Equal((videos, "Videos"), (source.RootPath, source.DisplayName));
+        Assert.Equal(Path.Combine(videos, "a.mp4"), host.Session.ReadListedItem("a")!.FullPath);
+        Assert.DoesNotContain(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType is "sourceUpdated" or "resyncRequired");
+    }
+
+    [Fact]
+    public void CheckPath_ForASourceNoLongerInTheLibrary_SaysSo()
+    {
+        CatalogSeed.Write(_dataDir, sources: [new SeedSource("src-1", Folder("Videos"), "Videos")]);
+        var sources = Create().Sources;
+
+        Assert.Equal("That source is no longer in the library.", CheckedFor(sources, Folder("Photos", create: true), "gone"));
+    }
+
+    [Fact]
     public void SetEnabled_TogglesTheSource_AndSettingTheStateItHasPublishesNothing()
     {
         CatalogSeed.Write(_dataDir, sources: [new SeedSource("src-1", Folder("Videos"), "Videos")]);
@@ -739,6 +952,58 @@ public sealed class SourceRouteTests : IDisposable
 
     private string? Checked(LibrarySourceService sources, string path) => CheckedResponse(sources, path).Message;
 
+    /// <summary>Why the source <paramref name="sourceId"/> names can't move to a typed folder, as Edit Source checks it.</summary>
+    private string? CheckedFor(LibrarySourceService sources, string path, string sourceId)
+    {
+        var request = new SourcePathRequest { RootPath = path, SourceId = sourceId };
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "SourcePathRequest");
+        var response = Assert.IsType<SourcePathCheckResponse>(
+            Value(ServerHostComposition.CheckSourcePath(Local(), request, _options, _sessions, _settings, Log(), sources)));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "SourcePathCheckResponse");
+        return response.Message;
+    }
+
+    /// <summary>Saves a source with a typed folder, as Edit Source does, with the source's other values.</summary>
+    private IResult Move(
+        LibrarySourceService sources,
+        string id,
+        string path,
+        string? name = "Videos",
+        string? mediaTypes = SourceMediaTypes.All,
+        string? contents = SourceContents.Any) =>
+        UpdateSource(sources, id, name, mediaTypes, contents: contents, rootPath: path);
+
+    /// <summary>A move's answer, checked against the update route's schema for it.</summary>
+    private static SourceResponse Moved(IResult result)
+    {
+        Assert.Equal(StatusCodes.Status200OK, Status(result));
+        var source = Assert.IsType<SourceResponse>(Value(result));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(source), "SourceResponse");
+        return source;
+    }
+
+    /// <summary>
+    /// A file written at <paramref name="relativePath"/> in <paramref name="filesFolder"/>, and its item as a refresh that
+    /// hashed it there leaves it, but at that relative path in <paramref name="itemFolder"/>, where it was before it moved.
+    /// </summary>
+    private static SeedItem Hashed(string id, string itemFolder, string filesFolder, string relativePath)
+    {
+        var file = Path.Combine(filesFolder, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, id);
+        var info = new FileInfo(file);
+        return new SeedItem(id, Path.Combine(itemFolder, relativePath))
+        {
+            SourceId = "src-1",
+            RelativePath = relativePath,
+            FileName = Path.GetFileName(file),
+            Fingerprint = "hash-" + id,
+            FingerprintStatus = 1,
+            FileSizeBytes = info.Length,
+            LastWriteTimeUtc = info.LastWriteTimeUtc
+        };
+    }
+
     private string? DefaultNameChecked(LibrarySourceService sources, string path) => CheckedResponse(sources, path).DefaultName;
 
     private SourcePathCheckResponse CheckedResponse(LibrarySourceService sources, string path)
@@ -767,17 +1032,28 @@ public sealed class SourceRouteTests : IDisposable
             Log(),
             sources);
 
+    /// <summary>
+    /// Saves a source as Edit Source does: with <paramref name="rootPath"/>, or else the source's own folder, which keeps
+    /// it, as the dialog sends it while Path is unchanged.
+    /// </summary>
     private IResult UpdateSource(
         LibrarySourceService sources,
         string id,
         string? name,
         string? mediaTypes = SourceMediaTypes.All,
         HttpContext? context = null,
-        string? contents = SourceContents.Any) =>
+        string? contents = SourceContents.Any,
+        string? rootPath = null) =>
         ServerHostComposition.UpdateSource(
             context ?? Local(),
             id,
-            new UpdateSourceRequest { DisplayName = name, MediaTypes = mediaTypes, Contents = contents },
+            new UpdateSourceRequest
+            {
+                RootPath = rootPath ?? sources.GetSources().FirstOrDefault(source => source.Id == id)?.RootPath,
+                DisplayName = name,
+                MediaTypes = mediaTypes,
+                Contents = contents
+            },
             _options,
             _sessions,
             _settings,

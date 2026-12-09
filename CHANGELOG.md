@@ -16,6 +16,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Same tag name in different categories:** a tag's name only has to be unique within its category, so People and Director can each have a tag for the same person. The Info tab and Auto Tag list tags under their categories, and the delete confirmation and duplicate review add the category to a name two categories share, as "Comedy (Genre)". Renaming or moving a tag onto another tag's name merges the two only within one category.
 - **Two side panels:** on a window 1,200 px wide or more, the tabs can sit in two panels, one on each side of the player, each with its own button. Drag a tab's icon to reorder a panel's tabs or to move a tab to the other side, and drag a panel by the bar along its top to move it to the other side. On a narrower window the two merge into one panel, and widening the window brings both back. Each device keeps its own layout, starting with every tab in one panel on the right, as before.
 - **Movie folders:** a folder in the Sources card can be set to hold movies, with **Holds** when you add it or edit it. A folder of movies says so in its row.
+- **Moving a folder:** after moving a folder's files to a new drive or share, change its **Path** in the Sources card's **Edit**, and its files keep their tags, ratings, and play history, with no export and import. ReelRoulette refuses a path that holds none of the folder's files, since the next refresh would remove them from the library.
 
 ### Changed
 

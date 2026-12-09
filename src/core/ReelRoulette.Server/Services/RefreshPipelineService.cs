@@ -73,8 +73,9 @@ public sealed class RefreshPipelineService : BackgroundService
     private CancellationTokenSource? _runCancel;
     // A source change canceled the running run, and a new run starts once it has stopped.
     private bool _restartPending;
-    // An import is replacing the catalog, so no run starts: by hand, automatically, or for a source change.
-    private bool _runsHeld;
+    // An import is replacing the catalog, or a source's folder is moving, so no run starts: by hand, automatically, or for
+    // a source change. Null while no hold is in place; otherwise the sentence a run started meanwhile is refused with.
+    private string? _heldMessage;
     private readonly TaskCompletionSource _toolCheckEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _toolCheckHold;
     private Func<DateTimeOffset> _progressClock = () => DateTimeOffset.UtcNow;
@@ -149,8 +150,8 @@ public sealed class RefreshPipelineService : BackgroundService
         {
             lock (_runLock)
             {
-                return _runsHeld
-                    ? new RefreshStartResponse { Accepted = false, Message = ReplaceRunningMessage }
+                return _heldMessage != null
+                    ? new RefreshStartResponse { Accepted = false, Message = _heldMessage }
                     : new RefreshStartResponse
                     {
                         Accepted = false,
@@ -170,25 +171,22 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     /// <summary>
-    /// Why a refresh doesn't start while an import or a restore replaces the catalog, worded for both, since a restore
-    /// goes through the import.
+    /// For an import that replaces the catalog, or a source's folder moving: holds every refresh back until the answer is
+    /// disposed, since a run keeps the catalog's items in memory through each stage and writes back by id. A refresh
+    /// started meanwhile is refused with <paramref name="heldMessage"/>. Answers null while a refresh runs, with
+    /// <paramref name="heldBy"/> null, or while another hold is in place, with <paramref name="heldBy"/> its sentence.
     /// </summary>
-    public const string ReplaceRunningMessage = "The library is being replaced.";
-
-    /// <summary>
-    /// For an import that replaces the catalog: holds every refresh back until the answer is disposed, or answers null
-    /// while a refresh runs, since a run keeps the catalog's items in memory through each stage and writes back by id.
-    /// </summary>
-    internal IDisposable? TryHoldRuns()
+    internal IDisposable? TryHoldRuns(string heldMessage, out string? heldBy)
     {
         lock (_runLock)
         {
-            if (_runsHeld || _isRunLoopActive || _status.IsRunning)
+            heldBy = _heldMessage;
+            if (_heldMessage != null || _isRunLoopActive || _status.IsRunning)
             {
                 return null;
             }
 
-            _runsHeld = true;
+            _heldMessage = heldMessage;
             return new RunHold(this);
         }
     }
@@ -217,7 +215,7 @@ public sealed class RefreshPipelineService : BackgroundService
             {
                 lock (refresh._runLock)
                 {
-                    refresh._runsHeld = false;
+                    refresh._heldMessage = null;
                 }
             }
         }
@@ -272,7 +270,7 @@ public sealed class RefreshPipelineService : BackgroundService
                                 refreshSettings.AutoRefreshEnabled &&
                                 !_status.IsRunning &&
                                 !_isRunLoopActive &&
-                                !_runsHeld &&
+                                _heldMessage == null &&
                                 DateTimeOffset.UtcNow >= _nextAutoRunUtc;
                 }
 
@@ -461,7 +459,7 @@ public sealed class RefreshPipelineService : BackgroundService
     {
         lock (_runLock)
         {
-            if (_runsHeld || _isRunLoopActive || _status.IsRunning)
+            if (_heldMessage != null || _isRunLoopActive || _status.IsRunning)
             {
                 runId = null;
                 return false;

@@ -133,7 +133,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
     dialogs: { notice: () => Promise.resolve() },
     notifications: { notify() {} },
     ratings: { takeRead() {} },
-    playingTitle: { take() {} },
+    playingDetails: { take() {} },
     // No animation frames outside a browser; the bar's own tests run them.
     frames: { request: () => 0, cancel: () => {} }
   });

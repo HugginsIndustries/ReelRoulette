@@ -114,7 +114,7 @@ Reconnect/resync behavior:
 - Optional `clientId` / `sessionId` hints support continuity and self-event suppression.
 - Server replays buffered events newer than last revision when available.
 - If replay gap exceeds retention, server emits `resyncRequired`. A last event ID ahead of the current revision, as after a server restart, also gets `resyncRequired` with reason `revisionGap`, carrying the client's last event ID as `lastEventId` and the server's revision as `currentRevision`.
-- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
+- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, after a source's folder moves, with reason `sourceMoved`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
 - WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each play answer of a history step brings its item's flags and rating.
@@ -235,13 +235,22 @@ Reconnect/resync behavior:
   - Paths are trimmed and compared ignoring case and trailing separators, with `.` and `..` resolved, and on Windows either slash; Windows drive roots such as `D:\` stay a volume root.
   - A source whose folder is missing, such as an unmounted share, is still named as a source.
   - With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full path to a folder on the server, since the import replaces the sources it would be compared with. It then works without a library.
+  - With `sourceId`, it checks a new folder for that source, as the update route would move it there:
+    - The same checks, with the source itself left out, so a folder inside or holding it can be.
+    - And "None of this source's files are in that folder." when the folder holds none of up to 20 of the source's items' files, spread through them in path order, each at its relative path; a source without items skips this.
+    - Its own folder, as adding would store it and compared exactly, has no message, and a source no longer in the library has "That source is no longer in the library."
 - `POST /api/sources/add` (`{ rootPath, displayName, mediaTypes, contents }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, with `displayName`, trimmed, or else named after its folder when it's missing or blank, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, folder, and name, and starts a refresh, which is how the files it takes enter the library.
   - A refresh that runs is canceled and starts again once it has stopped, as the refresh pipeline section describes.
   - A new source joins only the profiles that follow all sources.
-- `POST /api/sources/{sourceId}/update` (`{ displayName, mediaTypes, contents }`) saves all three in one write, answers with the source, and publishes one `sourceUpdated` when any changed.
+- `POST /api/sources/{sourceId}/update` (`{ rootPath, displayName, mediaTypes, contents }`) saves all four in one write, answers with the source, and publishes one `sourceUpdated` when any changed.
+  - `rootPath` is the source's own folder, as adding would store the typed one and compared exactly, so a trailing separator is no change while a case-only rename on Linux is one; or another folder, which moves the source there.
   - An empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused, since the admin section's validation keeps it from being sent.
   - A change to the name writes a `last.log` line with the source's id and name, and a change to the media types or the contents one each with its id and the new value, and no name or path.
   - A change to the media types or the contents starts one refresh, or cancels a running one and starts it again once it has stopped. The refresh removes the source's items of a type it no longer takes, as the refresh pipeline section describes, and adds its files of a type it now takes.
+  - A move keeps each item's id, tags, plays, rating, and metadata, at its relative path in the new folder, with the folder each profile's last picks of it keep, which Spread by folder reads.
+    - It refuses a folder the path check with `sourceId` flags with **400** and its sentence, and answers **409** while a refresh runs ("A refresh is running. Change the folder once it finishes."), since the run would write the old folder's paths back, or an import or a restore runs ("The library is being replaced.").
+    - It holds refreshes back while it writes, a refresh started meanwhile answering **409** "A source's folder is being changed.", then publishes `sourceUpdated`, then `resyncRequired` with reason `sourceMoved`, since every view holding an item's full path reads it again, and starts one refresh, whatever else changed with it.
+    - It writes a `last.log` line with the source's id, its new folder, and its item count, beside the lines for the other values it changed.
 - `POST /api/sources/{sourceId}/enabled` (`{ isEnabled }`) answers with the source and publishes `sourceStateChanged` when the state changed.
 - `POST /api/sources/{sourceId}/remove` removes the source, its items with their tags, and the source from every profile's chosen sources, in one write; the files stay on disk, and a removed item's JPEG goes when the next thumbnail stage completes.
   - It publishes `itemsRemoved` for the items, or `resyncRequired` in its place past 1,000, `sourceRemoved`, and `profilesChanged` when a chosen list named the source, and writes a `last.log` line with the item and profile counts.
@@ -268,7 +277,7 @@ Reconnect/resync behavior:
 - `POST /api/library/import` (`{ remap: [{ from, to }] }`) replaces the library with the upload while the server runs, and answers **204**; with `{ backup }`, a file name the backup list gives, it replaces it with that backup instead, which is how admin restores one.
   - A restore takes no remap, since a backup's source folders are this server's, and a backup that is gone, isn't a backup's name, or is at a newer version answers **400** "That backup is no longer on the server.".
   - Each source folder named in `remap` points at its new folder, through the catalog store's remap, stored resolved as adding a source stores a folder, and every other one keeps its path; an entry whose folder isn't a full path is left out.
-  - It refuses with **409** while a refresh runs ("A refresh is running.") or another import or restore runs ("The library is being replaced."), and with **400** when no upload waits ("There's no uploaded file to import. Upload it again.").
+  - It refuses with **409** while a refresh runs ("A refresh is running."), another import or restore runs ("The library is being replaced."), or a source's folder is being changed ("A source's folder is being changed."), and with **400** when no upload waits ("There's no uploaded file to import. Upload it again.").
   - While it runs, no refresh starts, by hand (**409** "The library is being replaced."), automatically, or from the tray, and an upload answers **409** with the same sentence.
   - Requests that read or write the catalog finish first, up to a minute, after which it answers **409** "The library is busy. Try again in a moment.", and new ones wait until the new library opens. Events, media, and thumbnails don't wait, and the export waits only while it writes its copy.
   - Backups are deferred, and a backup in flight finishes first.
@@ -677,7 +686,7 @@ Reconnect/resync behavior:
   - Adding a source and changing its media types or its contents start a run when none runs.
   - A canceled run keeps what it already wrote, and ends as shutdown's cancel does.
   - A run notices a cancel between files and stages, so it can lag by a source's folder walk or one file's hash.
-- `POST /api/refresh/start` takes no body, and rejects overlap with `409` and "A refresh is already running."
+- `POST /api/refresh/start` takes no body, and rejects overlap with `409` and "A refresh is already running.", or, while an import or a source's move holds refreshes back, "The library is being replaced." or "A source's folder is being changed.".
 - `GET /api/refresh/status` + SSE events provide projection state.
 - The refresh status (`RefreshStatusSnapshot`) sends every field on every status:
   - `isRunning`, `runId`, `trigger` (`manual` or `auto`), `startedUtc`, `completedUtc`, `failed`, and `keptSources`.

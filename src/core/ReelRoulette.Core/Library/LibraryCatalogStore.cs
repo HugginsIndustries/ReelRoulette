@@ -1280,165 +1280,140 @@ public static class LibraryCatalogStore
         SyncDirectory(directory);
     }
 
+    /// <summary>
+    /// For an import, on its incoming catalog before it's swapped in: points each source whose folder
+    /// <paramref name="remapByOldRoot"/> names at its new folder, as <see cref="MoveSourceRoot"/> does, and keeps each
+    /// one <paramref name="skippedRoots"/> names, in one transaction, then checkpoints the file on its own. Fails,
+    /// changing nothing, when a source is neither, or an item's relative path leaves its new folder.
+    /// </summary>
     public static LibraryCatalogRemapResult RemapSources(
         string databasePath,
         IReadOnlyDictionary<string, string> remapByOldRoot,
         IReadOnlySet<string> skippedRoots)
     {
-        var remap = new Dictionary<string, string>(remapByOldRoot, StringComparer.Ordinal);
-        var skipped = new HashSet<string>(skippedRoots, StringComparer.Ordinal);
         using (var connection = OpenWrite(databasePath))
         using (var transaction = connection.BeginTransaction())
         {
-
-        var sources = new List<(string Id, string Root)>();
-        using (var command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = "SELECT id, root_path FROM sources;";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            var moves = new List<(string SourceId, string NewRoot)>();
+            using (var command = connection.CreateCommand())
             {
-                sources.Add((reader.IsDBNull(0) ? string.Empty : reader.GetString(0), reader.IsDBNull(1) ? string.Empty : reader.GetString(1)));
-            }
-        }
+                command.Transaction = transaction;
+                command.CommandText = "SELECT id, root_path FROM sources;";
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    var sourceId = reader.GetString(0);
+                    var oldRoot = reader.GetString(1).Trim();
+                    if (skippedRoots.Contains(oldRoot))
+                    {
+                        continue;
+                    }
 
-        var sourceIdToOldRoot = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var skippedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var newRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, rootRaw) in sources)
-        {
-            var sourceId = id.Trim();
-            var oldRoot = rootRaw.Trim();
-            if (string.IsNullOrWhiteSpace(sourceId) || string.IsNullOrWhiteSpace(oldRoot))
-            {
-                continue;
-            }
+                    if (!remapByOldRoot.TryGetValue(oldRoot, out var newRoot))
+                    {
+                        return LibraryCatalogRemapResult.Fail(
+                            $"Source root path is neither skipped nor remapped: '{oldRoot}' (source id '{sourceId}').");
+                    }
 
-            sourceIdToOldRoot[sourceId] = oldRoot;
-            if (skipped.Contains(oldRoot))
-            {
-                skippedIds.Add(sourceId);
-                continue;
+                    moves.Add((sourceId, newRoot));
+                }
             }
 
-            if (remap.TryGetValue(oldRoot, out var newRoot) && !string.IsNullOrWhiteSpace(newRoot))
-            {
-                newRoots[sourceId] = newRoot.Trim();
-                continue;
-            }
-
-            return LibraryCatalogRemapResult.Fail(
-                $"Source root path is neither skipped nor remapped: '{oldRoot}' (source id '{sourceId}').");
-        }
-
-        var items = new List<(string Id, string SourceId, string Relative, string Full)>();
-        using (var command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = "SELECT id, source_id, relative_path, full_path FROM items;";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                items.Add((
-                    reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
-                    reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
-                    reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
-                    reader.IsDBNull(3) ? string.Empty : reader.GetString(3)));
-            }
-        }
-
-        var itemUpdates = new List<(string Id, string Full, string Relative)>();
-        foreach (var (id, sourceIdRaw, relativeRaw, fullRaw) in items)
-        {
-            var sourceId = sourceIdRaw.Trim();
-            if (string.IsNullOrWhiteSpace(sourceId))
-            {
-                continue;
-            }
-
-            if (!sourceIdToOldRoot.ContainsKey(sourceId))
-            {
-                return LibraryCatalogRemapResult.Fail($"Item references unknown sourceId '{sourceId}'.");
-            }
-
-            if (skippedIds.Contains(sourceId))
-            {
-                continue;
-            }
-
-            if (!newRoots.TryGetValue(sourceId, out var newRoot))
-            {
-                continue;
-            }
-
-            if (!sourceIdToOldRoot.TryGetValue(sourceId, out var oldRoot))
-            {
-                return LibraryCatalogRemapResult.Fail($"Item references sourceId '{sourceId}' without a root path.");
-            }
-
-            var relativePath = relativeRaw.Trim();
-            if (string.IsNullOrWhiteSpace(relativePath))
-            {
-                return LibraryCatalogRemapResult.Fail($"Item for remapped source '{sourceId}' is missing relativePath.");
-            }
-
-            var effectiveRelative = relativePath;
-            if (LibraryRelativePath.TryGetLegacyRepairRelativePath(relativePath, oldRoot, fullRaw.Trim(), out var repaired))
-            {
-                effectiveRelative = repaired;
-            }
-
-            string fullPath;
             try
             {
-                fullPath = LibraryRelativePath.CombineRootAndRelative(newRoot, effectiveRelative);
+                foreach (var (sourceId, newRoot) in moves)
+                {
+                    MoveSourceRoot(connection, transaction, sourceId, newRoot);
+                }
             }
             catch (ArgumentException ex)
             {
                 return LibraryCatalogRemapResult.Fail(ex.Message);
             }
 
-            itemUpdates.Add((id, fullPath, effectiveRelative));
-        }
-
-        foreach (var (id, newRoot) in newRoots)
-        {
-            Execute(
-                connection,
-                transaction,
-                """
-                UPDATE sources
-                SET root_path = $root, root_path_fold = $fold
-                WHERE id = $id;
-                """,
-                ("$root", newRoot),
-                ("$fold", Fold(newRoot)),
-                ("$id", id));
-        }
-
-        foreach (var (id, fullPath, relativePath) in itemUpdates)
-        {
-            Execute(
-                connection,
-                transaction,
-                """
-                UPDATE items
-                SET full_path = $full, full_path_fold = $fullFold, relative_path = $relative, relative_path_fold = $relativeFold
-                WHERE id = $id;
-                """,
-                ("$full", fullPath),
-                ("$fullFold", Fold(fullPath)),
-                ("$relative", relativePath),
-                ("$relativeFold", Fold(relativePath)),
-                ("$id", id));
-        }
-
             transaction.Commit();
         }
 
         CheckpointStandalone(databasePath);
         return LibraryCatalogRemapResult.Ok();
+    }
+
+    /// <summary>
+    /// Points a source at a new folder, in the given transaction: its root and its fold, each of its items' full path,
+    /// which is its relative path, kept, inside the new folder, with its fold, and the folder each profile's last picks
+    /// of its items keep (<see cref="Randomization.RandomSelectionEngineCore.GetFolderKey"/>), computed from the new
+    /// full path. An import's remap and moving a source's folder both write it here. Throws
+    /// <see cref="ArgumentException"/> for a relative path that leaves the new folder. Answers the source's item count.
+    /// </summary>
+    internal static int MoveSourceRoot(SqliteConnection connection, SqliteTransaction transaction, string sourceId, string newRoot)
+    {
+        Execute(
+            connection,
+            transaction,
+            "UPDATE sources SET root_path = $root, root_path_fold = $fold WHERE id = $id;",
+            ("$root", newRoot),
+            ("$fold", Fold(newRoot)),
+            ("$id", sourceId));
+
+        // Items match their source's id ignoring case, as the session's reads do; ids are ASCII, which NOCASE folds.
+        var fullPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "SELECT id, relative_path FROM items WHERE source_id = $source COLLATE NOCASE;";
+            command.Parameters.AddWithValue("$source", sourceId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                fullPaths[reader.GetString(0)] = LibraryRelativePath.CombineRootAndRelative(newRoot, reader.GetString(1));
+            }
+        }
+
+        using (var update = connection.CreateCommand())
+        {
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE items SET full_path = $full, full_path_fold = $fold WHERE id = $id;";
+            var id = update.Parameters.Add("$id", SqliteType.Text);
+            var full = update.Parameters.Add("$full", SqliteType.Text);
+            var fold = update.Parameters.Add("$fold", SqliteType.Text);
+            update.Prepare();
+            foreach (var (itemId, fullPath) in fullPaths)
+            {
+                id.Value = itemId;
+                full.Value = fullPath;
+                fold.Value = Fold(fullPath);
+                update.ExecuteNonQuery();
+            }
+        }
+
+        var picked = new List<string>();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT DISTINCT picks.item_id FROM profile_recent_picks AS picks
+                JOIN items ON items.id = picks.item_id
+                WHERE items.source_id = $source COLLATE NOCASE;
+                """;
+            command.Parameters.AddWithValue("$source", sourceId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                picked.Add(reader.GetString(0));
+            }
+        }
+
+        foreach (var itemId in picked)
+        {
+            Execute(
+                connection,
+                transaction,
+                "UPDATE profile_recent_picks SET folder_key = $folder WHERE item_id = $id;",
+                ("$folder", Randomization.RandomSelectionEngineCore.GetFolderKey(fullPaths[itemId])),
+                ("$id", itemId));
+        }
+
+        return fullPaths.Count;
     }
 
     /// <summary>Reads only schema version 2's columns, so it also reads a catalog that hasn't been upgraded.</summary>

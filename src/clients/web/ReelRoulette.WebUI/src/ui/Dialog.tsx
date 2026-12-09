@@ -129,6 +129,8 @@ export interface EditDialogProps {
   /** Save's label, such as Continue for a step before an action. Defaults to Save. */
   saveLabel?: string;
   saveDisabled?: boolean;
+  /** Save's tooltip while it's disabled for a reason no field shows, such as a refresh that runs. */
+  saveDisabledReason?: string;
   onSave: () => void;
   onCancel: () => void;
   /** Shows a red Delete, which should ask first in a dialog stacked above. */
@@ -142,7 +144,7 @@ export interface EditDialogProps {
 
 /** A dialog that edits something: its title, its fields, an optional Delete on the left, and Cancel and Save. */
 export function EditDialog(props: EditDialogProps) {
-  const { title, saveId, saveLabel = "Save", saveDisabled = false, onSave, onCancel, onDelete, deleteLabel = "Delete", initialField, children } = props;
+  const { title, saveId, saveLabel = "Save", saveDisabled = false, saveDisabledReason, onSave, onCancel, onDelete, deleteLabel = "Delete", initialField, children } = props;
   const titleId = useId();
   const cancel = useRef<HTMLButtonElement>(null);
   return (
@@ -160,7 +162,7 @@ export function EditDialog(props: EditDialogProps) {
           <button ref={cancel} type="button" class="btn" onClick={onCancel}>
             Cancel
           </button>
-          <HeldButton id={saveId} class="btn" disabled={saveDisabled} heldReason={null} onClick={onSave}>
+          <HeldButton id={saveId} class="btn" disabled={saveDisabled} heldReason={null} disabledReason={saveDisabledReason} onClick={onSave}>
             {saveLabel}
           </HeldButton>
         </div>

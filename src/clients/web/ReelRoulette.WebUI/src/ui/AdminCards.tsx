@@ -8,6 +8,7 @@ import {
   eventLine,
   hostnameProblem,
   libraryLine,
+  MOVE_WHILE_REFRESHING_REASON,
   portProblem,
   refreshStartReason,
   runningForText,
@@ -468,11 +469,15 @@ function SourceRow({ source, onEdit }: { source: SourceStatsResponse; onEdit: ()
 
 /**
  * Add Source and Edit Source, one dialog: the folder's path, the name, which no other source may have, what the source
- * takes, whose Save asks first when it would remove items, and what it holds. Enter in the path or the name saves.
- * - Adding, `source` is null: the server checks the path as it is typed, a folder on the server that isn't a source yet.
- *   The name may stay blank, which names the source after its folder, the name the field shows as its placeholder once
- *   the server has checked the path, and which no other source may have either.
- * - Editing shows the path without changing it, needs a name, and has Remove, since the source's files stay on disk.
+ * takes, whose Save asks first when it would remove items, and what it holds. Enter in the path or the name saves. The
+ * server checks the path as it is typed, and a refusal of it on Save shows on it too, keeping the dialog open.
+ * - Adding, `source` is null: the path is a folder on the server that isn't a source yet. The name may stay blank, which
+ *   names the source after its folder, the name the field shows as its placeholder once the server has checked the
+ *   path, and which no other source may have either.
+ * - Editing starts on the source's folder, which isn't checked. Another folder moves the source there, its files having
+ *   moved, so it's checked for the source's files, and an emptied path is flagged with the server's sentence. Save waits
+ *   while a refresh runs, which would write the old folder's paths back. Editing needs a name, and has Remove, since the
+ *   source's files stay on disk.
  */
 function SourceDialog(props: {
   source: SourceStatsResponse | null;
@@ -482,21 +487,33 @@ function SourceDialog(props: {
   onClose: () => void;
 }) {
   const { source, sources, fields, onChange, onClose } = props;
-  const { admin } = useApp();
+  const { admin, store } = useApp();
   const pathField = useRef<HTMLInputElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const [check, setCheck] = useState<PathCheck | null>(null);
   const saving = useRef(false);
   const path = fields.path.trim();
-  // A source added or removed can change what the server says about the path, so the path is checked again.
+  const sourceId = source?.sourceId ?? null;
+  const folder = source?.rootPath ?? null;
+  // Editing, the source's own folder keeps it, so nothing checks it.
+  const ownFolder = folder !== null && path === folder;
+  // Editing, a move on another device takes Path along while it still names the folder it showed, so a save of the
+  // other fields doesn't move the source back. A path typed since stays.
+  const shownFolder = useRef(folder);
+  useEffect(() => {
+    if (folder === null || folder === shownFolder.current) return;
+    if (path === shownFolder.current) onChange({ ...fields, path: folder });
+    shownFolder.current = folder;
+  }, [folder]);
+  // A source added, removed, or moved can change what the server says about the path, so the path is checked again.
   const sourcesKey = sources.map((other) => `${other.sourceId}:${other.rootPath}`).join("\n");
 
-  // Adding, the server checks the path once typing rests. An answer for a path no longer in the field is dropped.
+  // The server checks the path once typing rests. An answer for a path no longer in the field is dropped.
   useEffect(() => {
-    if (source || !path) return;
+    if (ownFolder || (!sourceId && !path)) return;
     let current = true;
     const timer = setTimeout(() => {
-      void admin.checkSourcePath(path).then((answer) => {
+      void admin.checkSourcePath(path, sourceId ? { sourceId } : undefined).then((answer) => {
         if (current) setCheck({ path, sources: sourcesKey, ...answer });
       });
     }, SOURCE_PATH_CHECK_MS);
@@ -504,11 +521,18 @@ function SourceDialog(props: {
       current = false;
       clearTimeout(timer);
     };
-  }, [source, path, sourcesKey]);
+  }, [sourceId, ownFolder, path, sourcesKey]);
 
-  // Adding, the path disables Save unflagged while it's empty or waiting for the server's answer for it as it is now.
+  // The path disables Save unflagged while it's waiting for the server's answer for it as it is now, and adding, while
+  // it's empty, which may sit empty. Editing, the source always has a folder, so the server's sentence flags it emptied.
   const answer = check !== null && check.path === path && check.sources === sourcesKey ? check : null;
-  const pathProblem: FieldProblem | null = !path || !answer ? EMPTY_FIELD : answer.message ? { message: answer.message } : null;
+  const pathProblem: FieldProblem | null = ownFolder
+    ? null
+    : (!source && !path) || !answer
+      ? EMPTY_FIELD
+      : answer.message
+        ? { message: answer.message }
+        : null;
   // Adding, a blank name takes its folder's name, a problem only when another source has that name.
   const nameProblem = source
     ? sourceNameProblem(fields.name, source.sourceId, sources)
@@ -518,23 +542,18 @@ function SourceDialog(props: {
         ? sourceNameProblem(answer.defaultName, "", sources)
         : null;
   // Each field is in the dialog Save is in, so any problem in it disables Save, and the field's icon says why.
-  const block = source
-    ? actionBlock(["name"], { name: nameProblem }, ["name"])
-    : actionBlock(["path", "name"], { path: pathProblem, name: nameProblem }, ["path", "name"]);
+  const block = actionBlock(["path", "name"], { path: pathProblem, name: nameProblem }, ["path", "name"]);
+  // A move waits for a running refresh, and Save says so; the other fields save while it runs.
+  const moveWaits = source !== null && !ownFolder && store.refreshProgress.value !== null;
 
   async function save(): Promise<void> {
-    if (block.disabled || saving.current) return;
+    if (block.disabled || moveWaits || saving.current) return;
     saving.current = true;
-    if (source) {
-      const saved = await admin.updateSource(source, fields.name, fields.mediaTypes, fields.contents);
-      saving.current = false;
-      if (saved) onClose();
-      return;
-    }
-
-    const result = await admin.addSource(path, fields.name, fields.mediaTypes, fields.contents);
+    const result = source
+      ? await admin.updateSource(source, path, fields.name, fields.mediaTypes, fields.contents)
+      : await admin.addSource(path, fields.name, fields.mediaTypes, fields.contents);
     saving.current = false;
-    if (result.added) {
+    if (result.saved) {
       onClose();
     } else if (result.problem) {
       setCheck({ path, sources: sourcesKey, message: result.problem, defaultName: answer?.defaultName ?? null });
@@ -545,7 +564,8 @@ function SourceDialog(props: {
     <EditDialog
       title={source ? "Edit Source" : "Add Source"}
       saveId="admin-source-save"
-      saveDisabled={block.disabled}
+      saveDisabled={block.disabled || moveWaits}
+      saveDisabledReason={moveWaits ? MOVE_WHILE_REFRESHING_REASON : undefined}
       onSave={() => void save()}
       onCancel={onClose}
       deleteLabel="Remove"
@@ -553,23 +573,21 @@ function SourceDialog(props: {
       initialField={source ? nameField : pathField}
     >
       <label for="admin-source-path">Path</label>
-      {source ? (
-        <input type="text" id="admin-source-path" class="ctl" value={source.rootPath} disabled title="A source's folder can't be changed." />
-      ) : (
-        <>
-          <SubmitField
-            id="admin-source-path"
-            placeholder="/media/new-folder"
-            value={fields.path}
-            problem={pathProblem}
-            flagged={isFlagged(pathProblem)}
-            controlRef={pathField}
-            onInput={(text) => onChange({ ...fields, path: text })}
-            onEnter={() => void save()}
-          />
-          <p class="filter-hint">A folder on the server that isn't a source yet. The server checks it as you type.</p>
-        </>
-      )}
+      <SubmitField
+        id="admin-source-path"
+        placeholder={source ? undefined : "/media/new-folder"}
+        value={fields.path}
+        problem={pathProblem}
+        flagged={isFlagged(pathProblem)}
+        controlRef={pathField}
+        onInput={(text) => onChange({ ...fields, path: text })}
+        onEnter={() => void save()}
+      />
+      <p class="filter-hint">
+        {source
+          ? "Change it only after moving the source's files there. The server checks it as you type."
+          : "A folder on the server that isn't a source yet. The server checks it as you type."}
+      </p>
       <label for="admin-source-name">Source Name</label>
       <SubmitField
         id="admin-source-name"

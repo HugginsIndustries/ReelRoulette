@@ -36,7 +36,7 @@ import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailur
 import { formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
 import { createPlaybackTrace } from "./playbackTrace";
-import type { PlayingTitle } from "./playingTitle";
+import type { PlayingDetails } from "./playingDetails";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { currentRandomPickRequest, sendRandomPick, type RandomPickSend } from "./randomPick";
 import { createSeekIndicator, type SeekIndicator } from "./seekIndicator";
@@ -324,7 +324,7 @@ export interface PlayerOptions {
   /** The ratings this device shows, which take the rating a play answer, or the read after a resync, gives the item. */
   ratings: Pick<ItemRatings, "takeRead">;
   /** The playing item's title, which takes the title a play answer, or the read after a resync, gives the item. */
-  playingTitle: Pick<PlayingTitle, "take">;
+  playingDetails: Pick<PlayingDetails, "take">;
   /** Defaults to the browser's animation frames, looked up on each request. */
   frames?: FrameScheduler;
 }
@@ -332,19 +332,22 @@ export interface PlayerOptions {
 /** The attempt whose media events the player handles. Events from the element not in use are ignored. */
 interface ArmedAttempt {
   mediaType: "video" | "photo";
-  /** The item's `id`, its file path. */
-  id: string;
+  /** The item's catalog id, which stays when its file's path changes, as when its source's folder moves. */
+  itemId: string;
   attemptId: number;
 }
 
-/** An item's favorite, blacklist, rating, and title, as a play answer or a read gives them, null for no title. */
-type ItemRead = Pick<PlayingItem, "isFavorite" | "isBlacklisted" | "rating"> & { title: string | null };
+/**
+ * An item's favorite, blacklist, rating, title, and path, as a play answer or a read gives them, null for no title. A
+ * read without a path leaves the one the player has.
+ */
+type ItemRead = Pick<PlayingItem, "isFavorite" | "isBlacklisted" | "rating"> & { title: string | null; path?: string };
 
 /** The time shown while no video's or photo timer's time is known, so the controls keep their look. */
 const NO_TIME = "0:00 / 0:00";
 
 export function createPlayer(options: PlayerOptions): Player {
-  const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingTitle } = options;
+  const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingDetails } = options;
   const trace = createPlaybackTrace(store, api);
   const frames: FrameScheduler = options.frames ?? {
     request: (callback) => requestAnimationFrame(callback),
@@ -892,7 +895,7 @@ export function createPlayer(options: PlayerOptions): Player {
   /** An attempt is stale once another item or attempt has started; its events are only traced. */
   function isStale(attempt: ArmedAttempt): boolean {
     const current = store.current.peek();
-    return !current || current.id !== attempt.id || store.playAttemptId.peek() !== attempt.attemptId;
+    return !current || current.itemId !== attempt.itemId || store.playAttemptId.peek() !== attempt.attemptId;
   }
 
   function armedFor(mediaType: ArmedAttempt["mediaType"]): ArmedAttempt | null {
@@ -986,7 +989,7 @@ export function createPlayer(options: PlayerOptions): Player {
     const mediaUrl = api.url(item.mediaUrl);
 
     if (item.mediaType === "photo") {
-      armed = { mediaType: "photo", id: item.id, attemptId };
+      armed = { mediaType: "photo", itemId: item.itemId, attemptId };
       photo.src = mediaUrl;
       photo.style.display = "block";
       if (photoTimerRuns()) {
@@ -1003,7 +1006,7 @@ export function createPlayer(options: PlayerOptions): Player {
       videoSource = mediaUrl;
       video.src = mediaUrl;
       video.style.display = "block";
-      armed = { mediaType: "video", id: item.id, attemptId };
+      armed = { mediaType: "video", itemId: item.itemId, attemptId };
       // Held until the video first plays.
       videoTimer.start(advanceAfterMs());
       videoTimer.hold();
@@ -1083,7 +1086,8 @@ export function createPlayer(options: PlayerOptions): Player {
             isFavorite: result.response.isFavorite === true,
             isBlacklisted: result.response.isBlacklisted === true,
             rating: result.response.rating ?? null,
-            title: result.response.title ?? null
+            title: result.response.title ?? null,
+            path: result.response.id
           }
         }
       : { kind: "error", error: "NoMediaUrl" };
@@ -1132,7 +1136,7 @@ export function createPlayer(options: PlayerOptions): Player {
    * playing shows. It counts as `recordsPlays` says.
    */
   async function playFresh(item: PlayingItem, attemptId: number): Promise<void> {
-    const attempt: ArmedAttempt = { mediaType: item.mediaType, id: item.id, attemptId };
+    const attempt: ArmedAttempt = { mediaType: item.mediaType, itemId: item.itemId, attemptId };
     const stale = () => {
       if (elements && !isStale(attempt)) {
         return false;
@@ -1516,12 +1520,13 @@ export function createPlayer(options: PlayerOptions): Player {
   function takeItemRead(itemId: string, read: ItemRead): void {
     flags.take(itemId, read);
     ratings.takeRead(itemId, read.rating);
-    playingTitle.take(itemId, read.title);
+    playingDetails.take(itemId, { title: read.title, path: read.path });
   }
 
   /**
-   * Reads the playing item again and takes its favorite, blacklist, and rating, as after a resync. An item no longer in
-   * the library, or a read that fails, leaves the player as it is.
+   * Reads the playing item again and takes its favorite, blacklist, rating, title, and path, as after a resync, which
+   * follows a source's folder moving too. An item no longer in the library, or a read that fails, leaves the player as
+   * it is.
    */
   async function readPlayingItem(): Promise<void> {
     const itemId = store.current.peek()?.itemId;
@@ -1537,11 +1542,11 @@ export function createPlayer(options: PlayerOptions): Player {
       return;
     }
     if (!read) return;
-    takeItemRead(itemId, { ...read, title: read.metadata.title });
+    takeItemRead(itemId, { ...read, title: read.metadata.title, path: read.fullPath ?? undefined });
   }
 
-  // Events may have been missed, so the playing item's favorite, blacklist, and rating may be out of date, and it is read
-  // again.
+  // Events may have been missed, or a source's folder moved, so the playing item's favorite, blacklist, rating, title, and
+  // path may be out of date, and it is read again.
   connection.on("resyncRequired", () => {
     void readPlayingItem();
   });

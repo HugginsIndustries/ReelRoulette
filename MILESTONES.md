@@ -63,9 +63,9 @@ Give each item a title and release date, fill movies' metadata and posters from 
 | Storage server | ✅ Complete | The schema step, and the source's contents, which restart the refresh when they change. |
 | Storage contract | ✅ Complete | The source's contents in OpenAPI and the server's reading of them, the generated WebUI types, and `docs/api.md`. |
 | Storage WebUI | ✅ Complete | The Holds choice in admin's Sources card, in one Add/Edit Source dialog opened from the card's heading, with a name when adding. |
-| Source path server | ⏳ Planned | Changing a source's folder in place, keeping its items, refused while a refresh runs or for a folder without the source's files, and the refresh and resync that follow. |
-| Source path contract | ⏳ Planned | The folder in the update route and the edited source in the path check, the resync's reason, the generated WebUI types, and `docs/api.md`. |
-| Source path WebUI | ⏳ Planned | Edit Source's Path, checked as typed and saved with the source. |
+| Source path server | ✅ Complete | Changing a source's folder in place, keeping its items, refused while a refresh runs or for a folder without the source's files, and the refresh and resync that follow. |
+| Source path contract | ✅ Complete | The folder in the update route and the edited source in the path check, the resync's reason, the generated WebUI types, and `docs/api.md`. |
+| Source path WebUI | ✅ Complete | Edit Source's Path, checked as typed and saved with the source. |
 | TMDB server | ⏳ Planned | Matching movies by their paths, the TMDB client, the mapping, the movie's write with its tags and their categories, the refresh stage, the token's storage and check, the on-demand fetch, the item summary's count of items in sources of movies, and their `last.log` lines. |
 | TMDB contract | ⏳ Planned | The stage in the refresh status, the token's routes, the fetch route, the item summary's count, the generated WebUI types, and `docs/api.md`. |
 | TMDB WebUI | ⏳ Planned | Admin's TMDB card with the token and TMDB's credit, the stage in the refresh's progress and summary, and Fetch from TMDB in the library's and the player's menus. |
@@ -217,6 +217,21 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - A refresh after a move finds the moved files at their items with no change, in a refresh test.
 - `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
 
+**Evidence**
+
+- `LibraryCatalogStore.MoveSourceRoot` rewrites the source's root and fold, each item's full path from its kept relative path and its fold, and its items' last picks' folder keys by `RandomSelectionEngineCore.GetFolderKey`, now internal, through one prepared statement. `RemapSources` calls it per remapped source; the `..` repair went with `TryGetLegacyRepairRelativePath`, `TryGetCrossPlatformRelativePath`, `RelativePathStartsWithParentNavigation`, and their tests, and so did its check for an item naming no source, since the helper reads each source's items.
+- `LibraryCatalogSession.MoveSource` writes the name, media types, and contents with the helper in one `Commit`, and `ReadSourceSample` reads up to 20 relative paths spread through the source in path order.
+- `LibrarySourceService.Update` takes the folder; `CheckPath` takes the edited source's id, answering "That source is no longer in the library." for one that's gone. A move during a refresh answers a new `SourceWriteStatus.Busy`.
+- `TryHoldRuns` carries the sentence a refresh started during the hold meets, and answers another hold's sentence, so a move during an import is refused with "The library is being replaced.", and a refresh started during a move meets "A source's folder is being changed.". "The library is being replaced." moved to `LibraryCatalogTransferService.Replacing`.
+- Interim, this commit only: the update route passes the source's own folder, until the contract slice adds `rootPath` to the request.
+- Session: `LibraryCatalogSessionTests.MoveSource_PointsItAndItsItemsAtTheNewFolder_KeepingEverythingElse_AndLeavesOtherSourcesAlone`, with a non-ASCII name's fold, an item whose source id differs in case, and last picks in both sources.
+- Import: `Import_ReplacesTheRunningServersLibrary_AndLeavesSettingsBackupsAndThumbnailsAlone` checks the remapped pick's folder key, which was stale before; `Import_DuringARefresh_…` checks a hold's sentence for another hold.
+- Source service, calling the service until the contract slice: `Update_ToAnotherFolder_MovesTheSourceKeepingItsItems_PublishesSourceUpdatedThenAResync_AndTheRefreshAfterFindsNoChange`, `Update_ToAFolderTheSourceCantMoveTo_IsRefusedWithItsSentence_AndChangesNothing`, `Update_ToItsOwnFolderWithATrailingSeparator_KeepsIt_WhileACaseOnlyRenameAndItsOwnSubfolderMoveIt`, `Update_OfASourceWithoutItems_MovesItToAFolderWithoutFiles`, `Update_ToAnotherFolderWhileARefreshRunsOrTheLibraryIsReplaced_IsRefused_AndChangesNothing`, and `CheckPath_ForASourceNoLongerInTheLibrary_SaysSo`. The refresh after a move adds, removes, renames, moves, and hashes nothing.
+- Each new test failed with the code it guards broken, 13 breaks in all: the folder keys, the folds, the items' paths, leaving the source out, the files check and its skip, the hold, the hold's sentence and another hold's, the resync, the refresh after, the own folder compared ignoring case, and the missing source.
+- `MoveSource` of the developer's largest source, 23,457 items, on three fresh copies of their live catalog (schema 13, upgraded to 14 first), CachyOS desktop, 2026-12-08: 420, 356, and 342 ms, every full path, fold, and moved pick's folder key right and `PRAGMA integrity_check` ok, so the move stays within `OpenWrite`'s 1,000 ms wait. The same copy had 0 items whose full path isn't the root, `/`, and the relative path, 0 relative paths starting with `..`, and 33 recent picks.
+- `dotnet test ReelRoulette.sln` (1,262 passed) and SystemChecks passed.
+- After the reviews, `Update_ToAFolderHoldingOnlyTheLastOfItsFolders_MovesIt_SinceTheFilesCheckSamplesTheWholeSource` pins the sample's spread: 30 items in three folders, only the last folder's files in the new one, and the move is accepted; it failed with the sample taking the first 20 paths.
+
 #### Source path contract slice
 
 **Scope**
@@ -241,6 +256,15 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - `docs/api.md` documents them, checked by reading it.
 - `npm run verify` and `dotnet test ReelRoulette.sln` pass.
 
+**Evidence**
+
+- `openapi.yaml` and `ApiContracts.cs`: required `rootPath` in `UpdateSourceRequest`, optional `sourceId` in `SourcePathRequest`, the update route's 400 for a folder and its 409 with both sentences, `sourceMoved` among `ResyncRequiredPayload`'s reasons, and the move's sentence among the import's and the refresh start's 409s; the generated WebUI types from `npm run generate:contracts`.
+- The update route reads `rootPath`, the path check passes `sourceId`, and `SourceWritten` answers **409** for `SourceWriteStatus.Busy`; the server slice's interim of the stored folder is gone.
+- `admin.ts` sends the source's own folder, until Edit Source's Path can change it, and the admin screen tests expect it in every update body; the generated types require it.
+- `SourceRouteTests`' move tests now go through the update route and the path check, checking `UpdateSourceRequest`, `SourcePathRequest`, `SourceResponse`, `SourcePathCheckResponse`, `SourceUpdatedPayload`, and `ResyncRequiredPayload` against their schemas, and the refusals' 400 and 409. Each failed with the code it guards broken: the spec without `rootPath` or `sourceId`, the check ignoring `sourceId`, the busy refusal answering 400, and the route ignoring `rootPath`.
+- `docs/api.md` documents `rootPath`, the move's checks, refusals, events, and `last.log` line, `sourceId` in the path check, `sourceMoved`, and the move's sentence for the import and the refresh start; `CONTEXT.md` describes the move through the routes. Checked by reading them.
+- `dotnet test ReelRoulette.sln` (1,262 passed), SystemChecks, and `npm run verify` (3,515 tests) passed.
+
 #### Source path WebUI slice
 
 **Scope**
@@ -263,6 +287,23 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - Edit Source changes a source's folder, shows each refusal on Path with Save blocked, and keeps the folder when Path is unchanged, in admin screen tests.
 - While a refresh runs, a changed Path disables Save with its reason, an unchanged one leaves Save enabled for the other fields, and a 409 shows in the notice, in admin screen tests.
 - `npm run verify` passes, and a spot check on the desktop: Edit Source points a source at another path to the same files, set up by the session, its items keep their tags and plays, and the refresh after finds no changes.
+
+**Evidence**
+
+- Edit Source's Path is the same `SubmitField` as Add Source's, starting on the source's folder, with the hint "Change it only after moving the source's files there. The server checks it as you type." Another folder is checked with the source's id 300 ms after typing stops; the source's own folder isn't checked, and an emptied Path is flagged with the server's "Use a full path…" sentence, since a source always has a folder (`ui/AdminCards.tsx`).
+- `EditDialog` takes `saveDisabledReason` for its Save's tooltip, which Edit Source gives "A refresh is running. Change the folder once it finishes." (`MOVE_WHILE_REFRESHING_REASON` in `adminModel.ts`) while a refresh runs and Path names another folder (`ui/Dialog.tsx`).
+- `admin.updateSource` takes the folder and answers how it went, as `addSource` does, through one `saveSource` that both share in place of two copies: a move's 400 is answered for Path, and any other failure, a 409 included, goes to the notice through `requestFailure`. A move pops up "Source saved. Refreshing the library…" (`admin/admin.ts`).
+- Admin screen tests: renaming keeps the folder without checking it; a move sends the folder checked with the source's id and pops up the refresh; each of the server's reasons and an emptied Path flag it and disable Save; a refused move flags Path and keeps the dialog open; while a refresh runs, a changed Path disables Save with its tooltip and sends nothing on Enter, while the other fields save; and a 409 shows in the notice. Each failed with the code it guards broken, 10 breaks in all.
+- `CONTEXT.md`, `README.md`, `docs/domain-inventory.md`, and `CHANGELOG.md`'s `[Unreleased]` describe changing a source's folder.
+- For the spot check, `artifacts/scratch/source-path/movies-link` in the main checkout is a symlink to the Movies source's folder on the NAS, so no file moves; a throwaway check showed `Directory.EnumerateFiles` and `File.Exists`, which the refresh and the files check use, follow a symlinked root.
+- `npm run verify` (3,520 tests), `dotnet test ReelRoulette.sln` (1,262 passed), and SystemChecks passed.
+- The developer's spot check passed, 2026-12-08, moving Movies to the `movies-link` symlink on a copy of their data from this worktree: "seems fine, the refresh after had no changes so it worked correctly."
+- The review fixes after it change nothing the developer looked at:
+  - The player's read after a resync, and a history step's play answer, take the playing item's full path too, so after a move, Copy path in the player's and the header's menus and the Info tab's path follow it. `playingTitle.ts` became `playingDetails.ts`, keeping the title and the path, and a play attempt is now known by its item's id rather than its path, so a path taken mid-play leaves the attempt current.
+  - An open Edit Source takes Path along when another device moves the source while Path still names the folder it showed, so saving a rename doesn't move it back; a path typed since stays. The path check's effect follows the source's id, not its object, which every reload of the sources replaces.
+  - `README.md` says Save can't change the folder while a refresh runs, and the architecture doc's move bullet sits after the import's.
+  - Player and admin screen tests: Copy path after a move's resync copies the new path from both menus, and a failing old media URL plays on from a fresh one; Edit Source follows another device's move and keeps a typed path; the check runs once though the sources read again. Each failed with the code it guards broken: the read without the path, attempts known by their path, Path not taken along, a typed path replaced, and the check keyed by the source's object.
+  - `dotnet test ReelRoulette.sln` (1,263 passed), SystemChecks, and `npm run verify` (3,523 tests) passed.
 
 #### TMDB server slice
 

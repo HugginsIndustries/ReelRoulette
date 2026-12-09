@@ -8,7 +8,7 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import type { LibrarySelection } from "../library/librarySelection";
 import type { LoudnessNormalization } from "../playback/loudnessNormalization";
 import { playingFileName, playingName } from "../playback/nowPlaying";
-import type { PlayingTitle } from "../playback/playingTitle";
+import type { PlayingDetails } from "../playback/playingDetails";
 import { showsSource } from "../profiles/profileModel";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
@@ -119,7 +119,7 @@ export interface InfoTabOptions {
   /** The ratings this device sets and shows. */
   ratings: Pick<ItemRatings, "shown" | "set">;
   /** The playing item's title, which Current file's heading follows until its read loads. */
-  playingTitle: Pick<PlayingTitle, "changes">;
+  playingDetails: Pick<PlayingDetails, "changes">;
   /** Where this device remembers Show exact times. */
   device: DeviceStore;
   /** The metadata editors in Current file and Selected file. */
@@ -138,7 +138,7 @@ interface LoadedItem {
 }
 
 export function createInfoTab(options: InfoTabOptions): InfoTab {
-  const { store, api, connection, tagCatalog, normalization, enhanced, ratings, playingTitle, device, editor, selection, dialogs } = options;
+  const { store, api, connection, tagCatalog, normalization, enhanced, ratings, playingDetails, device, editor, selection, dialogs } = options;
   const isOpen = signal(false);
   const stats = signal<LibraryStats | null>(null);
   const loadedItem = signal<LoadedItem | null>(null);
@@ -186,7 +186,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
   const view = computed<InfoView>(() => {
     const playing = store.current.value;
     // Read so the heading follows the playing item's title, which changes in place.
-    void playingTitle.changes.value;
+    void playingDetails.changes.value;
     const blocked = currentNoLibraryText(store);
     const unavailable = blocked !== null || store.pairingRequired.value;
     // Why no file's info shows while the server can't give it.

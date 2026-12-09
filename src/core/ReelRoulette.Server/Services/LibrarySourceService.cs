@@ -6,14 +6,30 @@ namespace ReelRoulette.Server.Services;
 
 /// <summary>
 /// The library's sources, kept in the catalog and read from it on every call: lists them, checks a typed folder, and
-/// adds, updates, enables or disables, and removes one. Each change publishes its event within one lock, so events
-/// follow the order of the changes, and is written to <c>last.log</c>. Adding or removing a source, or changing its
-/// media types or its contents, changes what a refresh does, so it cancels a running refresh and starts a new one.
+/// adds, updates, moves, enables or disables, and removes one. Each change publishes its event within one lock, so
+/// events follow the order of the changes, and is written to <c>last.log</c>. Adding or removing a source, or changing
+/// its media types or its contents, changes what a refresh does, so it cancels a running refresh and starts a new one.
 /// Adding and changing the media types or the contents also start one when none runs, since only a refresh brings in a
-/// source's files or removes the items it no longer takes.
+/// source's files or removes the items it no longer takes. Moving a source's folder is refused while a refresh runs
+/// instead, since a run would write the old folder's paths back, and starts one after it.
 /// </summary>
 public sealed class LibrarySourceService
 {
+    /// <summary>Why a source's folder doesn't change while a refresh runs.</summary>
+    internal const string RefreshRunning = "A refresh is running. Change the folder once it finishes.";
+
+    /// <summary>Why a refresh doesn't start while a source's folder moves.</summary>
+    internal const string Moving = "A source's folder is being changed.";
+
+    /// <summary>Why a source's folder doesn't change to one without its files, which the next refresh would remove.</summary>
+    internal const string NoFilesThere = "None of this source's files are in that folder.";
+
+    /// <summary>The reason of the <c>resyncRequired</c> event a source's move publishes.</summary>
+    public const string MovedResyncReason = "sourceMoved";
+
+    /// <summary>How many of a source's files a new folder is checked for, spread through the source.</summary>
+    internal const int FilesCheckSample = 20;
+
     private const string UnknownMediaTypes = "mediaTypes must be all, videos, or photos";
     private const string UnknownContents = "contents must be any or movies";
 
@@ -50,11 +66,25 @@ public sealed class LibrarySourceService
     /// Why a typed folder can't be added as a source, as a sentence for the user, or null when it can: it must be a full
     /// path to a folder on the server that is not a source already, inside one, or holding one, since a file in both
     /// sources would get two items. For an import's source folder, <paramref name="forImport"/>, only the full path and
-    /// the folder count, since the import replaces the sources.
+    /// the folder count, since the import replaces the sources. For a new folder of the source
+    /// <paramref name="sourceId"/> names, why it can't move there, as <see cref="Update"/> checks it.
     /// </summary>
-    public string? CheckPath(string? typedPath, bool forImport = false)
+    public string? CheckPath(string? typedPath, bool forImport = false, string? sourceId = null)
     {
-        return Check(typedPath, forImport || !_catalog.HasLibrary ? [] : _catalog.Session.ReadSources(), out _);
+        if (forImport || !_catalog.HasLibrary)
+        {
+            return Check(typedPath, [], out _);
+        }
+
+        var sources = _catalog.Session.ReadSources();
+        if (sourceId == null)
+        {
+            return Check(typedPath, sources, out _);
+        }
+
+        return Find(sources, sourceId) is { } source
+            ? CheckMove(typedPath, source, sources, out _)
+            : SourceWriteResult.SourceMissing;
     }
 
     /// <summary>
@@ -118,12 +148,18 @@ public sealed class LibrarySourceService
     }
 
     /// <summary>
-    /// Sets a source's name, media types, and contents in one write, refused for unknown media types or contents. An
-    /// empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused:
-    /// the admin section's validation keeps it from being sent. A change to the media types or the contents starts a
-    /// refresh, canceling one that runs, and setting the values it already has publishes nothing.
+    /// Sets a source's folder, name, media types, and contents in one write, refused for unknown media types or contents.
+    /// An empty name clears the stored one, so the source shows its folder's name. A name another source has isn't
+    /// refused: the admin section's validation keeps it from being sent.
+    /// - The source's own folder, as <see cref="LibrarySourcePath.ResolveTypedRootPath"/> stores a typed one and compared
+    ///   exactly, keeps it. A change to the media types or the contents then starts a refresh, canceling one that runs,
+    ///   and setting the values it already has publishes nothing.
+    /// - Another folder moves the source there, its files having moved: its items keep their ids and everything held by
+    ///   them, each at its relative path in the new folder. It's refused with <see cref="CheckMove"/>'s sentence, and while
+    ///   a refresh runs, which would write the old folder's paths back. It holds refreshes back while it writes, publishes
+    ///   <c>sourceUpdated</c> and then <c>resyncRequired</c>, since every item's full path changed, and starts one refresh.
     /// </summary>
-    public SourceWriteResult Update(string sourceId, string? displayName, string? mediaTypes, string? contents)
+    public SourceWriteResult Update(string sourceId, string? rootPath, string? displayName, string? mediaTypes, string? contents)
     {
         if (!SourceMediaTypes.IsKnown(mediaTypes))
         {
@@ -139,7 +175,8 @@ public sealed class LibrarySourceService
         string? refreshChange;
         lock (_writeLock)
         {
-            var stored = Find(sourceId);
+            var sources = _catalog.Session.ReadSources();
+            var stored = Find(sources, sourceId);
             if (stored == null)
             {
                 return SourceWriteResult.NotFound();
@@ -151,38 +188,54 @@ public sealed class LibrarySourceService
                 MediaTypes = mediaTypes,
                 Contents = contents
             };
-            updated = ApiContractMapper.MapSource(source);
-            if (source == stored)
+            if (!IsOwnFolder(rootPath, stored))
             {
-                return SourceWriteResult.Done(updated);
-            }
+                var problem = CheckMove(rootPath, stored, sources, out var folder);
+                if (problem != null)
+                {
+                    return SourceWriteResult.Refused(problem);
+                }
 
-            _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes, source.Contents);
-            if (source.DisplayName != stored.DisplayName)
-            {
-                _serverLog.Append(ServerLogLevel.Info, $"Source renamed id={source.Id} name={updated.DisplayName}.");
-            }
+                using var hold = _refresh.TryHoldRuns(Moving, out var heldBy);
+                if (hold == null)
+                {
+                    return SourceWriteResult.Busy(heldBy ?? RefreshRunning);
+                }
 
-            var mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
-            if (mediaTypesChanged)
-            {
-                _serverLog.Append(ServerLogLevel.Info, $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
-            }
+                source = source with { RootPath = folder };
+                var items = _catalog.Session.MoveSource(source.Id, source.RootPath, source.DisplayName, source.MediaTypes, source.Contents);
+                if (items == null)
+                {
+                    return SourceWriteResult.NotFound();
+                }
 
-            var contentsChanged = source.Contents != stored.Contents;
-            if (contentsChanged)
-            {
-                _serverLog.Append(ServerLogLevel.Info, $"Source contents changed id={source.Id} contents={source.Contents}.");
+                updated = ApiContractMapper.MapSource(source);
+                LogValueChanges(stored, source, updated);
+                _serverLog.Append(ServerLogLevel.Info, $"Source moved id={source.Id} root={source.RootPath} items={items}.");
+                _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
+                // Every item of the source has a new full path, which views of items, the player's included, hold.
+                _state.PublishResyncRequired(MovedResyncReason);
+                refreshChange = "a source's folder changed";
             }
-
-            refreshChange = (mediaTypesChanged, contentsChanged) switch
+            else
             {
-                (true, true) => "a source's media types and contents changed",
-                (true, false) => "a source's media types changed",
-                (false, true) => "a source's contents changed",
-                _ => null
-            };
-            _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
+                updated = ApiContractMapper.MapSource(source);
+                if (source == stored)
+                {
+                    return SourceWriteResult.Done(updated);
+                }
+
+                _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes, source.Contents);
+                var (mediaTypesChanged, contentsChanged) = LogValueChanges(stored, source, updated);
+                refreshChange = (mediaTypesChanged, contentsChanged) switch
+                {
+                    (true, true) => "a source's media types and contents changed",
+                    (true, false) => "a source's media types changed",
+                    (false, true) => "a source's contents changed",
+                    _ => null
+                };
+                _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
+            }
         }
 
         if (refreshChange != null)
@@ -191,6 +244,29 @@ public sealed class LibrarySourceService
         }
 
         return SourceWriteResult.Done(updated);
+    }
+
+    /// <summary>Writes a source's changed name, media types, and contents to <c>last.log</c>, and answers which changed.</summary>
+    private (bool MediaTypesChanged, bool ContentsChanged) LogValueChanges(LibraryCatalogSource stored, LibraryCatalogSource source, SourceResponse updated)
+    {
+        if (source.DisplayName != stored.DisplayName)
+        {
+            _serverLog.Append(ServerLogLevel.Info, $"Source renamed id={source.Id} name={updated.DisplayName}.");
+        }
+
+        var mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
+        if (mediaTypesChanged)
+        {
+            _serverLog.Append(ServerLogLevel.Info, $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
+        }
+
+        var contentsChanged = source.Contents != stored.Contents;
+        if (contentsChanged)
+        {
+            _serverLog.Append(ServerLogLevel.Info, $"Source contents changed id={source.Id} contents={source.Contents}.");
+        }
+
+        return (mediaTypesChanged, contentsChanged);
     }
 
     /// <summary>Enables or disables a source. Setting the state it already has publishes nothing.</summary>
@@ -289,11 +365,49 @@ public sealed class LibrarySourceService
         return Directory.Exists(resolved) ? null : "No folder on the server has that path.";
     }
 
-    private LibraryCatalogSource? Find(string sourceId)
+    /// <summary>
+    /// Whether a typed folder is the source's own, as adding would store it, compared exactly, so a trailing separator is
+    /// no change while a case-only rename on Linux is one.
+    /// </summary>
+    private static bool IsOwnFolder(string? typedPath, LibraryCatalogSource source)
+    {
+        return string.Equals(LibrarySourcePath.ResolveTypedRootPath(typedPath), source.RootPath, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Why a source can't move to a typed folder, or null when it can, with the folder as a source stores it: as adding
+    /// refuses one, with the source itself left out, so a folder inside or holding it is a move, and when the folder
+    /// holds none of up to <see cref="FilesCheckSample"/> of its items' files, spread through it, at their places in it,
+    /// since the next refresh would remove every item it can't find. A source without items skips that check, and its
+    /// own folder is no move, so nothing is wrong with it.
+    /// </summary>
+    private string? CheckMove(string? typedPath, LibraryCatalogSource source, IReadOnlyList<LibraryCatalogSource> sources, out string folder)
+    {
+        if (IsOwnFolder(typedPath, source))
+        {
+            folder = source.RootPath;
+            return null;
+        }
+
+        var problem = Check(typedPath, sources.Where(other => other.Id != source.Id).ToList(), out folder);
+        if (problem != null)
+        {
+            return problem;
+        }
+
+        var sample = _catalog.Session.ReadSourceSample(source.Id, FilesCheckSample);
+        var newFolder = folder;
+        return sample.Count == 0 || sample.Any(relative => File.Exists(LibraryRelativePath.CombineRootAndRelative(newFolder, relative)))
+            ? null
+            : NoFilesThere;
+    }
+
+    private LibraryCatalogSource? Find(string sourceId) => Find(_catalog.Session.ReadSources(), sourceId);
+
+    private static LibraryCatalogSource? Find(IReadOnlyList<LibraryCatalogSource> sources, string sourceId)
     {
         var id = sourceId.Trim();
-        return _catalog.Session.ReadSources()
-            .FirstOrDefault(source => string.Equals(source.Id.Trim(), id, StringComparison.OrdinalIgnoreCase));
+        return sources.FirstOrDefault(source => string.Equals(source.Id.Trim(), id, StringComparison.OrdinalIgnoreCase));
     }
 }
 
@@ -301,7 +415,10 @@ public enum SourceWriteStatus
 {
     Done,
     Refused,
-    NotFound
+    NotFound,
+
+    /// <summary>Refused for now, while a refresh runs or the library is being replaced.</summary>
+    Busy
 }
 
 /// <summary>A source change's outcome: the source as it is now, or, refused, the sentence for the user.</summary>
@@ -318,4 +435,6 @@ public sealed class SourceWriteResult
     public static SourceWriteResult Refused(string error) => new() { Status = SourceWriteStatus.Refused, Error = error };
 
     public static SourceWriteResult NotFound() => new() { Status = SourceWriteStatus.NotFound, Error = SourceMissing };
+
+    public static SourceWriteResult Busy(string error) => new() { Status = SourceWriteStatus.Busy, Error = error };
 }

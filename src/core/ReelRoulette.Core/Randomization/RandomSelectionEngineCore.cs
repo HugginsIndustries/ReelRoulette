@@ -472,8 +472,11 @@ public static class RandomSelectionEngineCore
         return new TagSpreadData(fileTags, [.. fileCounts], rarity);
     }
 
-    /// <summary>A file's folder: its immediate parent, ignoring case.</summary>
-    private static string GetFolderKey(string? path)
+    /// <summary>
+    /// A file's folder: its immediate parent, ignoring case. A profile's last picks keep it, so moving a source's folder
+    /// computes it again from each moved item's new full path (<see cref="Library.LibraryCatalogStore.MoveSourceRoot"/>).
+    /// </summary>
+    internal static string GetFolderKey(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {

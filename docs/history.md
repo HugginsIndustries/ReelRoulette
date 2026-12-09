@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14e: Let Edit Source change a source's folder
+
+- Edit Source changes a source's folder for when its files have moved, keeping every item with its tags, plays, ratings, and metadata at the same place inside the new folder, through one helper that an import's remap uses too, which also fixes the stale recent-pick folder keys an import left (the developer's: "you'd be able to change a sources path without having to import an exported copy").
+- A folder is refused as adding one is, and when none of up to 20 of the source's files, spread through it, is in it (the developer's: "only if it's simple, option 1 - refuse it"); a running refresh, import, or restore refuses the move, which the dialog shows by disabling Save while a refresh runs.
+- A move publishes `resyncRequired` with reason `sourceMoved`, so every device reads paths again, the player's included, and an open Edit Source follows another device's move.
+- Moving the developer's 23,457-item source took 342 to 420 ms on copies of their catalog (measured, 2026-12-08), and their spot check, moving Movies to a link to the same NAS folder on a copy, passed with the refresh after finding no changes ("seems fine, the refresh after had no changes so it worked correctly.").
+
 ### M14e: Let a source hold movies
 
 - Each source says whether it holds movies, through schema 14's step, v0.16.0's one upgrade step, which also adds each item's TMDB columns for the fetch to come; the step took 244 to 277 ms on copies of the developer's catalog (measured, 2026-12-08), and a change to a source's contents restarts the refresh.

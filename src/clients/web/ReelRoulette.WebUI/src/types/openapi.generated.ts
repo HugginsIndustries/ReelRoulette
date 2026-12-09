@@ -620,6 +620,12 @@ export interface paths {
          *     With `forImport`, it checks a folder an import points one of its source folders at: only that it is a full
          *     path to a folder on the server, since the import replaces the sources it would be compared with. It then
          *     works while the server runs without a library.
+         *
+         *     With `sourceId`, it checks a new folder for that source, as `POST /api/sources/{sourceId}/update` would move it
+         *     there: the same, with the source itself left out, so a folder inside or holding it can be, and also that the
+         *     folder holds at least one of up to 20 of the source's files, spread through it, at its place, unless the source
+         *     has no items. Its own folder, as adding would store it, compared exactly, has no `message`. A source no longer
+         *     in the library has "That source is no longer in the library."
          */
         post: operations["postSourceCheckPath"];
         delete?: never;
@@ -661,11 +667,19 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Set a source's name, media types, and contents
-         * @description An admin action. Saves all three in one write and publishes `sourceUpdated` when any changed. An empty name
-         *     clears the stored one, so the source shows its folder's name. A change to the media types or the contents starts
-         *     a refresh, which removes the source's items of a type it no longer takes, leaving their files on disk, and adds
-         *     its files of a type it now takes; a refresh that runs is canceled and starts again once it has stopped.
+         * Set a source's folder, name, media types, and contents
+         * @description An admin action. Saves all four in one write and publishes `sourceUpdated` when any changed. An empty name
+         *     clears the stored one, so the source shows its folder's name.
+         *
+         *     With the source's own folder, as adding would store it and compared exactly, so a trailing separator is no
+         *     change while a case-only rename on Linux is one, a change to the media types or the contents starts a refresh,
+         *     which removes the source's items of a type it no longer takes, leaving their files on disk, and adds its files
+         *     of a type it now takes; a refresh that runs is canceled and starts again once it has stopped.
+         *
+         *     Another folder moves the source there, its files having moved: each item keeps its id, tags, plays, rating,
+         *     and metadata, at its relative path in the new folder. The folder is checked as `POST /api/sources/check-path`
+         *     checks one with `sourceId`. The move holds refreshes back while it writes, publishes `sourceUpdated`, then
+         *     `resyncRequired` with the reason `sourceMoved`, since every item's full path changed, and starts a refresh.
          */
         post: operations["postSourceUpdate"];
         delete?: never;
@@ -2107,6 +2121,8 @@ export interface components {
             rootPath?: string | null;
             /** @description Checks only that the folder is a full path to a folder on the server, for an import's source folder. */
             forImport?: boolean;
+            /** @description The source being edited, for a new folder of its own, which the check leaves it out of and looks for its files in. */
+            sourceId?: string | null;
         };
         LibraryImportUploadResponse: {
             /** @description The uploaded library's sources, one per folder, ordered as `GET /api/sources` orders them. */
@@ -2159,6 +2175,8 @@ export interface components {
             defaultName?: string | null;
         };
         UpdateSourceRequest: {
+            /** @description The source's folder on the server, as the user typed it; another folder than its own moves the source there. */
+            rootPath: string;
             /** @description The source's name; empty clears it, so the source shows its folder's name. */
             displayName: string | null;
             mediaTypes: components["schemas"]["SourceMediaTypes"];
@@ -2847,13 +2865,13 @@ export interface components {
         /**
          * @description Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
          *     for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
-         *     library (reason `libraryReplaced`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
+         *     library (reason `libraryReplaced`), when a source's folder moves (reason `sourceMoved`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
          *     `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list
          *     more than 1,000 items.
          */
         ResyncRequiredPayload: {
             /**
-             * @description `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, or the type of the event it replaces:
+             * @description `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, `sourceMoved`, or the type of the event it replaces:
              *     `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemTagsChanged`.
              * @example revisionGap
              */
@@ -3676,7 +3694,7 @@ export interface components {
         SourceAddedPayload: {
             source: components["schemas"]["SourceResponse"];
         };
-        /** @description A source's name, its media types, its contents, or more than one changed. */
+        /** @description A source's folder, its name, its media types, its contents, or more than one changed. */
         SourceUpdatedPayload: {
             source: components["schemas"]["SourceResponse"];
         };
@@ -5373,7 +5391,10 @@ export interface operations {
                     "application/json": components["schemas"]["SourceResponse"];
                 };
             };
-            /** @description `mediaTypes` or `contents` is missing or unknown */
+            /**
+             * @description The source can't move to the folder, and `error` says why, as the path check with `sourceId` words it, or
+             *     `mediaTypes` or `contents` is missing or unknown
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5394,6 +5415,19 @@ export interface operations {
             403: components["responses"]["SourceManagementNeedsControlToken"];
             /** @description No source has the id, and `error` says so */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description The source can't move now, and `error` says why: a refresh runs ("A refresh is running. Change the folder
+             *     once it finishes."), since it would write the old folder's paths back, or an import or a restore is
+             *     replacing the library ("The library is being replaced.").
+             */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5831,8 +5865,9 @@ export interface operations {
             403: components["responses"]["LibraryTransferNeedsControlToken"];
             /**
              * @description The library can't be replaced now: a refresh runs ("A refresh is running."), the library is already being
-             *     replaced ("The library is being replaced."), or requests in flight didn't finish within a minute ("The
-             *     library is busy. Try again in a moment.").
+             *     replaced ("The library is being replaced."), a source's folder is being changed ("A source's folder is
+             *     being changed."), or requests in flight didn't finish within a minute ("The library is busy. Try again in
+             *     a moment.").
              */
             409: {
                 headers: {
@@ -7053,8 +7088,9 @@ export interface operations {
             };
             /**
              * @description No refresh can start now, and `error` says why, as a sentence for the user: a refresh is running ("A
-             *     refresh is already running.", with that run's `runId`), or an import or a restore is replacing the library
-             *     ("The library is being replaced.", without `runId`).
+             *     refresh is already running.", with that run's `runId`), an import or a restore is replacing the library
+             *     ("The library is being replaced.", without `runId`), or a source's folder is being changed ("A source's
+             *     folder is being changed.", without `runId`).
              */
             409: {
                 headers: {

@@ -53,6 +53,12 @@ public sealed class LibraryCatalogTransferService
     internal const string UploadNewer = "The file was saved by a newer version of ReelRoulette.";
     internal const string UploadTooLarge = "The file is larger than the 1 GB an import takes.";
     internal const string UploadNotSaved = "The server couldn't save the file.";
+    /// <summary>
+    /// Why an upload, an import, or a refresh doesn't start while an import or a restore replaces the catalog, worded for
+    /// both, since a restore goes through the import.
+    /// </summary>
+    internal const string Replacing = "The library is being replaced.";
+
     internal const string RefreshRunning = "A refresh is running.";
     internal const string LibraryBusy = "The library is busy. Try again in a moment.";
     internal const string NoUpload = "There's no uploaded file to import. Upload it again.";
@@ -148,7 +154,7 @@ public sealed class LibraryCatalogTransferService
     {
         if (!TryBegin())
         {
-            return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, RefreshPipelineService.ReplaceRunningMessage);
+            return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, Replacing);
         }
 
         var path = UploadPath;
@@ -236,7 +242,7 @@ public sealed class LibraryCatalogTransferService
     {
         if (!TryBegin())
         {
-            return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, RefreshPipelineService.ReplaceRunningMessage);
+            return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, Replacing);
         }
 
         var backup = request?.Backup?.Trim();
@@ -254,10 +260,10 @@ public sealed class LibraryCatalogTransferService
                 return LibraryTransferOutcome.Refused(StatusCodes.Status400BadRequest, NoUpload);
             }
 
-            using var refreshHold = _refresh.TryHoldRuns();
+            using var refreshHold = _refresh.TryHoldRuns(Replacing, out var heldBy);
             if (refreshHold == null)
             {
-                return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, RefreshRunning);
+                return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, heldBy ?? RefreshRunning);
             }
 
             if (Prepare(source) is { } refused)
