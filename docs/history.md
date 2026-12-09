@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Chore: Always run run-server.ps1's server on a fresh copy of the live data
+
+- `run-server.ps1` always runs the server on a fresh copy made by `copy-live-data.sh`, from the main checkout as from a worktree, and deletes it when the server stops, so main's source can never open or upgrade the developer's library while its release's upgrade step is still changing (the developer's: "Make them").
+- `-OnCopy`, the worktree refusal, and `-Framework`, whose other value only served Windows, go, and the script runs on Linux only, like the copier; `docs/dev-setup.md` says plain `dotnet run` uses the real data unless pointed at a copy.
+- The script tests' 5 new or changed cases failed against the old script, with the server given the live data from the main checkout and refused from a worktree, and all 25 pass with the change (2026-12-08).
+
 ### Docs: One catalog schema version per release, and only released builds on the real library
 
 - A release that changes the catalog gets one schema version, whose upgrade step from the last release's each of its milestones extends in place, since the developer's library runs only on the installed release (the developer's: "now that i always test on copies of my data every release can get 1 schema upgrade when needed. i'll only use the previous installed version on my real library until the next release").

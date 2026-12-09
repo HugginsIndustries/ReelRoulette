@@ -1229,9 +1229,8 @@ Canonical gates:
 
 Runtime scripts:
 
-- `tools/scripts/run-server.ps1` (installs the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install, builds the WebUI, and runs ServerApp from the repo on real settings, serving a copy of that build in `artifacts/run-server/webui/`; `-OnCopy` runs it instead on a fresh copy of the live data that `copy-live-data.sh --thumbnails` makes, with `REELROULETTE_DATA_DIR` set to the copy itself, the XDG folders inside it, and self-restart off, and deletes the copy when the server stops, on Linux only; from a git worktree it runs only with `-OnCopy`)
+- `tools/scripts/run-server.ps1` (Linux only: installs the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install, builds the WebUI, and runs ServerApp's `net10.0` build from the repo, serving a copy of that build in `artifacts/run-server/webui/`, always on a fresh copy of the live data that `copy-live-data.sh --thumbnails` makes, from the main checkout or a git worktree, with `REELROULETTE_DATA_DIR` set to the copy itself, the XDG folders inside it, and self-restart off; deletes the copy when the server stops)
 - `tools/scripts/webui-packages.ps1` (that install rule, dot-sourced by `run-server.ps1`, `stage-webui-assets.ps1`, and `verify-web-deploy.ps1`)
-- scripts select `net10.0-windows` framework on Windows and `net10.0` on non-Windows for ServerApp startup.
 - `tools/scripts/set-release-version.ps1` (release-aligned version fan-out for OpenAPI/runtime/tests/server project metadata, optional WebUI contract regen and verify gates, plus `docs/dev-setup.md`'s release command example; use `-NoDocUpdates` / `-NoRegenerateContracts` / `-NoRunVerify` to skip pieces)
 - `tools/scripts/stage-webui-assets.ps1` (WebUI package install by that rule, build, and copy into server publish `wwwroot`; used by `release.yml` and packaged-server smoke)
 - `tools/scripts/copy-live-data.sh` (copies the server's catalog and settings, and its thumbnails or log when asked, into the main checkout's `artifacts/scratch/`, even from a worktree, to measure or inspect without touching the originals)
@@ -1239,7 +1238,7 @@ Runtime scripts:
 
 Web verification:
 
-- `tools/scripts/verify-web-deploy.ps1`
+- `tools/scripts/verify-web-deploy.ps1` (runs ServerApp's `net10.0-windows` build on Windows and `net10.0` elsewhere)
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh` (headless Velopack Linux server AppImage: curls `/health`, `/api/version`, `/control/status`, the WebUI's main page, and `/control/access`; checks that a library import's upload over 30 MB isn't refused for its size, and the isolated menu entry and its icons; builds an AppImage locally when no path is passed)
 
 Packaging and release:

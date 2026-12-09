@@ -473,28 +473,15 @@ exit "$STUB_DOTNET_EXIT"
         }
     }
 
-    Test-Case "refuses to run from a git worktree without -OnCopy, before building or starting anything" {
-        $run = Invoke-RunServer (New-ServerCheckout "server-worktree" -Worktree).Path (Join-Path $workDir "server-worktree-live")
-        if ($run.Code -eq 0) { return "expected a refusal, got exit 0:`n$($run.Output)" }
-        if ($run.Calls) { return "it ran: $($run.Calls -join '; ')" }
-        if (-not $run.Output.Contains("worktree")) { return "it failed for another reason:`n$($run.Output)" }
-    }
+    # From either kind of checkout, the server gets a fresh copy of the live data in the main checkout's scratch folder,
+    # on port 45123, and the copy is deleted afterward.
+    function Test-RunsOnCopy {
+        param([string]$Name, [switch]$Worktree)
 
-    Test-Case "runs from a main checkout on the live data, and leaves the session's variables as they were" {
-        $data = Join-Path $workDir "server-main-live"
-        $run = Invoke-RunServer (New-ServerCheckout "server-main").Path $data
-        if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
-        if ($run.Calls -cnotcontains "npm run build" -or -not ($run.Calls -cmatch '^dotnet run ')) { return "calls: $($run.Calls -join '; ')" }
-        if ($run.Server.REELROULETTE_DATA_DIR -cne $data) { return "the server got data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
-        if ($run.Server.ServerApp__EnableSelfRestart) { return "self-restart was set to '$($run.Server.ServerApp__EnableSelfRestart)'" }
-        if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
-    }
-
-    Test-Case "-OnCopy from a worktree runs the server on a fresh copy of the live data in the main checkout on port 45123, and deletes it afterward" {
-        $data = New-DataFolder (Join-Path $workDir "server-copy-live")
+        $data = New-DataFolder (Join-Path $workDir "$Name-live")
         $before = Get-FolderSnapshot $data
-        $checkout = New-ServerCheckout "server-copy" -Worktree
-        $run = Invoke-RunServer $checkout.Path $data @{ OnCopy = $true }
+        $checkout = New-ServerCheckout $Name -Worktree:$Worktree
+        $run = Invoke-RunServer $checkout.Path $data
         if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
         $copy = $run.Server.REELROULETTE_DATA_DIR
         $scratch = $checkout.Scratch
@@ -502,6 +489,7 @@ exit "$STUB_DOTNET_EXIT"
         if (-not $copy -or (Split-Path $copy) -cne $scratch -or (Split-Path $copy -Leaf) -notmatch '^live-copy-') {
             return "the server got data folder '$copy'"
         }
+        if ($run.Calls -cnotcontains "npm run build") { $problems += "the WebUI wasn't built: $($run.Calls -join '; ')" }
         if ($run.Server.data -cne "core-settings.json,library.db,thumbnails") { $problems += "the copy held $($run.Server.data)" }
         if ($run.Server.XDG_CONFIG_HOME -cne (Join-Path $copy "xdg-config")) { $problems += "XDG_CONFIG_HOME was '$($run.Server.XDG_CONFIG_HOME)'" }
         if ($run.Server.XDG_DATA_HOME -cne (Join-Path $copy "xdg-data")) { $problems += "XDG_DATA_HOME was '$($run.Server.XDG_DATA_HOME)'" }
@@ -514,10 +502,18 @@ exit "$STUB_DOTNET_EXIT"
         if ($problems) { return $problems -join "`n" }
     }
 
-    Test-Case "-OnCopy deletes the copy and puts the session's variables back when the server fails" {
-        $data = New-DataFolder (Join-Path $workDir "server-copy-failed-live")
-        $checkout = New-ServerCheckout "server-copy-failed" -Worktree
-        $run = Invoke-RunServer $checkout.Path $data @{ OnCopy = $true } -ServerExitCode 3
+    Test-Case "from the main checkout, runs the server on a fresh copy of the live data in its scratch folder on port 45123, and deletes it afterward" {
+        Test-RunsOnCopy "server-main"
+    }
+
+    Test-Case "from a worktree, runs the server on a fresh copy of the live data in the main checkout on port 45123, and deletes it afterward" {
+        Test-RunsOnCopy "server-worktree" -Worktree
+    }
+
+    Test-Case "deletes the copy and puts the session's variables back when the server fails" {
+        $data = New-DataFolder (Join-Path $workDir "server-failed-live")
+        $checkout = New-ServerCheckout "server-failed" -Worktree
+        $run = Invoke-RunServer $checkout.Path $data -ServerExitCode 3
         if ($run.Code -eq 0) { return "expected a failure, got exit 0" }
         if (-not $run.Server.REELROULETTE_DATA_DIR) { return "the server never started:`n$($run.Output)" }
         $left = @(Get-ChildItem -Path $checkout.Scratch -Force)
@@ -526,7 +522,8 @@ exit "$STUB_DOTNET_EXIT"
     }
 
     # The printed path is all that stands between run-server.ps1 and a recursive delete, so a copier that prints a folder
-    # other than a new copy must stop the run before the server starts, and leave that folder as it was.
+    # other than a new copy must stop the run before the server starts, and leave that folder as it was. The stand-in
+    # copier records its call, so a run that stopped before copying doesn't pass.
     function Test-PrintedFolderRefused {
         param([string]$Name, [scriptblock]$GetPrinted)
 
@@ -535,10 +532,11 @@ exit "$STUB_DOTNET_EXIT"
         $printed = & $GetPrinted $data $checkout
         New-Item -ItemType Directory -Path $printed -Force | Out-Null
         Set-Content -Path (Join-Path $printed "keep.txt") -Value "kept"
-        Set-Content -Path (Join-Path $checkout.Path "tools" "scripts" "copy-live-data.sh") -Value "#!/usr/bin/env bash`nprintf '%s\n' '$printed'"
+        Set-Content -Path (Join-Path $checkout.Path "tools" "scripts" "copy-live-data.sh") -Value "#!/usr/bin/env bash`necho copy-live-data.sh >> `"`$STUB_CALLS`"`nprintf '%s\n' '$printed'"
         $before = Get-FolderSnapshot $printed
-        $run = Invoke-RunServer $checkout.Path $data @{ OnCopy = $true }
+        $run = Invoke-RunServer $checkout.Path $data
         $problems = @()
+        if ($run.Calls -cnotcontains "copy-live-data.sh") { return "the copier never ran:`n$($run.Output)" }
         if ($run.Code -eq 0) { $problems += "expected a failure, got exit 0" }
         if ($run.Calls -cmatch '^dotnet ') { $problems += "the server started with data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
         if (-not (Test-Path $printed) -or (Get-FolderSnapshot $printed) -cne $before) { $problems += "the printed folder $printed changed" }
@@ -546,11 +544,11 @@ exit "$STUB_DOTNET_EXIT"
         if ($problems) { return $problems -join "`n" }
     }
 
-    Test-Case "-OnCopy stops before the server starts when the copier prints the live data folder, and leaves it as it was" {
+    Test-Case "stops before the server starts when the copier prints the live data folder, and leaves it as it was" {
         Test-PrintedFolderRefused "server-printed-live" { param($data, $checkout) $data }
     }
 
-    Test-Case "-OnCopy stops before the server starts when the copier prints the scratch folder, and leaves it as it was" {
+    Test-Case "stops before the server starts when the copier prints the scratch folder, and leaves it as it was" {
         Test-PrintedFolderRefused "server-printed-scratch" { param($data, $checkout) $checkout.Scratch }
     }
 

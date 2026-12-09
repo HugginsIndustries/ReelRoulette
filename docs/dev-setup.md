@@ -8,7 +8,7 @@ Run these from the repository root unless a group says otherwise. The sections b
 
 Scripts in `tools/scripts/`:
 
-- `pwsh ./tools/scripts/run-server.ps1`: builds the WebUI and runs the server from source on your real settings and library. `-OnCopy` runs it on a fresh copy of your live data instead, on Linux only, and is the only way it runs from a git worktree. `-Port` and `-Framework` change the listen port and target framework, `-PairingToken` sets the pairing token used while authentication is on and no shared token is saved, and `-DisableLocalhostTrust` makes the server machine pair like another device. See [Running from source](#running-from-source).
+- `pwsh ./tools/scripts/run-server.ps1`: builds the WebUI and runs the server from source on a fresh copy of your live data, deleted when the server stops, on Linux only. `-Port` changes the listen port, `-PairingToken` sets the pairing token used while authentication is on and no shared token is saved, and `-DisableLocalhostTrust` makes the server machine pair like another device. See [Running from source](#running-from-source).
 - `pwsh ./tools/scripts/verify-web-deploy.ps1`: builds the WebUI, starts the server on a free local port with a temporary data folder, checks that it serves the WebUI and writes its data, then stops it and removes the folder. See [WebUI verification](#webui-verification).
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh [path to AppImage]`: builds a Velopack server AppImage, or takes one, and checks it headlessly. See [Packaged-server smoke (Linux)](#packaged-server-smoke-linux).
 - `pwsh ./tools/scripts/stage-webui-assets.ps1 -RepoRoot <repo> -PublishDir <folder>`: builds the WebUI and copies it into a server publish folder's `wwwroot`. `release.yml` and the packaged-server smoke run it.
@@ -24,6 +24,7 @@ Scripts in `tools/scripts/`:
 - `dotnet test ReelRoulette.sln`: runs the Core and server host tests.
 - `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Linux or macOS, without the WebUI unless you point it at a build.
 - `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Windows, with its tray.
+- Both server `dotnet run` commands use your real data folders unless `REELROULETTE_DATA_DIR` points at a copy, as [Server data folder override](#server-data-folder-override) describes. Only a released build opens your real data, so run main or a branch with `run-server.ps1`.
 - `dotnet run --project ./src/core/ReelRoulette.Core.SystemChecks/ReelRoulette.Core.SystemChecks.csproj -- --verbose`: runs the Core system checks.
 
 npm commands, in `src/clients/web/ReelRoulette.WebUI`:
@@ -44,7 +45,7 @@ npm commands, in `src/clients/web/ReelRoulette.WebUI`:
 - Node.js 24 with npm, as CI and release use. Check them with `node --version` and `npm --version`.
 - PowerShell 7 or later (`pwsh`) for the scripts in `tools/scripts/`. Windows PowerShell 5.1 is not enough.
 - FFmpeg, with `ffmpeg` and `ffprobe` on your `PATH`, for library refresh in a server run from source. Velopack Windows packages bundle it, but a Windows `dotnet run` uses the one on your `PATH`.
-- `sqlite3`, which `copy-live-data.sh`, `run-server.ps1 -OnCopy` through it, and `tests/test-scripts.ps1` use. All three run on Linux.
+- `sqlite3`, which `copy-live-data.sh`, `run-server.ps1` through it, and `tests/test-scripts.ps1` use. All three run on Linux.
 - `curl` and `python3`, which `verify-linux-packaged-server-smoke.sh` uses.
 
 Install them on:
@@ -98,21 +99,21 @@ Install them on:
 
 ## Running from source
 
-- `pwsh ./tools/scripts/run-server.ps1` is the usual way to run the server from the repo.
+- `pwsh ./tools/scripts/run-server.ps1` is the usual way to run the server from the repo, to try main or a branch on your devices. It runs on Linux only.
   - It installs the WebUI's packages with `npm ci` when `node_modules` is missing or `package-lock.json` changed since the last install.
-  - It builds the WebUI and runs the server on your real settings, serving a copy of that build in `artifacts/run-server/webui/`. Another build, such as `npm run verify`'s, reaches the running server only when the script runs again.
-  - From a git worktree it refuses to run without `-OnCopy`, so a branch's server never opens your real data. A branch that raises the catalog's schema version would upgrade your library, and main's server would then refuse it.
-- `pwsh ./tools/scripts/run-server.ps1 -OnCopy` runs the server on a fresh copy of your live data, to try a branch on your devices. It runs on Linux only.
+  - It builds the WebUI and serves a copy of that build in `artifacts/run-server/webui/`. Another build, such as `npm run verify`'s, reaches the running server only when the script runs again.
+  - It always runs the server on a fresh copy of your live data, from the main checkout and from a git worktree alike, so it never opens or upgrades your real library. Main and every branch can hold a catalog upgrade step that still changes until its release ships.
   - After the WebUI build, it makes the copy with `copy-live-data.sh --thumbnails`, as [Copy of your data](#copy-of-your-data) describes.
   - It points `REELROULETTE_DATA_DIR` at the copy, and `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at folders inside it, so autostart and menu entries don't touch your real ones.
   - It listens where your usual server does, on the copied settings' saved port and Allow remote connections, so stop your usual server first. With a `-Port` other than 45123, it listens on localhost only, so other devices can't reach it.
-  - On the usual address, it shares each device's browser storage with your usual server, so device settings changed while trying a branch carry over, and main's WebUI falls back to defaults for any it rejects. The catalog and server settings aren't shared. Another `-Port` is a separate origin, with storage of its own.
+  - On the usual address, it shares each device's browser storage with your usual server, so device settings changed while trying a branch carry over, and the installed release's WebUI falls back to defaults for any it rejects. The catalog and server settings aren't shared. Another `-Port` is a separate origin, with storage of its own.
   - It deletes the copy when the server stops, including on a failure or Ctrl+C. Closing the terminal window instead can leave the copy in the main checkout's `artifacts/scratch/`.
   - The media files are the real ones, so moving or deleting files while testing moves or deletes them. The script prints a warning saying so when it starts.
   - A restart from the Control card or the tray only stops the server, since a restarted server would outlive the copy. Run the script again for a fresh copy.
 - `dotnet run` runs the server alone:
   - Windows (`net10.0-windows`), with the tray: `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
   - Linux/macOS (`net10.0`), with the Avalonia tray when the session supports it and headless otherwise: `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
+  - It uses your real data folders unless `REELROULETTE_DATA_DIR` points at a copy, as [Server data folder override](#server-data-folder-override) describes. Only a released build opens your real data, so run main or a branch with `run-server.ps1`.
   - It serves the WebUI only when `ServerApp__WebUiStaticRootPath` points at a WebUI build, such as the WebUI's `dist` or the copy `run-server.ps1` makes.
 - To check the Windows tray as the app binary runs it, without a console window, build it and run the executable:
 
@@ -174,7 +175,7 @@ From `src/clients/web/ReelRoulette.WebUI`:
 - `pwsh ./tools/scripts/tests/test-scripts.ps1` runs on Linux, in a temporary folder it removes afterward:
   - It checks when `webui-packages.ps1` decides the WebUI's packages need installing.
   - It runs `copy-live-data.sh` on data folders it creates, from small git repositories and worktrees it creates, and checks that a copy made from a worktree lands in the main checkout.
-  - It runs `run-server.ps1` in such repositories and worktrees, with stand-ins for `npm` and `dotnet`. It checks that the script refuses to run from a worktree without `-OnCopy`, that `-OnCopy` gives the server a fresh copy of the data in the main checkout, with the XDG folders inside it and self-restart off, and that the copy is deleted afterward, even when the server fails. It also checks that the variables the script sets for the server are put back when it ends.
+  - It runs `run-server.ps1` in such repositories and worktrees, with stand-ins for `npm` and `dotnet`. It checks that the server gets a fresh copy of the data in the main checkout, run from the main checkout or a worktree, with the XDG folders inside it and self-restart off, that the copy is deleted afterward, even when the server fails, and that a copier printing any folder but a new copy stops the run before the server starts. It also checks that the variables the script sets for the server are put back when it ends.
   - It runs `set-release-version.ps1` in small repositories it creates, and checks that it sets every version and this guide's example, and that `-NoDocUpdates` leaves the example as it was.
   - It checks that this guide has exactly one example `set-release-version.ps1` rewrites, as [Release Versioning](#release-versioning) describes.
   - It checks that [Scripts and commands](#scripts-and-commands) names every script in `tools/scripts/` and `tools/scripts/tests/` but `webui-packages.ps1`, that every script it names exists, and that it has an `npm run <name>` item for every WebUI `npm` script but `prebuild`, and none for a script `package.json` doesn't have.
@@ -240,8 +241,7 @@ server {
 - `last.log` doesn't have the messages or stack traces of exceptions logged through `ILogger`, so the console is the only place for those. After a restart from admin or the tray, the new server has no console.
 - `last.log` has only the message template of the warnings and errors from loggers outside the app, without the values they fill in, such as paths and URLs. The console shows ASP.NET Core's and other `ILogger` libraries' in full. Avalonia's never reach it.
 - The console's levels are `Logging:LogLevel` in ServerApp's `appsettings.json`, and they don't change what `last.log` takes. To see ASP.NET Core's per-request lines on the console for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:
-  - Linux/macOS: `env Logging__LogLevel__Microsoft.AspNetCore=Information pwsh ./tools/scripts/run-server.ps1`
-  - Any OS: `pwsh -c '${env:Logging__LogLevel__Microsoft.AspNetCore} = "Information"; ./tools/scripts/run-server.ps1'`, which drops the variable when that shell exits.
+  - `env Logging__LogLevel__Microsoft.AspNetCore=Information pwsh ./tools/scripts/run-server.ps1`
   - The dot in the name rules out the `NAME=value command` form in bash, zsh, and fish.
 - Clients can relay logs to server ingestion endpoint:
   - `POST /api/logs/client`
@@ -272,7 +272,7 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 - A relative path resolves against the working directory.
 - Setting `APPDATA` does not move anything on Windows, because .NET resolves that folder through the OS.
 - Scripts that start a server for verification or smoke testing set this variable to a fresh temporary folder, stop the server they started, and remove that folder afterward, including on failure. On Linux they also set `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
-- `run-server.ps1` uses your real data on purpose, unless `-OnCopy` gives it a copy, as [Running from source](#running-from-source) describes.
+- `run-server.ps1` sets it to a fresh copy of your live data and deletes the copy when the server stops, as [Running from source](#running-from-source) describes.
 
 ### Copy of your data
 
