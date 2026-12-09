@@ -7,6 +7,22 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+---
+
+## [0.16.0] — Double Feature (2026-12-09)
+
+### Added
+
 - **Titles and release dates:** each file can have a title and a release date, written like 1977-05-25, which the Info tab shows and edits for the playing file, the selected one, or several selected files at once. **Edit metadata…** in the Library's and the player's menus opens it there. ReelRoulette keeps them in its library and never changes the files.
 - **Titles in place of file names:** a file with a title shows it in place of its file name in the Library, the header, the Info tab, the Tags tab, and popups, and a file without one shows its file name without the extension. Search finds files by their titles, menus that name a file have Copy title beside Copy name, and Settings' Show file names on tiles is now Show names on tiles.
 - **Release date sort and filter:** the Library tab sorts by release date, newest or oldest first, and the Filter tab's Released filter keeps files released this year, last year, in the last 5 or 10 years, or in a custom range reaching back to 1800, which filter presets keep.
@@ -28,8 +44,6 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Sources card:** **Refresh sources** and a new **Add source** are icon buttons in the card's heading, and adding a folder opens the same dialog as **Edit**, where you can name it at once.
 - **Info tab:** its rows and its library's cards alternate shades, so a line reads across at a glance.
 
-### Deprecated
-
 ### Removed
 
 - **Escape:** Escape no longer closes dialogs, menus, popovers, or the panel, or ends a selection: each closes by its own buttons, a press outside it, or, for a dialog, Android's back gesture. The browser's own Escape still leaves fullscreen.
@@ -38,8 +52,6 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 ### Fixed
 
 - **New tag name while composing text:** in the Tags tab's New tag name, pressing Enter to finish a word in an input method, such as one for Japanese, no longer adds the tag before you're done.
-
-### Security
 
 ---
 
@@ -1232,7 +1244,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ---
 
-[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.0...v0.14.1

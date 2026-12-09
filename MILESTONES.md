@@ -2,10 +2,6 @@
 
 Planned work, release by release, with each milestone's scope, acceptance criteria, and evidence. Its format and upkeep rules are in the tracker skill.
 
-## v0.16.0 — Extended Metadata & Panels
-
-Give each item a title and release date, fill movies' metadata and posters from TMDB, and lay the tabs out in two side panels.
-
 ## v0.17.0 — Playback Sessions
 
 Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it.

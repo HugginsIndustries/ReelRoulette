@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Chore: Release v0.16.0, Double Feature
+
+- v0.16.0 is set as the version, its changelog cut, and its section gone from MILESTONES.md, with every milestone landed: titles and release dates, two side panels, tag ids with names unique within a category, the Add/Edit Source dialog and changing a source's folder, movie metadata and posters from TMDB, and a backup before an upgrade.
+- The developer's manual pass on v0.16.0-dev.1, installed on their own library after a backup, passed (the developer's: "All passed"), and the Windows 11 VM sat this release out, as the Verification says in the developer's wording.
+- The upgrade check on the developer's schema 13 catalog, copied by the developer from its before-upgrade backup, kept all 49,319 items, 340 tags, 25 presets, and 7 sources, with the upgrade taking 294 ms after its backup (measured, 2026-12-09).
+- The developer signed off the pass ("Sign off").
+
 ### Chore: Prepare the v0.16.0 release, Double Feature, for its testing pass
 
 - v0.16.0 is named Double Feature, for movies and the tabs' two side panels (the developer's: "Double Feature is good, works on multiple levels. i like it."), its changelog is condensed, and its release notes are drafted and approved (the developer's: "otherwise it looks alright."), with the upgrade note rewritten around the backup taken before an upgrade ("Looks good").

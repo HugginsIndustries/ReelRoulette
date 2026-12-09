@@ -46,7 +46,20 @@ v0.16.0 gives every file a real title and release date, brings in movie details 
 
 ## Verification
 
-<!-- TODO: manual validation -->
+The full build and all the automated tests passed on v0.16.0, along with a smoke test of the packaged Linux server.
+
+The last test build, v0.16.0-dev.1, went straight onto a real library, backed up first, through the in-app update from v0.15.1 on the CachyOS desktop running the server. From there:
+
+- **The basics:** The tray's restart and stop, the admin section's version and uptime, and browsing the library and playing videos in Firefox on the desktop and on a Pixel 8 Pro over Tailscale.
+- **Titles and dates:** Editing one file's title and release date and a whole selection's on the Pixel and an iPad Pro, sorting by release date, and the Released filter.
+- **Panels and tags:** The two panels merging into one and coming back as the iPad turns, the same tag name in two categories, and searching a long tag category.
+- **Movies:** A refresh filling a new movie's details from TMDB, and posters on the desktop, the iPad, and the Pixel, with frames back when they're turned off.
+
+A copy of a real library also went through the upgrade from v0.15.1, keeping every file, tag, and preset, with its backup written first.
+
+The Windows installer and the in-app update on Windows weren't tested.
+
+Nothing failed.
 
 ## Notes
 

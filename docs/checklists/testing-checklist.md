@@ -33,10 +33,10 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
-- [ ] The WebUI loads, browses the library, and plays a video on a phone.
-- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
+- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [x] The WebUI loads, browses the library, and plays a video on a phone.
+- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -46,34 +46,33 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [ ] The final build upgrades a fresh copy of the developer's live catalog from schema 13 to 14, keeping every item, tag, and preset, after writing its `library.db.backup.*.before-upgrade` backup at schema 13.
-  - Pending: it runs on the final build when finishing the release.
+- [x] The final build upgrades a fresh copy of the developer's live catalog from schema 13 to 14, keeping every item, tag, and preset, after writing its `library.db.backup.*.before-upgrade` backup at schema 13.
 
 ### Manual checks
 
 These need a person, real devices, or the Windows VM.
 
-- [ ] On the phone and the iPad, edit one item's metadata and a selection's in the Info tab, and see the titles in the Library and the header.
-- [ ] The Library sorts by Release date, and the Filter tab's Released: Last 10 years keeps only files released then.
-- [ ] On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
-- [ ] In the Tags tab, a new tag takes a name another category already has, and the Info tab shows both under their categories.
-- [ ] In the Filter tab, typing in a tag category's Search narrows its tags to those holding the text.
-- [ ] With your own TMDB token in admin's TMDB card, a refresh fills a newly added movie's title, release date, and Genre, Director, Collection, and Edition tags from TMDB.
-- [ ] With a TMDB token saved, the Library's movie tiles show their posters, and Show movie posters off shows their frames, on the desktop, the iPad, and the phone.
+- [x] On the phone and the iPad, edit one item's metadata and a selection's in the Info tab, and see the titles in the Library and the header.
+- [x] The Library sorts by Release date, and the Filter tab's Released: Last 10 years keeps only files released then.
+- [x] On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
+- [x] In the Tags tab, a new tag takes a name another category already has, and the Info tab shows both under their categories.
+- [x] In the Filter tab, typing in a tag category's Search narrows its tags to those holding the text.
+- [x] With your own TMDB token in admin's TMDB card, a refresh fills a newly added movie's title, release date, and Genre, Director, Collection, and Edition tags from TMDB.
+- [x] With a TMDB token saved, the Library's movie tiles show their posters, and Show movie posters off shows their frames, on the desktop, the iPad, and the phone.
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
 - [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
-  - Skipped: Windows, since the developer dropped the Windows 11 VM from this release's pass.
+  - Skipped: Windows, since the developer dropped the Windows 11 VM from this release's pass. Linux passed.
 
 When finishing the release, an agent ticks these:
 
-- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the release's tag.
-- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
+- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the release's tag.
+- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [x] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
 
 After committing the release, before tagging:
 
@@ -88,7 +87,7 @@ After tagging, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [ ] PASS
+  - [x] PASS
   - [ ] FAIL
-- [ ] All failures and skipped checks documented.
-- [ ] Ready to tag.
+- [x] All failures and skipped checks documented.
+- [x] Ready to tag.
