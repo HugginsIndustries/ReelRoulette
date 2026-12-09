@@ -22,7 +22,7 @@ An agent runs these and ticks them.
 - [x] `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
 - [x] `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
 - [x] `pwsh ./tools/scripts/tests/test-scripts.ps1` passes.
-- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1` passes, without `-BaseRef`, since v0.15.1 predates `docs/history.md`.
+- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.16.0 -Release` passes.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
@@ -46,19 +46,9 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [x] The final build upgrades a fresh copy of the developer's live catalog from schema 13 to 14, keeping every item, tag, and preset, after writing its `library.db.backup.*.before-upgrade` backup at schema 13.
-
 ### Manual checks
 
 These need a person, real devices, or the Windows VM.
-
-- [x] On the phone and the iPad, edit one item's metadata and a selection's in the Info tab, and see the titles in the Library and the header.
-- [x] The Library sorts by Release date, and the Filter tab's Released: Last 10 years keeps only files released then.
-- [x] On the iPad, with the Library dragged to the left and Tags on the right, turning to portrait merges them into one panel, and turning back brings both back as they were.
-- [x] In the Tags tab, a new tag takes a name another category already has, and the Info tab shows both under their categories.
-- [x] In the Filter tab, typing in a tag category's Search narrows its tags to those holding the text.
-- [x] With your own TMDB token in admin's TMDB card, a refresh fills a newly added movie's title, release date, and Genre, Director, Collection, and Edition tags from TMDB.
-- [x] With a TMDB token saved, the Library's movie tiles show their posters, and Show movie posters off shows their frames, on the desktop, the iPad, and the phone.
 
 ## Release Flow
 

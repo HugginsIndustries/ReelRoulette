@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Chore: Start v0.17.0 at v0.17.0-dev.1
+
+- v0.16.0 is published from d130649c (the developer's: "Release created"), so its release checks leave the testing checklist, the milestone checker compares against the `v0.16.0` tag, and the version moves to v0.17.0-dev.1 for v0.17.0 — Playback Sessions.
+
 ### Chore: Release v0.16.0, Double Feature
 
 - v0.16.0 is set as the version, its changelog cut, and its section gone from MILESTONES.md, with every milestone landed: titles and release dates, two side panels, tag ids with names unique within a category, the Add/Edit Source dialog and changing a source's folder, movie metadata and posters from TMDB, and a backup before an upgrade.
