@@ -200,7 +200,7 @@ public sealed class LibraryImportRequest
     public List<SourceRemap>? Remap { get; set; }
 }
 
-/// <summary>The backups a restore can open, those taken before an import or a restore first, then the others, newest first.</summary>
+/// <summary>The backups a restore can open, those taken before an import, a restore, or an upgrade first, then the others, newest first.</summary>
 public sealed class LibraryBackupListResponse
 {
     public List<LibraryBackupResponse> Backups { get; set; } = [];
@@ -212,7 +212,7 @@ public sealed class LibraryBackupResponse
     public string Name { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
 
-    /// <summary>"import" or "restore" for the backup taken before one, left out for any other.</summary>
+    /// <summary>"import", "restore", or "upgrade" for the backup taken before one, left out for any other.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TakenBefore { get; set; }
 

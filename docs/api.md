@@ -177,7 +177,7 @@ Reconnect/resync behavior:
   - `library_newer` (a newer version of ReelRoulette saved the catalog, and it was left unchanged).
   - `library_damaged` (the catalog is not a database, is corrupt, or has another schema, and was moved aside to `library.db.refused`, or a refused file from an earlier start is still there).
   - `library_missing` (there is no catalog, but catalog backups exist).
-  - `library_unreadable` (a catalog file could not be opened or read at the moment, for example because another program has it locked, and it was left unchanged).
+  - `library_unreadable` (a catalog file could not be opened or read at the moment, for example because another program has it locked, or the backup before its upgrade couldn't be written, and it was left unchanged).
 - Routes that work without a library stay open: `/api/version`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
 - Events, sources, and presets are refused too.
 - A caller that is not paired still gets **401** first.
@@ -291,9 +291,9 @@ Reconnect/resync behavior:
   - Settings, backups, and thumbnail JPEGs stay where they are; the next refresh makes the thumbnails the new library lacks and deletes the ones it doesn't use.
 - `POST /api/library/import/cancel` deletes the upload, if one waits and no import is taking it, and answers **204**.
 - `GET /api/library/backups` lists the catalog backups a restore can open, at this version or an older one, as `{ backups: [{ name, createdAt, takenBefore, daily }] }`.
-  - The backups taken before an import or a restore come first, then the others, each newest first.
+  - The backups taken before an import, a restore, or an upgrade come first, then the others, each newest first.
   - `createdAt` is the instant in the backup's file name, with the server's UTC offset then, or its file time for a name without one.
-  - `takenBefore` is `import` or `restore` for a backup an import or a restore took, and is left out for any other.
+  - `takenBefore` is `import` or `restore` for a backup an import or a restore took of the library it replaced, `upgrade` for one the server took before upgrading the library to this version, and is left out for any other.
   - `daily` marks a backup kept only by daily retention, by the same rule rotation keeps it by.
 
 #### Random playback filter payload

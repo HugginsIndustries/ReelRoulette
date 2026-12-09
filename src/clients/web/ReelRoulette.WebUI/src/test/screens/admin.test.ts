@@ -6,6 +6,7 @@ import { SOURCE_PATH_CHECK_MS, TMDB_SAVED_TOKEN_PLACEHOLDER } from "../../admin/
 import { requestFailure, ServerUnreachableError } from "../../api/serverRequest";
 import { whenText } from "../../time/timeText";
 import { LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
+import type { LibraryBackup } from "../../admin/libraryTransfer";
 import { refreshStatus } from "../refreshStatus";
 import {
   backGesture,
@@ -814,6 +815,14 @@ describe("admin Backups restore", () => {
 
     expect(rowLabels()).toEqual([labelOf(listed[0]!, " (before import)"), labelOf(listed[1]!, " (before restore)"), labelOf(listed[2]!), labelOf(listed[3]!, " (daily)")]);
     expect(rows().every((row) => !restoreButton(row).disabled)).toBe(true);
+  });
+
+  it("names a backup the server took before upgrading the library as one before an upgrade", async () => {
+    const upgrade: LibraryBackup = { name: "library.db.backup.e.before-upgrade", createdAt: new Date(Date.now() - HOUR).toISOString(), takenBefore: "upgrade", daily: false };
+    await mountAdmin(serveAdmin(new FakeServer(), { "GET /api/library/backups": () => json({ backups: [upgrade] }) }));
+    await openAdmin();
+
+    expect(rowLabels()).toEqual([labelOf(upgrade, " (before upgrade)")]);
   });
 
   it("has seconds in each backup's time with Show seconds on, in its question too", async () => {

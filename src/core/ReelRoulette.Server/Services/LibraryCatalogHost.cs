@@ -76,9 +76,10 @@ public sealed class LibraryCatalogHost
         return ServerDataPaths.ThumbnailDirectory();
     }
 
-    public static LibraryCatalogHost Open(string directory)
+    /// <summary>Opens the catalog, running <paramref name="backUpBeforeUpgrade"/> before it upgrades an older one.</summary>
+    public static LibraryCatalogHost Open(string directory, Action<string>? backUpBeforeUpgrade = null)
     {
-        var result = LibraryCatalogStore.Open(directory);
+        var result = LibraryCatalogStore.Open(directory, backUpBeforeUpgrade);
         return new LibraryCatalogHost(directory, StateOf(result))
         {
             MigrationMessage = result.Status == LibraryCatalogOpenStatus.Opened && result.MigratedFromSchemaVersion is int from

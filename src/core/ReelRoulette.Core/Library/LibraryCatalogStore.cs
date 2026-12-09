@@ -284,6 +284,8 @@ public static class LibraryCatalogStore
         "No library was found, but the backups folder has library backups, so an empty library was not created. Restore a backup, or move the library backups out of the backups folder to start with an empty library.";
     public const string UnreadableMessage =
         "A library file in the data folder could not be read, so the library was left unchanged. Make sure no other program has it open and ReelRoulette can read the data folder, then restart ReelRoulette.";
+    public const string UpgradeBackupFailedMessage =
+        "The library couldn't be backed up before its upgrade, so it was left unchanged. Make sure ReelRoulette can write to the backups folder in its data folder and the disk has room, then restart ReelRoulette.";
 
     internal const uint WindowsPublishMoveFlags = 0x8;
 
@@ -592,7 +594,12 @@ public static class LibraryCatalogStore
     /// </summary>
     internal static Action<string>? BeforeMigrationCommit { get; set; }
 
-    public static LibraryCatalogOpenResult Open(string directory)
+    /// <summary>
+    /// Opens the catalog in <paramref name="directory"/>. Before an older catalog is upgraded in place,
+    /// <paramref name="backUpBeforeUpgrade"/> runs with its path; when it throws, the catalog stays as it was and is
+    /// reported unreadable with <see cref="UpgradeBackupFailedMessage"/>.
+    /// </summary>
+    public static LibraryCatalogOpenResult Open(string directory, Action<string>? backUpBeforeUpgrade = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         Directory.CreateDirectory(directory);
@@ -610,7 +617,7 @@ public static class LibraryCatalogStore
             switch (CheckCatalogFile(databasePath))
             {
                 case CatalogFileState.Usable:
-                    return OpenUsable(databasePath);
+                    return OpenUsable(databasePath, backUpBeforeUpgrade);
                 case CatalogFileState.Unreadable:
                     return Unavailable(LibraryCatalogOpenStatus.Unreadable, UnreadableMessage);
             }
@@ -639,9 +646,10 @@ public static class LibraryCatalogStore
     /// <summary>
     /// Opens a usable catalog, upgrading an older schema in place first. The upgrade is one SQLite
     /// transaction, so an interrupted one leaves the older catalog as it was, and no replace file is
-    /// ever written beside it. One that cannot run leaves the catalog unchanged and reports it unreadable.
+    /// ever written beside it. One that cannot run leaves the catalog unchanged and reports it unreadable. The
+    /// backup before it runs first, and one that fails leaves the catalog unchanged too.
     /// </summary>
-    private static LibraryCatalogOpenResult OpenUsable(string databasePath)
+    private static LibraryCatalogOpenResult OpenUsable(string databasePath, Action<string>? backUpBeforeUpgrade)
     {
         int? version = null;
         var stopwatch = Stopwatch.StartNew();
@@ -653,6 +661,13 @@ public static class LibraryCatalogStore
                 return Opened(databasePath);
             }
 
+            if (BackUpBeforeUpgrade(databasePath, version, backUpBeforeUpgrade) is { } refused)
+            {
+                return refused;
+            }
+
+            // The upgrade's own time, without the backup's.
+            stopwatch.Restart();
             MigrateToCurrentSchema(databasePath);
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
@@ -675,6 +690,29 @@ public static class LibraryCatalogStore
             MigratedFromSchemaVersion = version,
             MigrationElapsed = stopwatch.Elapsed
         };
+    }
+
+    /// <summary>
+    /// Runs the caller's backup of an older catalog before its upgrade. Answers null when it ran or there is none, or
+    /// else the unreadable result that leaves the catalog unchanged, whatever the backup threw.
+    /// </summary>
+    private static LibraryCatalogOpenResult? BackUpBeforeUpgrade(string databasePath, int? version, Action<string>? backUpBeforeUpgrade)
+    {
+        try
+        {
+            backUpBeforeUpgrade?.Invoke(databasePath);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return new LibraryCatalogOpenResult
+            {
+                Status = LibraryCatalogOpenStatus.Unreadable,
+                Message = UpgradeBackupFailedMessage,
+                FailureDetail = $"Library backup before the upgrade from schema version {version} failed.",
+                FailureError = ex
+            };
+        }
     }
 
     /// <summary>
@@ -2352,7 +2390,8 @@ public static class LibraryCatalogStore
         File.Move(tempPath, databasePath);
     }
 
-    private static void SyncDirectory(string directory)
+    /// <summary>Makes the names of the files just written or moved in <paramref name="directory"/> durable on disk.</summary>
+    public static void SyncDirectory(string directory)
     {
         if (OperatingSystem.IsWindows())
         {

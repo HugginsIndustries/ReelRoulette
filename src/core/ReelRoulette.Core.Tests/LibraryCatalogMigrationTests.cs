@@ -506,17 +506,130 @@ public sealed class LibraryCatalogMigrationTests
 
         Assert.False(host.HasLibrary);
         Assert.Equal(LibraryCatalogStore.UnreadableMessage, host.UnavailableMessage);
+        var backup = Assert.Single(BackupPaths(dir.Path));
         Assert.Equal(
             [
+                $"[server] [info] Catalog backup before an upgrade written to {backup}.",
                 $"[server] [warn] Running without a library: {LibraryCatalogStore.UnreadableMessage}",
                 $"[server] [warn] Library upgrade from schema version {LibraryCatalogStore.OldestUpgradableSchemaVersion} failed."
             ],
             TestLog.Lines(dir.Path));
         // The error itself is only its type, its code, and where it was thrown, since its message can name a path.
-        var error = TestLog.Entries(dir.Path)[1].Data!["error"]!;
+        var error = TestLog.Entries(dir.Path)[2].Data!["error"]!;
         Assert.Equal("IOException", (string?)error["type"]);
         Assert.StartsWith("LibraryCatalogMigrationTests.", (string?)error["fingerprint"], StringComparison.Ordinal);
         Assert.DoesNotContain("Could not write", File.ReadAllText(Path.Combine(dir.Path, "last.log")), StringComparison.Ordinal);
+    }
+
+    // The server backs up the library it's about to upgrade, even with backups off, so the release before can open the
+    // backup.
+    [Fact]
+    public void ServerStart_OlderCatalog_IsBackedUpAtItsOwnVersion_BeforeItIsUpgraded()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(Path.Combine(dir.Path, "core-settings.json"), """{"backup":{"enabled":false}}""");
+        SeedSchema13(dir.Path);
+        var databasePath = Path.Combine(dir.Path, "library.db");
+        var before = CatalogSeed.DescribeItems(databasePath);
+
+        var host = CatalogOpen.ServerHost(dir.Path);
+
+        Assert.True(host.HasLibrary, host.UnavailableDetail);
+        Assert.Equal(LibraryCatalogStore.SchemaVersion, ReadUserVersion(databasePath));
+        var backup = Assert.Single(BackupPaths(dir.Path));
+        Assert.True(LibraryCatalogBackup.TryParseBackupName(Path.GetFileName(backup), out _, out var takenBefore));
+        Assert.Equal(LibraryCatalogBackup.TakenBefore.Upgrade, takenBefore);
+        Assert.EndsWith(".before-upgrade", backup, StringComparison.Ordinal);
+        Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Older, LibraryCatalogStore.InspectCatalogFile(backup));
+        Assert.Equal(13, ReadUserVersion(backup));
+        Assert.Equal(before, CatalogSeed.DescribeItems(backup));
+        Assert.Contains($"[server] [info] Catalog backup before an upgrade written to {backup}.", TestLog.Lines(dir.Path));
+    }
+
+    [Fact]
+    public void ServerStart_UpgradeBackupThatFails_LeavesTheOlderCatalogUnchanged_AndRunsWithoutALibrary()
+    {
+        using var dir = new TempDirectory();
+        SeedSchema13(dir.Path);
+        var databasePath = Path.Combine(dir.Path, "library.db");
+        var before = CatalogSeed.DescribeItems(databasePath);
+        // The settings load first, as at a server start, and back themselves up in the backups folder. Then a file where
+        // that folder goes keeps the library's backup from being written.
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dir.Path), dir.Path);
+        Directory.Delete(Path.Combine(dir.Path, "backups"), recursive: true);
+        File.WriteAllText(Path.Combine(dir.Path, "backups"), string.Empty);
+
+        var host = CatalogOpen.ServerHost(dir.Path, settings);
+
+        Assert.False(host.HasLibrary);
+        Assert.Equal(("unreadable", LibraryCatalogStore.UpgradeBackupFailedMessage), (host.StateName, host.UnavailableMessage));
+        Assert.Equal(13, ReadUserVersion(databasePath));
+        Assert.Equal(before, CatalogSeed.DescribeItems(databasePath));
+        Assert.Equal(
+            [
+                $"[server] [warn] Running without a library: {LibraryCatalogStore.UpgradeBackupFailedMessage}",
+                "[server] [warn] Library backup before the upgrade from schema version 13 failed."
+            ],
+            TestLog.Lines(dir.Path));
+        Assert.Equal("IOException", (string?)TestLog.Entries(dir.Path)[1].Data!["error"]!["type"]);
+    }
+
+    [Fact]
+    public void ServerStart_CurrentCatalog_TakesNoUpgradeBackup()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(Path.Combine(dir.Path, "core-settings.json"), """{"backup":{"enabled":false}}""");
+        CatalogSeed.Write(dir.Path, sources: [new SeedSource("on", "/media", "On")], items: [new SeedItem("a", "/media/a.mp4") { SourceId = "on" }]);
+
+        var host = CatalogOpen.ServerHost(dir.Path);
+
+        Assert.True(host.HasLibrary, host.UnavailableDetail);
+        Assert.Empty(BackupPaths(dir.Path));
+    }
+
+    // As an import does once it has replaced the library, even with backups off.
+    [Fact]
+    public void ServerStart_Upgrade_KeepsTheNewestTwoBackupsTakenBeforeAReplaceOrAnUpgrade()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(Path.Combine(dir.Path, "core-settings.json"), """{"backup":{"enabled":false}}""");
+        SeedSchema13(dir.Path);
+        var backups = Path.Combine(dir.Path, "backups");
+        const string older = "library.db.backup.2026-11-01_10-00-00_p0000.before-import";
+        const string newer = "library.db.backup.2026-11-02_10-00-00_p0000.before-restore";
+        CatalogSeed.WriteAtVersion(backups, 13, older, standalone: true);
+        CatalogSeed.WriteAtVersion(backups, 13, newer, standalone: true);
+
+        var host = CatalogOpen.ServerHost(dir.Path);
+
+        Assert.True(host.HasLibrary, host.UnavailableDetail);
+        var names = BackupPaths(dir.Path).Select(path => Path.GetFileName(path)!).ToList();
+        Assert.Equal(2, names.Count);
+        Assert.Contains(newer, names);
+        Assert.Single(names, name => name.EndsWith(".before-upgrade", StringComparison.Ordinal));
+    }
+
+    // Only a scheduled backup's rotation trims the scheduled backups, which daily retention would here, and never while
+    // backups are off.
+    [Fact]
+    public void ServerStart_Upgrade_WithBackupsOff_LeavesTheScheduledBackups_ThoughDailyRetentionIsOn()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(Path.Combine(dir.Path, "core-settings.json"), """{"backup":{"enabled":false,"dailyBackupDays":7}}""");
+        SeedSchema13(dir.Path);
+        var backups = Path.Combine(dir.Path, "backups");
+        const string first = "library.db.backup.2026-01-01_10-00-00_p0000";
+        const string second = "library.db.backup.2026-01-02_10-00-00_p0000";
+        CatalogSeed.WriteAtVersion(backups, 13, first, standalone: true);
+        CatalogSeed.WriteAtVersion(backups, 13, second, standalone: true);
+
+        var host = CatalogOpen.ServerHost(dir.Path);
+
+        Assert.True(host.HasLibrary, host.UnavailableDetail);
+        var names = BackupPaths(dir.Path).Select(path => Path.GetFileName(path)!).ToList();
+        Assert.Contains(first, names);
+        Assert.Contains(second, names);
+        Assert.Single(names, name => name.EndsWith(".before-upgrade", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -666,6 +779,22 @@ public sealed class LibraryCatalogMigrationTests
         using var created = new TempDirectory();
         var opened = CatalogOpen.Open(created.Path);
         return CatalogSeedTests.DescribeSchema(opened.Session!.DatabasePath);
+    }
+
+    /// <summary>A schema version 13 catalog with a source and a tagged, played item.</summary>
+    private static void SeedSchema13(string directory) =>
+        CatalogSeed.WriteSchemaVersion(
+            directory,
+            13,
+            sources: [new SeedSource("on", "/media", "On")],
+            items: [new SeedItem("a", "/media/a.mp4") { SourceId = "on", PlayCount = 2, Tags = ["Ann"] }],
+            tags: [new SeedTag("Ann")]);
+
+    /// <summary>The library's backups in the data folder's backups folder, or none when it has no such folder.</summary>
+    private static string[] BackupPaths(string directory)
+    {
+        var backups = Path.Combine(directory, "backups");
+        return Directory.Exists(backups) ? Directory.GetFiles(backups, LibraryCatalogStore.BackupFilePrefix + "*") : [];
     }
 
     private static int ReadUserVersion(string databasePath) =>

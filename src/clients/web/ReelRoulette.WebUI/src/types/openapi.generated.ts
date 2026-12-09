@@ -1004,8 +1004,8 @@ export interface paths {
         /**
          * List the backups a restore can open
          * @description An admin action, which works while the server runs without a library. Lists the catalog backups at this
-         *     version or an older one: the backups taken before an import or a restore first, then the others, each newest
-         *     first. A backup kept only by daily retention, beyond the backups kept, is `daily`.
+         *     version or an older one: the backups taken before an import, a restore, or an upgrade first, then the others,
+         *     each newest first. A backup kept only by daily retention, beyond the backups kept, is `daily`.
          */
         get: operations["getLibraryBackups"];
         put?: never;
@@ -1959,7 +1959,7 @@ export interface components {
             incomingApiEvents?: components["schemas"]["ApiEventTelemetryEntry"][];
             outgoingApiEvents?: components["schemas"]["ApiEventTelemetryEntry"][];
             /**
-             * @description Whether the server has a library. `newer`: a newer version of ReelRoulette saved the catalog, and it was left unchanged. `damaged`: the catalog is not a database, is corrupt, or has another schema, and was moved aside, or a catalog moved aside earlier is still there. `missing`: there is no catalog, but catalog backups exist. `unreadable`: a catalog file could not be opened or read at the moment, for example because another program has it locked, and it was left unchanged. Without a library, library routes answer 503. `isHealthy` does not change with it.
+             * @description Whether the server has a library. `newer`: a newer version of ReelRoulette saved the catalog, and it was left unchanged. `damaged`: the catalog is not a database, is corrupt, or has another schema, and was moved aside, or a catalog moved aside earlier is still there. `missing`: there is no catalog, but catalog backups exist. `unreadable`: a catalog file could not be opened or read at the moment, for example because another program has it locked, or the backup before its upgrade couldn't be written, and it was left unchanged. Without a library, library routes answer 503. `isHealthy` does not change with it.
              * @enum {string}
              */
             libraryState?: "ready" | "newer" | "damaged" | "missing" | "unreadable";
@@ -2234,10 +2234,11 @@ export interface components {
              */
             createdAt: string;
             /**
-             * @description What the backup came before, for one an import or a restore took. Left out for any other.
+             * @description What the backup came before, for one an import or a restore took of the library it replaced, or the server
+             *     took of the library before upgrading it to this version. Left out for any other.
              * @enum {string}
              */
-            takenBefore?: "import" | "restore";
+            takenBefore?: "import" | "restore" | "upgrade";
             /** @description Kept only by daily retention, beyond the backups kept. */
             daily: boolean;
         };

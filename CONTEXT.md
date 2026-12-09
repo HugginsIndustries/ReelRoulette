@@ -95,12 +95,15 @@ ReelRoulette is a thin-client, API-first system:
       - It then keys tags by id, giving every tag a new id.
       - Last, it adds each source's contents, `any` for every one, and each item's last TMDB fetch, none for every item: the TMDB id and edition its path named, when it was, and the movie's poster path.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
+  - Before an upgrade, the server backs up the catalog as it is, whatever the backup settings, as `library.db.backup.{stamp}.before-upgrade`, at its older version, so the release before can open the backup.
+    - An imported or restored file, upgraded as it comes in, takes no such backup, since it's a copy of the upload or the backup, not the live library.
   - An upgrade that cannot run leaves the catalog unchanged and is reported like a catalog that cannot be read.
+  - A backup before an upgrade that can't be written leaves the catalog unchanged too, and is reported the same way, with a message saying the library couldn't be backed up before its upgrade; the next start tries again.
   - A `library.db`, `library.db.previous`, or `library.db.incoming` that a newer version saved, or that cannot be opened or read at the moment, is left unchanged.
   - A database at a schema version before 2, or one whose schema or revision row shows it is not a database or is corrupt, is moved aside to `library.db.refused`.
   - An empty database is created only when there is no `library.db`, no `library.db.refused*` file, and no `library.db.backup.*` file.
   - Otherwise the server runs without a library:
-    - `last.log` gets a warning with the reason, and a second one with the error's type, its code, and where it happened when an upgrade or the read of the schema version failed.
+    - `last.log` gets a warning with the reason, and a second one with the error's type, its code, and where it happened when an upgrade, the backup before it, or the read of the schema version failed.
     - `/control/status` and `/api/version` report it in `libraryState` and `libraryMessage`.
     - The WebUI's admin section shows it.
     - Every `/api` route except version, pairing, web runtime, backup and refresh settings, client log relay, the library import, the backup list, and the source path check answers 503 with it.
@@ -109,8 +112,8 @@ ReelRoulette is a thin-client, API-first system:
   - `GET /api/library/catalog-checkpoint`, an admin action, returns a standalone copy of that database, named `library-{date}.db` by the server's local date, written beside the catalog while it downloads rather than in the temp folder.
   - Server catalog backups store the same kind of copy.
   - Backup rotation trims only valid current-version backups by the count limit, and other files in `backups/` stay.
-  - An import or a restore backs up the library it replaces first, whatever the backup settings, as `library.db.backup.{stamp}.before-import` or `.before-restore`, kept apart from the backup count and the time between backups, the newest two of them staying.
-  - `GET /api/library/backups` lists the backups a restore can open, those taken before an import or a restore first, then the others newest first, each marked daily when only daily retention keeps it.
+  - An import or a restore backs up the library it replaces first, whatever the backup settings, as `library.db.backup.{stamp}.before-import` or `.before-restore`, as an upgrade backs up the catalog as `.before-upgrade`, all kept apart from the backup count and the time between backups, the newest two of them staying.
+  - `GET /api/library/backups` lists the backups a restore can open, those taken before an import, a restore, or an upgrade first, then the others newest first, each marked daily when only daily retention keeps it.
   - With daily retention on, the backup settings' days of daily backups kept, rotation also keeps the newest current- or older-version backup of each of that many dates, today included, by the instant in its file name in the server's time zone, and deletes the other current- and older-version backups; newer-version backups and other files still stay.
 - An import replaces the catalog while the server runs, with or without a library, with an upload or, as a restore, with one of the server's backups:
   - The upload streams to `library.db.upload` beside the catalog, up to 1 GiB, and a file that isn't a ReelRoulette library, or one a newer version saved, is refused and deleted; a restart deletes an upload left waiting.
@@ -939,7 +942,7 @@ ReelRoulette is a thin-client, API-first system:
   - Replace sends `POST /api/library/import` with the filled fields as `remap` and pops up "Imported {file}. Connected clients reload the library."; a failure shows "Importing {file} failed: {reason}" in the notice.
   - Cancel, Android's back gesture, or closing admin cancels the import, sending `POST /api/library/import/cancel`.
 - Backups, a list card, holds Back up the library and server settings, Time between backups (1–10080 minutes), Backups kept (1–100), and Days of daily backups kept (0–365, 0 turning daily retention off), and Save sends `POST /api/backup/settings` with only the fields that changed, popping up "Backup settings saved.", its fields holding only the user's edits as Library refresh's do.
-  - Under Restore it lists the backups from `GET /api/library/backups`, as admin opens, after an import or a restore, and on a resync, each named by when it was made, "HH:MM" today and "MM-DD HH:MM" for another day, followed by "(before import)", "(before restore)", or "(daily)" where one applies, with Restore….
+  - Under Restore it lists the backups from `GET /api/library/backups`, as admin opens, after an import or a restore, and on a resync, each named by when it was made, "HH:MM" today and "MM-DD HH:MM" for another day, followed by "(before import)", "(before restore)", "(before upgrade)", or "(daily)" where one applies, with Restore….
   - Restore…, on the row or in its menu by right-click or a long press, asks "Restore the backup from {label}? The current library is kept aside until the backup opens." with a red Restore, sends `POST /api/library/import` with the backup's name, and pops up "Restored the backup from {label}."; a failure shows "Restoring the backup from {label} failed: {reason}" in the notice.
   - Restore… works without a library, and is disabled as Import Library… is, with "A refresh is running.", "An import is running.", or "A restore is running.".
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.

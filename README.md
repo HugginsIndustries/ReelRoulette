@@ -395,7 +395,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
   - **Refresh sources**, the button with two arrows, scans every folder for new, changed, and removed files.
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
-- **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces.
+- **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
 - **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
 - **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, and **API events**, the server's recent incoming and outgoing events.
 
@@ -425,6 +425,7 @@ In the data folder:
 - `library.db` is your library.
 - `core-settings.json` holds the server's settings, including the control token.
 - `backups/` holds the library's and the settings' backups.
+  - Before an update changes how the library is stored, the server backs up the library there first, as a `library.db.backup.*.before-upgrade` file, which the release before it can open.
 - `last.log` is the server's log, which the admin section's Log Viewer shows. Older logs are `last.log.1` and so on.
 
 ## Troubleshooting
@@ -484,7 +485,9 @@ In the data folder:
 ### ReelRoulette won't load after an update
 
 - Install a release that worked, from GitHub Releases, over the one you have.
-- If the update changed how the library is stored, the older release can't open it: the admin section says the library was saved by a newer version, and the server runs without it. Then restore a backup from before the update with **Restore…** in the **Backups** card, or install the newer release again.
+- If the update changed how the library is stored, the older release can't open the library or restore a backup over it: the admin section says the library was saved by a newer version, and the server runs without it.
+  - To go back to the library as it was before the update, restore it by hand, as [The library or settings went missing](#the-library-or-settings-went-missing) describes, with the newest `library.db.backup.*.before-upgrade` file. Changes made since the update, such as plays and tags, aren't in that backup.
+  - Or install the newer release again, which opens the library as it is.
 
 ### The library or settings went missing
 

@@ -6,6 +6,10 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 - **Server problems go to the bell.** A server state worth reporting only when something is wrong, such as running without a library or an unreadable settings file, shows as a lasting state in the bell's Now list, with a popup when the page connects. It never becomes a permanent line in an admin card; lines useful every day stay in their cards.
 
+## Backups
+
+- **An upgrade backs up the library first.** Before the server upgrades the library to a newer release's layout, it backs the library up as it is, whatever the backup settings, as an import or a restore backs up the library it replaces, so going back to the release before needs no backup the user made before updating. The backup is kept and listed with the ones an import or a restore takes, as "(before upgrade)". When it can't be written, the library isn't upgraded, and the server runs without it until a start can back it up.
+
 ## Metadata
 
 - **Metadata lives in the catalog.** Each item can have a title and a release date, the two fields that apply to every kind of item, kept in the catalog and edited in the app, for one item or several at once. Editing metadata never touches the media files.

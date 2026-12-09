@@ -495,7 +495,7 @@ public sealed class LibraryImportTests : IDisposable
     }
 
     [Fact]
-    public void BackupList_PutsTheBackupsTakenBeforeAReplaceFirst_ThenTheOthersNewestFirst_AndMarksTheOnesKeptOnlyDaily()
+    public void BackupList_PutsTheBackupsTakenBeforeAReplaceOrAnUpgradeFirst_ThenTheOthersNewestFirst_AndMarksTheOnesKeptOnlyDaily()
     {
         // Backups off, so the server takes no startup backup; the list doesn't depend on it.
         File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":false,"numberOfBackups":2,"dailyBackupDays":7}}""");
@@ -505,6 +505,7 @@ public sealed class LibraryImportTests : IDisposable
         PlaceBackup(export, At(28, 18));
         PlaceBackup(export, At(29, 5), ".before-import");
         PlaceBackup(export, At(29, 6));
+        PlaceBackup(export, At(27, 18), ".before-upgrade");
         var newer = PlaceBackup(export, At(27, 6));
         SetSchemaVersion(newer, LibraryCatalogStore.SchemaVersion + 1);
         File.WriteAllText(Path.Combine(_serverDir, "backups", "library.db.backup.notes"), "not a catalog");
@@ -513,11 +514,12 @@ public sealed class LibraryImportTests : IDisposable
 
         var list = server.Transfer.ListBackups();
 
-        // The one before the import comes first, though a scheduled backup came after it. It is kept apart from the count,
-        // which keeps the two newest scheduled backups, and daily retention keeps 11-25 beyond them.
+        // The ones before the import and the upgrade come first, though a scheduled backup came after each. They are kept
+        // apart from the count, which keeps the two newest scheduled backups, and daily retention keeps 11-25 beyond them.
         Assert.Equal(
             [
                 ("library.db.backup.2026-11-29_05-00-00_p0000.before-import", At(29, 5), "import", false),
+                ("library.db.backup.2026-11-27_18-00-00_p0000.before-upgrade", At(27, 18), "upgrade", false),
                 ("library.db.backup.2026-11-29_06-00-00_p0000", At(29, 6), null, false),
                 ("library.db.backup.2026-11-28_18-00-00_p0000", At(28, 18), null, false),
                 ("library.db.backup.2026-11-25_06-00-00_p0000", At(25, 6), null, true)

@@ -308,6 +308,7 @@ public sealed class LibraryCatalogTransferService
                     {
                         LibraryCatalogBackup.TakenBefore.Import => "import",
                         LibraryCatalogBackup.TakenBefore.Restore => "restore",
+                        LibraryCatalogBackup.TakenBefore.Upgrade => "upgrade",
                         _ => null
                     },
                     Daily = backup.Daily
@@ -525,7 +526,7 @@ public sealed class LibraryCatalogTransferService
         }
 
         // Only now that the replace has succeeded, so a failed one never loses a backup a restore read, such as the older
-        // of two backups taken before an import or a restore.
+        // of two backups taken before an import, a restore, or an upgrade.
         try
         {
             LibraryCatalogBackup.Rotate(directory, _coreSettings, _clock);

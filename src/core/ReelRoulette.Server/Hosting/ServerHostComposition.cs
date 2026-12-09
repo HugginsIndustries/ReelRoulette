@@ -78,13 +78,16 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// Opens the catalog as the server starts: logs the outcome and, with a library, attaches the catalog
-    /// backup, which takes a startup backup and backs up after each catalog write.
+    /// Opens the catalog as the server starts, backing up an older one before upgrading it, whatever the backup
+    /// settings, as an import backs up the library it replaces: logs the outcome and, with a library, attaches the
+    /// catalog backup, which takes a startup backup and backs up after each catalog write.
     /// </summary>
     internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
     {
         LibraryCatalogTransferService.DiscardStaleFiles(appDataRoot);
-        var host = LibraryCatalogHost.Open(appDataRoot);
+        var host = LibraryCatalogHost.Open(
+            appDataRoot,
+            databasePath => LibraryCatalogBackup.CreateUpgradeBackup(databasePath, appDataRoot, serverLog, TimeProvider.System));
         if (!host.HasLibrary)
         {
             // No backup is attached, so neither a backup nor rotation runs against these files.
@@ -101,6 +104,16 @@ public static class ServerHostComposition
         if (host.MigrationMessage != null)
         {
             logger.LogInformation("{Message}", host.MigrationMessage);
+
+            // The backups taken before an import, a restore, or an upgrade keep to their newest two, even with backups off.
+            try
+            {
+                LibraryCatalogBackup.TrimSafetyBackupsAfterUpgrade(appDataRoot);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "Backups weren't rotated after the library's upgrade.");
+            }
         }
 
         LibraryCatalogBackup.Attach(host.Session, appDataRoot, coreSettings, serverLog, logger);

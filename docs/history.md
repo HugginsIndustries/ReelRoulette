@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Improvement: Back up the library before the server upgrades it
+
+- A start that finds an older `library.db` first writes `library.db.backup.{stamp}.before-upgrade` at the old version, synced to disk, then upgrades, so going back to the release before needs no backup the user made before updating (the developer's: "why is this like that? seems a bit strange.", on the release notes' advice to copy the data folder by hand, then "yeah, let's fix that.").
+- It's kept apart from the backup count and the time between backups like the backups taken before an import or a restore, the Backups card marks it "(before upgrade)", and only that safety pool is trimmed after the upgrade, so turning backups off never loses scheduled ones.
+- If it can't be written, the library stays as it was and the server runs without one, saying the library couldn't be backed up before its upgrade.
+- On a copy of the developer's 112 MB schema 13 catalog it took about 0.2 s, and the upgrade 233 ms (measured, 2026-12-09); the developer's spot check passed ("Test passed").
+
 ### Docs: Let the release pass's last dev build open the real library
 
 - `CLAUDE.md`'s rule that only a released build opens the real data counts the release pass's last dev build as released, since its upgrade step no longer changes, so the developer runs the manual pass and the update from the last release on their own library, after backing it up (the developer's: "the dev release right before the actual release counts as a released build for that rule. i still backup my library beforehand just in case.").

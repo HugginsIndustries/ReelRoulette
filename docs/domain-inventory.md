@@ -52,6 +52,7 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 14 also keys tags by id: `tags.id`, unique `(category_id, name_fold)`, `item_tags` keyed `(item_id, tag_id)`, and `tag_differing_profiles` by `tag_id`, with an item tag no tag had made a tag in Uncategorized.
     - Its stored filters hold their tags by id as `includedTagIds` and `excludedTagIds`, a name that was no tag dropped, and they and stored randomization settings lose the ids of categories the catalog doesn't have.
     - Version 14 last brings `contents` on `sources`, `any` for every one, and each item's last TMDB fetch, `tmdb_id`, `tmdb_edition`, `tmdb_fetched_utc`, and `tmdb_poster_path`, none for every item.
+  - Open runs the caller's backup before it upgrades a catalog, and one that throws leaves the catalog unchanged and reports it unreadable; the server passes its safety backup, and an imported or restored file, upgraded as it comes in, takes none, since it's a copy, not the live library.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
   - Search matches the folded title, file name, and relative path with `instr`, and the `ReleaseDate` sort and a filter's released range read the release date's indexes.
@@ -103,9 +104,10 @@ Core/server domain services own business rules and persisted state semantics.
   - the open catalog, or why there is none, the library state the control status reports, and reopening the catalog after an import or a restore.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
   - catalog backups.
+    - Server startup backs up an older catalog before upgrading it, syncing the backups folder before the upgrade commits, and then trims the backups taken before an import, a restore, or an upgrade to the newest two, leaving the scheduled backups to their own rotation, which never runs while backups are off.
     - Server startup attaches them when it opens a catalog with a library, which takes a startup backup and then backs up after catalog writes.
     - Backups write `library.db.backup.*` checkpoints under the backup settings `CoreSettingsService` holds at each check.
-    - An import's or a restore's backup of the library it replaces is written whatever the settings, its name ending `.before-import` or `.before-restore`, and kept apart from the count and the gap, the newest two of them staying.
+    - An import's or a restore's backup of the library it replaces, and an upgrade's backup of the catalog it upgrades, are written whatever the settings, their names ending `.before-import`, `.before-restore`, or `.before-upgrade`, and kept apart from the count and the gap, the newest two of them staying.
     - The backup list a restore picks from marks a backup daily by the same keep rule rotation uses.
     - Rotation trims valid current-version backups beyond the count limit, and with daily retention on also keeps the newest current- or older-version backup of each date in its window, dated by the instant in its file name, and deletes the other current- and older-version backups; newer-version backups and other files in `backups/` stay.
     - It takes a clock, which tests set.

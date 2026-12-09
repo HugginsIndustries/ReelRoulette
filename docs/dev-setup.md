@@ -312,13 +312,15 @@ When the server cannot use its catalog, it keeps running without a library inste
 - A `library.db`, `library.db.previous`, or `library.db.incoming` saved by a newer version of ReelRoulette (a higher `user_version`) is left exactly as it is. Updating ReelRoulette opens it.
 - One of those files that ReelRoulette cannot open or read at the moment, for example because another program holds or locks it or the folder's permissions block it, is also left exactly as it is, since it cannot be checked.
 - A `library.db` that is not a database, is corrupt, or has another schema, including a schema version before 2, is moved aside to `library.db.refused` (or `library.db.refused.1`, and so on).
+- An upgrade from an older version first backs up `library.db` as `library.db.backup.*.before-upgrade` in `backups/`, at its older version, so the release before can open the backup.
 - An upgrade from an older version that cannot run, for example because another program holds the file, leaves `library.db` unchanged, like a file that cannot be read.
+- So does a backup before an upgrade that can't be written, for example because the disk is full; the next start tries again.
 - An empty `library.db` is created only on a fresh install: no `library.db`, no `library.db.refused*` file, and no `library.db.backup.*` file in `backups/`.
 
 Without a library:
 
 - `last.log` has a warning with the reason.
-- When an upgrade or the read of the schema version failed, a second warning follows with the error.
+- When an upgrade, the backup before it, or the read of the schema version failed, a second warning follows with the error.
 - The WebUI's admin section shows the reason.
 - `/api/version` and `/control/status` report it in `libraryState` and `libraryMessage`.
 - Library API routes answer 503 with that message.
@@ -327,8 +329,8 @@ Without a library:
 - Admin's Import Library… and the Backups card's Restore keep working, and either one brings a library back while the server runs.
 
 - Catalog backup rotation deletes valid current-version backups beyond the backup count, oldest first.
-- The backups taken before an import or a restore count toward neither the backup count nor the time between backups; the newest two of them stay.
-- Backups at another schema version, such as backups from before an upgrade, count toward neither the backup count nor the time between backups.
+- The backups taken before an import, a restore, or an upgrade count toward neither the backup count nor the time between backups; the newest two of them stay.
+- Backups at another schema version, such as the scheduled backups from before an upgrade, count toward neither the backup count nor the time between backups.
 - With the days of daily backups kept at 0, the default, rotation deletes nothing else, so older-version backups stay in `backups/` until you remove them by hand.
 - With it above 0, rotation also keeps the newest current- or older-version backup of each of that many dates, today included, and deletes every other current- and older-version backup, so older-version backups age out with their dates.
 - Newer-version backups and files rotation does not recognize always stay.

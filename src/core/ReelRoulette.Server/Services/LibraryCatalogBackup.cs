@@ -79,16 +79,24 @@ public static class LibraryCatalogBackup
     internal enum TakenBefore
     {
         Import,
-        Restore
+        Restore,
+        Upgrade
     }
 
-    private static string NameEnding(TakenBefore takenBefore) => takenBefore == TakenBefore.Import ? ".before-import" : ".before-restore";
+    private static string NameEnding(TakenBefore takenBefore) => takenBefore switch
+    {
+        TakenBefore.Import => ".before-import",
+        TakenBefore.Restore => ".before-restore",
+        _ => ".before-upgrade"
+    };
 
     /// <summary>
-    /// Backs up the catalog before an import or a restore replaces it, whatever the backup settings and the gap, so a
-    /// mistaken replace can be undone from the backups. It doesn't rotate them: the import does with <see cref="Rotate(string, CoreSettingsService, TimeProvider)"/>
-    /// once the replace has succeeded, so a failed restore never loses the backup it read. Its name is
-    /// a scheduled backup's with what it came before at the end, such as
+    /// Backs up the catalog before an import or a restore replaces it, or before the server upgrades it to the current
+    /// schema version, whatever the backup settings and the gap, so the library before it can be had back from the
+    /// backups. It doesn't rotate them: an import does with <see cref="Rotate(string, CoreSettingsService, TimeProvider)"/>
+    /// once the replace has succeeded, so a failed restore never loses the backup it read, and the server's start trims
+    /// these backups with <see cref="TrimSafetyBackupsAfterUpgrade"/> once the upgrade has. Its name is a scheduled
+    /// backup's with what it came before at the end, such as
     /// <c>library.db.backup.2026-11-29_14-32-00_p0100.before-import</c>. Answers its path; a failure throws.
     /// </summary>
     internal static string CreateSafetyBackup(string databasePath, string appDataDirectory, TakenBefore takenBefore, ServerLogService serverLog, TimeProvider timeProvider)
@@ -101,8 +109,41 @@ public static class LibraryCatalogBackup
                 backupDirectory,
                 LibraryCatalogStore.BackupFilePrefix + BackupFileNaming.FormatForBackupSuffix(timeProvider.GetLocalNow()) + NameEnding(takenBefore));
             LibraryCatalogStore.WriteCheckpoint(databasePath, backupPath);
-            serverLog.Append(ServerLogLevel.Info, $"Catalog backup before {(takenBefore == TakenBefore.Import ? "an import" : "a restore")} written to {backupPath}.");
+            var before = takenBefore switch
+            {
+                TakenBefore.Import => "an import",
+                TakenBefore.Restore => "a restore",
+                _ => "an upgrade"
+            };
+            serverLog.Append(ServerLogLevel.Info, $"Catalog backup before {before} written to {backupPath}.");
             return backupPath;
+        }
+    }
+
+    /// <summary>
+    /// Backs up the catalog before the server upgrades it to the current schema version, as <see cref="CreateSafetyBackup"/>
+    /// does, then syncs the backups folder, so the backup is on disk before the upgrade commits. A failure throws.
+    /// </summary>
+    internal static void CreateUpgradeBackup(string databasePath, string appDataDirectory, ServerLogService serverLog, TimeProvider timeProvider)
+    {
+        var backupPath = CreateSafetyBackup(databasePath, appDataDirectory, TakenBefore.Upgrade, serverLog, timeProvider);
+        LibraryCatalogStore.SyncDirectory(Path.GetDirectoryName(backupPath)!);
+    }
+
+    /// <summary>
+    /// Keeps the newest <see cref="SafetyBackupsKept"/> backups taken before an import, a restore, or an upgrade, after the
+    /// server's upgrade, and touches no scheduled backup, which only a scheduled backup's rotation trims, by the backup
+    /// settings, and never while backups are off.
+    /// </summary>
+    internal static void TrimSafetyBackupsAfterUpgrade(string appDataDirectory)
+    {
+        var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
+        lock (Gate)
+        {
+            if (Directory.Exists(backupDirectory))
+            {
+                TrimSafetyBackups(backupDirectory);
+            }
         }
     }
 
@@ -529,14 +570,14 @@ public static class LibraryCatalogBackup
         }
     }
 
-    /// <summary>How many of the backups taken before an import or a restore are kept, apart from the scheduled ones.</summary>
+    /// <summary>How many of the backups taken before an import, a restore, or an upgrade are kept, apart from the scheduled ones.</summary>
     internal const int SafetyBackupsKept = 2;
 
     /// <summary>
     /// Trims the backups after a new one is written. Only valid current-version scheduled backups count toward the
     /// limit, which keeps the newest of them. With daily retention on, the newest current- or older-version scheduled
     /// backup of each date in its window is kept too, and every other current- or older-version scheduled backup goes.
-    /// The backups taken before an import or a restore are kept apart: the newest two of them stay, whatever the
+    /// The backups taken before an import, a restore, or an upgrade are kept apart: the newest two of them stay, whatever the
     /// count. Newer-version backups, files that are not a catalog, and files that cannot be read are never touched.
     /// Answers the scheduled backups the count kept, oldest first.
     /// </summary>
@@ -568,7 +609,7 @@ public static class LibraryCatalogBackup
         return current.Where(file => keep.Contains(file.FullName)).ToList();
     }
 
-    /// <summary>Keeps the newest <see cref="SafetyBackupsKept"/> backups taken before an import or a restore, by the instant in their names.</summary>
+    /// <summary>Keeps the newest <see cref="SafetyBackupsKept"/> backups taken before an import, a restore, or an upgrade, by the instant in their names.</summary>
     private static void TrimSafetyBackups(string backupDirectory)
     {
         var older = RestorableBackups(backupDirectory)
@@ -582,13 +623,13 @@ public static class LibraryCatalogBackup
         }
     }
 
-    /// <summary>Whether a backup was taken before an import or a restore, as its name says.</summary>
+    /// <summary>Whether a backup was taken before an import, a restore, or an upgrade, as its name says.</summary>
     private static bool IsSafetyBackup(FileInfo file)
     {
         return TryParseBackupName(file.Name, out _, out var takenBefore) && takenBefore != null;
     }
 
-    /// <summary>The scheduled backups among <paramref name="backups"/>: every one but those taken before an import or a restore.</summary>
+    /// <summary>The scheduled backups among <paramref name="backups"/>: every one but those taken before an import, a restore, or an upgrade.</summary>
     private static List<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> Scheduled(
         IEnumerable<(FileInfo File, LibraryCatalogStore.CatalogFileInspection Inspection)> backups)
     {
@@ -650,7 +691,7 @@ public static class LibraryCatalogBackup
     internal sealed record ListedBackup(string Name, DateTimeOffset CreatedAt, TakenBefore? TakenBefore, bool Daily);
 
     /// <summary>
-    /// The backups a restore can open, the current- and older-version ones: the ones taken before an import or a restore
+    /// The backups a restore can open, the current- and older-version ones: the ones taken before an import, a restore, or an upgrade
     /// first, then the others, each newest first. One kept only by daily retention, by the rule rotation keeps it by, is
     /// daily.
     /// </summary>
@@ -723,7 +764,7 @@ public static class LibraryCatalogBackup
 
     /// <summary>
     /// Valid current-version scheduled catalog backups, oldest first. Only these count toward the backup limit and
-    /// gap, and only these are trimmed by the limit. Backups taken before an import or a restore, backups at another
+    /// gap, and only these are trimmed by the limit. Backups taken before an import, a restore, or an upgrade, backups at another
     /// schema version, files that are not a catalog, and files that cannot be read are left out.
     /// </summary>
     private static List<FileInfo> ListCatalogBackups(string backupDirectory)
